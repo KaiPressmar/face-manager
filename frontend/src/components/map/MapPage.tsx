@@ -960,18 +960,28 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
   useEffect(() => {
     if (!active || !openAlbumDraft || openAlbumDraft.sequence === openedDraftRequest.current ||
       selectedAlbum?.id !== openAlbumDraft.id || openAlbumId !== openAlbumDraft.id) return;
+    if (!selectedAlbum.layout_draft) {
+      openedDraftRequest.current = openAlbumDraft.sequence;
+      setRouteNotice("In diesem Album ist kein Fotobuchentwurf mehr gespeichert.");
+      onAlbumChange?.(openAlbumId, { replace: true });
+      return;
+    }
     if (!canOpenPhotobook) {
       const empty = isJourney ? journey && !journey.indexing && !journey.stops.length
         : imageResult?.data && !imageResult.error && !imageResult.data.total && !points?.indexing;
       if (!empty) return;
       openedDraftRequest.current = openAlbumDraft.sequence;
       setRouteNotice("Der Fotobuchentwurf braucht Fotos mit Standort. In diesem Album sind derzeit keine passenden Fotos vorhanden.");
+      onAlbumChange?.(openAlbumId, { replace: true });
       return;
     }
     openedDraftRequest.current = openAlbumDraft.sequence;
     albumOpenerRef.current = null;
     setAlbum(makePhotobookOpening(selectedAlbum));
-  }, [active, canOpenPhotobook, imageResult, isJourney, journey, makePhotobookOpening, openAlbumDraft, openAlbumId, points?.indexing, selectedAlbum]);
+    // The address is an instruction to open the editor, not editor state.
+    // Consume it so closing via browser Back never rewrites another history entry.
+    onAlbumChange?.(openAlbumId, { replace: true });
+  }, [active, canOpenPhotobook, imageResult, isJourney, journey, makePhotobookOpening, onAlbumChange, openAlbumDraft, openAlbumId, points?.indexing, selectedAlbum]);
 
   const openPhotobook = (opener: HTMLButtonElement, opening = makePhotobookOpening(selectedAlbum)) => {
     albumOpenerRef.current = opener;

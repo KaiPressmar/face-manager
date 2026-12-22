@@ -16,8 +16,7 @@ export default function InitialModelSetup({ onClose }: { onClose: () => void }) 
     if (face.installed === false || visual.installed === false || semantic.status?.model_installed === false) setOpen(true);
   }, [face.installed, visual.installed, semantic.status]);
 
-  const busy = face.busy || visual.busy;
-  useModalFocus(dialog, onClose, !busy, open);
+  useModalFocus(dialog, onClose, true, open);
   if (!open) return null;
 
   const ready = face.installed && visual.installed && semantic.status?.model_installed;
@@ -33,12 +32,12 @@ export default function InitialModelSetup({ onClose }: { onClose: () => void }) 
       <div className="update-modal__content model-setup__cards">
         <section className="settings-card" aria-label="Gesichtserkennung">
           <h3 className="settings-card__title">Gesichtserkennung</h3>
-          <FaceModelSetup model={face} collapsible />
+          <FaceModelSetup model={face} collapsible onLeave={onClose} />
         </section>
         <section className="settings-card" aria-label="Ähnliche Fotos">
           <h3 className="settings-card__title">Ähnliche Fotos</h3>
           {visual.installed === false && <p>Die Suche mit Beispielbildern kannst du nach dem Download aktivieren.</p>}
-          <VisualModelSetup model={visual} />
+          <VisualModelSetup model={visual} onLeave={onClose} />
         </section>
         <section className="settings-card" aria-label="Fotos nach Inhalt suchen">
           <h3 className="settings-card__title">Fotos nach Inhalt suchen</h3>
@@ -47,7 +46,7 @@ export default function InitialModelSetup({ onClose }: { onClose: () => void }) 
       </div>
       <footer className="update-modal__footer model-setup__footer">
         {!ready && <p>Du findest die Modelle später unter „Einstellungen → Daten und Wartung → Modelle“.</p>}
-        <button type="button" className="secondary-button" data-initial-focus disabled={busy} onClick={onClose}>
+        <button type="button" className="secondary-button" data-initial-focus onClick={onClose}>
           {ready ? "Fertig" : "Später einrichten"}
         </button>
       </footer>

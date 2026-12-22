@@ -11,6 +11,7 @@ export type SettingsSection =
   | "daten"
   | "speicherorte"
   | "inhaltssuche"
+  | "modelle"
   | "sicherung"
   | "archivkorrektur";
 
@@ -36,6 +37,7 @@ export interface NavigationEntry {
   geoSelection?: GeoPhotoSelection;
   geoSelectionEpoch?: number;
   mapAlbumId?: string;
+  mapAlbumDraft?: true;
   mapPhotoId?: number;
 }
 
@@ -113,6 +115,7 @@ const SETTINGS_SECTIONS = new Set<SettingsSection>([
   "daten",
   "speicherorte",
   "inhaltssuche",
+  "modelle",
   "sicherung",
   "archivkorrektur",
 ]);
@@ -161,7 +164,10 @@ export function navigationHash(entry: NavigationEntry): string {
   if (entry.page === "people" && entry.geoSelection) return `${base}/auswahl`;
   // Bilder with one person preselected, e.g. from the profile. Only the unique `person.name` is used.
   if (entry.page === "people" && entry.personName) return `${base}/person/${encodeURIComponent(entry.personName)}`;
-  if (entry.page === "map" && entry.mapAlbumId) return `${base}/album/${entry.mapAlbumId}`;
+  if (entry.page === "map" && entry.mapAlbumId) {
+    const draftSuffix = entry.mapAlbumDraft ? "/entwurf" : "";
+    return `${base}/album/${entry.mapAlbumId}${draftSuffix}`;
+  }
   if (entry.page === "map" && entry.mapPhotoId !== undefined) return `${base}/foto/${entry.mapPhotoId}`;
   return base;
 }
@@ -217,6 +223,9 @@ export function parseNavigationHash(hash: string, state?: NavigationEntry | null
     return { page };
   }
   if (page === "map" && segments[1] === "album" && /^[a-f0-9]{32}$/.test(segments[2] ?? "")) {
+    if (segments.length === 4 && segments[3] === "entwurf") {
+      return { page, mapAlbumId: segments[2], mapAlbumDraft: true };
+    }
     return { page, mapAlbumId: segments[2] };
   }
   if (page === "map" && segments[1] === "foto") {

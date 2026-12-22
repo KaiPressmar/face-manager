@@ -229,7 +229,7 @@ export default function VisualSearchDialog({ initialPhoto, scope, onClose, onOpe
       {settingsError && <p className="visual-search-dialog__error" role="alert">{settingsError}</p>}
       {status && !model.installed && <section className="visual-search-dialog__setup">
         <h3>Modell für ähnliche Fotos einrichten</h3>
-        <VisualModelSetup model={model} showInstalled={false} onInstalled={refreshStatus} />
+        <VisualModelSetup model={model} showInstalled={false} onInstalled={refreshStatus} onLeave={onClose} />
       </section>}
       {status && !status.enabled && <section className="visual-search-dialog__setup">
         <h3>Visuelle Suche aktivieren</h3>

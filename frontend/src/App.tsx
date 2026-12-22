@@ -162,8 +162,9 @@ const App: React.FC = () => {
   const [photoMapOrigin, setPhotoMapOrigin] = useState<PhotoOrigin & { id: number }>();
   const [albumMapOrigin, setAlbumMapOrigin] = useState<PhotoOrigin & { id: string }>();
   const reviewPhotoOrigins = useRef(new Map<string, PhotoOrigin & { photoId?: number }>());
-  const [openAlbumDraft, setOpenAlbumDraft] = useState<{ id: string; sequence: number }>();
   const albumDraftSequence = useRef(0);
+  const [openAlbumDraft, setOpenAlbumDraft] = useState<{ id: string; sequence: number } | undefined>(() =>
+    initialEntry.mapAlbumDraft && initialEntry.mapAlbumId ? { id: initialEntry.mapAlbumId, sequence: 0 } : undefined);
   const [clusterNavigationTarget, setClusterNavigationTarget] =
     useState<ClusterNavigationTarget | null>(() => reviewTarget(initialEntry, 0));
   const [assignmentPersonSort, setAssignmentPersonSort] = useState<PersonSort>("default");
@@ -253,6 +254,8 @@ const App: React.FC = () => {
       setMapAlbumId(entry.mapAlbumId);
       setMapPhotoId(entry.mapPhotoId);
     }
+    setOpenAlbumDraft(entry.page === "map" && entry.mapAlbumDraft && entry.mapAlbumId
+      ? { id: entry.mapAlbumId, sequence: ++albumDraftSequence.current } : undefined);
     setPage(entry.page);
   }, []);
   const clearLibraryTargets = useCallback(() => {
@@ -444,11 +447,9 @@ const App: React.FC = () => {
 
   const handleOpenAlbumMap = useCallback((id: string, openDraft = false) => {
     setAlbumMapOrigin({ ...originContext(), id });
-    setOpenAlbumDraft(openDraft ? { id, sequence: ++albumDraftSequence.current } : undefined);
-    navigate({ page: "map", mapAlbumId: id });
+    navigate({ page: "map", mapAlbumId: id, mapAlbumDraft: openDraft ? true : undefined });
   }, [geoSelection, navigation.id, navigate]);
   const handleOpenPhotoMap = useCallback((id: number) => {
-    setOpenAlbumDraft(undefined);
     setPhotoMapOrigin({ ...originContext(), id });
     navigate({ page: "map", mapPhotoId: id });
   }, [geoSelection, navigation.id, navigate]);

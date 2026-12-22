@@ -409,7 +409,10 @@ async function verifySavedMapScope(page, webBase, apiBase) {
 }
 
 async function verifyDraftSaveAndClose(page, webBase, apiBase, albumRoute, albumId) {
-  await page.goto(`${webBase}/${albumRoute}`);
+  const draftRoute = `${albumRoute}/entwurf`;
+  await page.goto(`${webBase}/${draftRoute}`);
+  await page.getByText('In diesem Album ist kein Fotobuchentwurf mehr gespeichert.', { exact: true }).waitFor();
+  await page.waitForURL(`**/${albumRoute}`);
   await page.getByRole('button', { name: 'Fotobuchbild gestalten', exact: true }).click();
   const book = page.getByRole('dialog', { name: 'Fotobuchbild erstellen' });
   await page.evaluate(() => {
@@ -440,12 +443,31 @@ async function verifyDraftSaveAndClose(page, webBase, apiBase, albumRoute, album
   const album = await response.json();
   assert.equal(album.layout_draft.title, title);
 
+  const activities = page.getByRole('region', { name: 'Aktivitäten', exact: true });
+  const openActivities = () => page.locator('.activity-center__trigger').click();
+  const closeActivities = () => activities.getByRole('button', { name: 'Aktivitäten schließen', exact: true }).click();
+  await openActivities();
+  const albumLink = activities.getByRole('link', { name: 'Karte zum Album öffnen', exact: true });
+  assert.equal(await albumLink.getAttribute('href'), albumRoute);
+  await closeActivities();
+
   await page.getByRole('link', { name: 'Bilder', exact: true }).click();
   await page.locator('.topbar-import-notice').waitFor({ state: 'hidden' });
   await page.getByRole('button', { name: 'Alben', exact: true }).click();
   const library = page.getByRole('dialog', { name: 'Fotoalben' });
   await library.getByText('Reisealbum · 12 Fotos · 01.01.2025 – 31.12.2025', { exact: true }).waitFor();
   await library.getByRole('button', { name: `Fotobuchentwurf öffnen · ${album.name}`, exact: true }).click();
+  await book.waitFor();
+  assert.equal(await book.getByLabel('Titel', { exact: true }).inputValue(), title);
+  await book.getByRole('group', { name: 'Datei exportieren' }).getByRole('button', { name: 'PNG speichern', exact: true }).click();
+  await book.getByText('PNG gespeichert.', { exact: true }).waitFor();
+  await book.getByRole('button', { name: 'Schließen', exact: true }).click();
+  await book.waitFor({ state: 'hidden' });
+
+  await openActivities();
+  const draftLink = activities.getByRole('link', { name: 'Gespeicherten Entwurf öffnen', exact: true });
+  assert.equal(await draftLink.getAttribute('href'), draftRoute);
+  await draftLink.click();
   await book.waitFor();
   assert.equal(await book.getByLabel('Titel', { exact: true }).inputValue(), title);
   await book.getByRole('button', { name: 'Schließen', exact: true }).click();

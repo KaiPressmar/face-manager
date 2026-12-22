@@ -3,8 +3,10 @@ import type { AppPage } from "../../App";
 import { fetchRuntimeInfo, type ImportQueueState, type SharedLibraryState } from "../../utils/api";
 import { useTheme } from "../../theme/ThemeContext";
 import { THEME_MODES, type ThemeMode } from "../../utils/theme";
-import { subscribeToTopic } from "../../utils/events";
+import { getVerifiedWorkspaceLibraryId, subscribeToTopic } from "../../utils/events";
+import { fetchImportSources } from "../../utils/importSources";
 import { navigationHash } from "../../utils/navigation";
+import { showActivity } from "../import/activityNavigation";
 import BackgroundTasksStatus from "../import/BackgroundTasksStatus";
 import { topNavigationDialog } from "../../utils/navigationOverlays";
 import FolderPickerModal from "../shared/FolderPickerModal";
@@ -99,6 +101,7 @@ function ThemeMenu() {
 }
 
 export type TopbarAction = { destination: "import" | "activities"; sequence: number };
+const stableImportId = /^[a-f0-9]{32}$/;
 
 const Topbar: React.FC<{
   page: AppPage;
@@ -121,10 +124,85 @@ const Topbar: React.FC<{
   const importButton = useRef<HTMLButtonElement | null>(null);
   const importNoticeRef = useRef<HTMLDivElement>(null);
   const finishedImports = useRef(new Set<string>());
-  const showImportNotice = importNotice.length > 0 && !activitiesOpen && !showImport;
+  const liveImports = useRef<{ libraryId: string | undefined; paths: Map<string, string> }>();
+  const sourceLookup = useRef<AbortController>();
+  const [lookingUpSource, setLookingUpSource] = useState(false);
+  const showImportNotice = (importNotice.length > 0 || lookingUpSource) && !activitiesOpen && !showImport;
   useBoundedPanel(showImportNotice, importButton, importNoticeRef);
 
   useEffect(() => { setImportNotice([]); }, [page]);
+  const cancelSourceLookup = () => {
+    sourceLookup.current?.abort();
+    sourceLookup.current = undefined;
+    setLookingUpSource(false);
+  };
+  useEffect(() => {
+    if (activitiesOpen || showImport) cancelSourceLookup();
+  }, [activitiesOpen, showImport]);
+  useLayoutEffect(() => {
+    setLookingUpSource(false);
+    return () => {
+      sourceLookup.current?.abort();
+      sourceLookup.current = undefined;
+    };
+  }, [route]);
+
+  const exactImport = () => {
+    const [id] = importNotice;
+    const libraryId = getVerifiedWorkspaceLibraryId();
+    const live = liveImports.current;
+    if (importNotice.length !== 1 || !stableImportId.test(id) || !libraryId || live?.libraryId !== libraryId) return;
+    const path = live.paths.get(id);
+    if (path) return { id, libraryId, path };
+  };
+
+  const openImportActivity = () => {
+    const exact = exactImport();
+    cancelSourceLookup();
+    setImportNotice([]);
+    if (exact) showActivity(`import:${exact.id}`);
+    else {
+      setActivitiesOpen(true);
+      setActivitiesFocusRequest((value) => value + 1);
+    }
+  };
+
+  const openImportSource = async () => {
+    if (sourceLookup.current) return;
+    const openFolders = (importSourceId?: string) => {
+      setImportNotice([]);
+      window.location.hash = navigationHash({ page: "people", manageFolders: true, importSourceId });
+    };
+    const exact = exactImport();
+    if (!exact) {
+      openFolders();
+      return;
+    }
+    const lookup = new AbortController();
+    const hash = window.location.hash;
+    sourceLookup.current = lookup;
+    setLookingUpSource(true);
+    const timeout = window.setTimeout(() => lookup.abort(), 2000);
+    let importSourceId: string | undefined;
+    try {
+      const { library_id, sources } = await fetchImportSources(lookup.signal);
+      const matches = sources.filter(({ folder_path }) => folder_path === exact.path);
+      if (library_id === exact.libraryId && matches.length === 1 && stableImportId.test(matches[0].id)) {
+        importSourceId = matches[0].id;
+      }
+    } catch {
+      // The folder workspace can still be opened when the exact source is unavailable.
+    } finally {
+      window.clearTimeout(timeout);
+      if (sourceLookup.current === lookup) {
+        sourceLookup.current = undefined;
+        setLookingUpSource(false);
+        if (window.location.hash === hash && getVerifiedWorkspaceLibraryId() === exact.libraryId) {
+          openFolders(importSourceId);
+        }
+      }
+    }
+  };
 
   useEffect(() => {
     if (action?.destination === "import") {
@@ -199,6 +277,8 @@ const Topbar: React.FC<{
       const finished = new Set(jobs.filter((job) => job.status === "completed" || job.status === "failed"
         || job.status === "cancelled").map((job) => job.id));
       finishedImports.current = finished;
+      liveImports.current = { libraryId: getVerifiedWorkspaceLibraryId(),
+        paths: new Map(jobs.filter(({ id }) => !finished.has(id)).map(({ id, folder_path }) => [id, folder_path])) };
       setImportNotice((current) => current.length && current.every((id) => finished.has(id)) ? [] : current);
       if (jobs.some((job) => job.status === "running")) {
         runtimePoll ??= window.setInterval(refreshRuntime, 4000);
@@ -262,17 +342,13 @@ const Topbar: React.FC<{
             diagnostics={<RuntimeStatus runtime={runtime} unavailable={runtimeUnavailable} route={route} />} />
           {showImportNotice && (
             <div className="topbar-import-notice" ref={importNoticeRef}>
-              <span role="status">{importNotice.length === 1 ? "1 Ordner eingereiht" : `${importNotice.length} Ordner eingereiht`}</span>
-              <button type="button" className="secondary-button" onClick={() => {
-                setImportNotice([]);
-                setActivitiesOpen(true);
-                setActivitiesFocusRequest((value) => value + 1);
-              }}>Aktivitäten öffnen</button>
-              <button type="button" className="secondary-button" onClick={() => {
-                setImportNotice([]);
-                window.location.hash = navigationHash({ page: "people", manageFolders: true });
-              }}>Ordner verwalten</button>
+              <span role="status">{lookingUpSource ? "Bilderordner wird gesucht …"
+                : importNotice.length === 1 ? "1 Ordner eingereiht" : `${importNotice.length} Ordner eingereiht`}</span>
+              <button type="button" className="secondary-button" onClick={openImportActivity}>Aktivitäten öffnen</button>
+              <button type="button" className="secondary-button" disabled={lookingUpSource}
+                onClick={() => void openImportSource()}>Ordner verwalten</button>
               <button type="button" className="modal-close-button" aria-label="Importhinweis schließen" onClick={() => {
+                cancelSourceLookup();
                 setImportNotice([]);
                 importButton.current?.focus();
               }}>×</button>

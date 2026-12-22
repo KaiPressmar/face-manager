@@ -1,12 +1,16 @@
+import hashlib
 import tempfile
 import unittest
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import Mock, patch
+from zipfile import ZipFile
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from backend.api.visual_model_setup import create_visual_model_setup_router
+from backend.models import visual_model
 from backend.models.visual_model import VisualModelUnavailable, load_visual_encoder, visual_model_installed
 
 
@@ -27,13 +31,55 @@ class VisualModelSetupTests(unittest.TestCase):
         app.include_router(create_visual_model_setup_router(data, wake))
         client = TestClient(app)
         route = "/api/setup/visual-model"
+        observed_ids = []
+
+        def download(root, progress):
+            self.assertEqual(root, data)
+            self.assertEqual(client.get(route).json()["operation"]["phase"], "preparing")
+            for phase in ("connecting", "downloading", "verifying", "installing"):
+                progress(phase)
+                response = client.get(route)
+                self.assertEqual(response.headers["Cache-Control"], "no-store")
+                operation = response.json()["operation"]
+                self.assertEqual((operation["state"], operation["phase"]), ("running", phase))
+                observed_ids.append(operation["id"])
+
         with patch("backend.api.visual_model_setup.visual_model_installed", return_value=False), patch(
-            "backend.api.visual_model_setup.download_visual_model"
+            "backend.api.visual_model_setup.download_visual_model", side_effect=download,
         ) as install:
             self.assertEqual(client.get(route).json(), {"installed": False})
             self.assertEqual(client.post(f"{route}/download").status_code, 400)
             install.assert_not_called()
             response = client.post(f"{route}/download", headers={"X-Model-Setup": "1"})
             self.assertEqual(response.json(), {"installed": True})
-            install.assert_called_once_with(data)
+            install.assert_called_once()
             wake.assert_called_once_with()
+            receipt = client.get(route).json()["operation"]
+            self.assertEqual(receipt["state"], "completed")
+            self.assertEqual(observed_ids, [receipt["id"]] * 4)
+
+    def test_reports_measured_transfer_then_checks_and_publishes_weights(self):
+        weights = b"fixture tensor bytes"
+        archive = BytesIO()
+        with ZipFile(archive, "w") as package:
+            package.writestr("tensor", weights)
+        checkpoint = archive.getvalue()
+        recipe = {
+            "checkpoint_sha256": hashlib.sha256(checkpoint).hexdigest(),
+            "weights_sha256": hashlib.sha256(weights).hexdigest(),
+            "chunks": [("tensor", len(weights))],
+        }
+        for content_length in (None, len(checkpoint)):
+            with self.subTest(content_length=content_length), tempfile.TemporaryDirectory() as temporary:
+                response = BytesIO(checkpoint)
+                response.headers = {"Content-Length": str(content_length)} if content_length else {}
+                updates = []
+                destination = Path(temporary) / "weights"
+                with patch.object(visual_model.urllib.request, "urlopen", return_value=response):
+                    visual_model._install_weights(destination, recipe, lambda *phase: updates.append(phase))
+                self.assertEqual(destination.read_bytes(), weights)
+                self.assertEqual(updates, [
+                    ("connecting", None, None), ("downloading", 0, content_length),
+                    ("downloading", len(checkpoint), content_length), ("verifying", None, None),
+                    ("installing", None, None),
+                ])

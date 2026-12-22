@@ -62,11 +62,46 @@ class FaceModelSetupTest(unittest.TestCase):
         self.assertEqual(sorted(path.name for path in paths["detection"].parent.iterdir()),
                          sorted(setup.BUFFALO_WEIGHTS.values()))
         self.assertFalse((paths["detection"].parent.parent / "outside").exists())
-        self.assertEqual(self.client.get("/api/setup/face-model").json(), {"installed": True})
+        status = self.client.get("/api/setup/face-model")
+        self.assertEqual(status.headers["Cache-Control"], "no-store")
+        self.assertTrue(status.json()["installed"])
+        operation = status.json()["operation"]
+        self.assertEqual((operation["state"], operation["method"]), ("completed", "file"))
+        self.assertTrue(operation["finished_at"])
         self.assertEqual(self.client.post("/api/setup/face-model/import", content=body,
                                           headers=self.headers).status_code, 200)
+        self.assertNotEqual(self.client.get("/api/setup/face-model").json()["operation"]["id"], operation["id"])
         self.assertEqual(setup.resolve_face_model_weights(), paths)
         self.assertEqual(len(list(setup._model_root().glob("bundle-*"))), 1)
+
+    def test_active_import_reports_its_phase_and_rejects_a_second_request(self):
+        url = "/api/setup/face-model"
+        body = self.archive().getvalue()
+        observed = []
+
+        def capture_phase(phase):
+            state = self.client.get(url).json()
+            self.assertFalse(state["installed"])
+            self.assertEqual(state["operation"]["state"], "running")
+            self.assertEqual(state["operation"]["phase"], phase)
+            observed.append(state["operation"]["id"])
+
+        def install(archive, on_publish):
+            capture_phase("verifying")
+            duplicate = self.client.post(f"{url}/import", content=body, headers=self.headers)
+            self.assertEqual(duplicate.status_code, 409)
+
+            def publish():
+                on_publish()
+                capture_phase("installing")
+
+            setup.install_face_model(archive, publish)
+
+        with patch.object(api, "install_face_model", side_effect=install):
+            self.assertEqual(self.client.post(f"{url}/import", content=body, headers=self.headers).status_code, 200)
+        operation = self.client.get(url).json()["operation"]
+        self.assertEqual(observed, [operation["id"], operation["id"]])
+        self.assertEqual(operation["state"], "completed")
 
     def test_requires_acknowledgement_and_limits_upload_during_streaming(self):
         url = "/api/setup/face-model/import"
@@ -78,6 +113,9 @@ class FaceModelSetupTest(unittest.TestCase):
             response = self.client.post(url, content=iter([b"0" * 22, b"0" * 22]), headers=self.headers)
         self.assertEqual(response.status_code, 413)
         self.assertEqual(setup.face_model_status(), {"installed": False})
+        failed = self.client.get("/api/setup/face-model").json()["operation"]
+        self.assertEqual(failed["state"], "failed")
+        self.assertEqual(failed["error"], response.json()["detail"])
 
     def test_invalid_archive_cannot_change_active_model(self):
         setup.install_face_model(self.archive())

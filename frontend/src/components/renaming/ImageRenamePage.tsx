@@ -627,7 +627,7 @@ const ImageRenamePage: React.FC<{
     const activity = requestedCount > 1 ? beginOperationActivity({
       title: "Dateien umbenennen",
       summary: countWithLabel(requestedCount, "Datei wird umbenannt", "Dateien werden umbenannt"),
-      target: { page: "renaming" }, linkLabel: "Dateinamen ansehen",
+      target: { page: "renaming" }, linkLabel: "Dateinamen öffnen",
     }) : undefined;
     setRenameActivityId(activity?.id);
     try {
@@ -658,7 +658,7 @@ const ImageRenamePage: React.FC<{
         result.error_count ? number.format(result.error_count) + " mit Fehlern" : "",
         unreported ? number.format(unreported) + " ohne Rückmeldung" : "",
       ].filter(Boolean).join(" · ");
-      if (result.error_count || unreported) activity?.attention(counts + ". Prüfe das Ergebnis unter Dateinamen.");
+      if (result.error_count || unreported) activity?.attention(counts + ". Prüfe den aktuellen Stand unter Dateinamen.");
       else activity?.complete(counts);
       handleClearSelection();
     } catch (submitError) {

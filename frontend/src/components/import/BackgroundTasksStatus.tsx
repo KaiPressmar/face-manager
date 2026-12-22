@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import {
   AutoClusterTask,
@@ -35,14 +35,17 @@ import {
   ThumbnailWarmupTask,
   UpdateDownloadState,
 } from "../../utils/api";
-import { subscribeToConnectionStatus, subscribeToTopic, updatePhotoSourceScopes } from "../../utils/events";
+import { getVerifiedWorkspaceLibraryId, subscribeToConnectionStatus, subscribeToTopic, subscribeToVerifiedLibraryIdentity, updatePhotoSourceScopes } from "../../utils/events";
+import { fetchImportSources } from "../../utils/importSources";
 import { navigationHash } from "../../utils/navigation";
 import { pathBasename } from "../../utils/pathDisplay";
 import { countWithLabel } from "../../utils/germanFormatting";
+import { useApiResource } from "../../hooks/useApiResource";
 import ConfirmActionDialog from "../shared/ConfirmActionDialog";
 import { useBoundedPanel } from "../layout/useBoundedPanel";
-import PhotoIndexActivity from "./PhotoIndexActivity";
+import PhotoIndexActivity, { usePhotoIndexActivities } from "./PhotoIndexActivity";
 import LoadingStatus from "../shared/LoadingStatus";
+import { useModelPackageActivities } from "../setup/modelPackageActivity";
 import { useSemanticModelActivity } from "../visual-search/useSemanticSearchStatus";
 import { SHOW_ACTIVITY_EVENT, showActivity } from "./activityNavigation";
 import { SUGGESTION_ACTIVITY_ID, suggestionBlockerActivityId, suggestionWorkLabel, useSuggestionActivity } from "../clusters/SuggestionActivity";
@@ -641,6 +644,7 @@ const BackgroundTasksStatus: React.FC<{
   sharedLibraryReadError?: string | null;
 }> = ({ diagnostics, sharedLibrary, sharedLibraryReadError, open, focusRequest, onOpenChange }) => {
   const modelActivity = useSemanticModelActivity();
+  const photoIndexes = usePhotoIndexActivities(open);
   const suggestionActivity = useSuggestionActivity();
   const assignmentReviewActivity = useAssignmentReviewActivity();
   const operationActivities = useOperationActivities();
@@ -687,6 +691,19 @@ const BackgroundTasksStatus: React.FC<{
   const photoSourcesOffline = photoSourceStatus.unavailable.length > 0;
   const visibleSourceWarnings = photoSourceStatus.unavailable.filter((source) => !hiddenPaths.has(source.path));
   const showSourceWarning = visibleSourceWarnings.length > 0;
+  const libraryId = useSyncExternalStore(subscribeToVerifiedLibraryIdentity, getVerifiedWorkspaceLibraryId);
+  const managedSources = useApiResource(libraryId ?? "", fetchImportSources, {
+    active: open && showSourceWarning && Boolean(libraryId),
+  });
+  const currentSources = !managedSources.loading && !managedSources.error && managedSources.data?.library_id === libraryId
+    ? managedSources.data?.sources : undefined;
+  const offlineSourceLinks = visibleSourceWarnings.map(({ folders }) => {
+    if (folders.length !== 1) return undefined;
+    // The warning's top-level path can be a mount point, not the managed folder.
+    // Only use a unique exact match from the current library; never guess across aliases.
+    const matches = currentSources?.filter(({ id, folder_path }) => /^[a-f0-9]{32}$/.test(id) && folder_path === folders[0]);
+    return matches?.length === 1 ? navigationHash({ page: "people", manageFolders: true, importSourceId: matches[0].id }) : undefined;
+  });
   // Only a missing folder (drive itself is mounted) must not blame the drive.
   const onlyFoldersMissing = showSourceWarning && visibleSourceWarnings.every((source) =>
     source.reasons?.length && source.reasons.every((reason) => /^Der Bilderordner ist nicht erreichbar\.?$/.test(reason)));
@@ -860,11 +877,12 @@ const BackgroundTasksStatus: React.FC<{
     };
   }, [applyPhotoSourceStatus, refreshPhotoSources]);
 
+  const modelPackages = useModelPackageActivities(open);
   const localActivities = useMemo(() => [
     pathCleanupTask(pathCleanup), updateDownloadTask(updateDownload), semanticModelTask(modelActivity),
-    suggestionTask(suggestionActivity, queue?.jobs ?? []), assignmentReviewTask(assignmentReviewActivity), ...operationActivities,
+    suggestionTask(suggestionActivity, queue?.jobs ?? []), assignmentReviewTask(assignmentReviewActivity), ...operationActivities, ...modelPackages,
   ].filter((task): task is BackgroundTaskView => task !== null),
-  [pathCleanup, updateDownload, modelActivity, suggestionActivity, queue, assignmentReviewActivity, operationActivities]);
+  [pathCleanup, updateDownload, modelActivity, suggestionActivity, queue, assignmentReviewActivity, operationActivities, modelPackages]);
   const attentionNotes = localActivities.filter((task) => task.controlState === "terminal" && task.tone === "attention");
   const passiveNotes = localActivities.filter((task) => task.controlState === "terminal" && task.tone !== "attention");
 
@@ -912,13 +930,23 @@ const BackgroundTasksStatus: React.FC<{
     previousTaskOrder.current = listedTasks.map(({ id }) => id);
   });
 
-  const totalEta = activeTasks.some((task) => task.kind === "library") ? null : calculateOverallEta(queue, clustering, thumbnails);
-  const runningCount = listedTasks.filter((task) => task.tone === "active").length;
-  const waitingCount = listedTasks.filter((task) => task.controlState !== "paused" && task.tone !== "active").length;
-  const pausedCount = listedTasks.filter((task) => task.controlState === "paused").length;
+  const currentIndexes = open ? photoIndexes.filter((index) => !index.stale) : [];
+  const runningIndexes = currentIndexes.filter((index) => index.state === "running").length;
+  const waitingIndexes = currentIndexes.filter((index) => index.state === "waiting").length;
+  const pausedIndexes = currentIndexes.filter((index) => index.state === "paused").length;
+  const staleIndexStatus = open && photoIndexes.some(({ stale }) => stale);
+  const indexTaskCount = runningIndexes + waitingIndexes + pausedIndexes;
+  const displayedTaskCount = activeTasks.length + indexTaskCount;
+  const totalEta = indexTaskCount || activeTasks.some((task) => task.kind === "library")
+    ? null : calculateOverallEta(queue, clustering, thumbnails);
+  const runningCount = listedTasks.filter((task) => task.tone === "active").length + runningIndexes;
+  const waitingCount = listedTasks.filter((task) => task.controlState !== "paused" && task.tone !== "active").length + waitingIndexes;
+  const pausedCount = listedTasks.filter((task) => task.controlState === "paused").length + pausedIndexes;
+  const sharedConflicts = sharedLibraryReadError ? 0 : (sharedLibrary?.conflict_count ?? sharedLibrary?.conflicts?.length ?? 0);
   const activityOverview = [
     showSourceWarning ? "Speicherort prüfen" : "",
     attentionNotes.length === 1 ? "1 Bestätigung nötig" : attentionNotes.length > 1 ? attentionNotes.length + " Bestätigungen nötig" : "",
+    sharedConflicts > 0 ? `${countWithLabel(sharedConflicts, "Fall", "Fälle")} beim Abgleich prüfen` : "",
     runningCount ? runningCount + (runningCount === 1 ? " läuft" : " laufen") : "",
     waitingCount ? waitingCount + (waitingCount === 1 ? " wartet" : " warten") : "",
     pausedCount ? pausedCount + " pausiert" : "",
@@ -950,9 +978,13 @@ const BackgroundTasksStatus: React.FC<{
       setLiveAnnouncement(`Hintergrundaufgaben laufen: ${busyCount.current}`);
       return undefined;
     }
+    if (indexTaskCount || staleIndexStatus) {
+      setLiveAnnouncement("");
+      return undefined;
+    }
     const timer = window.setTimeout(() => setLiveAnnouncement("Alle Hintergrundaufgaben abgeschlossen"), 2000);
     return () => window.clearTimeout(timer);
-  }, [busy]);
+  }, [busy, indexTaskCount, staleIndexStatus]);
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
   const retryInFlight = useRef(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -1159,17 +1191,17 @@ const BackgroundTasksStatus: React.FC<{
   const sharedStatus = sharedLibraryReadError
     ? "Letzter bekannter Stand"
     : sharedCount === 1 ? SHARED_ACTIVITY_STATUS[sharedFolders[0].status] : `${sharedCount} gemeinsame Ordner`;
-  const sharedConflicts = sharedLibrary?.conflict_count ?? sharedLibrary?.conflicts?.length ?? 0;
   const compactLabel =
     showSourceWarning ? (onlyFoldersMissing ? "Ordner nicht erreichbar" : "Speicher nicht erreichbar")
-      : activeTasks.length > 0
-      ? `${activeTasks.length} ${activeTasks.length === 1 ? "Aufgabe" : "Aufgaben"}`
+      : displayedTaskCount > 0
+      ? `${displayedTaskCount} ${displayedTaskCount === 1 ? "Aufgabe" : "Aufgaben"}`
       : unseenFinished > 0
         ? `${unseenFinished} abgeschlossen`
         : "Aktivitäten";
   const compactEta =
-    activeTasks.length > 0
-      ? formatFriendlyDuration(totalEta) ?? "Im Hintergrund"
+    displayedTaskCount > 0
+      ? !runningCount && !waitingCount ? "Pausiert"
+        : formatFriendlyDuration(totalEta) ?? "Im Hintergrund"
       : sharedCount ? sharedStatus : "Bereit";
 
   const openTaskDetails = (event: React.MouseEvent<HTMLAnchorElement>) => {
@@ -1190,10 +1222,10 @@ const BackgroundTasksStatus: React.FC<{
         ref={triggerRef}
         data-help-anchor="activities"
         type="button"
-        className={`activity-center__trigger${activeTasks.length > 0 ? " activity-center__trigger--busy" : ""}${showSourceWarning ? " activity-center__trigger--source-offline" : ""}`}
+        className={`activity-center__trigger${runningCount > 0 ? " activity-center__trigger--busy" : ""}${showSourceWarning ? " activity-center__trigger--source-offline" : ""}`}
         aria-expanded={open}
         aria-controls="activity-center-popover"
-        aria-label={activeTasks.length || showSourceWarning ? `Aktivitäten (${compactLabel})` : "Aktivitäten"}
+        aria-label={displayedTaskCount || showSourceWarning ? `Aktivitäten (${compactLabel})` : "Aktivitäten"}
         onClick={() => {
           if (!open) focusPanelOnOpen.current = true;
           onOpenChange(!open);
@@ -1251,12 +1283,14 @@ const BackgroundTasksStatus: React.FC<{
               <p>{onlyFoldersMissing ? "Der Ordner fehlt oder ist gerade nicht verbunden. Stelle ihn wieder her oder verbinde den Datenträger. Wurde der Ordner verschoben, wähle seinen neuen Speicherort unter Bilder → Ordner verwalten."
                 : "Verbinde den Datenträger erneut. Wurde ein Ordner verschoben, wähle seinen neuen Speicherort unter Bilder → Ordner verwalten."}</p>
               <ul>
-                {visibleSourceWarnings.map((source) => (
+                {visibleSourceWarnings.map((source, index) => (
                   <li key={source.path}>
                     <strong>{source.path}</strong>
                     {source.folders.length > 1 && <small>{countWithLabel(source.folders.length, "Bilderordner", "Bilderordner")}</small>}
                     {source.folders.length === 1 && source.folders[0] !== source.path && <p>{source.folders[0]}</p>}
                     {source.reasons?.map((reason) => <p key={reason}>{reason}</p>)}
+                    {offlineSourceLinks[index] && <a href={offlineSourceLinks[index]} onClick={openTaskDetails}
+                      aria-label={`Bilderordner ansehen: ${source.folders[0]}`}>Bilderordner ansehen</a>}
                   </li>
                 ))}
               </ul>
@@ -1264,7 +1298,7 @@ const BackgroundTasksStatus: React.FC<{
                 <button type="button" className="primary-button" disabled={photoSourcesRechecking} onClick={() => void checkPhotoSources()}>
                   {photoSourcesRechecking ? "Wird geprüft …" : "Jetzt erneut prüfen"}
                 </button>
-                <a href="#/bilder/ordner" onClick={openTaskDetails}>Ordner verwalten</a>
+                {offlineSourceLinks.some((link) => !link) && <a href="#/bilder/ordner" onClick={openTaskDetails}>Ordner verwalten</a>}
                 <button type="button" onClick={() => {
                   closeRef.current?.focus();
                   setPhotoSourceView((current) => ({
@@ -1313,7 +1347,7 @@ const BackgroundTasksStatus: React.FC<{
             </div>
           )}
 
-          <PhotoIndexActivity />
+          <PhotoIndexActivity indexes={photoIndexes} />
 
           {passiveNotes.length > 0 && (
             <section className="activity-center__section" aria-label="Wartung und Updates">

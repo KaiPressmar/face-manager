@@ -1,8 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { API_BASE, readApiError } from "../../utils/api";
 
-type ModelKind = "face" | "visual";
-type ModelState = { installed: boolean };
+export type ModelKind = "face" | "visual";
+type ModelPhase = "preparing" | "connecting" | "uploading" | "downloading" | "verifying" | "installing";
+export type ModelOperation = { id: string; method: "download" | "file" } & (
+  | { state: "running"; phase: ModelPhase; received_bytes?: number | null; total_bytes?: number | null }
+  | { state: "completed"; finished_at: string }
+  | { state: "failed"; finished_at: string; error: string }
+);
+
+type ModelState = { installed: boolean; operation?: ModelOperation };
+type ModelSnapshot = Partial<ModelState> & { pending: boolean; readError: string; actionError: string };
+const STATUS_ERROR = "Der Modellstatus konnte nicht geladen werden.";
 
 async function request(kind: ModelKind, action: "" | "/download" | "/import", fallback: string, init?: RequestInit): Promise<ModelState> {
   const response = await fetch(`${API_BASE}/setup/${kind}-model${action}`, init);
@@ -12,52 +21,118 @@ async function request(kind: ModelKind, action: "" | "/download" | "/import", fa
   return result;
 }
 
-export function useModelPackage(kind: ModelKind) {
-  const [installed, setInstalled] = useState<boolean>();
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [refresh, setRefresh] = useState(0);
-  const reading = useRef<AbortController>();
-  const writing = useRef(false);
+// First-run setup, settings, the search dialog and Activities share one reader
+// and one writer per model. Closing a view never aborts an accepted install.
+function createModelStore(kind: ModelKind) {
+  let state: ModelSnapshot = { pending: false, readError: "", actionError: "" };
+  let observers = 0;
+  let reading: AbortController | undefined;
+  let timer: number | undefined;
+  const listeners = new Set<() => void>();
 
-  useEffect(() => {
-    const controller = new AbortController();
-    reading.current = controller;
-    setError("");
-    void request(kind, "", "Der Modellstatus konnte nicht geladen werden.", { signal: controller.signal }).then(
-      (status) => { if (!controller.signal.aborted) setInstalled(status.installed); },
-      (failure: Error) => { if (!controller.signal.aborted) setError(failure.message); },
-    );
-    return () => controller.abort();
-  }, [kind, refresh]);
+  const getSnapshot = () => state;
+  const subscribe = (listener: () => void) => {
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  };
+  const update = (patch: Partial<ModelSnapshot>) => {
+    state = { ...state, ...patch };
+    for (const listener of listeners) listener();
+  };
+  const tracking = () => state.pending || state.operation?.state === "running";
+  const stopReading = () => {
+    reading?.abort();
+    reading = undefined;
+    window.clearTimeout(timer);
+  };
 
-  const install = async (file?: File) => {
-    if (writing.current || (kind === "face" && !file)) return false;
-    writing.current = true;
-    reading.current?.abort();
-    setBusy(true);
-    setError("");
+  const read = async () => {
+    window.clearTimeout(timer);
+    if (reading || document.hidden) return;
+    const requestController = new AbortController();
+    reading = requestController;
     try {
-      const status = file ? await request(kind, "/import", "Das Paket konnte nicht importiert werden.", {
-        method: "POST",
-        headers: { "Content-Type": "application/zip", "X-Face-Model-Authorized": "true" },
-        body: file,
-      }) : await request(kind, "/download", "Das Modell konnte nicht heruntergeladen werden.", {
-        method: "POST",
-        headers: { "X-Model-Setup": "1" },
-      });
-      setInstalled(status.installed);
-      return status.installed;
+      const next = await request(kind, "", STATUS_ERROR, { signal: requestController.signal });
+      if (reading !== requestController) return;
+      // Do not surface the previous receipt while a new POST is reaching the router.
+      const operation = !state.pending || next.operation?.state === "running" || next.operation?.id === state.operation?.id
+        ? next.operation : undefined;
+      update({ installed: next.installed, operation, readError: "" });
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Das Modell konnte nicht eingerichtet werden.");
-      return false;
+      if (reading === requestController) {
+        update({ readError: failure instanceof TypeError ? STATUS_ERROR : failure instanceof Error ? failure.message : STATUS_ERROR });
+      }
     } finally {
-      writing.current = false;
-      setBusy(false);
+      if (reading === requestController) {
+        reading = undefined;
+        if (tracking()) timer = window.setTimeout(() => void read(), state.readError ? 2500 : 750);
+      }
     }
   };
 
-  return { installed, busy, error, install, retry: () => setRefresh((value) => value + 1) };
+  const retry = () => { void read(); };
+  const observe = () => {
+    observers += 1;
+    if (observers === 1) retry();
+    return () => {
+      observers -= 1;
+      if (observers === 0 && !tracking()) stopReading();
+    };
+  };
+
+  const resumeReading = () => { if (observers > 0 || tracking()) retry(); };
+  if (typeof window !== "undefined") {
+    document.addEventListener("visibilitychange", resumeReading);
+    window.addEventListener("online", resumeReading);
+  }
+
+  const install = async (file?: File) => {
+    if (tracking() || (kind === "face" && !file)) return false;
+    stopReading();
+    update({ pending: true, operation: undefined, readError: "", actionError: "" });
+    try {
+      const operation = file ? request(kind, "/import", "Das Paket konnte nicht importiert werden.", {
+        method: "POST",
+        headers: { "Content-Type": "application/zip", "X-Face-Model-Authorized": "true" },
+        body: file,
+      }) : request(kind, "/download", "Das Modell konnte nicht heruntergeladen werden.", {
+        method: "POST",
+        headers: { "X-Model-Setup": "1" },
+      });
+      retry();
+      const result = await operation;
+      stopReading();
+      update({ installed: result.installed });
+      return result.installed;
+    } catch (failure) {
+      const fallback = "Das Modell konnte nicht eingerichtet werden.";
+      const actionError = failure instanceof TypeError
+        ? "Die Verbindung wurde unterbrochen. Prüfe den Modellstatus, bevor du es erneut versuchst."
+        : failure instanceof Error ? failure.message : fallback;
+      update({ actionError });
+      return false;
+    } finally {
+      stopReading();
+      update({ pending: false });
+      retry();
+    }
+  };
+
+  return { getSnapshot, subscribe, observe, retry, install };
+}
+
+const stores = { face: createModelStore("face"), visual: createModelStore("visual") };
+
+export function useModelPackage(kind: ModelKind, active = true) {
+  const store = stores[kind];
+  const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+  useEffect(() => active ? store.observe() : undefined, [active, store]);
+  const { pending, installed, operation, readError, actionError } = snapshot;
+  return {
+    installed, operation, readError, pending, busy: pending || operation?.state === "running",
+    error: readError || actionError || (operation?.state === "failed" ? operation.error : ""),
+    install: store.install, retry: store.retry,
+  };
 }
 
 export type ModelPackage = ReturnType<typeof useModelPackage>;

@@ -6,6 +6,7 @@ import shutil
 import tempfile
 import urllib.request
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 from time import monotonic
 
@@ -19,6 +20,7 @@ _CHECKPOINT_LIMIT = 16 * 1024 * 1024
 VISUAL_ENCODER_VERSION = "mobilenet-v2-imagenet1k-v1-v1"
 _MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 _STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+_Progress = Callable[[str, int | None, int | None], None]
 
 
 def _file_sha256(path: Path) -> str:
@@ -29,14 +31,20 @@ def _file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _install_weights(destination: Path, recipe: dict) -> None:
+def _install_weights(destination: Path, recipe: dict, on_progress: _Progress | None = None) -> None:
     # The checkpoint is a ZIP containing individual tensor byte arrays.
     # The installed application reads the listed arrays without unpickling it.
+    progress = on_progress or (lambda _phase, _received, _total: None)
     with tempfile.TemporaryDirectory(dir=destination.parent) as temp_dir:
         archive_path = Path(temp_dir) / "checkpoint"
         deadline = monotonic() + 30
+        progress("connecting", None, None)
         with urllib.request.urlopen(_CHECKPOINT_URL, timeout=8) as response, archive_path.open("wb") as stream:
+            length = response.headers.get("Content-Length", "")
+            size = int(length) if len(length) <= 8 and length.isascii() and length.isdecimal() else 0
+            total = size if 0 < size <= _CHECKPOINT_LIMIT else None
             remaining = _CHECKPOINT_LIMIT
+            progress("downloading", 0, total)
             while chunk := response.read1(min(remaining + 1, 128 * 1024)):
                 if monotonic() > deadline:
                     raise TimeoutError("Visual model download exceeded its time limit")
@@ -44,6 +52,11 @@ def _install_weights(destination: Path, recipe: dict) -> None:
                 if remaining < 0:
                     raise ValueError("Visual model checkpoint exceeds its download limit")
                 stream.write(chunk)
+                received = _CHECKPOINT_LIMIT - remaining
+                if total is not None and received > total:
+                    total = None
+                progress("downloading", received, total)
+        progress("verifying", None, None)
         if _file_sha256(archive_path) != recipe["checkpoint_sha256"]:
             raise ValueError("Visual model checkpoint checksum differs from the pinned checksum")
 
@@ -57,6 +70,7 @@ def _install_weights(destination: Path, recipe: dict) -> None:
                     shutil.copyfileobj(tensor, stream)
         if _file_sha256(weights_path) != recipe["weights_sha256"]:
             raise ValueError("Visual model weights checksum differs from the pinned checksum")
+        progress("installing", None, None)
         weights_path.replace(destination)
 
 
@@ -100,12 +114,12 @@ def visual_model_installed(data_root: Path) -> bool:
     return _weights_installed(weights, recipe)
 
 
-def download_visual_model(data_root: Path) -> None:
+def download_visual_model(data_root: Path, on_progress: _Progress | None = None) -> None:
     """Fetch the optional checkpoint only on an explicit setup request."""
     _, weights, recipe = _model_files(data_root)
     if not _weights_installed(weights, recipe):
         weights.parent.mkdir(parents=True, exist_ok=True)
-        _install_weights(weights, recipe)
+        _install_weights(weights, recipe, on_progress)
 
 
 class VisualModelUnavailable(RuntimeError):

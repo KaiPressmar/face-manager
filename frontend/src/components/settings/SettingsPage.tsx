@@ -178,7 +178,7 @@ const MAINTENANCE_DESTINATIONS = [
   { id: "settings-sicherung", label: "Sicherung" },
   { id: "shared-library-title", label: "Gemeinsame Ordner" },
   { id: "settings-speicherorte", label: "Speicherorte und Vorschauen" },
-  { id: "settings-models", label: "Modelle" },
+  { id: "settings-modelle", label: "Modelle" },
   { id: "settings-archivkorrektur", label: "Aussortierte Gesichter" },
   { id: "settings-diagnostics", label: "Diagnose" },
 ];
@@ -546,7 +546,7 @@ const SettingsPage: React.FC<{
       if (!target || target.closest("[inert]")) return;
       target.scrollIntoView({ block: "start" });
       if (activeSection && (focusSection.current === activeSection
-        || ["speicherorte", "inhaltssuche", "sicherung", "archivkorrektur"].includes(activeSection))) {
+        || ["speicherorte", "inhaltssuche", "modelle", "sicherung", "archivkorrektur"].includes(activeSection))) {
         focusSection.current = undefined;
         (target.matches("h3") ? target : target.querySelector<HTMLElement>("h2"))?.focus({ preventScroll: true });
       }
@@ -1594,7 +1594,7 @@ const SettingsPage: React.FC<{
             </div>
 
             {active && <div className="settings-maintenance-group">
-              <h3 id="settings-models" tabIndex={-1}>Modelle</h3>
+              <h3 id="settings-modelle" tabIndex={-1}>Modelle</h3>
               <FaceModelSettings />
               <VisualSearchSettings key={`${settings?.library_id}-visual`} />
               <SemanticSearchSettings key={`${settings?.library_id}-semantic`} />

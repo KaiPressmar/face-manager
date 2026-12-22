@@ -250,6 +250,16 @@ module.exports = async function semanticSearchFlow(browser, errors, newPage, web
     await indexActivity.getByText('Nicht verfügbar', { exact: true }).waitFor();
     await indexActivity.getByText('Indexaufgaben · 1 aktiv · 2 gleichzeitig möglich', { exact: true }).waitFor();
     assert.equal(await indexActivity.locator('time[datetime]').count(), 2);
+    const activityHeader = page.getByRole('region', { name: 'Aktivitäten', exact: true }).locator('.activity-center__header');
+    await activityHeader.getByText('1 läuft · 1 wartet', { exact: true }).waitFor();
+    assert.equal(await indexActivity.getByRole('listitem').count(), 2, 'Index activity has one row per index');
+    paused = true;
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await activityHeader.getByText('1 läuft · 1 pausiert', { exact: true }).waitFor();
+    await indexActivity.getByText('Inhaltssuche · 3 von 85 · Pausiert', { exact: true }).waitFor();
+    paused = false;
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await activityHeader.getByText('1 läuft · 1 wartet', { exact: true }).waitFor();
     assert.equal(await indexActivity.getByText('some_future_reason', { exact: false }).count(), 0);
     assert.ok(await indexActivity.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
     await page.setViewportSize({ width: 1240, height: 780 });

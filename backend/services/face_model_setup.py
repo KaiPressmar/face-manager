@@ -9,6 +9,7 @@ import shutil
 import stat
 import tempfile
 import zlib
+from collections.abc import Callable
 from pathlib import Path
 from threading import Lock
 from typing import BinaryIO
@@ -248,7 +249,7 @@ def _copy_verified_weights(archive: BinaryIO, destination: Path) -> None:
         raise FaceModelImportError("Die ZIP-Datei des Gesichtsmodells konnte nicht gelesen werden.") from error
 
 
-def install_face_model(archive: BinaryIO) -> None:
+def install_face_model(archive: BinaryIO, on_publish: Callable[[], None] | None = None) -> None:
     """Copy only the pinned weights, then publish the complete bundle at once."""
     if not _install_lock.acquire(blocking=False):
         raise FaceModelImportBusy("Das Gesichtsmodell wird bereits installiert.")
@@ -269,6 +270,8 @@ def install_face_model(archive: BinaryIO) -> None:
                         return
                 except ModelWeightsInvalid:
                     pass
+            if on_publish is not None:
+                on_publish()
             _sync_directory(bundle)
             _sync_directory(root)
             _write_marker(root / "active", bundle.name.encode("ascii"))

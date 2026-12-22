@@ -16,6 +16,7 @@ from ..services.face_model_setup import (
     face_model_status,
     install_face_model,
 )
+from ..services.model_package_activity import ModelPackageActivity
 
 logger = logging.getLogger(__name__)
 
@@ -23,11 +24,12 @@ logger = logging.getLogger(__name__)
 def create_face_model_setup_router() -> APIRouter:
     router = APIRouter(prefix="/api/setup/face-model")
     upload_slot = BoundedSemaphore()
+    activity = ModelPackageActivity()
 
     @router.get("")
     def get_status(response: Response):
         response.headers["Cache-Control"] = "no-store"
-        return face_model_status()
+        return {**face_model_status(), **activity.snapshot()}
 
     @router.post("/import")
     async def upload_model(request: Request):
@@ -45,6 +47,8 @@ def create_face_model_setup_router() -> APIRouter:
         if not upload_slot.acquire(blocking=False):
             raise HTTPException(409, "Das Gesichtsmodell wird bereits installiert.")
         try:
+            expected = int(length) if length is not None else None
+            activity.begin("file", "uploading", expected)
             data_root = get_data_root()
             data_root.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryFile(dir=data_root) as archive:
@@ -55,18 +59,31 @@ def create_face_model_setup_router() -> APIRouter:
                         raise HTTPException(413, "Die ZIP-Datei des Gesichtsmodells ist zu groß.")
                     if part:
                         await run_in_threadpool(archive.write, part)
-                await run_in_threadpool(install_face_model, archive)
+                        activity.progress("uploading", received, expected)
+                activity.progress("verifying")
+                await run_in_threadpool(install_face_model, archive, lambda: activity.progress("installing"))
+            activity.finish()
             return {"installed": True}
         except ClientDisconnect as error:
-            raise HTTPException(400, "Die Übertragung des Gesichtsmodells wurde abgebrochen.") from error
+            detail = "Die Übertragung des Gesichtsmodells wurde abgebrochen."
+            activity.finish(detail)
+            raise HTTPException(400, detail) from error
         except FaceModelImportBusy as error:
+            activity.finish(str(error))
             raise HTTPException(409, str(error)) from error
         except FaceModelImportError as error:
+            activity.finish(str(error))
             raise HTTPException(422, str(error)) from error
         except OSError as error:
             logger.warning("Could not install the face model", exc_info=True)
-            raise HTTPException(500, "Das Gesichtsmodell konnte nicht gespeichert werden.") from error
+            detail = "Das Gesichtsmodell konnte nicht gespeichert werden."
+            activity.finish(detail)
+            raise HTTPException(500, detail) from error
+        except HTTPException as error:
+            activity.finish(error.detail)
+            raise
         finally:
+            activity.finish("Das Gesichtsmodell konnte nicht eingerichtet werden.")
             upload_slot.release()
 
     return router
