@@ -36,6 +36,7 @@ import {
   useAssignmentReviewActivity,
 } from "./AssignmentReviewActivity";
 import PersonManagement from "./PersonManagement";
+import ReviewActionPopover from "./ReviewActionPopover";
 import ReviewPersonSort, { type PersonSort } from "./ReviewPersonSort";
 import { assignmentReviewKinds, caseTitle } from "./assignmentReviewLabels";
 import "./review-workflow.css";
@@ -2037,15 +2038,13 @@ export default function AssignmentReview({
               )}
               {unnamedConflict && (
                 <>
-                  <div className="assignment-review__single-comparison">
-                    <ComparisonGroup
-                      title="Bildausschnitte"
-                      faces={unnamedConflict.faces}
-                      count={unnamedConflict.faces.length}
-                      disabled={contextLoading}
-                      onOpen={openPhoto}
-                    />
-                  </div>
+                  <ComparisonGroup
+                    title="Bildausschnitte"
+                    faces={unnamedConflict.faces}
+                    count={unnamedConflict.faces.length}
+                    disabled={contextLoading}
+                    onOpen={openPhoto}
+                  />
                   <div className="assignment-review__actions">
                     {unnamedConflict.faces[0]?.cluster_id != null && (
                       <button
@@ -2100,15 +2099,13 @@ export default function AssignmentReview({
               )}
               {trustedComparison && (
                 <>
-                  <div className="assignment-review__single-comparison">
-                    <ComparisonGroup
-                      title="Aufnahmen zum Vergleichen"
-                      faces={faces}
-                      count={faces.length}
-                      disabled={contextLoading}
-                      onOpen={openPhoto}
-                    />
-                  </div>
+                  <ComparisonGroup
+                    title="Aufnahmen zum Vergleichen"
+                    faces={faces}
+                    count={faces.length}
+                    disabled={contextLoading}
+                    onOpen={openPhoto}
+                  />
                   <div className="assignment-review__actions">
                     <button
                       type="button"
@@ -2382,41 +2379,38 @@ export default function AssignmentReview({
                     </div>
                   )}
                   {!neutralComparison && (
-                    <details className="assignment-review__references">
-                      <summary>Gesamtes Personenprofil bearbeiten</summary>
+                    <ReviewActionPopover label="Gesamtes Personenprofil bearbeiten">
                       <p className="assignment-review__scope">
                         Diese Aktionen betreffen alle Gesichter des Profils.
                       </p>
-                      <div className="assignment-review__actions">
-                        <button
-                          type="button"
-                          className="secondary-button"
-                          disabled={disabled || contextLoading}
-                          onClick={() =>
-                            openManagement(namedEvidence.person_id, namedEvidence.person_name)
-                          }
-                        >
-                          Person umbenennen
-                        </button>
-                        {opened?.kind === "similar_name" &&
-                          typeof opened.target_person_id === "number" &&
-                          opened.target_person_name && (
-                            <button
-                              type="button"
-                              className="secondary-button"
-                              disabled={disabled || contextLoading}
-                              onClick={() =>
-                                openManagement(namedEvidence.person_id, namedEvidence.person_name, {
-                                  id: opened.target_person_id!,
-                                  name: opened.target_person_name!,
-                                })
-                              }
-                            >
-                              Zusammenführung prüfen
-                            </button>
-                          )}
-                      </div>
-                    </details>
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        disabled={disabled || contextLoading}
+                        onClick={() =>
+                          openManagement(namedEvidence.person_id, namedEvidence.person_name)
+                        }
+                      >
+                        Person umbenennen
+                      </button>
+                      {opened?.kind === "similar_name" &&
+                        typeof opened.target_person_id === "number" &&
+                        opened.target_person_name && (
+                          <button
+                            type="button"
+                            className="secondary-button"
+                            disabled={disabled || contextLoading}
+                            onClick={() =>
+                              openManagement(namedEvidence.person_id, namedEvidence.person_name, {
+                                id: opened.target_person_id!,
+                                name: opened.target_person_name!,
+                              })
+                            }
+                          >
+                            Zusammenführung prüfen
+                          </button>
+                        )}
+                    </ReviewActionPopover>
                   )}
                   {!neutralComparison && (opened || personId === undefined) ? (
                     <References
@@ -2490,6 +2484,7 @@ export default function AssignmentReview({
         <PhotoComparisonDialog
           photos={photoComparison.photos}
           onClose={() => setPhotoComparison(undefined)}
+          neutral
         />
       )}
       {gallery && (

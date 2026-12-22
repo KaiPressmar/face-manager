@@ -140,7 +140,16 @@ class ImportReviewTest(unittest.TestCase):
                         ).fetchone()[0]
                         self.assertIsNone(assigned_person)
                     decision["faces"][0]["revision"] = client.get(url).json()["items"][0]["revision"]
-                    assigned = client.post(url, json=decision)
+                    wrong_target = client.post(url, json={**decision, "expected_target_person_id": 999_999})
+                    self.assertEqual(wrong_target.status_code, 409)
+                    self.assertIn("Zuordnungsziel", wrong_target.json()["detail"])
+                    existing_target = client.post(url, json={**decision, "expected_target_person_id": None})
+                    self.assertEqual(existing_target.status_code, 409)
+                    with closing(schema.get_conn()) as conn:
+                        target = conn.execute(
+                            "SELECT id FROM person WHERE name = ?", (decision["person_name"],)
+                        ).fetchone()
+                    assigned = client.post(url, json={**decision, "expected_target_person_id": target["id"]})
                     self.assertEqual(assigned.status_code, 200, assigned.text)
                     self.assertEqual(assigned.json()["updated_count"], 1)
                     self.assertIsNotNone(assigned.json()["history_action"])
@@ -169,7 +178,8 @@ class ImportReviewTest(unittest.TestCase):
                 self.assertIsNone(get_import_review(job_id))
                 rows, total = list_images_page(all_photos=True, import_job_id=job_id, limit=1, offset=1)
                 self.assertEqual(total, 2)
-                self.assertEqual(len(rows), 1)
+                # The photo page is later expanded to one row per face for the API.
+                self.assertEqual(len({row["image_id"] for row in rows}), 1)
                 self.assertNotEqual(rows[0]["image_id"], 1)
             finally:
                 resume_inference.set()

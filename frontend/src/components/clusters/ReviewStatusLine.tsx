@@ -5,7 +5,7 @@ import "./review-workflow.css";
 import "./review-status-line.css";
 
 interface Props {
-  /** The message chosen with `pickReviewStatus`; nothing keeps the line empty but reserved. */
+  /** The message chosen with `pickReviewStatus`; an empty live region does not reserve space. */
   message?: ReviewStatusMessage;
   /** Id of the message text, so a button elsewhere can point at what it undoes. */
   messageId: string;
@@ -14,9 +14,8 @@ interface Props {
 }
 
 /**
- * One reserved line under the review tabs for every notice of the page. It keeps its height whether
- * or not a message is shown, so a notice never moves the buttons or faces below it. Status messages
- * go to a polite live region that exists all the time; errors are alerts and stay until handled.
+ * One live region for review notices, present even while visually empty. Errors are alerts and stay
+ * until handled. The review workspace places shown messages away from the face grid where possible.
  */
 export default function ReviewStatusLine({ message, messageId, actions }: Props) {
   const error = message?.kind === "error";

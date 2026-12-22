@@ -1,8 +1,15 @@
+.review-suggestion-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--toolbar-gap, 8px);
+  margin-block-end: 10px;
+}
+
 .person-batch-mode {
   display: inline-flex;
   flex-wrap: wrap;
   gap: 2px;
-  margin-block-end: 10px;
   padding: 2px;
   border: 1px solid var(--theme-border);
   border-radius: var(--radius-md);
@@ -150,6 +157,17 @@
   line-height: 1.5;
 }
 
+.review-page[data-wide-evidence] .person-batch-card__header {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+}
+
+.review-page[data-wide-evidence] .person-batch-group {
+  padding-block: 4px 8px;
+}
+
 .person-batch-card kbd {
   display: inline-block;
   min-width: 1.5em;
@@ -234,7 +252,6 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
   gap: 6px;
-  max-width: 920px;
 }
 
 .person-batch-group__more {

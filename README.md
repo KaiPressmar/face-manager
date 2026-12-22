@@ -197,19 +197,19 @@ Unter **Aktivitäten → Verarbeitete Gesichter prüfen** kannst du schon währe
 <details>
 <summary>Ohne Namen</summary>
 
-Öffne eine Gruppe und markiere die passenden Gesichter. Ohne Markierung gilt der Name für die ganze Gruppe. Bei mehr als 200 Gesichtern fragt Face Manager vorher unter **Ganze Gruppe zuordnen?** nach. Gehören alle Gesichter zur selben Person, wähle **Ganze Gruppe auswählen**. Über **Aus der Auswahl nehmen** entfernst du markierte Gesichter aus der Gruppe oder legst sie als unbekannt oder „kein Gesicht“ ab. In schmalen Fenstern kehrst du mit **Zur Gruppenliste** zur Auswahl zurück.
+Öffne eine Gruppe und markiere bei Bedarf die passenden Gesichter. **Person zuweisen** öffnet die Namenssuche, ohne das Raster zu verschieben. Ohne Markierung gilt der Name für die ganze Gruppe; bei mehr als 200 Gesichtern fragt Face Manager vorher nach. **Aussortieren** zeigt, ob die ganze Gruppe oder nur die markierten Gesichter gemeint sind. Am Ausschnitt und im Original geht es auch für ein einzelnes Gesicht. **Kein Gesicht** bleibt eine eigene Entscheidung. In schmalen Fenstern führt **Zur Gruppenliste** zurück zur Übersicht.
 
-Über **Reihenfolge** und **Größe** ordnest du die Liste nach der Anzahl der Gesichter oder zeigst nur Gruppen einer bestimmten Größe, etwa einzelne Gesichter. Mit den Häkchen vor den Gruppen oder per Schaltfläche für alle sichtbaren Gruppen wählst du mehrere Gruppen aus und ordnest sie gemeinsam einer Person zu oder sortierst sie als **Unbekannt** oder **Fehlerkennung** aus. Die Suche findet auch Gruppen, für die eine Person vorgeschlagen wird. Gilt der Vorschlag für genau die markierten Gesichter einer geöffneten Gruppe, zeigt das Namensfeld „Vermutlich: Name – Enter übernimmt“. Passt beim Tippen genau eine vorhandene Person, übernimmt Enter ihren Namen ins Feld, ein weiteres Enter ordnet zu. Enter legt im Namensfeld nie eine neue Person an; dafür gibt es die eigene Schaltfläche. Zuletzt benutzte Personen stehen in der Namensauswahl oben. Ist ein Prüfbereich leer, geht es automatisch zum nächsten weiter. Nach dem Zuordnen springt die Auswahl zur nächsten Gruppe und **Ganze Gruppe auswählen** ist direkt bereit. In der Erfolgsmeldung nimmst du die Änderung mit **Zuordnung rückgängig** oder Strg+Z zurück.
+Unter **Filter** stellst du Quelle, Reihenfolge und Gruppengröße ein. Die Suche findet auch Gruppen, für die eine Person vorgeschlagen wird. Mit den Häkchen vor den Gruppen oder über eine Sammelauswahl kannst du mehrere Gruppen gemeinsam bearbeiten. Passt beim Tippen genau eine vorhandene Person, übernimmt Enter ihren Namen ins Feld; ein weiteres Enter ordnet zu. Enter legt nie eine neue Person an. Ist ein Prüfbereich leer, geht es automatisch zum nächsten weiter. In der Erfolgsmeldung nimmst du eine Zuordnung mit **Zuordnung rückgängig** oder Strg+Z zurück.
 
-![Gesichtsprüfung im Bereich Ohne Namen mit Erfolgsmeldung und Zuordnung rückgängig, Reihenfolge, Größenfilter und zwei angehakten Gruppen zur gemeinsamen Zuordnung](docs/screenshots/people-unnamed.webp)
+![Offene Gesichtsgruppe mit kompakten Aktionen, Gruppe und Filter links sowie großen Gesichtsausschnitten rechts](docs/screenshots/people-unnamed.webp)
 
 ![Nach Größe sortierte und auf 4 bis 10 Gesichter gefilterte Gruppenliste mit Häkchen im schmalen Fenster](docs/screenshots/people-unnamed-list-compact.webp)
 
-![Geöffnete Gesichtsgruppe im schmalen Fenster mit allen Gesichtern markiert, Personensuche, dem Vorschlag „Das ist Eileen“ mit „Enter übernimmt“ und Rückkehr zur Gruppenliste](docs/screenshots/people-review-compact.webp)
+![Geöffnete Gesichtsgruppe im schmalen Fenster mit sichtbaren Gesichtern und direkter Aktion zum Aussortieren der ganzen Gruppe](docs/screenshots/people-review-compact.webp)
 
 ![Gesichtsprüfung eines Imports mit zwei markierten neuen und drei älteren Gesichtern in derselben Gruppe](docs/screenshots/people-import-review.webp)
 
-![Dieselbe Gesichtsprüfung im verkleinerten Desktopfenster mit sichtbarem Importfilter und Bestätigungsbutton](docs/screenshots/people-import-review-narrow.webp)
+![Dieselbe Gesichtsprüfung im verkleinerten Desktopfenster mit Importname, markierten Gesichtern und direktem Einstieg zur Personenzuweisung](docs/screenshots/people-import-review-narrow.webp)
 
 </details>
 
@@ -353,7 +353,7 @@ Für ein leeres Album wählst du **Bilder → Alben → Neues Album**. Gib einen
 
 ### Karte in einem kleinen Fenster oder mit mehr Details nutzen
 
-In kleinen Fenstern wechselst du zwischen **Karte** und **Fotos** oder **Stopps**. **Kartenfilter** bündelt die Orts- und Zeitraumfilter. Unter **Auswahl** findest du Aktionen wie **Verlauf dieser Auswahl**, **Reisealbum erstellen** und **Fotobuchbild gestalten**.
+In kleinen Fenstern wechselst du zwischen **Karte** und **Fotos** oder **Stopps**. **Kartenfilter** bündelt die Orts- und Zeitraumfilter auch am Desktop. Unter **Auswahl** findest du Aktionen wie **Verlauf dieser Auswahl**, **Reisealbum erstellen** und **Fotobuchbild gestalten**. Öffnest du die Fotos eines Stopps, siehst du nur dessen Treffer; **Zur Stoppliste** führt zur Reise zurück.
 
 ![Fotokarte im schmalen Fenster mit Kartenansicht, Fotoansicht und Kartenfilter](docs/screenshots/photo-map-compact.webp)
 
@@ -457,6 +457,8 @@ Wenn die Fotovorbereitung unerwartet unterbrochen wird, pausiert der Import mit 
 Die **Einstellungen** beginnen mit **Darstellung**. Danach folgen **Dateinamen**, **Erkennung und Gruppierung**, **Updates** und **Daten und Wartung**. Selten benötigte Optionen wie **Erkennung und Gruppierung** sind mit **Für Fortgeschrittene** gekennzeichnet. Dort legst du unter **Wie genau soll gruppiert werden?** fest, ob nur sehr ähnliche Gesichter eine Gruppe bilden oder ob Face Manager großzügiger zusammenfasst; im Zweifel hilft **Automatisch optimieren**. Wenn du **Gesichtsgruppen jetzt neu ordnen** wählst, fragt Face Manager vorher nach, denn das kann bei großen Bibliotheken Minuten bis Stunden dauern. Ein Link auf einen Einstellungsbereich öffnet diesen Bereich direkt.
 
 Wähle **Hell**, **Dunkel** oder **System** über das Farbschema-Symbol in der Kopfleiste oder unter **Einstellungen → Darstellung**. **System** übernimmt die Einstellung deines Betriebssystems. In schmalen Fenstern wechselst du über **Einstellungsbereich** zu den gewünschten Optionen.
+
+Unter **Einstellungen → Darstellung** kannst du den **Weihnachtslook** an- und ausschalten und mit **Schnee kurz rieseln lassen** einen kleinen Effekt in der Vorschau starten. Dein Farbschema und deine Akzentfarbe bleiben erhalten.
 
 Unter **Einstellungen → Darstellung** kannst du außerdem eine **Akzentfarbe** wählen. Nutze eine Vorgabe oder stelle eine eigene Wunschfarbe zusammen. In der Vorschau siehst du, wie die Anwendung sie für Schaltflächen, Auswahl und Tastaturfokus einsetzt. Face Manager passt dieselbe Wunschfarbe an das helle oder dunkle Design an.
 

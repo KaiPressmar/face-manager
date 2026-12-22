@@ -62,14 +62,19 @@
   font-weight: 650;
 }
 
-.person-outliers__keys summary {
-  cursor: pointer;
-  min-block-size: 32px;
+.person-outliers__keys {
+  justify-self: start;
 }
 
-.person-outliers__keys p {
-  max-inline-size: 70ch;
-  line-height: 1.7;
+.person-outliers__shortcut-list {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px 12px;
+  margin: 0;
+}
+
+.person-outliers__shortcut-list dd {
+  margin: 0;
 }
 
 .person-outliers kbd {

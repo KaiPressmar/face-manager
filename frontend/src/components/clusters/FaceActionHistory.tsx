@@ -204,14 +204,15 @@ export default function FaceActionHistory({
     <button
       ref={undoButton}
       type="button"
-      className="secondary-button"
+      className="secondary-button face-action-history__replay"
       data-face-action="undo"
       disabled={busy || !history?.undo}
+      aria-label="Rückgängig"
       aria-describedby={described ? recentActionDescription : undefined}
-      title={history?.undo ? describeFaceAction(history.undo) : undefined}
+      title={history?.undo ? `Rückgängig: ${describeFaceAction(history.undo)}` : "Rückgängig"}
       onClick={() => void replay("undo")}
     >
-      Rückgängig
+      <span aria-hidden="true">↶</span>
     </button>
   );
   const controls = (history?.undo || history?.redo) && (
@@ -220,13 +221,14 @@ export default function FaceActionHistory({
       <button
         ref={redoButton}
         type="button"
-        className="secondary-button"
+        className="secondary-button face-action-history__replay"
         data-face-action="redo"
         disabled={busy || !history.redo}
-        title={history.redo ? describeFaceAction(history.redo) : undefined}
+        aria-label="Wiederholen"
+        title={history.redo ? `Wiederholen: ${describeFaceAction(history.redo)}` : "Wiederholen"}
         onClick={() => void replay("redo")}
       >
-        Wiederholen
+        <span aria-hidden="true">↷</span>
       </button>
     </>
   );
@@ -243,7 +245,7 @@ export default function FaceActionHistory({
             aria-label="Änderungsverlauf"
             onClick={() => setOpen(true)}
           >
-            {compact ? "Verlauf" : "Änderungsverlauf"}
+            Verlauf
           </button>
         )}
       </div>

@@ -14,6 +14,7 @@ import {
   updateSettings,
 } from "../../utils/api";
 import { useTheme } from "../../theme/ThemeContext";
+import HolidayLookSettings from "./HolidayLookSettings";
 import { ThemeMode } from "../../utils/theme";
 import type { SettingsSection } from "../../utils/navigation";
 import PreviewCacheSettings from "./PreviewCacheSettings";
@@ -1438,6 +1439,7 @@ const SettingsPage: React.FC<{
                       </label>
                     ))}
                   </div>
+                  <HolidayLookSettings />
                   <AccentSettings />
                   {themeSaveFailed ? (
                     <div className="settings-feedback settings-feedback--error">

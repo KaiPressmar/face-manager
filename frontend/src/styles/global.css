@@ -689,8 +689,6 @@ button:disabled {
 }
 
 .review-page {
-  margin: 0 auto;
-  max-width: 1540px;
   min-height: 100%;
   display: flex;
   flex-direction: column;
@@ -2754,7 +2752,7 @@ button:disabled {
 .cluster-person-browser__list,
 .cluster-person-browser__clusters {
   scrollbar-width: thin;
-  scrollbar-color: rgba(0, 229, 255, 0.48) var(--wash-2);
+  scrollbar-color: var(--theme-text-secondary) var(--theme-panel);
 }
 
 .page-content::-webkit-scrollbar,
@@ -2771,7 +2769,7 @@ button:disabled {
 .cluster-person-tree__list::-webkit-scrollbar-track,
 .cluster-person-browser__list::-webkit-scrollbar-track,
 .cluster-person-browser__clusters::-webkit-scrollbar-track {
-  background: linear-gradient(180deg, var(--wash-1), var(--wash-3));
+  background: var(--theme-panel);
   border-radius: 999px;
 }
 
@@ -2781,9 +2779,8 @@ button:disabled {
 .cluster-person-browser__list::-webkit-scrollbar-thumb,
 .cluster-person-browser__clusters::-webkit-scrollbar-thumb {
   border-radius: 999px;
-  background: linear-gradient(180deg, rgba(0, 229, 255, 0.8), rgba(255, 0, 229, 0.72));
-  border: 2px solid var(--card-grad-bottom);
-  box-shadow: inset 0 0 0 1px var(--wash-4);
+  background: var(--theme-text-secondary);
+  border: 2px solid var(--theme-panel);
 }
 
 .page-content::-webkit-scrollbar-thumb:hover,
@@ -2791,7 +2788,7 @@ button:disabled {
 .cluster-person-tree__list::-webkit-scrollbar-thumb:hover,
 .cluster-person-browser__list::-webkit-scrollbar-thumb:hover,
 .cluster-person-browser__clusters::-webkit-scrollbar-thumb:hover {
-  background: linear-gradient(180deg, rgba(77, 241, 255, 0.92), rgba(255, 83, 237, 0.86));
+  background: var(--theme-text);
 }
 
 @media (max-width: 1480px) {

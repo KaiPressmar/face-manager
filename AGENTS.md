@@ -71,6 +71,9 @@ rejections, separations, confirmations).
 
 For new or changed interfaces, follow the [UI guidelines](docs/ui-guidelines.md)
 and apply them in the existing UI review.
+Keep the primary work area visible: inline tool disclosures must not displace
+photos, face crops, comparisons, maps, or the main editing surface. Use the
+appropriate toolbar, anchored popover, inspector, or focused dialog instead.
 
 ## Separate release notes from developer notes
 

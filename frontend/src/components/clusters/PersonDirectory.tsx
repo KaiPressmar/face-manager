@@ -643,24 +643,24 @@ export default function PersonDirectory({
                 )}
               </div>
             </div>
+            <div className="person-directory__sort">
+              <label htmlFor={sortId}>Sortieren nach</label>
+              <select
+                id={sortId}
+                className="app-select"
+                value={sort}
+                onChange={(event) => changeSort(event.target.value)}
+              >
+                {DIRECTORY_SORTS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </div>
             {review}
           </div>
           {noticeBox}
-          <div className="person-directory__sort">
-            <label htmlFor={sortId}>Sortieren nach</label>
-            <select
-              id={sortId}
-              className="app-select"
-              value={sort}
-              onChange={(event) => changeSort(event.target.value)}
-            >
-              {DIRECTORY_SORTS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </div>
           {(reviewNameCount > 0 || needsReviewOnly) && (
             <p className="person-directory__name-hint" role="status">
               {needsReviewOnly ? (
@@ -771,12 +771,6 @@ export default function PersonDirectory({
                         : "Favoriten werden geladen …"
                       : countWithLabel(photos.page?.total ?? person.photo_count, "Foto", "Fotos")}
                   </p>
-                  <a
-                    className="person-directory__manage person-directory__show-photos"
-                    href={navigationHash({ page: "people", personName: person.name })}
-                  >
-                    In Bilder anzeigen
-                  </a>
                   <button
                     type="button"
                     className="person-directory__manage"
@@ -809,23 +803,6 @@ export default function PersonDirectory({
             <LoadingStatus>Personenprofil wird geladen …</LoadingStatus>
           ) : (
             <>
-              {active && (
-                <details
-                  key={person.id}
-                  open={!shortProfile}
-                  className="person-directory__review-overview"
-                >
-                  <summary hidden={!shortProfile}>Vorschläge und mögliche Fehler</summary>
-                  <PersonReviewOverview personId={person.id} onNavigate={onNavigateReview} />
-                </details>
-              )}
-              {active && (
-                <PersonBatchDismissals
-                  key={`dismissals-${person.id}`}
-                  personId={person.id}
-                  personLabel={person.label ?? person.name}
-                />
-              )}
               <section
                 className="person-directory__photos"
                 aria-label="Fotos"
@@ -847,6 +824,12 @@ export default function PersonDirectory({
                     <FavoriteHeartIcon filled={favoritesOnly} />
                     Favoriten
                   </button>
+                  <a
+                    className="person-directory__manage person-directory__show-photos"
+                    href={navigationHash({ page: "people", personName: person.name })}
+                  >
+                    In Bilder anzeigen
+                  </a>
                 </div>
                 {listedPhotos.length > 0 && (
                   <ul className="person-directory__grid person-directory__grid--photos">
@@ -890,6 +873,23 @@ export default function PersonDirectory({
                   itemLabel="Fotos"
                 />
               </section>
+              {active && (
+                <details
+                  key={person.id}
+                  open={!shortProfile}
+                  className="person-directory__review-overview"
+                >
+                  <summary hidden={!shortProfile}>Vorschläge und mögliche Fehler</summary>
+                  <PersonReviewOverview personId={person.id} onNavigate={onNavigateReview} />
+                </details>
+              )}
+              {active && (
+                <PersonBatchDismissals
+                  key={`dismissals-${person.id}`}
+                  personId={person.id}
+                  personLabel={person.label ?? person.name}
+                />
+              )}
               {active && managing && (
                 <PersonManagement
                   person={person}

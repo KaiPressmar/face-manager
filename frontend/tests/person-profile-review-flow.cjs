@@ -430,6 +430,18 @@ async function guessedCore(browser, errors, newPage, webBase) {
     await view.locator('[data-face-id="9600"]').waitFor({ timeout: 12000 });
     assert.equal(await view.getByText("Die Reihenfolge wird noch berechnet …").count(), 0);
 
+    const shortcuts = view.getByRole("button", { name: "Tastenkürzel", exact: true });
+    await shortcuts.scrollIntoViewIfNeeded();
+    const galleryGrid = view.getByRole("list", { name: "Gesichter, unsicherste zuerst" });
+    const beforeShortcuts = await galleryGrid.boundingBox();
+    await shortcuts.press("Enter");
+    const shortcutsDialog = view.getByRole("dialog", { name: "Tastenkürzel", exact: true });
+    await shortcutsDialog.getByText("Originalfoto öffnen", { exact: true }).waitFor();
+    assert.deepEqual(await galleryGrid.boundingBox(), beforeShortcuts, "Help moved the face grid");
+    await page.keyboard.press("Escape");
+    await shortcutsDialog.waitFor({ state: "hidden" });
+    await shortcuts.and(page.locator(":focus")).waitFor();
+
     const confirm = view.getByRole("button", {
       name: "Das ist Dora: 12 Gesichter dieser Gruppe als Referenz bestätigen",
       exact: true,

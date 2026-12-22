@@ -392,181 +392,187 @@ export default function ManualFaceEditor({
           </button>
         </header>
         <div className="manual-face-content">
-          <h3>1. Rahmen setzen</h3>
-          <p id={instructionsId}>
-            Ziehe einen Rahmen um das Gesicht oder tippe zwei Ecken an. Mit den Pfeiltasten
-            verschiebst du den Rahmen. Halte dabei Umschalt, um die Größe zu ändern.
-          </p>
-          <div className="manual-face-actions">
-            <button
-              type="button"
-              aria-pressed={tapMode}
-              disabled={!ready || saving || dragging}
-              onClick={() => {
-                if (tapMode) {
-                  finishTapping();
-                  return;
-                }
-                setTapMode(true);
-                setShowSuggestions(false);
-                setSaveError("");
-                canvasRef.current?.focus({ preventScroll: true });
-              }}
-            >
-              Zwei Ecken antippen
-            </button>
-          </div>
-          {tapMode && (
-            <p id={coordinatesId} className="manual-face-coordinates" role="status">
-              {cornerError ||
-                (firstCorner
-                  ? "Tippe auf die diagonal gegenüberliegende Ecke."
-                  : "Tippe auf die erste Ecke des Rahmens.")}
+          <div className="manual-face-area">
+            <h3>Rahmen setzen</h3>
+            <p id={instructionsId}>
+              Ziehe einen Rahmen um das Gesicht oder tippe zwei Ecken an. Mit den Pfeiltasten
+              verschiebst du den Rahmen. Halte dabei Umschalt, um die Größe zu ändern.
             </p>
-          )}
-          {!ready && (
-            <p role={photoError ? "alert" : "status"}>{photoError || "Das Foto wird geladen …"}</p>
-          )}
-          {photoError && (
             <div className="manual-face-actions">
-              <button type="button" onClick={() => setPhotoRetry((previous) => previous + 1)}>
-                Foto erneut laden
-              </button>
-            </div>
-          )}
-          {ready && !photo.originalAvailable && (
-            <p className="manual-face-coordinates">Du markierst auf der lokalen Vorschau.</p>
-          )}
-          <div className="manual-face-stage">
-            <div
-              ref={canvasRef}
-              role="group"
-              tabIndex={ready ? 0 : -1}
-              data-initial-focus={ready || undefined}
-              aria-label="Foto zum Markieren"
-              aria-describedby={`${instructionsId} ${coordinatesId}`}
-              className="manual-face-canvas"
-              style={
-                ready
-                  ? {
-                      width: `min(100%, ${dimensions.width}px, ${(48 * dimensions.width) / dimensions.height}vh)`,
-                    }
-                  : undefined
-              }
-              onPointerDown={startPointer}
-              onPointerMove={movePointer}
-              onPointerUp={(event) => endPointer(event, true)}
-              onPointerCancel={(event) => endPointer(event, false)}
-              onLostPointerCapture={(event) => endPointer(event, false)}
-              onKeyDown={onCanvasKeyDown}
-            >
-              {photo && (
-                <img
-                  src={photo.url}
-                  alt={source.label}
-                  draggable={false}
-                  className={ready ? undefined : "manual-face-image--loading"}
-                  onLoad={(event) =>
-                    setDimensions({
-                      width: event.currentTarget.naturalWidth,
-                      height: event.currentTarget.naturalHeight,
-                    })
-                  }
-                  onError={() => setPhotoError("Die Bildvorschau konnte nicht geöffnet werden.")}
-                />
-              )}
-              {ready &&
-                source.existing
-                  .filter(validRectangle)
-                  .map((box, index) => (
-                    <span
-                      key={index}
-                      className="manual-face-existing"
-                      style={rectangleStyle(box)}
-                      aria-hidden="true"
-                    />
-                  ))}
-              {showSuggestions &&
-                suggestions?.map((candidate, index) => (
-                  <button
-                    key={index}
-                    type="button"
-                    className="manual-face-suggestion"
-                    disabled={saving}
-                    style={rectangleStyle(candidate)}
-                    onClick={() => place(candidate)}
-                    aria-label={`Vorschlag ${index + 1} übernehmen`}
-                  >
-                    <span aria-hidden="true">{index + 1}</span>
-                  </button>
-                ))}
-              {firstCorner && (
-                <span
-                  className="manual-face-anchor"
-                  aria-hidden="true"
-                  style={{ left: `${firstCorner.x * 100}%`, top: `${firstCorner.y * 100}%` }}
-                />
-              )}
-              {rectangle && !tapMode && (
-                <div
-                  className="manual-face-rectangle"
-                  style={rectangleStyle(rectangle)}
-                  aria-hidden="true"
-                >
-                  {corners.map((corner) => (
-                    <span key={corner} data-corner={corner} />
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-          {!tapMode && (
-            <p id={coordinatesId} className="manual-face-coordinates">
-              {validRectangle(rectangle)
-                ? `Position: ${percent(rectangle.x)} von links, ${percent(rectangle.y)} von oben. Größe: ${percent(rectangle.width)} × ${percent(rectangle.height)}.`
-                : "Mit Enter kannst du einen Rahmen auf dem Foto platzieren."}
-            </p>
-          )}
-          <div className="manual-face-actions">
-            <button
-              type="button"
-              disabled={!ready || saving || dragging}
-              onClick={() => place(centered)}
-            >
-              Rahmen platzieren
-            </button>
-            {allowSuggestions && (
               <button
                 type="button"
-                disabled={!ready || saving || suggestionsLoading}
-                onClick={() => void toggleSuggestions()}
+                aria-pressed={tapMode}
+                disabled={!ready || saving || dragging}
+                onClick={() => {
+                  if (tapMode) {
+                    finishTapping();
+                    return;
+                  }
+                  setTapMode(true);
+                  setShowSuggestions(false);
+                  setSaveError("");
+                  canvasRef.current?.focus({ preventScroll: true });
+                }}
               >
-                {suggestionsLoading
-                  ? "Vorschläge werden gesucht …"
-                  : showSuggestions && suggestions
-                    ? "Vorschläge ausblenden"
-                    : "Vorschläge anzeigen"}
+                Zwei Ecken antippen
               </button>
+            </div>
+            {tapMode && (
+              <p id={coordinatesId} className="manual-face-coordinates" role="status">
+                {cornerError ||
+                  (firstCorner
+                    ? "Tippe auf die diagonal gegenüberliegende Ecke."
+                    : "Tippe auf die erste Ecke des Rahmens.")}
+              </p>
+            )}
+            {!ready && (
+              <p role={photoError ? "alert" : "status"}>
+                {photoError || "Das Foto wird geladen …"}
+              </p>
+            )}
+            {photoError && (
+              <div className="manual-face-actions">
+                <button type="button" onClick={() => setPhotoRetry((previous) => previous + 1)}>
+                  Foto erneut laden
+                </button>
+              </div>
+            )}
+            {ready && !photo.originalAvailable && (
+              <p className="manual-face-coordinates">Du markierst auf der lokalen Vorschau.</p>
+            )}
+            <div className="manual-face-stage">
+              <div
+                ref={canvasRef}
+                role="group"
+                tabIndex={ready ? 0 : -1}
+                data-initial-focus={ready || undefined}
+                aria-label="Foto zum Markieren"
+                aria-describedby={`${instructionsId} ${coordinatesId}`}
+                className="manual-face-canvas"
+                style={
+                  ready
+                    ? {
+                        width: `min(100%, ${dimensions.width}px, calc(var(--manual-face-image-height) * ${dimensions.width / dimensions.height}))`,
+                      }
+                    : undefined
+                }
+                onPointerDown={startPointer}
+                onPointerMove={movePointer}
+                onPointerUp={(event) => endPointer(event, true)}
+                onPointerCancel={(event) => endPointer(event, false)}
+                onLostPointerCapture={(event) => endPointer(event, false)}
+                onKeyDown={onCanvasKeyDown}
+              >
+                {photo && (
+                  <img
+                    src={photo.url}
+                    alt={source.label}
+                    draggable={false}
+                    className={ready ? undefined : "manual-face-image--loading"}
+                    onLoad={(event) =>
+                      setDimensions({
+                        width: event.currentTarget.naturalWidth,
+                        height: event.currentTarget.naturalHeight,
+                      })
+                    }
+                    onError={() => setPhotoError("Die Bildvorschau konnte nicht geöffnet werden.")}
+                  />
+                )}
+                {ready &&
+                  source.existing
+                    .filter(validRectangle)
+                    .map((box, index) => (
+                      <span
+                        key={index}
+                        className="manual-face-existing"
+                        style={rectangleStyle(box)}
+                        aria-hidden="true"
+                      />
+                    ))}
+                {showSuggestions &&
+                  suggestions?.map((candidate, index) => (
+                    <button
+                      key={index}
+                      type="button"
+                      className="manual-face-suggestion"
+                      disabled={saving}
+                      style={rectangleStyle(candidate)}
+                      onClick={() => place(candidate)}
+                      aria-label={`Vorschlag ${index + 1} übernehmen`}
+                    >
+                      <span aria-hidden="true">{index + 1}</span>
+                    </button>
+                  ))}
+                {firstCorner && (
+                  <span
+                    className="manual-face-anchor"
+                    aria-hidden="true"
+                    style={{ left: `${firstCorner.x * 100}%`, top: `${firstCorner.y * 100}%` }}
+                  />
+                )}
+                {rectangle && !tapMode && (
+                  <div
+                    className="manual-face-rectangle"
+                    style={rectangleStyle(rectangle)}
+                    aria-hidden="true"
+                  >
+                    {corners.map((corner) => (
+                      <span key={corner} data-corner={corner} />
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+            {!tapMode && (
+              <p id={coordinatesId} className="manual-face-coordinates">
+                {validRectangle(rectangle)
+                  ? `Position: ${percent(rectangle.x)} von links, ${percent(rectangle.y)} von oben. Größe: ${percent(rectangle.width)} × ${percent(rectangle.height)}.`
+                  : "Mit Enter kannst du einen Rahmen auf dem Foto platzieren."}
+              </p>
+            )}
+            <div className="manual-face-actions">
+              <button
+                type="button"
+                disabled={!ready || saving || dragging}
+                onClick={() => place(centered)}
+              >
+                Rahmen platzieren
+              </button>
+              {allowSuggestions && (
+                <button
+                  type="button"
+                  disabled={!ready || saving || suggestionsLoading}
+                  onClick={() => void toggleSuggestions()}
+                >
+                  {suggestionsLoading
+                    ? "Vorschläge werden gesucht …"
+                    : showSuggestions && suggestions
+                      ? "Vorschläge ausblenden"
+                      : "Vorschläge anzeigen"}
+                </button>
+              )}
+            </div>
+            {showSuggestions && suggestions && !suggestions.length && (
+              <p role="status">Keine Vorschläge gefunden. Du kannst den Rahmen selbst ziehen.</p>
+            )}
+            {suggestionError && (
+              <p role="status">{suggestionError} Du kannst den Rahmen selbst ziehen.</p>
             )}
           </div>
-          {showSuggestions && suggestions && !suggestions.length && (
-            <p role="status">Keine Vorschläge gefunden. Du kannst den Rahmen selbst ziehen.</p>
-          )}
-          {suggestionError && (
-            <p role="status">{suggestionError} Du kannst den Rahmen selbst ziehen.</p>
-          )}
-          <h3>2. Person wählen</h3>
-          <PersonAssignment
-            people={people}
-            peopleStatus={peopleStatus}
-            faceCount={canAssign ? 1 : 0}
-            busy={saving}
-            wholeGroup={false}
-            onRetry={() => setPeopleRetry((previous) => previous + 1)}
-            onAssign={(name) => void assign(name)}
-          />
-          {saving && <p role="status">Markierung wird gespeichert …</p>}
-          {saveError && <p role="alert">{saveError}</p>}
+          <div className="manual-face-assignment">
+            <h3>Person wählen</h3>
+            <PersonAssignment
+              people={people}
+              peopleStatus={peopleStatus}
+              faceCount={canAssign ? 1 : 0}
+              busy={saving}
+              wholeGroup={false}
+              onRetry={() => setPeopleRetry((previous) => previous + 1)}
+              onAssign={(name) => void assign(name)}
+            />
+            {saving && <p role="status">Markierung wird gespeichert …</p>}
+            {saveError && <p role="alert">{saveError}</p>}
+          </div>
         </div>
       </section>
     </div>

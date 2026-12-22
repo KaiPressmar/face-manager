@@ -51,7 +51,11 @@ const THEME_META: Record<ThemeMode, { icon: React.ReactElement; label: string }>
 };
 
 function ThemeMenu() {
-  const { mode, setMode } = useTheme();
+  const { mode, setMode, holidayLook, setHolidayLook } = useTheme();
+  const today = new Date();
+  const offerHolidayLook =
+    today.getMonth() === 11 || (today.getMonth() === 0 && today.getDate() <= 6);
+  const lastChoice = THEME_MODES.length - (offerHolidayLook || holidayLook ? 0 : 1);
   const [open, setOpen] = useState(false);
   const menuId = useId();
   const root = useRef<HTMLDivElement>(null);
@@ -103,11 +107,7 @@ function ThemeMenu() {
           if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
           event.preventDefault();
           openMenu(
-            event.altKey
-              ? THEME_MODES.indexOf(mode)
-              : event.key === "ArrowDown"
-                ? 0
-                : THEME_MODES.length - 1,
+            event.altKey ? THEME_MODES.indexOf(mode) : event.key === "ArrowDown" ? 0 : lastChoice,
           );
         }}
       >
@@ -124,19 +124,18 @@ function ThemeMenu() {
           aria-label="Farbschema der Anwendung"
           onKeyDown={(event) => {
             const index = choices.current.findIndex((choice) => choice === document.activeElement);
-            const last = THEME_MODES.length - 1;
             switch (event.key) {
               case "ArrowDown":
-                choices.current[index === last ? 0 : index + 1]?.focus();
+                choices.current[index === lastChoice ? 0 : index + 1]?.focus();
                 break;
               case "ArrowUp":
-                choices.current[index <= 0 ? last : index - 1]?.focus();
+                choices.current[index <= 0 ? lastChoice : index - 1]?.focus();
                 break;
               case "Home":
                 choices.current[0]?.focus();
                 break;
               case "End":
-                choices.current[last]?.focus();
+                choices.current[lastChoice]?.focus();
                 break;
               case "Escape":
                 closeMenu();
@@ -175,6 +174,28 @@ function ThemeMenu() {
               )}
             </button>
           ))}
+          {(offerHolidayLook || holidayLook) && (
+            <button
+              type="button"
+              role="menuitem"
+              tabIndex={-1}
+              ref={(element) => {
+                choices.current[THEME_MODES.length] = element;
+              }}
+              onClick={() => {
+                closeMenu();
+                if (holidayLook) setHolidayLook(false);
+                else
+                  window.location.hash = navigationHash({
+                    page: "settings",
+                    settingsSection: "darstellung",
+                  });
+              }}
+            >
+              <span aria-hidden="true">❄</span>
+              {holidayLook ? "Weihnachtslook ausschalten" : "Weihnachtslook ausprobieren"}
+            </button>
+          )}
         </div>
       )}
     </div>

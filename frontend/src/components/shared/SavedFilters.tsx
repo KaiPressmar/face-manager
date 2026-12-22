@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { useModalFocus } from "../../hooks/useModalFocus";
 import { API_BASE, apiFetch } from "../../utils/api";
 import {
@@ -296,13 +297,16 @@ function FilterButton<T>(props: FilterProps<T> & FilterAvailability & { kind: Fi
       >
         {props.compact ? "Filter" : "Gespeicherte Filter"}
       </button>
-      {libraryId && libraryId === openForLibrary && (
-        <FilterDialog
-          {...props}
-          libraryId={libraryId}
-          onClose={() => setOpenForLibrary(undefined)}
-        />
-      )}
+      {libraryId &&
+        libraryId === openForLibrary &&
+        createPortal(
+          <FilterDialog
+            {...props}
+            libraryId={libraryId}
+            onClose={() => setOpenForLibrary(undefined)}
+          />,
+          document.body,
+        )}
     </>
   );
 }

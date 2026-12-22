@@ -87,15 +87,17 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
       );
   };
   const waitForScroll = (top) =>
-    page.waitForFunction(
-      (saved) =>
-        Math.abs(
-          document.querySelector('[data-workspace-page="review"] > .page-content').scrollTop -
-            saved,
-        ) < 3,
-      top,
-    );
+    page.waitForFunction((saved) => {
+      const element = document.querySelector('[data-workspace-page="review"] > .page-content');
+      // Transient feedback is not restored with the workspace, so a saved
+      // bottom-of-list offset is clamped by the new scrollable height.
+      return (
+        Math.abs(element.scrollTop - Math.min(saved, element.scrollHeight - element.clientHeight)) <
+        3
+      );
+    }, top);
   const writes = [];
+  let rejectNextWrite = false;
 
   try {
     await page.route("**/api/clusters-overview", (route) =>
@@ -149,6 +151,10 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
     await page.route("**/api/persons", (route) => route.fulfill({ json: names }));
     await page.route("**/api/faces/batch", (route) => {
       writes.push(route.request().postDataJSON());
+      if (rejectNextWrite) {
+        rejectNextWrite = false;
+        return route.fulfill({ status: 409, json: { detail: "Gesicht hat sich geändert." } });
+      }
       return route.fulfill({ json: { status: "ok", cluster_id: 100 } });
     });
     await page.route(/\/api\/faces\/\d+\/crop\?/, (route) =>
@@ -188,20 +194,65 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
     assert.equal(await list.isVisible(), false);
     await page.locator(".cluster-group-card").first().waitFor();
     assert.equal(await page.locator(".cluster-group-card").count(), 1);
-    await page.locator(".cluster-group-card__header").scrollIntoViewIfNeeded();
     await page.getByRole("checkbox", { name: "Gesicht 3001 auswählen" }).waitFor();
-    assert.equal(await page.getByRole("button", { name: "Als unbekannt aussortieren" }).count(), 0);
+    assert.equal(await page.getByRole("combobox").count(), 0);
+    const archiveGroup = page.getByRole("button", {
+      name: "Ganze Gruppe als unbekannt aussortieren",
+    });
+    await archiveGroup.click();
+    const groupConfirmation = page.getByRole("dialog", { name: "Ganze Gruppe aussortieren?" });
+    await groupConfirmation.getByText(/^48 Gesichter aus 1 Gruppe/).waitFor();
+    assert.equal(writes.length, 0, "Opening the confirmation must not change faces");
+    await groupConfirmation.getByRole("button", { name: "Abbrechen" }).click();
+    await groupConfirmation.waitFor({ state: "hidden" });
+    assert.equal(writes.length, 0);
+    const archiveFace = page.getByRole("button", {
+      name: "Dieses Gesicht als unbekannt aussortieren (Gesicht 3001)",
+    });
+    const oneArchived = page.waitForResponse("**/api/faces/batch");
+    await archiveFace.click();
+    await oneArchived;
+    assert.equal(writes.at(-1)?.action, "mark_unknown_person");
+    assert.deepEqual(writes.at(-1)?.face_ids, [3001], "Faces on the same photo stay untouched");
+    assert.equal(writes.at(-1)?.expected_library_id, libraryId);
+    assert.deepEqual(
+      writes.at(-1)?.expected_faces.map(({ id }) => id),
+      [3001],
+    );
+    await page
+      .getByRole("status")
+      .filter({ hasText: "1 Gesicht als unbekannte Person aussortiert." })
+      .waitFor();
+    const originalOpener = page.getByRole("button", {
+      name: "Originalfoto zu Gesicht 3002 öffnen",
+    });
+    await originalOpener.click();
+    const original = page.getByRole("dialog", { name: "Bildansicht" });
+    const archiveFromOriginal = original.getByRole("button", {
+      name: "Dieses Gesicht als unbekannt aussortieren",
+      exact: true,
+    });
+    rejectNextWrite = true;
+    await archiveFromOriginal.click();
+    await original.getByText(/Schließe das Original und prüfe das Gesicht erneut/).waitFor();
+    assert.deepEqual(writes.at(-1)?.face_ids, [3002]);
+    assert.ok(await original.isVisible(), "A conflict must not close the original");
+    await page.keyboard.press("Escape");
+    await original.waitFor({ state: "hidden" });
+    await originalOpener.and(page.locator(":focus")).waitFor();
     await ensureReflow();
     const enlargedDetailText = await page.addStyleTag({ content: "html { font-size: 200% }" });
-    await page.getByText("Aus der Auswahl nehmen", { exact: true }).click();
+    const moreActions = page.getByRole("button", { name: "Weitere Gruppenaktionen", exact: true });
+    await moreActions.click();
     const archiveUnselected = page.getByRole("button", {
-      name: "Als unbekannt aussortieren",
+      name: "Aus Gesichtsgruppe lösen",
       exact: true,
     });
     await archiveUnselected.waitFor();
     assert.ok(await archiveUnselected.isDisabled());
     await ensureReflow();
-    await page.getByText("Aus der Auswahl nehmen", { exact: true }).click();
+    await page.keyboard.press("Escape");
+    await moreActions.and(page.locator(":focus")).waitFor();
     await archiveUnselected.waitFor({ state: "hidden" });
     await ensureReflow();
     await enlargedDetailText.evaluate((element) => element.remove());
@@ -212,7 +263,17 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
     });
     const lastFace = page.getByRole("checkbox", { name: "Gesicht 3048 auswählen" });
     await lastFace.press("Space");
-    await page.getByRole("button", { name: "Auswahl bearbeiten (1)", exact: true }).click();
+    await page.getByRole("button", { name: "Aussortieren…", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Als unbekannte Person aussortieren (1 Gesicht)", exact: true })
+      .waitFor();
+    assert.equal(
+      await archiveGroup.count(),
+      0,
+      "An explicit subset must never act on the whole group",
+    );
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Person zuweisen", exact: true }).click();
     const selectedAssignment = page.getByRole("combobox", {
       name: "Person suchen oder neuen Namen eingeben",
     });
@@ -238,11 +299,16 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Auswahl aufheben", exact: true }).click();
     // Without marks the field names the whole group; the name chosen for one face does not carry over (#315).
+    await detail.getByRole("button", { name: "Person zuweisen", exact: true }).click();
     const wholeGroupAssignment = page.getByRole("combobox", {
       name: "Person suchen oder neuen Namen eingeben",
     });
     assert.equal(await wholeGroupAssignment.inputValue(), "");
     await page.getByText("Ganze Gruppe · 48 Gesichter", { exact: true }).waitFor();
+    await page
+      .getByRole("dialog", { name: "Person zuweisen" })
+      .getByRole("button", { name: "Abbrechen" })
+      .click();
     await pane.evaluate((element) => {
       element.scrollTop = element.scrollHeight;
     });
@@ -255,6 +321,7 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
     await waitForScroll(listScroll);
     await page.goBack();
     await page.waitForURL("**/#/gesichter-pruefen/gruppe/30");
+    await lastFace.waitFor();
     await waitForScroll(detailScroll);
     await page.goForward();
     await opener.and(page.locator(":focus")).waitFor();
@@ -274,6 +341,12 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
         bounds && bounds.y >= 0 && bounds.y + bounds.height <= viewport.height,
         `First face requires scrolling in ${viewport.width}×${viewport.height}`,
       );
+      if (viewport.width === 390) {
+        const crop = await firstFace
+          .locator("xpath=ancestor::div[contains(@class,'face-grid-tile')]")
+          .boundingBox();
+        assert.ok(crop && crop.y <= 450, `First crop should appear by y=450, got ${crop?.y}`);
+      }
       await ensureReflow();
     }
 
@@ -337,6 +410,73 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
     await page.goto(`${webBase}${review}/kategorie/not_face`);
     await page.getByRole("checkbox", { name: "Gesicht 6201 auswählen" }).waitFor();
     assert.equal(await page.getByRole("checkbox", { name: "Gesicht 6100 auswählen" }).count(), 0);
+
+    // Keep portraits at production size and measure the resulting work areas.
+    clusters[34].face_count = 132;
+    if (process.env.UI_SMOKE_GROUP_CROP)
+      await page.route(/\/api\/faces\/35\d\d\/crop\?/, (route) =>
+        route.fulfill({ path: process.env.UI_SMOKE_GROUP_CROP }),
+      );
+    for (const { width, height, minimumRows, minimumFaces } of [
+      { width: 1366, height: 768, minimumRows: 2, minimumFaces: 5 },
+      { width: 1920, height: 1080, minimumRows: 4, minimumFaces: 8 },
+    ]) {
+      await page.setViewportSize({ width, height });
+      await page.goto(`${webBase}${review}/gruppe/35`);
+      await page.reload();
+      await list.getByRole("button", { name: /^Filter$/ }).click();
+      await list.getByRole("combobox", { name: "Reihenfolge" }).waitFor();
+      await page.keyboard.press("Escape");
+      const activeGroup = page.locator(
+        '.cluster-group-card--active[data-section-key="cluster-35"]',
+      );
+      await activeGroup.getByRole("checkbox", { name: "Gesicht 3501 auswählen" }).waitFor();
+      const activeGroupHandle = await activeGroup.elementHandle();
+      const rows = await page.waitForFunction(
+        ({ group, minimumRows, minimumFaces }) => {
+          const { top, bottom } = group
+            .closest(".cluster-detail-layout__content")
+            .getBoundingClientRect();
+          const rows = new Map();
+          for (const tile of group.querySelectorAll(".face-grid-tile")) {
+            const crop = tile.querySelector("img");
+            const rect = tile.getBoundingClientRect();
+            if (rect.top >= top && rect.bottom <= Math.min(bottom, window.innerHeight)) {
+              const row = rows.get(Math.round(rect.top)) ?? { count: 0, loaded: 0 };
+              row.count++;
+              if (crop?.complete && crop.naturalWidth > 0) row.loaded++;
+              rows.set(Math.round(rect.top), row);
+            }
+          }
+          return (
+            [...rows.values()].filter((row) => row.loaded >= minimumFaces).length >= minimumRows &&
+            [...rows].map(([y, row]) => ({ y, ...row }))
+          );
+        },
+        { group: activeGroupHandle, minimumRows, minimumFaces },
+      );
+      const firstCrop = await activeGroup.locator(".face-grid-tile").first().boundingBox();
+      assert.ok(firstCrop?.height >= 120 && firstCrop.width >= 120, "Crops must not shrink");
+      assert.ok(firstCrop.y <= 320, `First crop should appear by y=320, got ${firstCrop.y}`);
+      const firstQueuedGroupY = await list.evaluate((queue) => {
+        const scroller = queue.querySelector(".cluster-nav-section__body--scroll");
+        const { top, bottom } = scroller.getBoundingClientRect();
+        return [...scroller.querySelectorAll(".cluster-open-row")]
+          .map((row) => row.getBoundingClientRect())
+          .find((row) => row.top >= top && row.bottom <= bottom)?.top;
+      });
+      if (width === 1366)
+        assert.ok(
+          firstQueuedGroupY <= 300,
+          `First visible group should appear by y=300, got ${firstQueuedGroupY}`,
+        );
+      assert.equal(await page.getByRole("dialog", { name: "Person zuweisen" }).count(), 0);
+      console.log(
+        `PASS ${width}×${height} group: 120px crops; visible rows ${JSON.stringify(await rows.jsonValue())}`,
+      );
+      if (process.env.UI_SMOKE_GROUP_SCREENSHOT)
+        await page.screenshot({ path: `${process.env.UI_SMOKE_GROUP_SCREENSHOT}-${width}.png` });
+    }
     console.log(
       "PASS compact review: 320px, short window, group scope, scroll, focus, history and desktop split",
     );

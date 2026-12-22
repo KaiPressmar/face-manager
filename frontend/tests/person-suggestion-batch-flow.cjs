@@ -83,6 +83,14 @@ module.exports = async function personSuggestionBatchFlow(browser, errors, newPa
       .waitFor();
     assert.equal(await inbox.getByRole("button", { name: "Aktivitäten öffnen" }).isVisible(), true);
     assert.equal(await group.getByRole("article").count(), 18);
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    const inboxWidth = await inbox.evaluate((element) => element.getBoundingClientRect().width);
+    assert.ok(inboxWidth > 1400, `Vorschläge sind auf Full HD nur ${inboxWidth}px breit`);
+    const firstPositions = await group
+      .getByRole("article")
+      .evaluateAll((rows) => rows.slice(0, 3).map((row) => row.getBoundingClientRect().top));
+    assert.equal(new Set(firstPositions).size, 1, "Grouped proposals must use multiple columns");
+    await page.setViewportSize({ width: 1180, height: 812 });
     await open.click();
     const mark = bulk.getByRole("button", { name: "Alle verfügbaren Empfehlungen markieren" });
     const readyMark = mark.and(bulk.locator("button:enabled"));

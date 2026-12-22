@@ -133,6 +133,8 @@ interface FullscreenImageGalleryProps {
     loading?: boolean;
     error?: string | null;
     onRetry?: () => void;
+    onArchiveFace?: () => void;
+    archiveBusy?: boolean;
   };
 }
 
@@ -195,6 +197,9 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
   const previewRef = useRef<HTMLImageElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const detailsToggle = useRef<HTMLButtonElement>(null);
+  const photoActions = useRef<HTMLDetailsElement>(null);
+  const visualSearchToggle = useRef<HTMLButtonElement>(null);
+  const restoreVisualSearchFocus = useRef(false);
   const detailsId = useId();
   const {
     values: {
@@ -211,6 +216,11 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
     true,
     undefined,
     () => {
+      if (photoActions.current?.open) {
+        photoActions.current.open = false;
+        photoActions.current.querySelector("summary")?.focus({ preventScroll: true });
+        return true;
+      }
       if (!detailsOpen) return false;
       setDetailsOpen(false);
       detailsToggle.current?.focus();
@@ -218,6 +228,12 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
     },
     returnFocusRef,
   );
+  useLayoutEffect(() => {
+    // The lazy dialog mounts after the gallery becomes inert, so it cannot capture its opener.
+    if (showVisualSearch || !restoreVisualSearchFocus.current) return;
+    restoreVisualSearchFocus.current = false;
+    visualSearchToggle.current?.focus({ preventScroll: true });
+  }, [showVisualSearch]);
   const image = images[activeIndex];
   // Coordinates per photo, looked up once per gallery visit. `null` marks a photo without GPS data.
   const knownLocations = useRef(new Map<number, { latitude: number; longitude: number } | null>());
@@ -339,6 +355,12 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
       if (isDeleting || nestedDialogOpen || navigationLength < 2 || sequence?.loading) return;
       const target = navigationIndex + direction;
       if (sequence?.wrap === false && (target < 0 || target >= navigationLength)) return;
+      if (photoActions.current?.open) {
+        if (photoActions.current.contains(document.activeElement)) {
+          photoActions.current.querySelector("summary")?.focus({ preventScroll: true });
+        }
+        photoActions.current.open = false;
+      }
       const nextIndex = (target + navigationLength) % navigationLength;
       if (sequence) {
         sequence.onChange(nextIndex);
@@ -528,6 +550,49 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
   }
   const faceLanes = assignLabelLanes(renderedFaces, 1, 3, labelOf);
 
+  const wholePhotoTools = (
+    <>
+      <button
+        type="button"
+        disabled={!canMarkFace || nestedDialogOpen}
+        onClick={markFace}
+        title="Ein Gesicht auf diesem Foto markieren"
+      >
+        Gesicht markieren
+      </button>
+      <FavoriteToggle
+        imageId={image.id}
+        loaded={image.is_favorite}
+        variant="toolbar"
+        disabled={isDeleting || nestedDialogOpen || sequence?.loading}
+      />
+      <button
+        type="button"
+        disabled={isDeleting || nestedDialogOpen || sequence?.loading}
+        onClick={() => setAlbumPhotoId(image.id)}
+      >
+        Zum Album
+      </button>
+      <button
+        ref={visualSearchToggle}
+        type="button"
+        disabled={isDeleting || nestedDialogOpen || sequence?.loading}
+        onClick={() => setShowVisualSearch(true)}
+      >
+        Ähnliche Fotos
+      </button>
+      {onOpenPhotoMap && photoLocation && !detailsOpen && (
+        <button
+          type="button"
+          disabled={isDeleting || nestedDialogOpen || sequence?.loading}
+          onClick={() => onOpenPhotoMap(image.id)}
+        >
+          Auf Karte zeigen
+        </button>
+      )}
+    </>
+  );
+
   return (
     <>
       <div
@@ -540,6 +605,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
         aria-label="Bildansicht"
         aria-hidden={nestedDialogOpen || undefined}
         aria-busy={isDeleting}
+        {...(nestedDialogOpen ? { inert: "" } : {})}
         onKeyDown={(event) => {
           if (event.defaultPrevented) return;
           const target = event.target as HTMLElement;
@@ -602,50 +668,25 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
             {image.face_analysis_pending && <span>Gesichtsanalyse ausstehend</span>}
           </div>
           <div className="gallery-actions">
-            <button
-              type="button"
-              disabled={!canMarkFace || nestedDialogOpen}
-              onClick={markFace}
-              title="Ein Gesicht auf diesem Foto markieren"
-            >
-              <span aria-hidden="true">⊞</span>
-              Gesicht markieren
-            </button>
-            <FavoriteToggle
-              imageId={image.id}
-              loaded={image.is_favorite}
-              variant="toolbar"
-              disabled={isDeleting || nestedDialogOpen || sequence?.loading}
-            />
-            <button
-              className="gallery-action--primary"
-              type="button"
-              disabled={isDeleting || sequence?.loading}
-              onClick={() => setAlbumPhotoId(image.id)}
-            >
-              <span aria-hidden="true">＋</span>
-              Zum Album
-            </button>
-            <button
-              type="button"
-              disabled={
-                isDeleting ||
-                albumPhotoId !== undefined ||
-                faceEditor !== undefined ||
-                sequence?.loading
-              }
-              onClick={() => setShowVisualSearch(true)}
-            >
-              Ähnliche Fotos
-            </button>
-            {onOpenPhotoMap && photoLocation && !detailsOpen && (
+            {sequence?.onArchiveFace && (
               <button
+                className="gallery-action--current-face"
                 type="button"
-                disabled={isDeleting || nestedDialogOpen}
-                onClick={() => onOpenPhotoMap(image.id)}
+                disabled={
+                  isDeleting || nestedDialogOpen || sequence.loading || sequence.archiveBusy
+                }
+                onClick={sequence.onArchiveFace}
               >
-                Auf Karte zeigen
+                Dieses Gesicht als unbekannt aussortieren
               </button>
+            )}
+            {sequence?.highlightedFaceId !== undefined ? (
+              <details ref={photoActions} className="gallery-photo-actions">
+                <summary>Weitere Fotoaktionen</summary>
+                <div>{wholePhotoTools}</div>
+              </details>
+            ) : (
+              wholePhotoTools
             )}
             <button
               ref={detailsToggle}
@@ -653,9 +694,11 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
               aria-expanded={detailsOpen}
               aria-controls={detailsId}
               aria-keyshortcuts="Escape"
-              onClick={() => setDetailsOpen((open) => !open)}
+              onClick={() => {
+                if (photoActions.current) photoActions.current.open = false;
+                setDetailsOpen((open) => !open);
+              }}
             >
-              <span aria-hidden="true">⋯</span>
               Bilddetails
             </button>
             <button
@@ -1141,7 +1184,10 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
               filename: image.filename || pathBasename(image.image_path),
             }}
             scope={visualSearchScope}
-            onClose={() => setShowVisualSearch(false)}
+            onClose={() => {
+              restoreVisualSearchFocus.current = true;
+              setShowVisualSearch(false);
+            }}
             onOpenPhotos={
               openVisualPhotos
                 ? (ids, options) => {

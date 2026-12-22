@@ -5,7 +5,30 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem;
+  gap: 4px;
+}
+
+.face-action-history__tools .face-action-history__replay {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 40px;
+  min-inline-size: 40px;
+  min-block-size: 40px;
+  padding: 0;
+  font-size: 1.2rem;
+  line-height: 1;
+}
+
+.face-action-history__replay + .face-action-history__open {
+  margin-inline-start: 4px;
+}
+
+@media (pointer: coarse) {
+  .face-action-history__tools .face-action-history__replay {
+    inline-size: 44px;
+    min-inline-size: 44px;
+    min-block-size: 44px;
+  }
 }
 .face-action-history summary {
   cursor: pointer;
@@ -58,7 +81,6 @@
   margin-block-start: 0.25rem;
 }
 
-.review-page .review-inbox,
 .face-action-history__dialog {
   width: min(560px, calc(100vw - 24px));
   max-height: calc(100dvh - 24px);

@@ -261,6 +261,10 @@ async function setPreferences(values) {
 async function openTrips(page) {
   await open(page, "#/weltkarte");
   await page.getByRole("button", { name: "Verlauf", exact: true }).first().click();
+  const stopsPane = page
+    .getByRole("group", { name: "Kartenansicht" })
+    .getByRole("button", { name: "Stopps", exact: true });
+  if (await stopsPane.isVisible()) await stopsPane.click();
   const trips = page.locator("summary", { hasText: "Reisen entdecken" }).first();
   await trips.waitFor();
   return trips;
@@ -446,21 +450,24 @@ const scenes = {
   async "people-unnamed-list-compact"(browser) {
     const page = await newPage(browser, COMPACT);
     await open(page, "#/gesichter-pruefen/ohne-namen");
+    const queue = page.getByRole("complementary", { name: "Gesichtsgruppen und Suche" });
+    const filter = queue.getByRole("button", { name: /^Filter(?: \(\d+\))?$/ });
+    await filter.click();
     await page.getByLabel("Reihenfolge").selectOption("largest");
     await page.getByLabel("Größe").selectOption("4-10");
+    if ((await filter.getAttribute("aria-expanded")) === "true") await filter.click();
     const boxes = page.getByRole("checkbox", { name: /für eine gemeinsame Aktion auswählen/ });
     await boxes.nth(0).check();
     await boxes.nth(1).check();
-    await scrollToTop(page.getByText("Reihenfolge", { exact: true }).first());
+    await scrollToTop(filter);
     await capture(page, "people-unnamed-list-compact");
   },
   async "people-review-compact"(browser) {
     const page = await newPage(browser, COMPACT);
     await open(page, `#/gesichter-pruefen/gruppe/${fixture.clusters["eileen-open-2"]}`);
-    // With every face of the group marked, the field offers the proposed person („Das ist Eileen“).
-    await page.getByRole("button", { name: "Alle auswählen" }).first().click();
     await page
-      .getByRole("button", { name: /Das ist Eileen/ })
+      .locator(".cluster-detail-topbar")
+      .getByRole("button", { name: /^Aussortieren|Ganze Gruppe als unbekannt aussortieren/ })
       .first()
       .waitFor();
     await capture(page, "people-review-compact");
@@ -560,6 +567,7 @@ const scenes = {
   async "photo-map-place-years"(browser) {
     const page = await newPage(browser, { width: 1192, height: 947 });
     await open(page, "#/weltkarte");
+    await page.getByRole("button", { name: "Kartenfilter", exact: true }).click();
     await page.getByLabel("Ort suchen").click();
     await page.getByPlaceholder("Ortsname eingeben").fill("Moab");
     const year = page.getByRole("button", { name: /im Jahr 2025 anzeigen/ }).first();
@@ -1094,17 +1102,13 @@ const scenes = {
     await capture(page, "photobook-print-relief", { element: dialog });
   },
   async "people-unnamed"(browser) {
-    // Assign the first group, then tick two more: the success message offers „Zuordnung rückgängig“.
     const page = await newPage(browser, DESKTOP);
-    await open(page, "#/gesichter-pruefen/ohne-namen");
+    await open(page, `#/gesichter-pruefen/gruppe/${fixture.clusters["eileen-open-0"]}`);
     await page
-      .getByRole("button", { name: /Das ist Eileen/ })
-      .first()
-      .click();
-    await page.getByRole("button", { name: "Zuordnung rückgängig" }).waitFor();
-    const boxes = page.getByRole("checkbox", { name: /für eine gemeinsame Aktion auswählen/ });
-    await boxes.nth(1).check();
-    await boxes.nth(2).check();
+      .locator(".cluster-detail-topbar")
+      .getByRole("button", { name: "Person zuweisen", exact: true })
+      .waitFor();
+    await page.locator(".face-grid-tile__image[src]").first().waitFor();
     await capture(page, "people-unnamed");
   },
   async "people-history"(browser) {
@@ -1158,11 +1162,16 @@ const importReviewScenes = {
     ]) {
       const page = await newPage(browser, viewport);
       await open(page, "#/gesichter-pruefen/ohne-namen");
+      const filter = page
+        .getByRole("complementary", { name: "Gesichtsgruppen und Suche" })
+        .getByRole("button", { name: /^Filter(?: \(\d+\))?$/ });
+      await filter.click();
       const option = page.locator("option", { hasText: /^Import:/ }).first();
       await option.waitFor({ state: "attached" });
       await page
         .locator("select", { has: option })
         .selectOption(await option.getAttribute("value"));
+      if ((await filter.getAttribute("aria-expanded")) === "true") await filter.click();
       await page
         .getByText(/aus diesem Import/)
         .first()
@@ -1172,7 +1181,8 @@ const importReviewScenes = {
       // Narrower windows list the groups first.
       if (!(await added.count()))
         await page
-          .getByText(/^Gruppe mit \d+ Gesichtern$/)
+          .getByRole("complementary", { name: "Gesichtsgruppen und Suche" })
+          .getByRole("button", { name: /^Gruppe mit \d+ Gesichtern/ })
           .first()
           .click();
       await added.nth(1).waitFor();

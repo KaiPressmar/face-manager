@@ -1,13 +1,23 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   API_BASE,
   apiFetch,
   faceCropUrl,
+  fetchImageDetail,
   readApiError,
   requestJson,
   type FaceHistoryAction,
+  type FaceImage,
 } from "../../utils/api";
+import { getVerifiedWorkspaceLibraryId } from "../../utils/events";
 import { countWithLabel } from "../../utils/germanFormatting";
+import { navigationHash } from "../../utils/navigation";
+import { resolveAssignmentTarget } from "../../utils/personNameCore";
+import { usePersonStore } from "../../utils/personNames";
+import FullscreenImageGallery from "../people/FullscreenImageGallery";
+import PersonCombobox, { type PersonOption } from "./PersonCombobox";
+
+type ImportAction = "assign_person" | "mark_unknown_person";
 
 interface ImportedFace {
   id: number;
@@ -27,11 +37,13 @@ function ImportedFaceOption({
   index,
   checked,
   onChecked,
+  onView,
 }: {
   face: ImportedFace;
   index: number;
   checked: boolean;
   onChecked: (checked: boolean) => void;
+  onView: (trigger: HTMLButtonElement) => void;
 }) {
   const [preview, setPreview] = useState<"loading" | "loaded" | "failed">("loading");
   const [retry, setRetry] = useState(0);
@@ -59,6 +71,16 @@ function ImportedFaceOption({
         />{" "}
         Gesicht {index + 1}
       </label>
+      {preview === "loaded" && (
+        <button
+          type="button"
+          className="secondary-button"
+          onClick={(event) => onView(event.currentTarget)}
+          aria-label={`Original zu Gesicht ${index + 1} ansehen`}
+        >
+          Original ansehen
+        </button>
+      )}
       {preview === "failed" && (
         <button
           type="button"
@@ -92,6 +114,13 @@ export default function PartialImportReview({
   const [request, setRequest] = useState<{ after?: string; previous?: ImportedPage }>({});
   const [selected, setSelected] = useState<Set<number>>(() => new Set());
   const [name, setName] = useState("");
+  const [pickedPerson, setPickedPerson] = useState<PersonOption>();
+  const [original, setOriginal] = useState<ImportedFace>();
+  const [photo, setPhoto] = useState<FaceImage>();
+  const [originalError, setOriginalError] = useState("");
+  const { index: personIndex, ready: peopleReady } = usePersonStore();
+  const { exact, candidates } = resolveAssignmentTarget(personIndex.persons, name.trim());
+  const targetPerson = pickedPerson ?? exact;
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [stale, setStale] = useState(false);
@@ -99,6 +128,7 @@ export default function PartialImportReview({
   const [notice, setNotice] = useState("");
   const savingNow = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
+  const originalTrigger = useRef<HTMLButtonElement | null>(null);
   const endpoint = `${API_BASE}/imports/${encodeURIComponent(jobId)}/review/partial`;
 
   useEffect(() => {
@@ -135,15 +165,56 @@ export default function PartialImportReview({
     return () => controller.abort();
   }, [endpoint, request]);
 
+  useEffect(() => {
+    if (!original) return;
+    const controller = new AbortController();
+    void fetchImageDetail(original.image_id, controller.signal, { resolveGeometry: true })
+      .then((detail) => {
+        if (controller.signal.aborted) return;
+        const library = getVerifiedWorkspaceLibraryId();
+        if (
+          (library && library !== page?.library_id) ||
+          !detail.faces.some((face) => face.id === original.id)
+        ) {
+          setOriginalError("Dieses Gesicht ist nicht mehr verfügbar. Lade die Liste neu.");
+          return;
+        }
+        setPhoto(detail);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted)
+          setOriginalError("Das Original konnte nicht geöffnet werden.");
+      });
+    return () => controller.abort();
+  }, [original, page?.library_id]);
+
+  const openOriginal = (face: ImportedFace, trigger: HTMLButtonElement) => {
+    originalTrigger.current = trigger;
+    setPhoto(undefined);
+    setOriginalError("");
+    setOriginal({ ...face });
+  };
+  const closeOriginal = () => {
+    setPhoto(undefined);
+    setOriginal(undefined);
+  };
+
   const load = (after?: string) => {
     setError("");
     setLoading(true);
     setRequest({ after, previous: page });
   };
 
-  const save = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!page || loading || stale || savingNow.current || !selected.size || !name.trim()) return;
+  const save = async (action: ImportAction, target?: { name: string; id: number | null }) => {
+    if (
+      !page ||
+      loading ||
+      stale ||
+      savingNow.current ||
+      !selected.size ||
+      (action === "assign_person" && !target)
+    )
+      return;
     const faces = page.items
       .filter((face) => selected.has(face.id))
       .map(({ id, revision }) => ({ id, revision }));
@@ -157,15 +228,19 @@ export default function PartialImportReview({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           library_id: page.library_id,
-          action: "assign_person",
-          person_name: name.trim(),
+          action,
+          ...(target && { person_name: target.name, expected_target_person_id: target.id }),
           faces,
         }),
       });
       if (!response.ok) {
-        setStale(response.status === 409);
+        if (response.status === 409) {
+          setStale(true);
+          setName("");
+          setPickedPerson(undefined);
+        }
         throw new Error(
-          await readApiError(response, "Die Zuordnung konnte nicht gespeichert werden."),
+          await readApiError(response, "Die Entscheidung konnte nicht gespeichert werden."),
         );
       }
       const { updated_count: count, history_action: historyAction } = (await response.json()) as {
@@ -174,7 +249,10 @@ export default function PartialImportReview({
       };
       setSelected(new Set());
       if (historyAction) onSaved(historyAction);
-      else setNotice(`${countWithLabel(count, "Gesicht", "Gesichter")} zugeordnet.`);
+      else
+        setNotice(
+          `${countWithLabel(count, "Gesicht", "Gesichter")} ${action === "assign_person" ? "zugeordnet" : "als unbekannte Person aussortiert"}.`,
+        );
       heading.current?.focus({ preventScroll: true });
       load(request.after);
     } catch (failure: unknown) {
@@ -194,8 +272,8 @@ export default function PartialImportReview({
         {complete || page?.review_ready
           ? "Der Import ist abgeschlossen. Du kannst diese Auswahl fertig bearbeiten."
           : running
-            ? "Der Import läuft weiter. Du kannst bereits verarbeitete Gesichter zuordnen."
-            : "Du kannst die bisher verarbeiteten Gesichter zuordnen."}
+            ? "Der Import läuft weiter. Du kannst bereits verarbeitete Gesichter prüfen."
+            : "Du kannst die bisher verarbeiteten Gesichter prüfen."}
       </p>
       {error && <p role="alert">{error}</p>}
       <p role="status">
@@ -227,9 +305,9 @@ export default function PartialImportReview({
         )}
       </div>
       {Boolean(page?.items.length) && (
-        <form onSubmit={(event) => void save(event)}>
+        <form onSubmit={(event) => event.preventDefault()}>
           <fieldset disabled={saving || loading || stale}>
-            <legend>Gesichter für eine Person auswählen</legend>
+            <legend>Gesichter zur Prüfung auswählen</legend>
             <div className="partial-import-review__faces">
               {page?.items.map((face, index) => (
                 <ImportedFaceOption
@@ -237,6 +315,7 @@ export default function PartialImportReview({
                   face={face}
                   index={index}
                   checked={selected.has(face.id)}
+                  onView={(trigger) => openOriginal(face, trigger)}
                   onChecked={(checked) => {
                     setSelected((previous) => {
                       const next = new Set(previous);
@@ -248,22 +327,80 @@ export default function PartialImportReview({
                 />
               ))}
             </div>
-            <div className="partial-import-review__tools">
-              <span>{selected.size} ausgewählt</span>
-              <label>
-                Person
-                <input value={name} onChange={(event) => setName(event.currentTarget.value)} />
-              </label>
-              <button
-                type="submit"
-                className="primary-button"
-                disabled={!selected.size || !name.trim()}
-              >
-                Person zuweisen
-              </button>
-            </div>
+            {originalError && <p role="alert">{originalError}</p>}
+            {original && !photo && !originalError && <p role="status">Original wird geladen …</p>}
+            {selected.size > 0 && (
+              <div className="partial-import-review__tools">
+                <span>{countWithLabel(selected.size, "Gesicht", "Gesichter")} ausgewählt</span>
+                <PersonCombobox
+                  people={personIndex.persons}
+                  label="Person suchen"
+                  placeholder="Person suchen oder neuen Namen eingeben"
+                  value={name}
+                  onChange={(value) => {
+                    setPickedPerson(undefined);
+                    setName(value);
+                  }}
+                  onSelect={(person) => {
+                    setPickedPerson(person);
+                    setName(person.name);
+                  }}
+                  onConfirm={
+                    targetPerson && peopleReady
+                      ? () => void save("assign_person", targetPerson)
+                      : undefined
+                  }
+                />
+                <button
+                  type="button"
+                  className="primary-button"
+                  disabled={
+                    !peopleReady || (!targetPerson && (!name.trim() || Boolean(candidates.length)))
+                  }
+                  onClick={() =>
+                    void save("assign_person", targetPerson ?? { name: name.trim(), id: null })
+                  }
+                >
+                  {targetPerson
+                    ? "Person zuweisen"
+                    : name.trim() && !candidates.length
+                      ? "Neue Person anlegen und zuweisen"
+                      : "Person zuweisen"}
+                </button>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => void save("mark_unknown_person")}
+                >
+                  Auswahl als unbekannte Person aussortieren
+                </button>
+              </div>
+            )}
           </fieldset>
         </form>
+      )}
+      {photo && original && (
+        <FullscreenImageGallery
+          images={[photo]}
+          activeIndex={0}
+          onChange={() => undefined}
+          onClose={closeOriginal}
+          returnFocusRef={originalTrigger}
+          onNavigateToCluster={(clusterId, _personName, groupKey) => {
+            window.location.hash = navigationHash(
+              groupKey
+                ? { page: "review", groupKey, archiveClusterId: clusterId }
+                : { page: "review", clusterId },
+            );
+            closeOriginal();
+          }}
+          sequence={{
+            length: 1,
+            activeIndex: 0,
+            onChange: () => undefined,
+            highlightedFaceId: original.id,
+          }}
+        />
       )}
       {page?.next_after && (
         <button

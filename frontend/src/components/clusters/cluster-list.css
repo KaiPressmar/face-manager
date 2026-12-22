@@ -79,6 +79,12 @@
 .cluster-nav-shell .cluster-person-browser__person-name {
   font-size: var(--font-control);
 }
+.cluster-list-row--open .cluster-list-row__text strong {
+  font-weight: 450;
+}
+.cluster-list-row--open[aria-pressed="true"] .cluster-list-row__text strong {
+  font-weight: 600;
+}
 .cluster-nav-shell :is(.cluster-list-row__text small, .cluster-person-browser__person-meta) {
   color: var(--theme-text-secondary);
   font-size: 0.75rem;
@@ -166,8 +172,41 @@
 }
 
 .cluster-nav-shell .cluster-nav-search__meta {
+  align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
   gap: 4px 10px;
+}
+
+.cluster-nav-search__meta .review-action-popover > button {
+  min-block-size: 32px;
+  padding-block: 3px;
+}
+
+@media (pointer: coarse) {
+  .cluster-nav-search__meta .review-action-popover > button {
+    min-block-size: 44px;
+  }
+}
+
+.cluster-queue-filters {
+  display: grid;
+  gap: var(--toolbar-gap, 8px);
+}
+
+.cluster-queue-filters .review-import-scope,
+.cluster-queue-filters .cluster-open-filters {
+  margin: 0;
+}
+
+.cluster-queue-filters .review-import-scope label {
+  display: grid;
+  width: 100%;
+  gap: 3px;
+}
+
+.cluster-queue-filters :is(.review-import-scope select, .cluster-open-filters select) {
+  width: 100%;
 }
 
 .cluster-open-row {

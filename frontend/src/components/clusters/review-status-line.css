@@ -1,4 +1,4 @@
-/* One reserved line for review notices: a message appearing or leaving never moves what is below. */
+/* Only real review notices take up space. */
 .review-status-line {
   box-sizing: border-box;
   display: flex;
@@ -41,17 +41,14 @@
   color: var(--text-muted);
 }
 
-/* On a phone the list must start within the first screen: the line keeps room for one line of text
-   only. A notice with a button grows it by the button's extra height, and only while it is shown. */
+/* A notice in a narrow workspace should use just the space its contents need. */
 .review-page[data-compact-review] .review-status-line {
   min-block-size: 1.75rem;
   margin-block-end: 4px;
   padding-block: 2px;
 }
 
-/* In the phone's group list an empty line takes no room, so the first group starts within the first
-   screen. The open group (detail view) keeps the reserved line: there a notice never moves the faces. */
-.review-page[data-compact-review]:not([data-compact-detail]) .review-status-line:not([data-kind]) {
+.review-page .review-status-line:not([data-kind]) {
   min-block-size: 0;
   margin-block-end: 0;
   padding-block: 0;

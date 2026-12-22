@@ -1270,7 +1270,10 @@ export default function MapAlbumDialog({
         aria-hidden={leaveDesign ? true : undefined}
       >
         <header className="gps-album-dialog__header">
-          <h2 id="gps-album-title">Fotobuchbild erstellen</h2>
+          <div className="gps-album-dialog__heading">
+            <h2 id="gps-album-title">Fotobuchbild erstellen</h2>
+            {opening.scopeTitle && <p className="gps-album-dialog__scope">{opening.scopeTitle}</p>}
+          </div>
           <button type="button" data-initial-focus onClick={requestClose} disabled={busy}>
             Schließen
           </button>
@@ -1301,11 +1304,6 @@ export default function MapAlbumDialog({
             aria-label="Druckvorschau"
             tabIndex={-1}
           >
-            {opening.scopeTitle && (
-              <p className="gps-album-dialog__feedback gps-album-dialog__scope">
-                {opening.scopeTitle}
-              </p>
-            )}
             <div
               className="gps-album-dialog__preview"
               data-print-online-detail={page?.onlineDetail}

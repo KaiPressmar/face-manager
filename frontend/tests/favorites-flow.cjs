@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const { setMapFilters } = require("./map-controls.cjs");
 
 /**
  * Photo favorites: heart on tiles, filter and chip, gallery shortcut, multi
@@ -218,6 +219,7 @@ module.exports = async function favoritesFlow(browser, errors, newPage, webBase)
       if (request.url().includes("/api/map/")) mapRequests.push(request.url());
     });
     await page.goto(`${webBase}/#/weltkarte`);
+    await setMapFilters(page);
     const mapToggle = page.getByRole("button", { name: "Favoriten", exact: true });
     await mapToggle.waitFor();
     await page.waitForTimeout(500);

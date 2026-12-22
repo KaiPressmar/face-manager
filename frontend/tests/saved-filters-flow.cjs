@@ -10,6 +10,9 @@ module.exports = async function savedFiltersFlow(browser, errors, newPage, webBa
   };
   const photoSearch = page.getByRole("searchbox", { name: "Fotos suchen" });
   const reviewSearch = page.getByRole("searchbox", { name: "Gesichtsgruppe suchen" });
+  const reviewFilterMenu = page
+    .getByRole("complementary", { name: "Gesichtsgruppen und Suche" })
+    .getByRole("button", { name: /^Filter$/ });
   const savingFilter = (response) =>
     response.url().includes("/api/ui-preferences/saved-filters/") &&
     response.request().method() === "PATCH";
@@ -45,6 +48,7 @@ module.exports = async function savedFiltersFlow(browser, errors, newPage, webBa
 
     await page.goto(`${webBase}/#/gesichter-pruefen/ohne-namen`);
     await reviewSearch.fill("Offene");
+    await reviewFilterMenu.click();
     await save("Offene-Testgruppen");
     await page
       .getByRole("button", { name: /^Vorschläge/ })
@@ -85,6 +89,7 @@ module.exports = async function savedFiltersFlow(browser, errors, newPage, webBa
     await removeSaved("Berlin-Testfilter");
     await page.goto(`${webBase}/#/gesichter-pruefen/ohne-namen`);
     await reviewSearch.waitFor();
+    await reviewFilterMenu.click();
     await trigger.click();
     await removeSaved("Offene-Testgruppen");
 

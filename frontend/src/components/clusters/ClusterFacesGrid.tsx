@@ -11,6 +11,9 @@ interface ClusterFacesGridProps {
   onToggleFace: (faceId: number) => void;
   /** Open the full picture a crop was cut from, to judge it in context. */
   onOpenImage?: (face: ClusterFace, groupFaces: ClusterFace[], opener: HTMLButtonElement) => void;
+  onArchiveFace?: (face: ClusterFace) => void;
+  archiveBusy?: boolean;
+  active?: boolean;
   /** When false, render skeleton cells reserving `reservedCount` rows. */
   loaded?: boolean;
   /** Item count used to reserve height while faces are not yet loaded. */
@@ -20,11 +23,19 @@ interface ClusterFacesGridProps {
 
 const TILE_SIZE = 120;
 const GAP = 16;
-const ROW_HEIGHT = TILE_SIZE + GAP;
+const WIDE_COLUMN_GAP = 12;
+const WIDE_GRID_WIDTH = 768;
+const ARCHIVE_FINE_POINTER_HEIGHT = 32;
+const ARCHIVE_COARSE_POINTER_HEIGHT = 44;
+const ARCHIVE_ACTION_GAP = 3;
 const OVERSCAN_PX = 400;
 
-function columnsForWidth(width: number): number {
-  return Math.max(1, Math.floor((width + GAP) / (TILE_SIZE + GAP)));
+export function canArchiveUnnamedFace(face: ClusterFace) {
+  return (
+    Boolean(face.assignment_library_id) &&
+    !face.person_name?.trim() &&
+    (!face.review_status || face.review_status === "active")
+  );
 }
 
 const FaceTile: React.FC<{
@@ -33,10 +44,24 @@ const FaceTile: React.FC<{
   isNew: boolean;
   onToggle: (faceId: number) => void;
   onOpenImage?: (face: ClusterFace, opener: HTMLButtonElement) => void;
+  onArchiveFace?: (face: ClusterFace) => void;
+  archiveBusy: boolean;
+  archiveActionHeight: number;
   /** False while the tile is only in the DOM window, not in the settled viewport. */
   loadImage: boolean;
   onFocusTile: () => void;
-}> = ({ face, isSelected, isNew, onToggle, onOpenImage, loadImage, onFocusTile }) => {
+}> = ({
+  face,
+  isSelected,
+  isNew,
+  onToggle,
+  onOpenImage,
+  onArchiveFace,
+  archiveBusy,
+  archiveActionHeight,
+  loadImage,
+  onFocusTile,
+}) => {
   // Once a crop was requested the tile keeps it, so scrolling back does not flash.
   const requested = useRef(false);
   if (loadImage) requested.current = true;
@@ -53,46 +78,60 @@ const FaceTile: React.FC<{
     return () => image?.removeAttribute("src");
   }, []);
   return (
-    <div
-      onFocus={onFocusTile}
-      className={isSelected ? "face-grid-tile face-grid-tile--selected" : "face-grid-tile"}
-      style={{ width: TILE_SIZE, height: TILE_SIZE }}
-    >
-      <label className="face-grid-tile__select" onClick={(event) => event.stopPropagation()}>
-        <img
-          ref={imageRef}
-          src={source}
-          decoding="async"
-          className="face-grid-tile__image"
-          alt=""
-        />
-        {isNew && (
-          <span className="face-grid-tile__new" aria-hidden="true">
-            Neu
-          </span>
-        )}
-        <span className="face-grid-tile__selector">
-          <input
-            type="checkbox"
-            checked={isSelected}
-            onChange={() => onToggle(face.id)}
-            className="face-grid-tile__checkbox"
-            aria-label={`${isNew ? "Neues Gesicht" : "Gesicht"} ${face.id} auswählen`}
+    <div className="face-grid-entry" onFocus={onFocusTile}>
+      <div
+        className={isSelected ? "face-grid-tile face-grid-tile--selected" : "face-grid-tile"}
+        style={{ width: TILE_SIZE, height: TILE_SIZE }}
+      >
+        <label className="face-grid-tile__select" onClick={(event) => event.stopPropagation()}>
+          <img
+            ref={imageRef}
+            src={source}
+            decoding="async"
+            className="face-grid-tile__image"
+            alt=""
           />
-        </span>
-      </label>
-      {onOpenImage && (
+          {isNew && (
+            <span className="face-grid-tile__new" aria-hidden="true">
+              Neu
+            </span>
+          )}
+          <span className="face-grid-tile__selector">
+            <input
+              type="checkbox"
+              checked={isSelected}
+              onChange={() => onToggle(face.id)}
+              className="face-grid-tile__checkbox"
+              aria-label={`${isNew ? "Neues Gesicht" : "Gesicht"} ${face.id} auswählen`}
+            />
+          </span>
+        </label>
+        {onOpenImage && (
+          <button
+            type="button"
+            className="face-grid-tile__expand"
+            title="Originalfoto öffnen"
+            aria-label={`Originalfoto zu Gesicht ${face.id} öffnen`}
+            onClick={(event) => {
+              event.stopPropagation();
+              onOpenImage(face, event.currentTarget);
+            }}
+          >
+            ⤢
+          </button>
+        )}
+      </div>
+      {onArchiveFace && (
         <button
           type="button"
-          className="face-grid-tile__expand"
-          title="Originalfoto öffnen"
-          aria-label={`Originalfoto zu Gesicht ${face.id} öffnen`}
-          onClick={(event) => {
-            event.stopPropagation();
-            onOpenImage(face, event.currentTarget);
-          }}
+          className="face-grid-tile__archive"
+          title="Dieses Gesicht als unbekannt aussortieren"
+          aria-label={`Dieses Gesicht als unbekannt aussortieren (Gesicht ${face.id})`}
+          disabled={archiveBusy}
+          style={{ blockSize: archiveActionHeight, marginBlockStart: ARCHIVE_ACTION_GAP }}
+          onClick={() => onArchiveFace(face)}
         >
-          ⤢
+          <span aria-hidden="true" className="face-grid-tile__archive-icon" />
         </button>
       )}
     </div>
@@ -105,6 +144,9 @@ const ClusterFacesGrid: React.FC<ClusterFacesGridProps> = ({
   selectedFaceIds,
   onToggleFace,
   onOpenImage,
+  onArchiveFace,
+  archiveBusy = false,
+  active = false,
   loaded = true,
   reservedCount,
   getScrollContainer,
@@ -113,14 +155,28 @@ const ClusterFacesGrid: React.FC<ClusterFacesGridProps> = ({
   const selectedSet = new Set(selectedFaceIds);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const [columns, setColumns] = useState(1);
+  const [{ columns, columnGap }, setColumns] = useState({ columns: 1, columnGap: GAP });
   const [range, setRange] = useState<GridRange>({ start: 0, end: 0 });
   // Rows near the viewport that may request crops; follows `range` only after scrolling settles.
   const [settled, setSettled] = useState<GridRange>({ start: 0, end: 0 });
+  const [coarsePointer, setCoarsePointer] = useState(
+    () => window.matchMedia("(pointer: coarse)").matches,
+  );
+  useEffect(() => {
+    const pointer = window.matchMedia("(pointer: coarse)");
+    const update = () => setCoarsePointer(pointer.matches);
+    pointer.addEventListener("change", update);
+    return () => pointer.removeEventListener("change", update);
+  }, []);
 
   const itemCount = loaded ? safeFaces.length : Math.max(reservedCount ?? safeFaces.length, 0);
   const totalRows = Math.ceil(itemCount / columns);
-  const totalHeight = totalRows * ROW_HEIGHT;
+  const archiveActionHeight = coarsePointer
+    ? ARCHIVE_COARSE_POINTER_HEIGHT
+    : ARCHIVE_FINE_POINTER_HEIGHT;
+  const rowHeight =
+    TILE_SIZE + GAP + (onArchiveFace ? archiveActionHeight + ARCHIVE_ACTION_GAP : 0);
+  const totalHeight = totalRows * rowHeight;
   const arrangedFaces = useMemo(() => {
     if (columns <= 1) return safeFaces;
     const arranged: ClusterFace[] = [];
@@ -136,8 +192,14 @@ const ClusterFacesGrid: React.FC<ClusterFacesGridProps> = ({
     const element = containerRef.current;
     if (!element) return;
     const measure = () => {
-      const next = columnsForWidth(element.clientWidth);
-      setColumns((prev) => (prev !== next ? next : prev));
+      const width = element.clientWidth;
+      const gap = width >= WIDE_GRID_WIDTH ? WIDE_COLUMN_GAP : GAP;
+      const count = Math.max(1, Math.floor((width + gap) / (TILE_SIZE + gap)));
+      setColumns((previous) =>
+        previous.columns === count && previous.columnGap === gap
+          ? previous
+          : { columns: count, columnGap: gap },
+      );
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -150,6 +212,7 @@ const ClusterFacesGrid: React.FC<ClusterFacesGridProps> = ({
     const element = containerRef.current;
     if (!element) return;
     const pageScroller = element.closest<HTMLElement>(".page-content");
+    const scrollContainer = getScrollContainer();
 
     const recompute = () => {
       const container = containerRef.current;
@@ -165,14 +228,14 @@ const ClusterFacesGrid: React.FC<ClusterFacesGridProps> = ({
       const { startRow, endRow } = rowWindow(
         scrolledPast,
         viewportHeight,
-        ROW_HEIGHT,
+        rowHeight,
         OVERSCAN_PX,
         totalRows,
       );
       const start = startRow * columns;
       const end = Math.min(itemCount, endRow * columns);
       setRange((prev) => (prev.start !== start || prev.end !== end ? { start, end } : prev));
-      return loadRange(scrolledPast, viewportHeight, ROW_HEIGHT, 1, columns, itemCount);
+      return loadRange(scrolledPast, viewportHeight, rowHeight, 1, columns, itemCount);
     };
 
     const settle = (next: GridRange | undefined) => {
@@ -198,13 +261,20 @@ const ClusterFacesGrid: React.FC<ClusterFacesGridProps> = ({
     settle(latest);
     const scrollTarget = pageScroller ?? window;
     scrollTarget.addEventListener("scroll", onScrollOrResize, { capture: true, passive: true });
+    if (scrollContainer && scrollContainer !== scrollTarget)
+      scrollContainer.addEventListener("scroll", onScrollOrResize, { passive: true });
+    const observer = new ResizeObserver(onScrollOrResize);
+    if (scrollContainer) observer.observe(scrollContainer);
     window.addEventListener("resize", onScrollOrResize, { passive: true });
     return () => {
       scrollTarget.removeEventListener("scroll", onScrollOrResize, true);
+      if (scrollContainer && scrollContainer !== scrollTarget)
+        scrollContainer.removeEventListener("scroll", onScrollOrResize);
+      observer.disconnect();
       window.removeEventListener("resize", onScrollOrResize);
       if (settleTimer !== undefined) clearTimeout(settleTimer);
     };
-  }, [columns, getScrollContainer, itemCount, totalRows]);
+  }, [active, columns, getScrollContainer, itemCount, rowHeight, totalRows]);
 
   // A tile focused by keyboard (or Shift-click) is loadable at once.
   const [focusedFaceId, setFocusedFaceId] = useState<number | null>(null);
@@ -217,13 +287,13 @@ const ClusterFacesGrid: React.FC<ClusterFacesGridProps> = ({
       <div
         style={{
           position: "absolute",
-          top: startRow * ROW_HEIGHT,
+          top: startRow * rowHeight,
           left: 0,
           right: 0,
           display: "grid",
           gridTemplateColumns: `repeat(${columns}, ${TILE_SIZE}px)`,
-          columnGap: GAP,
-          gridAutoRows: `${ROW_HEIGHT}px`,
+          columnGap,
+          gridAutoRows: `${rowHeight}px`,
           justifyContent: "start",
         }}
       >
@@ -244,6 +314,9 @@ const ClusterFacesGrid: React.FC<ClusterFacesGridProps> = ({
                     ? (openedFace, opener) => onOpenImage(openedFace, arrangedFaces, opener)
                     : undefined
                 }
+                onArchiveFace={canArchiveUnnamedFace(face) ? onArchiveFace : undefined}
+                archiveBusy={archiveBusy}
+                archiveActionHeight={archiveActionHeight}
               />
             ))
           : Array.from({ length: skeletonCount }).map((_, index) => (

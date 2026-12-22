@@ -11,12 +11,46 @@
 }
 
 .person-review-navigation__primary,
-.person-review-navigation__more,
-.person-review-navigation__secondary {
+.person-review-navigation__more {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 4px;
+}
+
+.person-review-navigation__more {
+  position: relative;
+}
+
+.person-review-navigation__secondary {
+  position: fixed;
+  z-index: 60;
+  inset: auto;
+  left: var(--floating-left, 8px);
+  display: grid;
+  gap: 2px;
+  max-inline-size: calc(var(--workspace-effective-width, 100vw) - 16px);
+  max-block-size: var(--floating-limit, 18rem);
+  overflow: auto;
+  padding: 5px;
+  border: 1px solid var(--theme-border);
+  border-radius: var(--radius-md);
+  background: var(--theme-overlay);
+  box-shadow: var(--shadow-card);
+}
+
+.person-review-navigation__secondary[data-floating-placement="below"] {
+  top: var(--floating-edge);
+}
+
+.person-review-navigation__secondary[data-floating-placement="above"] {
+  bottom: var(--floating-edge);
+}
+
+.person-review-navigation__secondary :is(button, a) {
+  inline-size: 100%;
+  justify-content: flex-start;
+  text-align: start;
 }
 
 /* A tab and its „?“ stay together. */
@@ -82,7 +116,6 @@
   }
 }
 
-/* „Mehr“ opens the further areas in the row, so nothing floats over the page or leaves the window. */
 .person-review-navigation__chevron::after {
   content: "▾";
   display: inline-block;
@@ -142,12 +175,6 @@
   row-gap: 0;
   overflow-wrap: normal;
   hyphens: manual;
-}
-
-/* The opened areas get their own row below the tabs. */
-.person-review-navigation[data-narrow] .person-review-navigation__secondary {
-  flex-basis: 100%;
-  gap: 2px;
 }
 
 /* Count placeholder while loading: read out as „wird geladen“, shown as a glyph. */

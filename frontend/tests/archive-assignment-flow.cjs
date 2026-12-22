@@ -291,10 +291,14 @@ async function mixedLibraryAssignment(browser, errors, newPage, webBase) {
     for (const cluster of clusters) {
       await page
         .locator(`[data-section-key="cluster-${cluster.cluster_id}"]`)
-        .getByRole("button", { name: "Alle auswählen", exact: true })
-        .click();
+        .getByRole("checkbox")
+        .check();
     }
     await page.getByText("2 Gesichter markiert", { exact: true }).waitFor();
+    await page
+      .locator(".cluster-detail-topbar")
+      .getByRole("button", { name: "Person zuweisen", exact: true })
+      .click();
     await page
       .getByRole("combobox", { name: "Person suchen oder neuen Namen eingeben" })
       .fill("Andrea");
@@ -468,7 +472,7 @@ async function reviewRecoveryFlow(browser, errors, newPage, webBase) {
     });
     await page.getByRole("checkbox", { name: "Gesicht 4303 auswählen" }).press("Space");
     assert.equal(await page.getByRole("checkbox", { name: "Gesicht 4302 auswählen" }).count(), 0);
-    await page.getByText("Aus der Auswahl nehmen", { exact: true }).click();
+    await page.getByRole("button", { name: "Weitere Gruppenaktionen", exact: true }).click();
     const removed = page.waitForResponse("**/api/faces/batch");
     await page
       .getByRole("button", { name: "Aus Gesichtsgruppe lösen (1 Gesicht)", exact: true })

@@ -383,33 +383,71 @@ module.exports = async function importReviewFlow(browser, errors, newPage, webBa
         close() {}
       };
     });
-    await partialPage.route(/\/api\/faces\/401\/crop/, (route) =>
+    await partialPage.route(/\/api\/faces\/40[12]\/crop/, (route) =>
       route.fulfill({
         contentType: "image/svg+xml",
         body: '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"/>',
+      }),
+    );
+    await partialPage.route(/\/api\/images\/501\/(file|thumbnail)/, (route) =>
+      route.fulfill({
+        contentType: "image/svg+xml",
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"/>',
+      }),
+    );
+    await partialPage.route("**/api/images/501/detail?*", (route) =>
+      route.fulfill({
+        json: {
+          id: 501,
+          image_path: "/fotos/Gruppe.jpg",
+          location_count: 1,
+          locations: [],
+          image_width: 100,
+          image_height: 100,
+          faces: [makeFace(401, 77), { ...makeFace(402, 78), bbox_x: 50 }],
+        },
       }),
     );
     await partialPage.route(`**/api/imports/${jobId}/review`, (route) =>
       route.fulfill({ json: { review_ready: false, face_ids: [], group_counts: {} } }),
     );
     await partialPage.route("**/api/imports", (route) => route.fulfill({ json: snapshot() }));
+    await partialPage.route("**/api/library-identity", (route) =>
+      route.fulfill({ json: { library_id: "import-review-fixture" } }),
+    );
+    await partialPage.route("**/api/persons", (route) =>
+      route.fulfill({ json: [{ id: 1, name: "Anna Beispiel" }] }),
+    );
     await partialPage.route(`**/api/imports/${jobId}/review/partial`, (route) => {
       if (route.request().method() === "GET")
         return route.fulfill({
           json: {
             library_id: "import-review-fixture",
             review_ready: false,
-            items: partialWrites < 2 ? [{ id: 401, image_id: 501, revision: "first" }] : [],
+            items: [
+              ...(partialWrites < 2 ? [{ id: 401, image_id: 501, revision: "first" }] : []),
+              ...(partialWrites < 3 ? [{ id: 402, image_id: 501, revision: "second" }] : []),
+            ],
             next_after: null,
           },
         });
       partialWrites += 1;
-      assert.deepEqual(route.request().postDataJSON(), {
-        library_id: "import-review-fixture",
-        action: "assign_person",
-        person_name: "Anna Beispiel",
-        faces: [{ id: 401, revision: "first" }],
-      });
+      assert.deepEqual(
+        route.request().postDataJSON(),
+        partialWrites < 3
+          ? {
+              library_id: "import-review-fixture",
+              action: "assign_person",
+              person_name: "Anna Beispiel",
+              expected_target_person_id: 1,
+              faces: [{ id: 401, revision: "first" }],
+            }
+          : {
+              library_id: "import-review-fixture",
+              action: "mark_unknown_person",
+              faces: [{ id: 402, revision: "second" }],
+            },
+      );
       return partialWrites === 1
         ? route.fulfill({ status: 503, json: { detail: "Speicherzugriff belegt." } })
         : route.fulfill({ json: { status: "ok", updated_count: 1 } });
@@ -421,13 +459,33 @@ module.exports = async function importReviewFlow(browser, errors, newPage, webBa
       await face.waitFor();
       assert.equal(await face.isChecked(), false);
       await face.check();
-      await partial.getByRole("textbox", { name: "Person" }).fill("Anna Beispiel");
+      const original = partial.getByRole("button", { name: "Original zu Gesicht 1 ansehen" });
+      await original.click();
+      const viewer = partialPage.getByRole("dialog", { name: "Bildansicht" });
+      await viewer
+        .locator(".hologram-overlay--highlighted[data-face-id='401'] .hologram-box")
+        .waitFor();
+      assert.equal(await viewer.locator(".hologram-overlay--highlighted").count(), 1);
+      await viewer.getByRole("button", { name: "Galerie schließen" }).click();
+      await original.and(partialPage.locator(":focus")).waitFor();
+      assert.equal(await face.isChecked(), true);
+      await partial.getByRole("combobox", { name: "Person suchen" }).fill("Anna Beispiel");
+      await partial.getByRole("option", { name: "Anna Beispiel" }).click();
       const save = partial.getByRole("button", { name: "Person zuweisen" });
       await save.click();
       await partial.getByRole("alert").getByText("Speicherzugriff belegt.").waitFor();
       assert.equal(await face.isChecked(), true);
       await save.click();
       await partial.getByText("1 Gesicht zugeordnet.").waitFor();
+      await partial
+        .getByRole("button", { name: "Original zu Gesicht 2 ansehen" })
+        .waitFor({ state: "detached" });
+      assert.equal(await face.isChecked(), false);
+      await face.check();
+      await partial
+        .getByRole("button", { name: "Auswahl als unbekannte Person aussortieren" })
+        .click();
+      await partial.getByText("1 Gesicht als unbekannte Person aussortiert.").waitFor();
       assert.equal(ready, false, "Manual review should work before import completion");
     } finally {
       await partialPage.close();
@@ -443,7 +501,12 @@ module.exports = async function importReviewFlow(browser, errors, newPage, webBa
     const mixedGroup = sidebar.getByRole("button", {
       name: /Gemischte Gruppe 15 Gesichter · 3 neu/,
     });
-    const filter = page.getByRole("combobox", { name: "Gesichtsgruppen filtern" });
+    const filter = page.getByRole("combobox", { name: "Gesichtsgruppen filtern", exact: true });
+    const openImportFilter = async () => {
+      if (!(await filter.isVisible()))
+        await sidebar.getByRole("button", { name: /^Filter/ }).click();
+      await filter.waitFor();
+    };
     await page.getByText("Gesichtsgruppen werden geladen …", { exact: true }).waitFor();
     assert.equal(
       await page.getByText("Keine offenen Gesichter aus diesem Import.", { exact: true }).count(),
@@ -451,7 +514,9 @@ module.exports = async function importReviewFlow(browser, errors, newPage, webBa
     );
     showImportedGroup();
     await mixedGroup.waitFor();
+    await openImportFilter();
     assert.equal(await filter.inputValue(), jobId);
+    await page.keyboard.press("Escape");
     assert.equal(await sidebar.getByRole("button", { name: /Ältere offene Gruppe/ }).count(), 0);
 
     const publishReviewEvent = (reason, source) =>
@@ -550,12 +615,14 @@ module.exports = async function importReviewFlow(browser, errors, newPage, webBa
     };
     await assertReflow();
 
-    await page.setViewportSize({ width: 1100, height: 800 });
+    await page.setViewportSize({ width: 1024, height: 800 });
     await mixedGroup.click();
     await page.waitForURL(`**/${reviewHash}/77`);
     await page.getByRole("button", { name: "Zur Gruppenliste" }).click();
     await mixedGroup.and(page.locator(":focus")).waitFor();
+    await openImportFilter();
     assert.equal(await filter.inputValue(), jobId);
+    await page.keyboard.press("Escape");
     await mixedGroup.click();
     await assertReflow();
 
@@ -570,8 +637,13 @@ module.exports = async function importReviewFlow(browser, errors, newPage, webBa
       false,
     );
     await page
+      .locator(".cluster-detail-topbar")
+      .getByRole("button", { name: "Person zuweisen", exact: true })
+      .click();
+    await page
       .getByRole("combobox", { name: "Person suchen oder neuen Namen eingeben" })
       .fill("Anna Beispiel");
+    await page.getByRole("option", { name: "Anna Beispiel" }).click();
     const assign = page.getByRole("button", { name: "3 Gesichter „Anna Beispiel“ zuordnen" });
     await assign.waitFor();
     await assertReflow();
@@ -581,6 +653,10 @@ module.exports = async function importReviewFlow(browser, errors, newPage, webBa
       writes.map(({ face_ids, person_name }) => ({ face_ids, person_name })),
       [{ face_ids: newFaceIds, person_name: "Anna Beispiel" }],
     );
+    const backToQueue = page.getByRole("button", { name: "Zur Gruppenliste", exact: true });
+    if (await backToQueue.isVisible()) await backToQueue.click();
+    await sidebar.waitFor();
+    await openImportFilter();
     await filter.selectOption("");
     await sidebar.getByRole("button", { name: /Gemischte Gruppe 12 Gesichter/ }).waitFor();
     await sidebar.getByRole("button", { name: /Ältere offene Gruppe/ }).waitFor();

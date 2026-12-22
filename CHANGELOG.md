@@ -9,6 +9,7 @@ Requests, nicht in diese Versionshinweise.
 
 ### Neu
 
+- Unter „Darstellung“ kannst du einen Weihnachtslook ausprobieren und auf Wunsch kurz Schnee rieseln lassen.
 - Während eines Imports kannst du bereits verarbeitete Gesichter auswählen und einer Person zuordnen.
 - Du kannst Fotos auch ohne eingerichtete Gesichtserkennung hinzufügen. Unter „Aktivitäten“ holst du die ausstehende Analyse nach, sobald das Modell eingerichtet ist.
 - Unter „Modelle einrichten“ bereitest du Gesichtserkennung, ähnliche Fotos und Inhaltssuche an einem Ort vor. Vorhandene Modelle werden erkannt; Downloads startest du selbst.
@@ -21,6 +22,8 @@ Requests, nicht in diese Versionshinweise.
 
 ### Verbessert
 
+- Beim Prüfen kannst du einzelne Gesichter, eine Auswahl oder eine ganze Gruppe direkt als unbekannt aussortieren. In schmalen Fenstern bleibt mehr Platz für die Gesichter.
+- Auf der Fotokarte und im Reiseverlauf bleibt mehr Platz für die Karte; die Fotos eines Stopps findest du direkt beim Stopp.
 - Suche und Filter stehen in schmalen Galeriefenstern näher beieinander. Die Bild- und Inhaltssuche zeigt, welche Fotos durchsucht werden, und fragt nach, wenn sie einen Filter nicht übernehmen kann.
 - Im schmalen Fotovergleich wechselst du zwischen zwei großen Bildern; bei gekoppeltem Zoom reicht ein Satz Bedienelemente.
 - Auf der Karte erkennst du, ob die Fotos aus dem sichtbaren Ausschnitt oder einem festen Bereich stammen. Beim Hinzufügen zum Album bleibt die angezeigte Auswahl erhalten.

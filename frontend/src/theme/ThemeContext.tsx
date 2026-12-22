@@ -20,14 +20,33 @@ interface ThemeContextValue {
   setAccent: (accent: string | null) => void;
   /** Persist a new preference (applies immediately, saves to the DB). */
   setMode: (mode: ThemeMode) => void;
+  holidayLook: boolean;
+  setHolidayLook: (enabled: boolean) => void;
   saveFailed: boolean;
   retrySave: () => void;
   adoptPersistedSettings: (settings: PersistedAppearance) => void;
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
+const HOLIDAY_LOOK_KEY = "fm-holiday-look";
 
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [holidayLook, setHolidayLook] = useState(() => {
+    try {
+      return localStorage.getItem(HOLIDAY_LOOK_KEY) === "on";
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    document.documentElement.toggleAttribute("data-holiday-look", holidayLook);
+    try {
+      if (holidayLook) localStorage.setItem(HOLIDAY_LOOK_KEY, "on");
+      else localStorage.removeItem(HOLIDAY_LOOK_KEY);
+    } catch {
+      // The local preference remains usable for this window.
+    }
+  }, [holidayLook]);
   const [appearance, setAppearance] = useState<Appearance>(() => ({
     mode: readCachedTheme(),
     accent: readCachedAccent(),
@@ -209,7 +228,16 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   return (
     <ThemeContext.Provider
-      value={{ ...appearance, setMode, setAccent, saveFailed, retrySave, adoptPersistedSettings }}
+      value={{
+        ...appearance,
+        setMode,
+        setAccent,
+        holidayLook,
+        setHolidayLook,
+        saveFailed,
+        retrySave,
+        adoptPersistedSettings,
+      }}
     >
       {children}
     </ThemeContext.Provider>

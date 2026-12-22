@@ -34,6 +34,7 @@ export default defineConfig({
         "**/backend/**",
         "**/packaging/**",
         "**/scripts/**",
+        "**/tests/**",
       ],
     },
   },
