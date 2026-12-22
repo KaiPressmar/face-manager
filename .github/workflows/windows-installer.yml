@@ -1,6 +1,6 @@
 name: Windows installer
 
-# Shared by installer-upgrade-validation.yml (pull requests) and release.yml.
+# Shared by installer-upgrade-validation.yml (manual checks) and release.yml.
 # The installer is built once; the clean installation and the upgrade from the
 # previous published release are then verified in parallel jobs against that
 # exact build. Face Manager targets x64 desktop PCs only, so all checks run on

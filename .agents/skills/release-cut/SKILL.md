@@ -3,8 +3,9 @@ name: release-cut
 description: >
   Cut the next Face Manager version end to end. Runs the release-preparation
   runbook: bumps VERSION via scripts/release-version.sh, finalizes the German
-  CHANGELOG Unreleased section into a dated release, opens and auto-merges the
-  release-prep PR into develop, then the release PR from develop into main,
+  CHANGELOG Unreleased section into a dated release, merges the locally checked
+  release-prep PR into develop, then opens and auto-merges the release PR from
+  develop into main,
   monitors publishing, recovers transient artifact failures, and reports the
   release that CI publishes. Use when the user says "cut a release", "create the
   next release", "release a new version", "/release-cut". Does not tag or create
@@ -111,14 +112,15 @@ gh pr create --base develop --title "Release v$(cat VERSION)" \
   --body-file <completed-release-prep-body>
 ```
 
-Record the PR number and its head SHA. For every PR in this runbook, follow the
-CI verification in **release-commit**. Require successful `Metadata and scripts`,
-`Backend`, and `Frontend` checks for the recorded head and wait for every other
-applicable check. Repeat on a head change. Pass the verified SHA to the merge
-command and confirm `state=MERGED` before proceeding.
+Record the PR number and confirm the head SHA matches the locally validated
+commit. Repeat local validation on a head change. No automatic CI or required
+status checks are expected for the preparation PR into `develop`. Pass the
+verified SHA to the merge command and confirm `state=MERGED` before proceeding.
 
 ```bash
-gh pr merge <prep-pr-number> --squash --auto --match-head-commit "$pr_head"
+pr_head=$(gh pr view <prep-pr-number> --json headRefOid --jq .headRefOid)
+test "$pr_head" = "$(git rev-parse HEAD)" &&
+  gh pr merge <prep-pr-number> --squash --match-head-commit "$pr_head"
 ```
 
 ### 7. Release PR from develop into main
@@ -139,18 +141,24 @@ operation is unavailable or blocked by protection on `develop`, fetch
 `origin` and create a `chore/*` branch from current `origin/develop` and merge current `origin/main`
 into it. Review the merged tree against `origin/develop` and investigate any
 unexpected content changes. Open a PR into `develop` using the regular PR
-template and classify an ancestry-only sync as internal. After CI verification,
-land that PR with a **merge commit** to preserve the ancestry from `main`.
-If branch policy prevents a merge commit, surface the blocker without bypassing
-protection. Refresh the release PR and confirm the intended release contents
-after the sync.
+template and classify an ancestry-only sync as internal. After local
+validation, land that PR with a **merge commit** to preserve the ancestry from
+`main`. If branch policy prevents a merge commit, surface the blocker without
+bypassing protection. Refresh the release PR and confirm the intended release
+contents after the sync.
 
-Verify CI on the current release PR head as in step 6 and require
-`Require develop as source` too. A rerun of an old PR event retains that event's
-payload. After updating the head or body, use checks from the current PR event.
+Capture the current release PR head SHA and watch its CI. Verify that every
+applicable release check passed, including `Metadata and scripts`, `Backend`,
+`Frontend`, and
+`Require develop as source`. Confirm that the head SHA still matches. A rerun of
+an old PR event retains that event's payload. After updating the head or body,
+use checks from the current PR event.
 
 ```bash
-gh pr merge <release-pr-number> --merge --auto --match-head-commit "$pr_head"
+pr_head=$(gh pr view <release-pr-number> --json headRefOid --jq .headRefOid)
+gh pr checks <release-pr-number> --watch --fail-fast &&
+  test "$pr_head" = "$(gh pr view <release-pr-number> --json headRefOid --jq .headRefOid)" &&
+  gh pr merge <release-pr-number> --merge --auto --match-head-commit "$pr_head"
 ```
 
 Confirm the release PR merged and record its merge commit.

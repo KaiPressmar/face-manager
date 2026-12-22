@@ -169,11 +169,10 @@ Validate the format directly when working only on release notes:
 python3 scripts/changelog.py check
 ```
 
-For pull requests, CI compares the branch with its base and reads the selected
-classification from the PR body. User-visible application changes must update
-`CHANGELOG.md`. Internal-only changes may omit it, preventing developer work from
-creating noisy in-app release notes. Missing or contradictory classifications
-fail **Metadata and scripts**.
+Classify each pull request in its description. User-visible application changes
+must update `CHANGELOG.md`; internal-only changes may omit it. On release pull
+requests into `main`, **Metadata and scripts** checks the classification and
+changelog against the base branch.
 
 ### Keep the README and in-app help current
 
@@ -206,37 +205,17 @@ Open the pull request with `develop` as its base branch and complete the pull
 request template. `VERSION` must remain unchanged in ordinary development pull
 requests.
 
-The **CI** workflow runs before integration and for pushes to `main`. Feature
-pushes without a PR and merges already landed on `develop` do not start a
-second CI run. A draft PR skips the expensive jobs and does not pass
-`Develop integration`. Mark it ready for review to run the selected checks.
+Pull requests targeting `develop` do not start automatic CI and have no
+required status checks. Merging into `develop` does not start CI either. Run
+`./scripts/check-all.sh` locally and record the results in the pull request
+before merging. The Windows installer migration and SMB workflows use manual
+dispatch. GitHub lists new manual triggers after they reach the default branch.
 
-For PRs into `develop`, CI compares the actual test merge with its base:
-
-| Check | What it validates |
-| --- | --- |
-| `Metadata and scripts` | Always runs on review-ready PRs; includes version, changelog, packaging metadata, and CI policy checks |
-| `Backend` and `Backend (newest Python)` | Backend tests for relevant paths; `Backend` also runs the browser, journey, and WLAN suites for application code that affects UI or API behavior |
-| `Frontend` | Frontend tests, TypeScript, and production builds for relevant paths |
-| Windows preview and Ubuntu packages | Platform-sensitive, packaging, and unclassified changes |
-| `Develop integration` | Verifies that every selected job succeeded; deliberately unselected jobs are allowed to skip |
-
-Documentation-only PRs still get metadata and the integration check. Paths
-CI cannot classify select the full suite. Newer runs on the same PR cancel
-older in-progress runs. The separate installer migration and SMB workflows
-still apply to their own relevant paths. Ready-for-review release PRs into
-`main` run the full suite, and pushes to `main` retain the exact-tree reuse
-check and full fallback before publication.
-
-Pull requests into `develop` that touch the Windows installer, its runtime
-dependencies, or the release workflow also run **Installer migration
-validation** once they are no longer drafts. It builds the installer once and
-then checks, in parallel on Windows x64, a clean installation and the upgrade
-from the previous published release, which is the path the in-app updater
-takes. Older releases are no longer installed anywhere and are not tested; keep
-each new release able to upgrade the one before it. The release workflow runs
-the same checks through the shared `.github/workflows/windows-installer.yml`
-workflow.
+Ready-for-review release pull requests into `main` run the full suite. Pushes
+to `main` retain the exact-tree reuse check and full fallback before publication.
+The release workflow still verifies a clean Windows x64 installation and an
+upgrade from the previous published release, through the shared
+[Windows installer workflow](.github/workflows/windows-installer.yml).
 
 Use a squash merge for ordinary pull requests into `develop` so each focused
 change has one integration commit.
@@ -346,9 +325,9 @@ git commit -m "Release v$(cat VERSION)"
 git push -u origin HEAD
 ```
 
-Open a pull request from the preparation branch into `develop`, let CI pass,
-and squash-merge it. This keeps the configured pull-request requirement on
-`develop` intact. Then update the local integration branch:
+Open a pull request from the preparation branch into `develop`, record the
+local validation results, and squash-merge it. No automatic checks are expected
+for this PR. Then update the local integration branch:
 
 ```bash
 git switch develop
@@ -503,11 +482,7 @@ Configure branch protection under **Settings > Rules > Rulesets**.
 ### `develop`
 
 - Require a pull request before merging.
-- Require `Develop integration` once its first successful run is visible in
-  GitHub. Do not separately require path-filtered workflows: they may not
-  start for unrelated changes. Check any applicable SMB and Windows installer
-  workflows before merging.
-- Require branches to be up to date before merging.
+- Do not require CI status checks; validate changes locally before merging.
 - Block force pushes and deletion.
 
 ### `main`

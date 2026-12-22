@@ -332,6 +332,7 @@ nicht mit der vollständigen Umsetzung aller Arbeitsflächen gleichzusetzen.
 | **2. Gemeinsame Status- und UI-Muster** | Aktivitäten priorisiert Handlungsbedarf und laufende Aufgaben und behält während der Tastaturbedienung die Reihenfolge stabil. Ähnlichkeitssuche, Einstellungen und Aktivitäten verwenden denselben Indexzustand. Dialoge und Filter in Bilder- und Dateinamenansicht teilen Fokus- und Schließverhalten. Der Fotovergleich meldet Laden, Vorschau und Ausfall je Bild und wiederholt nur das betroffene Original. Der Sammelworkflow unterscheidet sichtbare von lediglich vorgeladenen Gesichtern. Fotolisten melden nicht bestätigte Favoritenänderungen, ohne sie als gespeichert zu zählen. | Weitere Dialoge und Ladeplätze nur bei passendem Lebenszyklus übernehmen. |
 | **3. Breite und schwierige Randfälle** | Ordnerzweige lassen sich nach Vorschau reversibel ausblenden. Fehlende Einträge lassen sich zusätzlich je Ordner und Unterordner prüfen; die Bereinigung bleibt eine getrennte, ausdrücklich bestätigte Handlung. Andere vorhandene Kopien und nicht zuverlässig erreichbare Datenträger bleiben geschützt. Sicherung, Wiederherstellung, Archivabgleich, Sammelumbenennung und Kartenexport melden ihre beobachtbaren Phasen. Kompakte Kartenfilter und WLAN haben lokalen Status und klare Rückwege. Zum Kartenexport führt ein Link zum gespeicherten Entwurf, falls es einen verifizierbaren Stand gibt; sonst zum Album. | Keine arbeitsflächenübergreifende Historie außerhalb der aktiven Bibliothek. Native Bedienabnahme auf Windows und Ubuntu bleibt separat. |
 
-**Entwicklungsablauf:** [Die CI-Umstellung](../../CONTRIBUTING.md) trennt
-Drafts, die gezielte Prüfung vor `develop` und die vollständige Release-CI.
-Der bisher doppelte volle Lauf nach einem Merge in `develop` entfällt. Der erforderliche Statuscheck heißt `Develop integration`; die Branch-Regel gilt nur für `develop`.
+**Entwicklungsablauf:** Vor einem Merge in `develop`
+[lokal prüfen](../../CONTRIBUTING.md#3-validate-the-change). PRs und Merges in
+`develop` lösen keine automatische CI aus. Die Release-CI prüft weiterhin
+Release-PRs nach `main` und den Stand vor der Veröffentlichung.

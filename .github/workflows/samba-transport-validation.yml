@@ -1,18 +1,7 @@
 name: Samba transport validation
 
 on:
-  pull_request:
-    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
-    branches:
-      - develop
-    paths:
-      - 'backend/db/schema.py'
-      - 'backend/services/photo_identity.py'
-      - 'backend/services/pipeline.py'
-      - 'backend/services/storage.py'
-      - 'backend/services/shared_sync_*.py'
-      - 'backend/tests/test_shared_sync_smb.py'
-      - '.github/workflows/samba-transport-validation.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -24,7 +13,6 @@ concurrency:
 jobs:
   samba-transport:
     name: Verify two CIFS mounts against Samba
-    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
