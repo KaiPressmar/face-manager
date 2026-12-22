@@ -50,10 +50,10 @@ function modelPackageTask(kind: ModelKind, model: ModelPackage): BackgroundTaskV
     tone: unknown ? "attention" : running ? "active" : operation.state,
     animateUnknownProgress: true,
     summary: unknown ? "Der Modellstatus konnte nicht geladen werden."
-      : progress ? (progress.transfer ?? progress.label)
+      : progress ? progress.label
       : operation.state === "completed" ? "Das Modell ist installiert." : "Öffne die Modelleinstellungen für den nächsten Schritt.",
     error: operation.state === "failed" ? operation.error : undefined,
-    progress: progress?.percent ?? null, elapsedSeconds: null, etaSeconds: null,
+    progress: progress?.percent ?? null, progressDetail: progress?.transfer, elapsedSeconds: null, etaSeconds: null,
     finishedAt: running ? null : operation.finished_at,
     details: {
       href: navigationHash({ page: "settings", settingsSection: "modelle" }), label: "Modelleinstellungen öffnen",

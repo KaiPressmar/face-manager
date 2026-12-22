@@ -22,6 +22,7 @@ export type BackgroundTaskView = {
   issueCount?: number;
   tone: TaskTone;
   progress: number | null;
+  progressDetail?: string;
   etaSeconds: number | null;
   elapsedSeconds: number | null;
   finishedAt: string | null;

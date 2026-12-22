@@ -77,6 +77,7 @@ const ActivityTaskRow: FC<{
       </div>
       {task.summary && (task.animateUnknownProgress && task.controlState === "running" && task.progress === null
         ? <LoadingStatus>{task.summary}</LoadingStatus> : <p>{task.summary}</p>)}
+      {task.progressDetail && <p>{task.progressDetail}</p>}
       {task.unsupportedFormatSummary && <p data-import-format-summary>{task.unsupportedFormatSummary}</p>}
       {task.importResults && (task.importResults.photos > 0 || task.importResults.ready) && (
         <div className="activity-task__results">
