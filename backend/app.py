@@ -157,6 +157,7 @@ from .services.library_recovery import (
     LibraryRecoveryError, RestoreOutcome, commit_restore, recover_interrupted_restore,
 )
 from .services.library_restore import RestoreRejected, RestoreRuntime, restore_library
+from .services.library_worker_start import start_workers_after_recovery
 from .services.face_thumbnail_warmup import FaceThumbnailWarmupQueue
 from .services.face_action_history import FaceActionConflict, face_action_history, replay_face_action
 from .services.cache import AppCache, app_cache
@@ -1478,7 +1479,7 @@ async def lifespan(_app: FastAPI):
     assist_stop = threading.Event()
     assist_thread = None
     photo_work_watch = None
-    recovery_watch = None
+    recovery_start_task = None
     lan_access = getattr(_app.state, "lan_access", None)
 
     def start_library_workers() -> None:
@@ -1512,17 +1513,9 @@ async def lifespan(_app: FastAPI):
         _wake_photo_indexes()
         photo_work_watch = asyncio.create_task(_watch_photo_work())
 
-    async def start_after_recovery() -> None:
-        while True:
-            if not library.recovery_required and library.write_lock.acquire(blocking=False):
-                try:
-                    if not library.restoring and not library.recovery_required:
-                        start_library_workers()
-                        notify_clusters_changed("database_import")
-                        return
-                finally:
-                    library.write_lock.release()
-            await asyncio.sleep(0.25)
+    def start_recovered_library_workers() -> None:
+        start_library_workers()
+        notify_clusters_changed("database_import")
 
     photo_work.reopen()
     try:
@@ -1536,7 +1529,9 @@ async def lifespan(_app: FastAPI):
             schedule_preview_cache_cleanup()
             update_manager.cleanup_cache(get_data_root() / "updates", APP_VERSION)
             if library.recovery_required:
-                recovery_watch = asyncio.create_task(start_after_recovery())
+                recovery_start_task = asyncio.create_task(
+                    start_workers_after_recovery(library, start_recovered_library_workers),
+                )
             else:
                 start_library_workers()
             if lan_access is not None:
@@ -1552,9 +1547,9 @@ async def lifespan(_app: FastAPI):
         finally:
             photo_work.close()
             assist_stop.set()
-            if recovery_watch is not None:
-                recovery_watch.cancel()
-                await asyncio.gather(recovery_watch, return_exceptions=True)
+            if recovery_start_task is not None:
+                recovery_start_task.cancel()
+                await asyncio.gather(recovery_start_task, return_exceptions=True)
             if photo_work_watch is not None:
                 photo_work_watch.cancel()
                 await asyncio.gather(photo_work_watch, return_exceptions=True)
