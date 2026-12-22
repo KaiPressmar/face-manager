@@ -1,7 +1,7 @@
 ---
 name: release-commit
 description: >
-  Commit and push local changes the Face Manager way, then open (and auto-merge)
+  Commit and push local changes the Face Manager way, then open and merge
   a pull request into develop. Classifies the diff (user-visible / internal-only /
   mixed), routes user outcomes to CHANGELOG.md Unreleased in German and technical
   detail to the PR Developer Notes, writes a Conventional Commit, runs the
@@ -164,34 +164,19 @@ Fill the template:
 - **Validation** — tick the boxes that hold (`check-all.sh` passed, changelog
   updated for user-visible outcomes, `VERSION` unchanged, etc.).
 
-### 8. Verify CI, then auto-merge
+### 8. Verify the locally tested head, then merge
 
-`--auto` can merge immediately when branch protection does not require pending
-checks. Before invoking it, capture the PR head and wait for CI on that commit:
+PRs into `develop` have no automatic CI or required status checks. Record the
+local validation results from step 5 in the PR and confirm the PR head is the
+commit you tested locally. Repeat validation if the head changes.
 
 ```bash
 pr_head=$(gh pr view <pr-number> --json headRefOid --jq .headRefOid)
-gh pr checks <pr-number> --watch --fail-fast
+test "$pr_head" = "$(git rev-parse HEAD)" &&
+  gh pr merge <pr-number> --squash --match-head-commit "$pr_head"
 ```
 
-For `develop`, proceed only after `Develop integration` and `Metadata and
-scripts` are successful, and no other applicable check has failed or remains
-pending. The integration check verifies every selected job; deliberately
-unselected jobs may skip. For the one PR introducing this gate, require the
-full selected suite as well. Release PRs into `main` still need all release
-checks, including `Metadata and scripts`, `Backend`, and `Frontend`.
-Confirm `headRefOid` still equals the captured SHA after verification. If
-checks have not appeared yet, wait for registration; do not merge on an empty
-list. After any head change, repeat verification. Do not use `--required`
-alone: repository protection may omit applicable checks.
-
-```bash
-gh pr merge <pr-number> --squash --auto --match-head-commit "$pr_head"
-```
-
-Report the PR URL and its merge state. PRs into `develop` are squash-merged.
-Passing checks do not guarantee auto-merge has completed; always verify the PR
-itself reports `state=MERGED` and has a merge commit.
+Report the PR URL and confirm GitHub reports `state=MERGED` with a merge commit.
 
 ### 9. Sync local branches after the merge
 

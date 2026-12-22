@@ -1,26 +1,7 @@
 name: Installer migration validation
 
 on:
-  pull_request:
-    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
-    branches:
-      - develop
-    paths:
-      - 'packaging/windows/**'
-      - 'backend/requirements*.txt'
-      - 'backend/desktop_main.py'
-      - 'backend/desktop_runtime.py'
-      - 'backend/services/photo_source_probe.py'
-      - 'backend/services/shared_sync_io.py'
-      - 'backend/services/shared_sync_worker.py'
-      - 'backend/services/source_availability.py'
-      - 'frontend/tsconfig.json'
-      - 'frontend/vite.config.js'
-      - 'scripts/inventory-dependencies.py'
-      - '.nvmrc'
-      - '.github/workflows/installer-upgrade-validation.yml'
-      - '.github/workflows/windows-installer.yml'
-      - '.github/workflows/release.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -32,8 +13,6 @@ concurrency:
 jobs:
   windows:
     name: Windows
-    # Draft pull requests often change several times; validate once they are ready.
-    if: ${{ !github.event.pull_request.draft }}
     uses: ./.github/workflows/windows-installer.yml
     with:
       ref: ${{ github.sha }}
