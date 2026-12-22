@@ -190,6 +190,13 @@ module.exports = async function visualSearchFlow(browser, errors, newPage, webBa
     assert.equal(await shown(), 24);
     assert.equal(await weaker.count(), 0);
 
+    // A short strong list still reveals exactly one step, starting at the first weak match.
+    await searchAgain({ items: [...strong(3), ...weak(50)] });
+    await statusText(/^3 Treffer$/).waitFor();
+    await weaker.click();
+    await matchButton('Schwach', 1).and(page.locator(':focus')).waitFor();
+    await statusText('27 von 53 Treffern angezeigt').waitFor();
+
     // At the server cap the hint appears only for a last match that is shown at all.
     await searchAgain({ items: [...strong(30), ...weak(170)], truncated: true, candidates: 512 });
     await statusText('24 von 30 Treffern angezeigt').waitFor();

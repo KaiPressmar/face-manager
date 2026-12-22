@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Path as ApiPath
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..services import favorites
+from ..services.library_epoch import get_library_epoch
 from . import library
 
 router = APIRouter(prefix="/api")
@@ -19,14 +20,18 @@ class _FavoritesBody(BaseModel):
 
     favorite: bool
     image_ids: Annotated[list[_ImageId], Field(min_length=1, max_length=favorites.MAX_FAVORITE_IMAGES)]
+    library_id: str | None = None
 
 
-def _favorite_call(image_ids: list[int], favorite: bool, *, require_photo: bool = False) -> tuple[dict, int]:
+def _favorite_call(image_ids: list[int], favorite: bool, *, require_photo: bool = False,
+                   library_id: str | None = None) -> tuple[dict, int]:
     generation = library.get_generation()
     # The database restore takes the same operation lock before it replaces
     # the library. A write cannot commit into a newly imported database.
     with library.write_lock:
         library.get_generation(generation)
+        if library_id is not None and library_id != get_library_epoch():
+            raise HTTPException(409, "Die Bibliothek hat gewechselt. Wähle die Fotos erneut aus.")
         try:
             result = favorites.set_favorites(image_ids, favorite)
             if require_photo and not result["image_ids"]:
@@ -59,5 +64,5 @@ def remove_favorite(image_id: _ImagePath):
 
 @router.post("/favorites")
 def set_favorites(data: _FavoritesBody):
-    result, revision = _favorite_call(data.image_ids, data.favorite)
+    result, revision = _favorite_call(data.image_ids, data.favorite, library_id=data.library_id)
     return {**result, "revision": revision}

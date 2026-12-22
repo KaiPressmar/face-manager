@@ -9,6 +9,7 @@ Requests, nicht in diese Versionshinweise.
 
 ### Neu
 
+- Du kannst Fotos auch ohne eingerichtete Gesichtserkennung hinzufügen. Unter „Aktivitäten“ holst du die ausstehende Analyse nach, sobald das Modell eingerichtet ist.
 - Unter „Modelle einrichten“ bereitest du Gesichtserkennung, ähnliche Fotos und Inhaltssuche an einem Ort vor. Vorhandene Modelle werden erkannt; Downloads startest du selbst.
 - Unter „Bilder → Ordner verwalten“ kannst du einzelne Unterordner vom Import ausschließen und wieder einbeziehen, auch wenn sie gerade nicht erreichbar sind.
 - In der Ordnerverwaltung kannst du bereits importierte Fotos eines Zweigs aus der Bibliothek ausblenden und wieder einblenden, ohne Dateien oder Zuordnungen zu löschen. Die Vorschau zeigt dir, welche Fotos betroffen sind.
@@ -19,11 +20,11 @@ Requests, nicht in diese Versionshinweise.
 
 ### Verbessert
 
-- „Aktivitäten“ zeigt beim Installieren des Suchmodells den Übertragungsfortschritt und führt zur Inhaltssuche zurück.
+- „Aktivitäten“ zeigt, ob ein Modell übertragen, geprüft oder installiert wird, und führt zu den passenden Einstellungen. Auch wartende und pausierte Fotoindizes sind in der Übersicht erkennbar.
 - Bei Gesichtsvorschlägen siehst du, ob sie auf laufende Importe warten oder schon berechnet werden. Ist genau ein laufender Import der Grund, springst du direkt zu seinem Fortschritt. Bereits verfügbare Vorschläge kannst du inzwischen prüfen.
 - Unter „Mögliche Fehler“ siehst du, ob Face Manager noch wartet oder Gesichter prüft und wie viele bereits geprüft wurden. Aus „Aktivitäten“ gelangst du direkt zu den Hinweisen.
 - Unter „Aktivitäten“ findest du auch laufende Sicherungen, Wiederherstellungen und längere Sammelumbenennungen sowie den Weg zurück zur passenden Ansicht.
-- „Pro Person“ fragt vor dem Zuordnen nach, wenn viele der ausgewählten Gesichter in Gruppen liegen, die du noch nicht gesehen hast, und bietet an, nur die geladenen zuzuordnen. Mit „Zu den Gesichtern“ springst du per Tastatur direkt zur ersten Gruppe, und die Aktionsleiste verdeckt in niedrigen Fenstern oder bei starker Vergrößerung keine Gesichter mehr.
+- „Pro Person“ fragt vor dem Zuordnen nach, wenn du viele der ausgewählten Gesichter noch nicht gesehen hast. „Nur gesehene zuordnen“ übernimmt nur Gesichter, deren Vorschau bereits sichtbar war. Mit „Zu den Gesichtern“ springst du per Tastatur zur ersten Gruppe.
 - Nach einer Zuordnung nimmst du sie direkt in der Erfolgsmeldung mit „Zuordnung rückgängig“ zurück. Unter „Ohne Namen“ ist danach „Ganze Gruppe auswählen“ der nächsten Gruppe sofort bereit, und passt beim Tippen genau eine Person, übernimmt Enter ihren Namen.
 - Unter „Vorschläge“ springt die Ansicht nicht mehr von „Einzelne Gruppen“ zu „Pro Person“, während du dort arbeitest. Ein Hinweis bietet den Wechsel an.
 - Hat eine Person erst wenige zugeordnete Gesichter, erklärt „Pro Person“, warum es noch keine Vorschläge gibt, wie viele Gesichter aus verschiedenen Aufnahmen noch fehlen und wo passende Gruppen zu finden sind.
@@ -56,6 +57,10 @@ Requests, nicht in diese Versionshinweise.
 
 ### Behoben
 
+- Nach dem Löschen von Originalen kannst du fehlende Fotos gezielt je Bilderordner oder Unterordner prüfen und verwaiste Einträge nach einer Vorschau entfernen. Andere verfügbare Speicherorte und Originaldateien bleiben erhalten.
+- Eine aufgehobene Fotoauswahl bleibt leer, auch wenn gerade alle Treffer geladen werden. Die Zeitleiste springt auch bei erneuter Wahl desselben Monats zu dessen Anfang, und bei weiteren Suchtreffern landet der Tastaturfokus auf dem ersten neu angezeigten Foto.
+- „Abbrechen“ hält das Neuordnen unbenannter Gesichter auch dann an, wenn es gerade auf die Bibliothek wartet.
+- Bei einer unvollständigen Favoritenänderung siehst du, wie viele Fotos bestätigt wurden und für welche noch keine Bestätigung vorliegt.
 - Eine beschädigte Bibliothek wird im laufenden Betrieb nicht mehr automatisch durch eine leere ersetzt.
 - Der Fotovergleich zeigt für jedes Bild getrennt, ob das Original oder die Vorschau lädt. Ist ein Foto nicht erreichbar, kannst du es erneut laden, ohne den Vergleich zu schließen.
 - In sehr kleinen Fenstern sind das erste Foto im Personenprofil und die ersten Prüfhinweise wieder ohne Scrollen erreichbar.

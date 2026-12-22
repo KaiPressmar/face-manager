@@ -29,8 +29,14 @@ async function test(browser, errors, newPage, webBase, width, height) {
     return route.fulfill({ status: 202, json: { scheduled: true } });
   });
   await page.route('**/api/photo-sources/availability', route => route.fulfill({json: availability}));
+  const library = await (await page.request.get(webBase + '/api/library-identity')).json();
+  const managedId = 'c'.repeat(32);
+  await page.route('**/api/import-sources', route => route.fulfill({ json: {
+    library_id: library.library_id, sources: [{ id: managedId, folder_path: source }],
+  } }));
+  let queuedImportId = 'queued-folder';
   await page.route('**/api/imports', route => route.request().method() === 'POST'
-    ? route.fulfill({ status: 202, json: {id: 'queued-folder', status: 'queued'} })
+    ? route.fulfill({ status: 202, json: {id: queuedImportId, status: 'queued'} })
     : route.fulfill({ json: emptyQueue }));
   try {
     await page.goto(webBase + '/#/bilder');
@@ -55,6 +61,10 @@ async function test(browser, errors, newPage, webBase, width, height) {
     const warning = popup.getByRole('region', {name:'Foto-Speicherorte nicht erreichbar'});
     await warning.getByText(backup.path, {exact:true}).waitFor();
     await warning.getByText(source, {exact:true}).waitFor();
+    const sourceLink = warning.getByRole('link', {name:`Bilderordner ansehen: ${source}`, exact:true});
+    await sourceLink.waitFor();
+    assert.equal(await sourceLink.getAttribute('href'), `#/bilder/ordner/${managedId}`);
+    assert.equal(await warning.getByRole('link', {name:'Ordner verwalten', exact:true}).count(), 0);
     assert.equal(await close.evaluate(el => document.activeElement === el), true);
     assert.equal(await pointerHits(close), true);
     const recheck = warning.getByRole('button', {name:'Jetzt erneut prüfen', exact:true});
@@ -79,6 +89,7 @@ async function test(browser, errors, newPage, webBase, width, height) {
     await setUnavailable(backup, archive);
     await offlineTrigger.waitFor();
     await warning.getByText(archive.path, {exact:true}).waitFor();
+    assert.equal(await warning.getByRole('link', {name:'Ordner verwalten', exact:true}).getAttribute('href'), '#/bilder/ordner');
     assert.equal(await warning.getByText(backup.path, {exact:true}).count(), 0);
     await showWarnings.click();
     await warning.getByText(backup.path, {exact:true}).waitFor();
@@ -143,7 +154,10 @@ async function test(browser, errors, newPage, webBase, width, height) {
     await activityTrigger.and(page.locator(':focus')).waitFor();
     assert.equal(await toast.count(), 0);
     assert.ok(await pointerHits(close));
-    await page.mouse.click(10, height - 12);
+    const openBounds = await popup.boundingBox();
+    assert.ok(openBounds && openBounds.x > 0, "The popover needs an outside gutter");
+    // Stay in the window gutter, not halfway across the photo grid when the popup is right-aligned.
+    await page.mouse.click(Math.min(10, openBounds.x / 2), height - 12);
     await popup.waitFor({state:'hidden'});
 
     await page.getByRole('button', {name:'Bilder hinzufügen', exact:true}).click();
@@ -155,6 +169,28 @@ async function test(browser, errors, newPage, webBase, width, height) {
     await toast.waitFor({state:'hidden'});
     await activityTrigger.click();
     await popup.getByText('Bilder aus „Reisefotos“ hinzufügen', {exact:true}).waitFor();
+
+    await close.click();
+    await popup.waitFor({state:'hidden'});
+    queuedImportId = '1'.repeat(32);
+    const queueImport = async () => {
+      await page.getByRole('button', {name:'Bilder hinzufügen', exact:true}).click();
+      await input.fill(source);
+      await input.press('Enter');
+      await picker.getByRole('button', {name:'Ordner importieren', exact:true}).click();
+      await toast.waitFor();
+      await publish('imports', {...emptyQueue, jobs: [{...task, id: queuedImportId, status: 'queued', stage: null}]});
+    };
+    await queueImport();
+    await toast.getByRole('button', {name:'Aktivitäten öffnen', exact:true}).click();
+    await popup.locator(`[data-activity-task="import:${queuedImportId}"]:focus`).waitFor();
+    await close.click();
+    await popup.waitFor({state:'hidden'});
+
+    queuedImportId = '2'.repeat(32);
+    await queueImport();
+    await toast.getByRole('button', {name:'Ordner verwalten', exact:true}).click();
+    await page.waitForURL(`**/#/bilder/ordner/${managedId}`);
     console.log(`PASS activity notices ${width}×${height}: live updates, warning dismissal and recovery, hit testing, and completed import notices`);
   } finally { await page.close(); }
 }
@@ -260,9 +296,50 @@ async function liveAndSystemTasks(browser, errors, newPage, webBase, width, heig
   } finally { await page.close(); }
 }
 
+async function sharedFolderLinks(browser, errors, newPage, webBase) {
+  const page = await newPage(browser, 390, 844, errors);
+  const first = 'a'.repeat(32);
+  const second = 'b'.repeat(32);
+  const decision = { kind: 'unassigned', device: 'Beispielgerät' };
+  const makeCase = (folder_id, relative_path) => ({
+    id: folder_id, revision: 1, folder_id, relative_path, reason: 'different_decision',
+    can_resolve: false, local: decision, shared: decision,
+  });
+  const cases = [makeCase(first, 'erste.jpg'), makeCase(second, 'zweite.jpg')];
+  const folder = (id, name, conflict, resolution_pending = false) => ({
+    folder_id: id, source_path: '/demo/' + name, status: 'online', available: true,
+    conflict_count: 1, conflicts: [conflict], resolution_pending,
+  });
+  await page.route('**/api/shared-library', route => route.fulfill({ json: {
+    status: 'online', available: true, conflict_count: cases.length, conflicts: cases,
+    folders: [folder(first, 'Reise', cases[0], true), folder(second, 'Archiv', cases[1])],
+  } }));
+  try {
+    await page.goto(webBase + '/#/bilder');
+    await page.locator('.activity-center__trigger').click();
+    const popup = page.getByRole('region', {name:'Aktivitäten', exact: true});
+    const drilldown = popup.getByRole('link', {name:'Fälle für „Reise“ prüfen'});
+    await popup.getByText('Entscheidung zur Prüfung vorgemerkt', {exact:true}).waitFor();
+    assert.equal(await drilldown.getAttribute('href'), '#/gesichter-pruefen/abgleich/ordner/' + first);
+    await drilldown.click();
+    const scoped = page.getByRole('region', {name:'Abgleich prüfen · Reise'});
+    await scoped.getByText('erste.jpg', {exact:true}).waitFor();
+    assert.equal(await scoped.getByText('zweite.jpg', {exact:true}).count(), 0);
+    await scoped.getByRole('link', {name:'Alle Ordner ansehen'}).click();
+    const all = page.getByRole('region', {name:'Abgleich prüfen', exact:true});
+    await all.getByText('zweite.jpg', {exact:true}).waitFor();
+    await page.goto(webBase + '/#/gesichter-pruefen/abgleich/ordner/' + 'c'.repeat(32));
+    await all.getByText(/Fallliste für diesen Ordner ist nicht verfügbar/).waitFor();
+    await all.getByText('erste.jpg', {exact:true}).waitFor();
+    console.log('PASS activity links: folder-scoped shared conflicts, queued decision and missing-folder fallback');
+  } finally { await page.close(); }
+}
+
 module.exports = async function activityNoticeFlow(browser, errors, newPage, webBase) {
   await test(browser, errors, newPage, webBase, 1240, 800);
   await test(browser, errors, newPage, webBase, 390, 844);
+  await test(browser, errors, newPage, webBase, 320, 568);
   await liveAndSystemTasks(browser, errors, newPage, webBase, 1366, 768);
   await liveAndSystemTasks(browser, errors, newPage, webBase, 640, 360);
+  await sharedFolderLinks(browser, errors, newPage, webBase);
 };

@@ -10,6 +10,7 @@ import { pathBasename } from "../../utils/pathDisplay";
 import OpenPathFolder from "../settings/OpenPathFolder";
 import FolderPickerModal from "../shared/FolderPickerModal";
 import SourceFolderExclusions from "./SourceFolderExclusions";
+import FolderPathCleanup from "./FolderPathCleanup";
 import "./import-sources.css";
 
 const statusLabels: Record<ImportSource["status"], string> = {
@@ -318,6 +319,9 @@ export default function ImportSourcesWorkspace({ sourceId, onBack }: { sourceId?
                   excluded ? "Unterordner ausgeschlossen." : "Ausnahme entfernt.",
                   { feedback: { sourceId: source.id, field: "exclusions" } },
                 )} />
+              <FolderPathCleanup key={`cleanup:${snapshot.library_id}`} sourceId={source.id} libraryId={snapshot.library_id}
+                folder={folder} disabled={working || pending || Boolean(source.pending_path)}
+                followLatest={sourceId === source.id} />
               <div className="managed-sources__automation">
                 <div className="managed-sources__settings" role="group" aria-label={`Automatik für ${folder}`}>
                   <label><input type="checkbox" checked={source.auto_scan} aria-disabled={working}

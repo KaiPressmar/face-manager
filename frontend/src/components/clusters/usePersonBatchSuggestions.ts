@@ -384,7 +384,7 @@ export function usePersonBatchSuggestions({ enabled, visible, personId, echo, on
   /**
    * Accept the person's selection: by default every proposed face except the
    * excluded ones, also in groups not loaded yet; with "viewed" only the faces the
-   * reviewer has looked at (`viewedFaces`, default: all loaded ones). The queue
+   * reviewer has looked at (`viewedFaces` is required for this scope). The queue
    * moves on at once, unless faces stay open: a partly accepted person keeps its place
    * with the remaining faces. The write runs in order behind earlier ones and is split
    * into several calls when it exceeds the server limit.
@@ -395,7 +395,7 @@ export function usePersonBatchSuggestions({ enabled, visible, personId, echo, on
     if (!person || inFlight.current.has(id)) return false;
     const excluded = current.exclusions[id] ?? EMPTY_SET;
     const unavailable = current.unavailable;
-    const pool = scope === "viewed" && viewedFaces ? restrictToFaces(person.groups, viewedFaces) : person.groups;
+    const pool = scope === "viewed" ? restrictToFaces(person.groups, viewedFaces ?? EMPTY_SET) : person.groups;
     const loadedSelection = selectedBatchFaces(pool, excluded, unavailable);
     const complete = person.nextGroupOffset >= person.group_count;
     if ((!loadedSelection.length && (scope === "viewed" || complete))

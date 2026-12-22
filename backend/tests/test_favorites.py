@@ -151,6 +151,15 @@ class FavoriteWriteTest(FavoritesTestCase):
             self.assertEqual((nothing["image_ids"], nothing["changed"]), ([], 0))
         self.assertEqual(self._favorite_ids(), [])
 
+    def test_bulk_write_does_not_cross_a_library_switch(self):
+        self._photos([(1, 0, 0, None)])
+        request = favorite_api._FavoritesBody(favorite=True, image_ids=[1], library_id="older-library")
+        with patch.object(favorite_api, "get_library_epoch", return_value="current-library"):
+            with self.assertRaises(HTTPException) as changed:
+                favorite_api.set_favorites(request)
+        self.assertEqual(changed.exception.status_code, 409)
+        self.assertEqual(self._favorite_ids(), [])
+
     def test_limits_are_validated(self):
         for ids in ([], list(range(1, 10_002)), [0], [-3], [1.5], ["1"]):
             with self.subTest(ids=str(ids)[:20]), self.assertRaises(ValidationError):

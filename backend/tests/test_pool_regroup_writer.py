@@ -369,6 +369,42 @@ class PoolRegroupWriterTest(unittest.TestCase):
                 groups.setdefault(label, set()).add(faces[face_id])
         self.assertTrue(all(len(clusters) == 1 for clusters in groups.values()))
 
+    def test_cancel_at_writer_admission_does_not_commit_new_transaction(self):
+        for cancel_during_cleanup in (False, True):
+            with self.subTest(cancel_during_cleanup=cancel_during_cleanup):
+                self.path = self._copy(f"admission-{cancel_during_cleanup}.sqlite")
+                source = _seed_pool(self.path, clusters=30)
+                _, _, plan = self._plan(source, _random_plan(source, seed=5))
+                cancel = threading.Event()
+                completed_chunks = 0
+
+                def observe(phase, _seconds):
+                    nonlocal completed_chunks
+                    if phase == "writer_wait" and not cancel_during_cleanup:
+                        cancel.set()
+                    if phase == "write_transaction":
+                        completed_chunks += 1
+
+                def trace(statement):
+                    if statement == "BEGIN IMMEDIATE" and cancel_during_cleanup and completed_chunks:
+                        cancel.set()
+
+                connection = _connect(self.path)
+                try:
+                    connection.set_trace_callback(trace)
+                    result = write_pool_plan(
+                        connection, plan, max_faces=10_000, cancel_token=cancel, observe=observe,
+                        finish=lambda cur: reclustering._clear_dirty_recluster_person(cur, None),
+                    )
+                    self.assertFalse(connection.in_transaction)
+                    self.assertFalse(result.completed)
+                    self.assertEqual(result.transactions, int(cancel_during_cleanup))
+                    self.assertEqual(connection.execute("SELECT person_id FROM recluster_dirty_person").fetchone()[0], -1)
+                    current = dict(connection.execute("SELECT id, cluster_id FROM face").fetchall())
+                    self.assertEqual(current != source, cancel_during_cleanup)
+                finally:
+                    connection.close()
+
     def test_waits_for_quiet_writer_without_counting_as_busy_and_gives_up_when_stale(self):
         self.path = self._copy("pool.sqlite")
         source = _seed_pool(self.path, clusters=10)

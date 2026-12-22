@@ -24,7 +24,6 @@ import SemanticSearchSettings from "./SemanticSearchSettings";
 import VisualSearchSettings from "./VisualSearchSettings";
 import FaceModelSettings from "./FaceModelSettings";
 import type { SharedLibraryController } from "../../hooks/useSharedLibrary";
-import { useModalFocus } from "../../hooks/useModalFocus";
 import { useUbuntuUpdateOutcome } from "../../hooks/useUbuntuUpdateOutcome";
 import { useUiPreferences } from "../../hooks/useUiPreferences";
 import { countWithLabel } from "../../utils/germanFormatting";
@@ -39,6 +38,7 @@ import {
   type ReviewedImagePathCleanupStatus,
 } from "../../utils/libraryMaintenance";
 import RestoreConfirmation from "./RestoreConfirmation";
+import ImagePathCleanupPreviewDialog from "./ImagePathCleanupPreviewDialog";
 import { beginOperationActivity } from "../import/operationActivity";
 import OperationActivityLink from "../import/OperationActivityLink";
 import ConfirmActionDialog from "../shared/ConfirmActionDialog";
@@ -178,7 +178,7 @@ const MAINTENANCE_DESTINATIONS = [
   { id: "settings-sicherung", label: "Sicherung" },
   { id: "shared-library-title", label: "Gemeinsame Ordner" },
   { id: "settings-speicherorte", label: "Speicherorte und Vorschauen" },
-  { id: "settings-models", label: "Modelle" },
+  { id: "settings-modelle", label: "Modelle" },
   { id: "settings-archivkorrektur", label: "Aussortierte Gesichter" },
   { id: "settings-diagnostics", label: "Diagnose" },
 ];
@@ -206,8 +206,6 @@ const ImagePathCleanupCard = React.memo(function ImagePathCleanupCard({
   const [statusUnavailable, setStatusUnavailable] = useState(false);
   const [starting, setStarting] = useState(false);
   const [confirmRemoval, setConfirmRemoval] = useState(false);
-  const confirmation = useRef<HTMLElement>(null);
-  useModalFocus(confirmation, () => setConfirmRemoval(false), true, active && confirmRemoval);
 
   useEffect(() => {
     if (!active) return;
@@ -237,7 +235,7 @@ const ImagePathCleanupCard = React.memo(function ImagePathCleanupCard({
   }, [active, revision, setPathCleanup]);
 
   const running = starting || pathCleanup?.status === "queued" || pathCleanup?.status === "running";
-  const review = pathCleanup?.review;
+  const review = !pathCleanup?.scope ? pathCleanup?.review : null;
   const start = async (operation: "check" | "review" | { token: string }) => {
     if (running) return;
     setConfirmRemoval(operation === "review");
@@ -247,7 +245,7 @@ const ImagePathCleanupCard = React.memo(function ImagePathCleanupCard({
       const request = operation === "check" ? startImagePathCleanup(false) : operation === "review" ?
         reviewImagePathCleanup() : applyImagePathCleanup(operation.token);
       const next = await request;
-      if (operation === "review" && next.reason !== "manual_review") {
+      if (operation === "review" && (next.reason !== "manual_review" || next.scope)) {
         setError("Es läuft bereits eine andere Prüfung. Versuche es danach erneut.");
       }
       setPathCleanup(next);
@@ -283,6 +281,10 @@ const ImagePathCleanupCard = React.memo(function ImagePathCleanupCard({
       summary = "Noch keine Pfadprüfung in dieser Sitzung ausgeführt.";
       break;
   }
+  if (pathCleanup?.scope) {
+    summary = running ? "In der Ordnerverwaltung läuft eine Speicherortprüfung."
+      : "Die letzte Prüfung betraf nur einen Bilderordner.";
+  }
 
   return (
     <section className="settings-card">
@@ -293,7 +295,7 @@ const ImagePathCleanupCard = React.memo(function ImagePathCleanupCard({
         <button className="secondary-button" type="button" onClick={() => void start("check")} disabled={running}>
           {running ? "Pfadprüfung läuft…" : "Speicherorte prüfen"}
         </button>
-        {Boolean(pathCleanup?.last_check?.unavailable_paths || pathCleanup?.unavailable_paths) && (
+        {Boolean(pathCleanup?.last_check?.unavailable_paths || (!pathCleanup?.scope && pathCleanup?.unavailable_paths)) && (
           <button className="secondary-button" type="button" onClick={() => void start("review")} disabled={running}>
             Bereinigung prüfen
           </button>
@@ -303,34 +305,9 @@ const ImagePathCleanupCard = React.memo(function ImagePathCleanupCard({
       {statusUnavailable && !error && <p className="settings-feedback settings-feedback--error" role="alert">
         Der Stand der Pfadprüfung konnte nicht geladen werden.
       </p>}
-      {active && confirmRemoval && <div className="modal-backdrop">
-        <section ref={confirmation} className="settings-card library-maintenance-dialog"
-          role="dialog" aria-modal="true" aria-labelledby="remove-missing-photos-title">
-          <h2 id="remove-missing-photos-title">Auswirkungen der Bereinigung</h2>
-          <p>Die Bereinigung entfernt Einträge aus der Bibliothek. Fehlt der letzte Speicherort eines Fotos, werden dessen Gesichter, Zuordnungen, Albumzugehörigkeiten und Favoriten-Markierung entfernt.</p>
-          {error ? <p role="alert">{error}</p> : running ? <p role="status">Die Auswirkungen werden geprüft…</p>
-            : review && review.paths > 0 ? <>
-              <ul>
-                <li>{countWithLabel(review.paths, "fehlender Speicherort", "fehlende Speicherorte")}</li>
-                <li>{countWithLabel(review.photos, "Foto vollständig betroffen", "Fotos vollständig betroffen")}</li>
-                <li>{countWithLabel(review.faces, "Gesicht", "Gesichter")}, davon {countWithLabel(review.assignments,
-                  "bestätigte Personenzuordnung", "bestätigte Personenzuordnungen")}</li>
-                <li>{countWithLabel(review.album_memberships, "Albumzugehörigkeit", "Albumzugehörigkeiten")}
-                  {review.album_covers > 0 && `, ${countWithLabel(review.album_covers, "Albumtitelbild", "Albumtitelbilder")}`}
-                  {(review.favorites ?? 0) > 0 && `, ${countWithLabel(review.favorites ?? 0, "Favorit", "Favoriten")}`}</li>
-              </ul>
-              <p>Face Manager prüft diese Auswahl vor dem Entfernen erneut. Bei Änderungen ist eine neue Vorschau erforderlich.</p>
-            </> : pathCleanup?.status === "failed" ? <p role="alert">Die Vorschau konnte nicht erstellt werden.</p>
-              : <p>Es gibt keine sicher entfernbaren Einträge. Nicht erreichbare Laufwerke bleiben geschützt.</p>}
-          <div className="settings-actions">
-            <button type="button" className="secondary-button" data-initial-focus
-              onClick={() => setConfirmRemoval(false)}>Abbrechen</button>
-            <button type="button" className="primary-button settings-cleanup-confirmation"
-              disabled={running || !review?.paths || Boolean(error)}
-              onClick={() => review && void start({ token: review.token })}>Fehlende Einträge entfernen</button>
-          </div>
-        </section>
-      </div>}
+      {active && confirmRemoval && <ImagePathCleanupPreviewDialog busy={running} review={review}
+        error={error || (pathCleanup?.status === "failed" ? "Die Vorschau konnte nicht erstellt werden." : null)}
+        onClose={() => setConfirmRemoval(false)} onConfirm={(token) => void start({ token })} />}
     </section>
   );
 });
@@ -546,7 +523,7 @@ const SettingsPage: React.FC<{
       if (!target || target.closest("[inert]")) return;
       target.scrollIntoView({ block: "start" });
       if (activeSection && (focusSection.current === activeSection
-        || ["speicherorte", "inhaltssuche", "sicherung", "archivkorrektur"].includes(activeSection))) {
+        || ["speicherorte", "inhaltssuche", "modelle", "sicherung", "archivkorrektur"].includes(activeSection))) {
         focusSection.current = undefined;
         (target.matches("h3") ? target : target.querySelector<HTMLElement>("h2"))?.focus({ preventScroll: true });
       }
@@ -1594,7 +1571,7 @@ const SettingsPage: React.FC<{
             </div>
 
             {active && <div className="settings-maintenance-group">
-              <h3 id="settings-models" tabIndex={-1}>Modelle</h3>
+              <h3 id="settings-modelle" tabIndex={-1}>Modelle</h3>
               <FaceModelSettings />
               <VisualSearchSettings key={`${settings?.library_id}-visual`} />
               <SemanticSearchSettings key={`${settings?.library_id}-semantic`} />

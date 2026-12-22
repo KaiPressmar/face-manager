@@ -1,25 +1,40 @@
 import { useRef, useState } from "react";
+import { showActivity } from "../import/activityNavigation";
 import LoadingStatus from "../shared/LoadingStatus";
+import { modelPackageActivityId, modelPackageProgress } from "./modelPackageActivity";
 import type { ModelPackage } from "./useModelPackage";
 import "./model-setup.css";
 
-function PackageStatus({ model }: { model: ModelPackage }) {
+function PackageStatus({ model, onLeave }: { model: ModelPackage; onLeave?: () => void }) {
+  const operation = model.operation;
+  const progress = operation?.state === "running" && !model.readError ? modelPackageProgress(operation) : undefined;
   return <>
     {model.error && <p role="alert">
       {model.error}{" "}
-      {model.installed === undefined && <button type="button" className="secondary-button" onClick={model.retry}>
+      {(model.installed === undefined || model.readError) && <button type="button" className="secondary-button" onClick={model.retry}>
         Status erneut laden
       </button>}
     </p>}
-    {model.installed === undefined && !model.error && <LoadingStatus>Modellstatus wird geprüft …</LoadingStatus>}
-    {model.installed && <p role="status">Modell installiert.</p>}
+    {progress && <>
+      <LoadingStatus>{progress.label}</LoadingStatus>
+      {progress.transfer && <p>{progress.transfer}</p>}
+      {progress.percent !== null && <progress max={100} value={progress.percent} aria-label="Modellübertragung" />}
+    </>}
+    {model.pending && !operation && !model.error && <LoadingStatus>Modelleinrichtung wird gestartet …</LoadingStatus>}
+    {model.installed === undefined && !model.busy && !model.error && <LoadingStatus>Modellstatus wird geprüft …</LoadingStatus>}
+    {model.installed && !model.busy && <p role="status">Modell installiert.</p>}
+    {operation?.state === "running" && <button type="button" className="secondary-button" onClick={() => {
+      onLeave?.();
+      showActivity(modelPackageActivityId(operation));
+    }}>In Aktivitäten ansehen</button>}
   </>;
 }
 
-export function FaceModelSetup({ model, collapsible = false, allowReplacement = false }: {
+export function FaceModelSetup({ model, collapsible = false, allowReplacement = false, onLeave }: {
   model: ModelPackage;
   collapsible?: boolean;
   allowReplacement?: boolean;
+  onLeave?: () => void;
 }) {
   const [authorized, setAuthorized] = useState(false);
   const [file, setFile] = useState<File>();
@@ -54,11 +69,10 @@ export function FaceModelSetup({ model, collapsible = false, allowReplacement = 
             onClick={() => void importFile()}>Gesichtsmodell importieren</button>
         </div>
       </div>
-      {model.busy && <LoadingStatus>Gesichtsmodell wird geprüft und installiert …</LoadingStatus>}
   </>;
 
   return <>
-    <PackageStatus model={model} />
+    <PackageStatus model={model} onLeave={onLeave} />
     {model.installed === false && <>
       <p>Für die Gesichtsanalyse neuer Fotos wird <code>buffalo_l</code> benötigt.
         Die öffentliche Freigabe von{" "}
@@ -74,14 +88,15 @@ export function FaceModelSetup({ model, collapsible = false, allowReplacement = 
   </>;
 }
 
-export function VisualModelSetup({ model, showInstalled = true, onInstalled }: {
+export function VisualModelSetup({ model, showInstalled = true, onInstalled, onLeave }: {
   model: ModelPackage;
   showInstalled?: boolean;
   onInstalled?: () => void;
+  onLeave?: () => void;
 }) {
   if (model.installed && showInstalled === false) return null;
   return <>
-    <PackageStatus model={model} />
+    <PackageStatus model={model} onLeave={onLeave} />
     {model.installed === false && <>
       <p>Einmaliger Download: etwa 14 MB. Modell:{" "}
         <a href="https://docs.pytorch.org/vision/stable/models/generated/torchvision.models.mobilenet_v2.html"
@@ -90,7 +105,6 @@ export function VisualModelSetup({ model, showInstalled = true, onInstalled }: {
           target="_blank" rel="noreferrer">Hinweise zu den Gewichten</a>.</p>
       <button type="button" className="secondary-button" disabled={model.busy}
         onClick={async () => { if (await model.install()) onInstalled?.(); }}>Modell für ähnliche Fotos herunterladen</button>
-      {model.busy && <LoadingStatus>Modell für ähnliche Fotos wird heruntergeladen …</LoadingStatus>}
     </>}
   </>;
 }

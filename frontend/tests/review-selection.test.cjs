@@ -112,7 +112,8 @@ test('the total to accept counts faces in groups not seen yet', () => {
   assert.equal(selection.selectedTotal(120, loaded, new Set()), 120);
   assert.equal(selection.selectedTotal(120, loaded, new Set([1, 4])), 118);
   assert.equal(selection.selectedTotal(120, loaded, new Set([1]), new Set([1, 2])), 118, 'An excluded face without preview counts once');
-  assert.equal(selection.selectedTotal(2, loaded, new Set([1, 2, 3])), 0);
+  assert.equal(selection.selectedTotal(5, loaded, new Set([1, 2, 3, 6, 7])), 1,
+    'Stale exclusions that no longer fit in the unloaded count cannot hide a known selected face');
 });
 
 test('an accepted person stays hidden while only left-out faces are listed', () => {
@@ -129,34 +130,14 @@ test('an accepted person stays hidden while only left-out faces are listed', () 
 
 const groupOf = (cluster_id, count, start) => group(cluster_id, Array.from({ length: count }, (_, index) => start + index));
 
-test('unseen faces are those of groups never on screen and those behind „weitere anzeigen“', () => {
-  const groups = [groupOf(1, 30, 100), groupOf(2, 3, 200), groupOf(3, 2, 300)];
-  const seen = new Set(['group-1']);
-  // Group 1 was seen but shows only 24 of its 30 faces; groups 2 and 3 were never on screen.
-  assert.equal(selection.countUnseenFaces(groups, seen, new Set(), new Set()), 6 + 3 + 2);
-  // Opening „weitere anzeigen“ shows the rest of group 1; an expanded group counts as seen.
-  assert.equal(selection.countUnseenFaces(groups, seen, new Set(['group-1', 'group-2']), new Set()), 2);
-  assert.equal(selection.countUnseenFaces(groups, new Set(), new Set(['group-1']), new Set()), 5);
-  // Excluded faces and faces without a preview are not part of the selection and never count.
-  assert.equal(selection.countUnseenFaces(groups, seen, new Set(), new Set([129, 200]), new Set([201])), 5 + 1 + 2);
-  assert.equal(selection.countUnseenFaces([], seen, new Set(), new Set()), 0);
-  // The page size of a group is a parameter, so the rule follows the display.
-  assert.equal(selection.countUnseenFaces(groups, seen, new Set(), new Set(), new Set(), 10), 20 + 3 + 2);
-  assert.equal(selection.FACES_PER_GROUP, 24);
-});
-
-test('only faces in seen or expanded groups count as viewed', () => {
+test('viewed-only assignment respects exact face IDs, not the rest of a group', () => {
   const groups = [groupOf(1, 30, 100), groupOf(2, 3, 200), group(null, [900])];
-  const viewed = selection.viewedBatchFaces(groups, new Set(['group-1', 'faces-900']), new Set(['group-2']));
-  assert.equal(viewed.size, 24 + 3 + 1);
-  assert.equal(viewed.has(123), true);
-  assert.equal(viewed.has(124), false, 'A face behind „weitere anzeigen“ was not viewed');
-  assert.equal(viewed.has(201), true);
+  const viewed = new Set([100, 123, 129, 200, 201, 202, 999]);
   const restricted = selection.restrictToFaces(groups, viewed);
-  assert.deepEqual(restricted.map((item) => item.face_ids.length), [24, 3, 1]);
+  assert.deepEqual(restricted.map((item) => item.face_ids), [[100, 123, 129], [200, 201, 202]]);
   assert.equal(restricted[1], groups[1], 'An untouched group is kept as it is');
-  // Accepting only the viewed faces plans no call for faces nobody looked at.
-  assert.deepEqual(selection.planAcceptChunks(restricted, new Set([100])).flat().length, 27);
+  assert.deepEqual(selection.planAcceptChunks(restricted, new Set([100]), new Set([201])).flat(), [123, 129, 200, 202]);
+  assert.deepEqual(selection.restrictToFaces(groups, new Set()), []);
 });
 
 test('a partial accept keeps the person in place with fewer faces and groups', () => {

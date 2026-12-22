@@ -31,7 +31,7 @@ const openReview = { destination: "review", label: "Gesichter prüfen öffnen" }
 export const introduction: readonly HelpStep[] = [
   {
     title: "Bilder hinzufügen",
-    text: "Wähle einen oder mehrere Bilderordner. Face Manager fügt die Fotos deiner Bibliothek hinzu und sucht im Hintergrund nach Gesichtern.",
+    text: "Wähle einen oder mehrere Bilderordner. Ohne Gesichtsmodell fügt Face Manager die Fotos trotzdem hinzu. Nach der Einrichtung kannst du die Gesichtsanalyse unter „Aktivitäten“ starten.",
     anchors: ["import"],
     action: openImport,
   },
@@ -84,7 +84,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       {
         title: "Ordner im Blick behalten",
         text: "Öffne unter „Bilder“ die Ordnerverwaltung. Mit „Ordner hinzufügen“ kannst du Fotos importieren oder einen Ordner nur merken. Unter „Unterordner und Ausnahmen“ schließt du einen Zweig auch dann aus, wenn er gerade nicht erreichbar ist. Bereits importierte Fotos bleiben erhalten.",
-        note: "„Aus Bibliothek ausblenden …“ zeigt vorher, welche importierten Fotos verborgen werden. Dateien, Zuordnungen und Importregeln bleiben unverändert. Bei einem verschobenen Ordner wähle dagegen „Speicherort ändern“.",
+        note: "„Aus Bibliothek ausblenden …“ zeigt vorher, welche importierten Fotos verborgen werden. Dateien, Zuordnungen und Importregeln bleiben unverändert. Für gelöschte Originale prüfst du die Speicherorte des Ordners oder Unterordners erst in einer Vorschau. Bei einem verschobenen Ordner wähle „Speicherort ändern“.",
         anchors: ["folders"],
       },
       {
@@ -108,7 +108,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       },
       {
         title: "Mehrere Fotos auswählen",
-        text: "Wähle „Fotos auswählen“ und markiere Fotos. Unter „Mehr“ wählst du mit „Bisher gezeigte N wählen“ die aktuell geladenen Fotos. „Alle N Treffer wählen“ nimmt alle Treffer der Suche oder des Filters dazu, auch wenn sie noch nicht angezeigt werden.",
+        text: "Wähle „Fotos auswählen“ und markiere Fotos. Unter „Mehr“ wählst du mit „Bisher gezeigte N wählen“ die aktuell geladenen Fotos. „Alle N Treffer wählen“ nimmt alle Treffer der Suche oder des Filters dazu, auch wenn sie noch nicht angezeigt werden. Mit „Abbrechen“ stoppst du das Laden und behältst deine bisherige Auswahl.",
         note: "Bei sehr vielen Treffern begrenzt Face Manager die Auswahl und nennt die Zahl im Button. Mit genau zwei markierten Fotos öffnet „Fotos vergleichen“ den direkten Vergleich. Ist ein Original nicht erreichbar, bleibt das andere Foto nutzbar; „Original erneut laden“ versucht es nur für das betroffene Bild erneut.",
         emptyLibraryNote: "Sobald deine Bibliothek Fotos enthält, kannst du Fotos auswählen.",
         anchors: ["photo-search"],
@@ -140,7 +140,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       {
         title: "Namensvorschläge prüfen",
         text: "Unter „Vorschläge“ zeigt „Pro Person“ alle Gesichter, die zu einer Person passen, vorausgewählt auf einer Karte. Wähle Unpassendes per Klick oder Leertaste ab, mit X eine ganze Gruppe, und ordne den Rest mit Enter zu. „Nicht diese Person“ schlägt die abgewählten Gesichter nicht erneut vor. Unter „Mehr“ und „Mögliche Fehler“ vergleichst und korrigierst du bestehende Zuordnungen anhand der Originalfotos.",
-        note: "J und K springen zur nächsten oder vorigen Gruppe. Hast du viele der ausgewählten Gesichter noch nicht gesehen, etwa weil sie weiter unten oder in noch nicht geladenen Gruppen liegen, fragt Face Manager vor dem Zuordnen nach und bietet „Nur gesehene zuordnen“ an. Nach dem Zuordnen macht „Zuordnung rückgängig“ (oder Strg+Z) die Änderung rückgängig. Unter „Einzelne Gruppen“ prüfst du Vorschläge Gruppe für Gruppe und nutzt „Person suchen“ oder „Sortierung“. Bei einem Widerspruch führt „Ersten Widerspruch anzeigen“ zum ersten betroffenen Ausschnitt.",
+        note: "J und K springen zur nächsten oder vorigen Gruppe. Hast du viele der ausgewählten Gesichter noch nicht gesehen, etwa weil sie weiter unten oder in noch nicht geladenen Gruppen liegen, fragt Face Manager vor dem Zuordnen nach. „Nur gesehene zuordnen“ übernimmt nur Gesichter, deren Vorschau bereits sichtbar war. Nach dem Zuordnen macht „Zuordnung rückgängig“ (oder Strg+Z) die Änderung rückgängig. Unter „Einzelne Gruppen“ prüfst du Vorschläge Gruppe für Gruppe und nutzt „Person suchen“ oder „Sortierung“. Bei einem Widerspruch führt „Ersten Widerspruch anzeigen“ zum ersten betroffenen Ausschnitt.",
         anchors: ["suggestions"],
         advance: { destination: "unnamed", label: "Ohne Namen öffnen und weiter" },
       },
@@ -259,7 +259,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
     steps: [
       {
         title: "Aktivitäten ansehen",
-        text: "Unter „Aktuell“ findest du laufende Aufgaben wie den Download des Suchmodells. „Mögliche Fehler ansehen“ führt zu den verfügbaren Prüfhinweisen. Wartet ein Vorschlag auf genau einen laufenden Import, führt „Import ansehen“ zu dessen Fortschritt. Unter „Zuletzt beendet“ stehen die Ergebnisse. Ausgelassene Bildformate stehen im Importergebnis. Unter „Betroffene Pfade ansehen“ siehst du die beim Import erfassten Fehler. Screenreader melden, wenn Hintergrundaufgaben starten oder alle abgeschlossen sind.",
+        text: "Unter „Aktuell“ findest du laufende Aufgaben wie die Übertragung, Prüfung und Installation eines Modells. Die Modelleinstellungen erreichst du von dort direkt. „Mögliche Fehler ansehen“ führt zu den verfügbaren Prüfhinweisen. Wartet ein Vorschlag auf genau einen laufenden Import, führt „Import ansehen“ zu dessen Fortschritt. Unter „Zuletzt beendet“ stehen die Ergebnisse. Ausgelassene Bildformate stehen im Importergebnis. Unter „Betroffene Pfade ansehen“ siehst du die beim Import erfassten Fehler. Screenreader melden, wenn Hintergrundaufgaben starten oder alle abgeschlossen sind.",
         note: "Öffne nach dem Import „Fotos ansehen“ oder „Neue Gesichter prüfen“. Hintergrundaufgaben wie das Ordnen von Gesichtsgruppen oder das Vorbereiten von Bildvorschauen kannst du mit „Anhalten“ stoppen; nur Importe brechen mit „Abbrechen“ ab. Ändert eine Zuordnung von dir eine mit „Jetzt neu ordnen“ gestartete Gruppierung, steht dort „Pausiert wegen deiner Änderung – wird automatisch fortgesetzt“. Die automatische Neuordnung im Hintergrund läuft weiter und lässt Gesichter aus, die du gerade geändert hast. Unter „Rechenleistung“ siehst du, ob Face Manager den Prozessor oder die Grafikkarte zur Erkennung verwendet.",
         anchors: ["activities"],
         action: openActivities,

@@ -213,6 +213,27 @@ module.exports = async function favoritesFlow(browser, errors, newPage, webBase)
     const toolbarBox = await compactToolbarHeart.boundingBox();
     assert.ok(toolbarBox && toolbarBox.x >= 0 && toolbarBox.x + toolbarBox.width <= 390, 'Compact gallery heart is clipped');
 
+    // The response can confirm fewer photos than were selected (e.g. a photo was removed concurrently).
+    await page.goto(`${webBase}/#/bilder`);
+    await heart(a).and(page.locator('[aria-pressed="true"]')).waitFor();
+    await page.getByRole('button', { name: 'Fotos auswählen', exact: true }).click();
+    for (const id of [a, b]) {
+      await page.locator(`[data-image-id="${id}"]`).getByRole('button', { name: / auswählen$/ }).click();
+    }
+    await page.route('**/api/favorites', async (route) => {
+      const payload = route.request().postDataJSON();
+      assert.deepEqual(new Set(payload.image_ids), new Set([a, b]));
+      assert.equal(payload.favorite, false);
+      const response = await route.fetch({ postData: { ...payload, image_ids: [a] } });
+      await route.fulfill({ response });
+    }, { times: 1 });
+    await page.locator('.photo-selection-more').getByRole('button', { name: 'Mehr', exact: true }).click();
+    await page.getByRole('button', { name: 'Aus Favoriten', exact: true }).click();
+    await page.getByRole('alert').filter({ hasText: '1 Foto bestätigt. 1 Foto nicht bestätigt.' }).waitFor();
+    await endSelection.click();
+    await heart(a).and(page.locator('[aria-pressed="false"]')).waitFor();
+    await heart(b).and(page.locator('[aria-pressed="true"]')).waitFor();
+
     console.log('PASS favorites: tile heart, filter chip, gallery F key, multi selection, context menu, saved filter, map filter, compact window');
   } finally {
     await clearFavorites().catch(() => {});

@@ -1,3 +1,5 @@
+import base64
+import json
 import tempfile
 import unittest
 from contextlib import closing, nullcontext
@@ -656,6 +658,22 @@ class PersonSuggestionTest(unittest.TestCase):
         self.assertEqual(client.get("/api/person-suggestions", params={"fields": "ids"}).status_code, 422)
         for cursor in ("x", "WzFd", "WyJhIiwxLDIsIjMiXQ"):
             self.assertEqual(client.get("/api/person-suggestions", params={"cursor": cursor}).status_code, 400)
+
+    def test_numeric_cursor_fields_must_be_bindable(self):
+        self._many_suggestions(anna_groups=1, zoe_groups=0)
+        client = self._client()
+        for confidence, count, cluster_id in (
+            (0.8, 2**63, 1),
+            (0.8, 1, -(2**63) - 1),
+            (10**400, 1, 1),
+            (float("nan"), 1, 1),
+            (float("inf"), 1, 1),
+        ):
+            with self.subTest(confidence=confidence, count=count, cluster_id=cluster_id):
+                fields = json.dumps(["Anna", confidence, count, cluster_id]).encode()
+                cursor = base64.urlsafe_b64encode(fields).decode().rstrip("=")
+                response = client.get("/api/person-suggestions", params={"cursor": cursor})
+                self.assertEqual(response.status_code, 400)
 
     def test_cursor_keeps_its_place_when_suggestions_go_and_the_generation_tells_a_new_list(self):
         full = self._many_suggestions(anna_groups=4, zoe_groups=2)

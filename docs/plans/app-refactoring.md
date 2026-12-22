@@ -54,6 +54,18 @@ Produktentscheidungen aus den vorhandenen Fachplänen.
   [Aktivitäten](activities-across-app.md) gelten die jeweiligen Produktpläne;
   das Refactoring liefert ihre technischen Voraussetzungen, kein konkurrierendes UI.
 
+## Umsetzungsstand der Bibliotheksgrenze
+
+Der neutrale Bibliotheksepochendienst und die Verbindungs-/Recovery-Grenze sind bereits im Einsatz.
+Der HTTP-Endpunkt zur Wiederherstellung delegiert den Anwendungsfall an
+[library_restore.py](../../backend/services/library_restore.py). Der App-Lifespan besitzt weiterhin die
+Recovery-Task; die Warte- und Sperrlogik liegt in
+[library_worker_start.py](../../backend/services/library_worker_start.py).
+Die Reihenfolge der bestehenden Worker und der Wiederherstellungsvertrag bleiben gleich.
+
+Dies ist noch keine instanzgebundene Worker-Verwaltung. Die übrigen
+Fachgrenzen sowie ihre nativen Abnahmen folgen der Reihenfolge unten.
+
 ## Auslieferbare Arbeitspakete
 
 Jede Zeile ist eine Abfolge kleiner, für sich veröffentlichbarer PRs. Innerhalb

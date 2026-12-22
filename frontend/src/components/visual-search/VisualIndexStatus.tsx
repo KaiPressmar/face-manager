@@ -95,10 +95,10 @@ export function VisualIndexStatusProvider({ children }: { children: ReactNode })
   return <VisualIndexContext.Provider value={value}>{children}</VisualIndexContext.Provider>;
 }
 
-export function useVisualIndexStatus() {
+export function useVisualIndexStatus(active = true) {
   const value = useContext(VisualIndexContext);
   const observe = value?.observe;
-  useEffect(() => observe?.(), [observe]);
+  useEffect(() => active ? observe?.() : undefined, [active, observe]);
   if (!value) throw new Error("VisualIndexStatusProvider is required");
   return value;
 }

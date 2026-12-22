@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
-import { fetchImageTimeline, type FetchImagesParams, type ImageTimeline } from "../../utils/api";
+import { fetchImageTimeline, type ImageTimeline } from "../../utils/api";
 import { countWithLabel } from "../../utils/germanFormatting";
+import type { PhotoListQuery } from "./useSelectAllPhotos";
 
 /** "2024-03" as "März 2024". */
 export function monthLabel(month: string) {
@@ -14,7 +15,7 @@ const validMonth = (month: string | null): month is string => month !== null && 
 
 interface PhotoTimelineFilterProps {
   /** Same filters as the photo list; the timeline follows its sort order. */
-  query: Omit<FetchImagesParams, "limit" | "offset" | "signal" | "prefetch">;
+  query: PhotoListQuery;
   /** Changes with the list's filters, so a remembered timeline is not reused for another list. */
   filterKey: string;
   /** Starts the list at `offset`, the position of the first photo of `month` (null: photos without a file date). */
@@ -85,7 +86,7 @@ export default function PhotoTimelineFilter({ query, filterKey, onJump }: PhotoT
     }
     if (shownGeneration && fresh.generation !== shownGeneration) setState({ status: "idle", timeline: fresh });
     onJump(bucket.offset, month);
-    details.current?.querySelector("summary")?.focus();
+    details.current?.querySelector("summary")?.focus({ preventScroll: true });
     if (details.current) details.current.open = false;
   };
 

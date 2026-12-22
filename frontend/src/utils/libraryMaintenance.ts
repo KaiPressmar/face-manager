@@ -1,4 +1,5 @@
-import { API_BASE, apiFetch, readApiError, requestJson, requestOk, type ImagePathCleanupStatus } from "./api";
+import { API_BASE, apiFetch, readApiError, requestJson, requestOk, type ImagePathCleanupScope,
+  type ImagePathCleanupStatus } from "./api";
 
 export async function fetchLibraryExportStatus(): Promise<{ generated_at: string | null }> {
   const response = await apiFetch(`${API_BASE}/database/export-status`);
@@ -36,6 +37,17 @@ async function requestCleanup(suffix: string, token?: string): Promise<ReviewedI
 
 export const reviewImagePathCleanup = () => requestCleanup("review");
 export const applyImagePathCleanup = (token: string) => requestCleanup("removal", token);
+
+export function requestFolderImagePathCleanup(
+  scope: ImagePathCleanupScope, signal: AbortSignal, token?: string,
+): Promise<ReviewedImagePathCleanupStatus> {
+  return requestJson(`${API_BASE}/maintenance/image-paths/folder/${token ? "removal" : "review"}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...scope, ...(token && { token }) }),
+    signal,
+  }, "Die Speicherortprüfung konnte nicht vorbereitet oder gestartet werden.");
+}
 
 export interface RestorePreview {
   photos: number;

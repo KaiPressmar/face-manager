@@ -4,24 +4,20 @@ import { faceCropUrl, type PersonBatchGroup } from "../../utils/api";
 import { countWithLabel } from "../../utils/germanFormatting";
 import { usePersonLabeler } from "../../utils/personNames";
 import {
-  type BatchFocus, batchGroupKey, blockingConflictFaces, countUnseenFaces, excludedBatchFaces, FACES_PER_GROUP,
+  type BatchFocus, batchGroupKey, blockingConflictFaces, excludedBatchFaces, FACES_PER_GROUP,
   type FocusMove, isGroupExcluded, MAX_BATCH_ACCEPT_FACES, moveBatchFocus, selectedBatchFaces, selectedTotal,
-  viewedBatchFaces,
 } from "./personBatchSelection";
 import { showActivity } from "../import/activityNavigation";
 import { SUGGESTION_ACTIVITY_ID, suggestionBlockerActivityId, suggestionWorkLabel, useSuggestionActivity } from "./SuggestionActivity";
 import LoadingStatus from "../shared/LoadingStatus";
 import type { BatchPerson, PersonBatchController } from "./usePersonBatchSuggestions";
+import { useViewedFacePreviews } from "./useViewedFacePreviews";
 import "./person-batch-review.css";
 
 const EMPTY_SET: ReadonlySet<number> = new Set();
 const EMPTY_KEYS: ReadonlySet<string> = new Set();
 /** Groups this far (px) above and below the screen render their face previews; further ones only keep their tiles. */
 const PREVIEW_MARGIN_PX = 700;
-/** A group counts as seen after this long on screen, with at least this much of it (px) visible. */
-const SEEN_DWELL_MS = 400;
-const SEEN_MIN_VISIBLE_PX = 120;
-
 interface Props {
   batch: PersonBatchController;
   busy: boolean;
@@ -30,7 +26,7 @@ interface Props {
   onShowGroups: () => void;
   onOpenUnnamed: () => void;
   /**
-   * Shown now. While hidden (another tab or „Einzelne Gruppen“) the review stays mounted, so seen groups,
+   * Shown now. While hidden (another tab or „Einzelne Gruppen“) the review stays mounted, so viewed faces,
    * expanded faces and the keyboard position survive (#321), but it renders no face images and loads nothing.
    */
   shown?: boolean;
@@ -63,8 +59,7 @@ interface GroupProps {
   expanded: boolean;
   /** Close to the screen: only then are the face previews rendered. */
   near: boolean;
-  /** Was on screen for a moment (or is expanded): its shown faces count as seen. */
-  seen: boolean;
+  viewedKey: string;
   disabled: boolean;
   onToggleFace: (faceId: number) => void;
   onToggleGroup: (group: PersonBatchGroup) => void;
@@ -75,12 +70,13 @@ interface GroupProps {
 }
 
 const BatchGroup = memo(function BatchGroup({
-  group, index, groupCount, excludedKey, unavailableKey, conflictKey, focusedFace, expanded, near, seen, disabled,
+  group, index, groupCount, excludedKey, unavailableKey, conflictKey, focusedFace, expanded, near, viewedKey, disabled,
   onToggleFace, onToggleGroup, onExpand, onFocusFace, onUnavailable, onOpenFace,
 }: GroupProps) {
   const excluded = useMemo(() => new Set(excludedKey ? excludedKey.split(",").map(Number) : []), [excludedKey]);
   const unavailable = useMemo(() => new Set(unavailableKey ? unavailableKey.split(",").map(Number) : []), [unavailableKey]);
   const conflicting = useMemo(() => new Set(conflictKey ? conflictKey.split(",").map(Number) : []), [conflictKey]);
+  const viewed = useMemo(() => new Set(viewedKey ? viewedKey.split(",").map(Number) : []), [viewedKey]);
   const key = batchGroupKey(group);
   const shown = expanded ? group.face_ids : group.face_ids.slice(0, FACES_PER_GROUP);
   const hidden = group.face_ids.length - shown.length;
@@ -88,7 +84,7 @@ const BatchGroup = memo(function BatchGroup({
   const selectedCount = group.face_ids.filter((id) => !excluded.has(id) && !unavailable.has(id)).length;
   const title = `Gruppe ${number(index + 1)} von ${number(groupCount)}`;
   return (
-    <section className="person-batch-group" data-batch-group={index} data-batch-key={key} data-seen={seen || undefined} data-excluded={allExcluded || undefined}
+    <section className="person-batch-group" data-batch-group={index} data-batch-key={key} data-excluded={allExcluded || undefined}
       aria-label={`${title}: ${facesLabel(group.face_ids.length)}, ${selectedCount} ausgewählt`}>
       <header className="person-batch-group__header">
         <span><strong>{group.cluster_id === null ? "Einzelne Gesichter" : title}</strong> · {facesLabel(group.face_ids.length)}
@@ -106,6 +102,7 @@ const BatchGroup = memo(function BatchGroup({
             <div key={faceId} className="person-batch-face" data-selected={selected || undefined}
               data-unavailable={isUnavailable || undefined} data-review-conflict={conflicting.has(faceId) || undefined}>
               <button type="button" role="checkbox" className="person-batch-face__toggle" data-batch-face={faceId}
+                data-seen={viewed.has(faceId) && !isUnavailable || undefined}
                 data-group-index={index} data-face-index={faceIndex}
                 aria-checked={selected} aria-disabled={isUnavailable || disabled || undefined}
                 aria-label={`Gesicht ${faceIndex + 1} in ${title}`}
@@ -157,11 +154,7 @@ const PersonBatchCard: React.FC<{
   const unloadedFaces = Math.max(0, person.face_count - loadedFaces);
   const allSelected = total === person.face_count;
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set<string>());
-  // Groups the reviewer had on screen for a moment, and groups close enough to the screen to show previews.
-  const [seen, setSeen] = useState<ReadonlySet<string>>(EMPTY_KEYS);
   const [near, setNear] = useState<ReadonlySet<string>>(EMPTY_KEYS);
-  const seenRef = useRef(seen);
-  seenRef.current = seen;
   const [focus, setFocus] = useState<BatchFocus>({ group: 0, face: 0 });
   const [dismissing, setDismissing] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -169,6 +162,7 @@ const PersonBatchCard: React.FC<{
   const acceptRef = useRef<HTMLButtonElement>(null);
   const confirmTextId = useId();
   const groupsRef = useRef<HTMLDivElement>(null);
+  const viewed = useViewedFacePreviews(groupsRef, shown);
   const sentinelRef = useRef<HTMLDivElement>(null);
   const headingId = useId();
   const hintId = useId();
@@ -190,21 +184,15 @@ const PersonBatchCard: React.FC<{
   const visibleCounts = useMemo(() => person.groups.map((group) =>
     isExpanded(group) ? group.face_ids.length : Math.min(FACES_PER_GROUP, group.face_ids.length)),
   [conflictFaces, expanded, person.groups]);
-  // „Seen“ means: on screen for a moment, or opened with „weitere anzeigen“. Faces beyond that are not.
-  const expandedKeys = useMemo(() => new Set(person.groups.filter(isExpanded).map(batchGroupKey)),
-    [conflictFaces, expanded, person.groups]);
-  const viewedFaces = useMemo(() => viewedBatchFaces(person.groups, seen, expandedKeys), [expandedKeys, person.groups, seen]);
-  const unseenLoaded = useMemo(() => countUnseenFaces(person.groups, seen, expandedKeys, excluded, state.unavailable),
-    [excluded, expandedKeys, person.groups, seen, state.unavailable]);
-  const viewedSelected = selected.length - unseenLoaded;
+  const viewedFaces = useMemo(() => new Set(selected.filter((id) => viewed.has(id))), [selected, viewed]);
+  const viewedSelected = viewedFaces.size;
   const canAcceptViewed = !disabled && viewedSelected > 0 && blocking.size === 0;
 
-  // Track which groups are on screen: one observer for „seen“ (no pre-load margin, short dwell), one for previews.
+  // Prefetch nearby groups independently of whether a loaded preview was viewed.
   useEffect(() => {
     const root = groupsRef.current;
     if (!shown || !root || typeof IntersectionObserver === "undefined") return;
     const elements = [...root.querySelectorAll<HTMLElement>("[data-batch-key]")];
-    const timers = new Map<Element, number>();
     const keyOf = (element: Element) => (element as HTMLElement).dataset.batchKey ?? "";
     const previews = new IntersectionObserver((entries) => setNear((current) => {
       let next: Set<string> | undefined;
@@ -217,30 +205,8 @@ const PersonBatchCard: React.FC<{
       }
       return next ?? current;
     }), { rootMargin: `${PREVIEW_MARGIN_PX}px 0px` });
-    const viewing = new IntersectionObserver((entries) => {
-      for (const entry of entries) {
-        window.clearTimeout(timers.get(entry.target));
-        timers.delete(entry.target);
-        const visible = entry.isIntersecting
-          && entry.intersectionRect.height >= Math.min(entry.boundingClientRect.height, SEEN_MIN_VISIBLE_PX);
-        if (!visible) continue;
-        timers.set(entry.target, window.setTimeout(() => {
-          timers.delete(entry.target);
-          viewing.unobserve(entry.target);
-          const key = keyOf(entry.target);
-          setSeen((current) => current.has(key) ? current : new Set(current).add(key));
-        }, SEEN_DWELL_MS));
-      }
-    }, { threshold: [0, 0.25, 0.5, 0.75, 1] });
-    for (const element of elements) {
-      previews.observe(element);
-      if (!seenRef.current.has(keyOf(element))) viewing.observe(element);
-    }
-    return () => {
-      previews.disconnect();
-      viewing.disconnect();
-      timers.forEach((timer) => window.clearTimeout(timer));
-    };
+    elements.forEach((element) => previews.observe(element));
+    return () => previews.disconnect();
   }, [person.groups, shown]);
 
   // Load the next page of groups before the reviewer reaches the end.
@@ -268,7 +234,7 @@ const PersonBatchCard: React.FC<{
 
   // Faces the reviewer has not seen (groups never on screen, hidden behind „weitere anzeigen“, not loaded):
   // accepting them blind needs a second, explicit step.
-  const unseenSelected = (moreGroups ? Math.max(0, total - selected.length) : 0) + unseenLoaded;
+  const unseenSelected = total - viewedSelected;
   const needsConfirm = unseenSelected >= UNSEEN_CONFIRM_MIN
     || (unseenSelected >= UNSEEN_CONFIRM_FLOOR && unseenSelected >= total * UNSEEN_CONFIRM_SHARE);
   const confirmVisible = confirming && needsConfirm && canAccept;
@@ -376,7 +342,7 @@ const PersonBatchCard: React.FC<{
             conflictKey={blocking.size ? ids.filter((id) => blocking.has(id)).join(",") : ""}
             focusedFace={focusGroup === index ? focusFaceIndex : -1}
             expanded={isExpanded(group)} near={shown && (near.has(batchGroupKey(group)) || index < 2)}
-            seen={seen.has(batchGroupKey(group)) || expandedKeys.has(batchGroupKey(group))} disabled={disabled}
+            viewedKey={ids.filter((id) => viewed.has(id)).join(",")} disabled={disabled}
             onToggleFace={toggleFace} onToggleGroup={toggleGroup} onExpand={expand} onFocusFace={focusFace}
             onUnavailable={markUnavailable} onOpenFace={openFace} />;
         })}

@@ -15,7 +15,7 @@ from backend.services.import_queue import (
     StableEta,
     WAITING_FOR_SOURCE,
 )
-from backend.services.pipeline import ImportCancelled, ImportSourceUnavailable
+from backend.services.pipeline import ImportCancelled, ImportFaceAnalysisPending, ImportSourceUnavailable
 
 
 class RecordingProcessor:
@@ -879,6 +879,81 @@ class ImportQueueTest(unittest.TestCase):
         jobs = {job["id"]: job for job in self.queue.snapshot()["jobs"]}
         self.assertIn(jobs[later_job["id"]]["status"], {"running", "completed"})
 
+    def test_face_analysis_parks_without_rescanning_until_explicit_resume(self):
+        self.queue.stop()
+        calls = []
+
+        def process(folder_path, progress_callback, _cancel_event, *, pending_analysis_only=False):
+            calls.append(pending_analysis_only)
+            with closing(sqlite3.connect(self.db_path)) as connection, connection:
+                if pending_analysis_only:
+                    connection.execute("DELETE FROM pending_face_analysis")
+                else:
+                    connection.execute("CREATE TABLE image(id INTEGER PRIMARY KEY)")
+                    connection.execute("INSERT INTO image VALUES (1)")
+                    connection.execute("""
+                        INSERT INTO pending_face_analysis(image_id, job_id, content_hash, path)
+                        SELECT 1, id, 'face-pending-digest', ? FROM import_job WHERE folder_path = ?
+                    """, (f"{folder_path}/photo.jpg", folder_path))
+            if not pending_analysis_only:
+                progress_callback({"total_images": 1, "processed_images": 1, "added_images": 1})
+                raise ImportFaceAnalysisPending()
+
+        self.processor.process = process
+        self.queue = ImportQueue(self.processor, repository=self.repository)
+        job_id = self.queue.enqueue("/photos/deferred")["id"]
+        self.wait_for(lambda: self.queue.snapshot()["jobs"][0]["status"] == "paused")
+        self.assertFalse(self.queue.has_work())
+        self.assertEqual(self.queue.snapshot()["jobs"][0]["pending_face_analysis"], 1)
+        self.queue.stop()
+
+        self.queue = ImportQueue(self.processor, repository=self.repository)
+        restored = self.queue.snapshot()
+        job = restored["jobs"][0]
+        self.assertEqual(restored["queued_count"], 0)
+        self.assertEqual(job["status"], "paused")
+        self.assertEqual(job["added_images"], 1)
+        self.assertTrue(job["face_analysis_only"])
+        self.assertEqual(job["pending_face_analysis"], 1)
+        self.assertEqual(calls, [False])
+        self.assertEqual(self.queue.resume(job_id)["status"], "queued")
+        self.wait_for(lambda: self.queue.snapshot()["jobs"][0]["status"] == "completed")
+        self.assertEqual(calls, [False, True])
+        self.assertEqual(self.queue.snapshot()["jobs"][0]["pending_face_analysis"], 0)
+
+    def test_cancelling_deferred_analysis_preserves_photos_and_protects_history(self):
+        self.queue.stop()
+        job = ImportJob("pending", "/photos/deferred", status="paused")
+        self.repository.insert(job)
+        with closing(sqlite3.connect(self.db_path)) as connection, connection:
+            connection.execute("PRAGMA foreign_keys = ON")
+            connection.execute("CREATE TABLE image(id INTEGER PRIMARY KEY)")
+            connection.execute("INSERT INTO image VALUES (1)")
+            connection.execute("""
+                INSERT INTO pending_face_analysis VALUES (1, 'pending', 'digest', '/photos/deferred/photo.jpg')
+            """)
+            with self.assertRaises(sqlite3.IntegrityError):
+                connection.execute("DELETE FROM import_job WHERE id = 'pending'")
+
+        self.queue = ImportQueue(self.processor, repository=self.repository, auto_start=False)
+        self.assertEqual(self.queue.cancel(job.id)["status"], "cancelled")
+        self.assertIsNone(self.queue.cancel_or_remove(job.id))
+        self.assertIsNone(self.queue.delete_terminal(job.id))
+        self.assertEqual(self.queue.clear_history(), 0)
+        self.assertEqual(self.repository.trim_terminal_history(0), set())
+        stopped = self.queue.snapshot()["jobs"][0]
+        self.assertEqual(stopped["pending_face_analysis"], 1)
+        self.assertFalse(stopped["face_analysis_only"])
+        self.assertEqual(self.queue.resume(job.id)["status"], "queued")
+        self.assertTrue(self.queue.snapshot()["jobs"][0]["face_analysis_only"])
+
+        with closing(sqlite3.connect(self.db_path)) as connection, connection:
+            connection.execute("PRAGMA foreign_keys = ON")
+            connection.execute("DELETE FROM image WHERE id = 1")
+        self.assertEqual(self.queue.snapshot()["jobs"][0]["pending_face_analysis"], 0)
+        self.assertEqual(self.queue.cancel(job.id)["status"], "cancelled")
+        self.assertEqual(self.queue.clear_history(), 1)
+
     def test_terminal_history_can_be_deleted_individually_or_together(self):
         self.processor.release.set()
         first = self.queue.enqueue("/photos/first")
@@ -1153,6 +1228,8 @@ class ImportQueueTest(unittest.TestCase):
         self.assertEqual(jobs[0].processed_images, 9)
         self.assertIsNone(jobs[0].added_images)
         self.assertIsNone(jobs[0].known_images)
+        self.assertFalse(jobs[0].face_analysis_only)
+        self.assertEqual(jobs[0].pending_face_analysis, 0)
         connection = legacy_connection_factory()
         columns = {
             row["name"]

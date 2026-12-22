@@ -1272,6 +1272,7 @@ def get_image_detail_rows(image_id: int, *, include_archived: bool = False):
                 location.created_at AS created_at,
                 i.content_hash,
                 i.raw_width, i.raw_height, i.exif_orientation,
+                EXISTS (SELECT 1 FROM pending_face_analysis pa WHERE pa.image_id = i.id) AS face_analysis_pending,
                 (
                     SELECT COUNT(*)
                     FROM catalog_image_location all_locations

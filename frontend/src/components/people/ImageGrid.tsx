@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import Masonry from "react-masonry-css";
 import FaceOverlay, { type NavigateToFaceGroup } from "./FaceOverlay";
 import { assignLabelLanes, collapsedUnnamedFaces } from "../../utils/faceLabels";
@@ -17,7 +17,7 @@ import { copyTextToClipboard } from "../../utils/clipboard";
 import { photoMediaRequestEpoch, subscribeToPhotoSourceRecovery } from "../../utils/events";
 import { workspaceLayoutScale } from "../../utils/workspaceZoom";
 import { useFavorite } from "../../utils/favorites";
-import { updateFavoritesChunked } from "../shared/favoriteChunks";
+import { favoriteResultMessage, updateFavoritesChunked } from "../shared/favoriteChunks";
 import FavoriteToggle from "../shared/FavoriteToggle";
 import {
   CARD_GAP, galleryDimensions, photosInWindow, photoWindowBand, PHOTO_WINDOW_BAND, positionPhotos, type CachedPreview,
@@ -59,6 +59,7 @@ interface ImageGridProps {
   onImageDeleted: (imageId: number) => void;
   onManualFaceSaved: (detail: FaceImage, faceId: number) => void;
   photoSelection?: ReadonlySet<number>;
+  selectionActionsBlocked: boolean;
   onToggleSelection: (id: number, extend: boolean) => void;
   /** Offered in the context menu for the selection (or the clicked photo) while an album is open. */
   onRemoveFromAlbum?: (ids: number[]) => void;
@@ -178,6 +179,8 @@ const ImageCard = React.memo(function ImageCard({
   const size = galleryDimensions(img, preview);
   const sourceSize = imageSize && size?.w === imageSize.w && size?.h === imageSize.h ? imageSize : null;
   const aspectRatio = size ? `${size.w} / ${size.h}` : "1/1";
+  const pendingAnalysisId = useId();
+  const showPendingAnalysis = img.face_analysis_pending && !selecting;
 
   return (
     <div
@@ -210,6 +213,7 @@ const ImageCard = React.memo(function ImageCard({
         type="button"
         className="image-gallery-card__open"
         aria-label={selecting ? `${img.filename || "Bild"} auswählen` : `${img.filename || "Bild"} in Galerie öffnen`}
+        aria-describedby={showPendingAnalysis ? pendingAnalysisId : undefined}
         aria-pressed={selecting ? selected : undefined}
         disabled={interactionsDisabled}
         onClick={(event) => {
@@ -282,7 +286,11 @@ const ImageCard = React.memo(function ImageCard({
         variant={selecting ? "badge" : "overlay"} className="image-gallery-card__favorite"
         disabled={interactionsDisabled} />
 
-      {preview !== "error" && !selecting && <span className="image-open-cue" aria-hidden="true">
+      {showPendingAnalysis && <span id={pendingAnalysisId} className="image-gallery-card__face-analysis">
+        Gesichtsanalyse ausstehend
+      </span>}
+
+      {preview !== "error" && !selecting && !showPendingAnalysis && <span className="image-open-cue" aria-hidden="true">
         <span className="image-open-cue__icon">↗</span>
         <span>Vollbild öffnen</span>
       </span>}
@@ -352,6 +360,7 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   onImageDeleted,
   onManualFaceSaved,
   photoSelection,
+  selectionActionsBlocked,
   onToggleSelection,
   onRemoveFromAlbum,
   onSelectShown,
@@ -387,6 +396,8 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   const [photoMenu, setPhotoMenu] = useState<{ id: number; x: number; y: number; opener: HTMLElement }>();
   const photoMenuRef = useRef<HTMLDivElement>(null);
   const menuImage = photoMenu && images.find((image) => image.id === photoMenu.id);
+  const menuSelection = menuImage && photoSelection?.has(menuImage.id) ? photoSelection : undefined;
+  const menuSelectionBlocked = Boolean(menuSelection) && selectionActionsBlocked;
   const dismissPhotoMenu = useCallback((returnFocus = false) => {
     if (returnFocus) photoMenu?.opener.focus({ preventScroll: true });
     setPhotoMenu(undefined);
@@ -666,7 +677,12 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   const changeFavorites = useCallback(async (ids: number[], favorite: boolean) => {
     try {
       const count = new Set(ids).size;
-      await updateFavoritesChunked(ids, favorite);
+      const result = await updateFavoritesChunked(ids, favorite);
+      if (result.changedLibrary) return;
+      if (result.confirmed !== count) {
+        showFileActionMessage(favoriteResultMessage(result, count));
+        return;
+      }
       showFileActionMessage(count === 1
         ? (favorite ? "Als Favorit markiert" : "Aus Favoriten entfernt")
         : `${count.toLocaleString("de-DE")} Fotos ${favorite ? "zu Favoriten hinzugefügt" : "aus Favoriten entfernt"}`);
@@ -783,7 +799,7 @@ const ImageGrid: React.FC<ImageGridProps> = ({
             if (!event.currentTarget.contains(event.relatedTarget)) dismissPhotoMenu();
           }}
           onKeyDown={(event) => {
-            const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button")];
+            const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
             const index = items.indexOf(document.activeElement as HTMLButtonElement);
             switch (event.key) {
               case "Escape": dismissPhotoMenu(true); break;
@@ -800,33 +816,33 @@ const ImageGrid: React.FC<ImageGridProps> = ({
             dismissPhotoMenu(true);
             openGallery(menuImage.id);
           }}>In Galerie öffnen</button>
-          <button type="button" role="menuitem" tabIndex={-1} onClick={() => {
+          <button type="button" role="menuitem" tabIndex={-1} disabled={menuSelectionBlocked} onClick={() => {
             dismissPhotoMenu(true);
-            onAddToAlbum(photoSelection?.has(menuImage.id) ? [...photoSelection] : [menuImage.id]);
-          }}>{photoSelection?.has(menuImage.id) && photoSelection.size > 1
-              ? `${photoSelection.size.toLocaleString("de-DE")} Fotos zum Album hinzufügen` : "Zum Album hinzufügen"}</button>
+            onAddToAlbum(menuSelection ? [...menuSelection] : [menuImage.id]);
+          }}>{menuSelection && menuSelection.size > 1
+              ? `${menuSelection.size.toLocaleString("de-DE")} Fotos zum Album hinzufügen` : "Zum Album hinzufügen"}</button>
           <button type="button" role="menuitem" tabIndex={-1} onClick={(event) => {
             dismissPhotoMenu(true);
             void revealImage(event, menuImage);
           }}>Im Ordner anzeigen</button>
-          {photoSelection?.has(menuImage.id) && photoSelection.size > 1 ? <>
-            <button type="button" role="menuitem" tabIndex={-1} onClick={() => {
+          {menuSelection && menuSelection.size > 1 ? <>
+            <button type="button" role="menuitem" tabIndex={-1} disabled={menuSelectionBlocked} onClick={() => {
               dismissPhotoMenu(true);
-              void changeFavorites([...photoSelection], true);
-            }}>{`Auswahl zu Favoriten hinzufügen (${photoSelection.size.toLocaleString("de-DE")})`}</button>
-            <button type="button" role="menuitem" tabIndex={-1} onClick={() => {
+              void changeFavorites([...menuSelection], true);
+            }}>{`Auswahl zu Favoriten hinzufügen (${menuSelection.size.toLocaleString("de-DE")})`}</button>
+            <button type="button" role="menuitem" tabIndex={-1} disabled={menuSelectionBlocked} onClick={() => {
               dismissPhotoMenu(true);
-              void changeFavorites([...photoSelection], false);
-            }}>{`Auswahl aus Favoriten entfernen (${photoSelection.size.toLocaleString("de-DE")})`}</button>
+              void changeFavorites([...menuSelection], false);
+            }}>{`Auswahl aus Favoriten entfernen (${menuSelection.size.toLocaleString("de-DE")})`}</button>
           </> : <SingleFavoriteMenuItem image={menuImage} onSelect={(favorite) => {
             dismissPhotoMenu(true);
             void changeFavorites([menuImage.id], favorite);
           }} />}
-          {onRemoveFromAlbum && <button type="button" role="menuitem" tabIndex={-1} onClick={() => {
+          {onRemoveFromAlbum && <button type="button" role="menuitem" tabIndex={-1} disabled={menuSelectionBlocked} onClick={() => {
             dismissPhotoMenu(true);
-            onRemoveFromAlbum(photoSelection?.has(menuImage.id) ? [...photoSelection] : [menuImage.id]);
-          }}>{photoSelection?.has(menuImage.id) && photoSelection.size > 1
-              ? `${photoSelection.size.toLocaleString("de-DE")} Fotos aus Album entfernen` : "Aus Album entfernen"}</button>}
+            onRemoveFromAlbum(menuSelection ? [...menuSelection] : [menuImage.id]);
+          }}>{menuSelection && menuSelection.size > 1
+              ? `${menuSelection.size.toLocaleString("de-DE")} Fotos aus Album entfernen` : "Aus Album entfernen"}</button>}
           <button type="button" role="menuitem" tabIndex={-1} onClick={(event) => {
             dismissPhotoMenu(true);
             void copyImagePath(event, menuImage);

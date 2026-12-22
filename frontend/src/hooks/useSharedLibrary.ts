@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchSharedLibrary, sharedLibraryFolders, type SharedLibraryState } from "../utils/api";
+import { subscribeToTopic } from "../utils/events";
 
 export function useSharedLibrary() {
   const [resource, setResource] = useState<SharedLibraryState | null>(null);
@@ -8,6 +9,7 @@ export function useSharedLibrary() {
   const resourceJson = useRef<string>();
   const readInFlight = useRef<AbortController | null>(null);
   const mutationInFlight = useRef(false);
+  const libraryGeneration = useRef(0);
 
   const publish = useCallback((next: SharedLibraryState) => {
     // Keep workspace props stable when polling returns the same snapshot.
@@ -41,23 +43,42 @@ export function useSharedLibrary() {
 
   const mutate = useCallback(async (action: () => Promise<SharedLibraryState>) => {
     if (mutationInFlight.current) return null;
+    const startedIn = libraryGeneration.current;
     mutationInFlight.current = true;
     readInFlight.current?.abort();
     readInFlight.current = null;
     setWorking(true);
     try {
       const next = await action();
+      if (startedIn !== libraryGeneration.current) return null;
       publish(next);
       return next;
+    } catch (error) {
+      if (startedIn !== libraryGeneration.current) return null;
+      throw error;
     } finally {
       mutationInFlight.current = false;
       setWorking(false);
+      if (startedIn !== libraryGeneration.current) void refresh();
     }
-  }, [publish]);
+  }, [publish, refresh]);
 
   useEffect(() => {
     void refresh();
+    const unsubscribe = subscribeToTopic<{ reason?: string }>("clusters", (event) => {
+      if (event?.reason !== "database_import") return;
+      // Replaced libraries must never show cases from a previous snapshot.
+      // The event follows authoritative identity verification on current servers.
+      libraryGeneration.current += 1;
+      resourceJson.current = undefined;
+      readInFlight.current?.abort();
+      readInFlight.current = null;
+      setResource(null);
+      setReadError(null);
+      void refresh();
+    });
     return () => {
+      unsubscribe();
       readInFlight.current?.abort();
       readInFlight.current = null;
     };

@@ -56,6 +56,21 @@ test('photo map links restore one valid photo ID without embedding its metadata'
   assert.deepEqual(parseNavigationHash('#/weltkarte/foto/9007199254740999'), { page: 'map' });
 });
 
+test('shared review scopes a registered folder without exposing paths or device names', () => {
+  const overview = { page: 'review', reviewView: 'shared' };
+  const base = '#/gesichter-pruefen/abgleich';
+  for (const id of ['a'.repeat(32), 'library']) {
+    const scoped = { ...overview, sharedFolderId: id };
+    const hash = `${base}/ordner/${id}`;
+    assert.equal(navigationHash(scoped), hash);
+    assert.deepEqual(parseNavigationHash(hash), scoped);
+    assert.deepEqual(parseNavigationHash(hash + '/extra'), overview);
+  }
+  assert.equal(navigationHash({ ...overview, sharedFolderId: '/private/folder' }), base);
+  assert.deepEqual(parseNavigationHash(base + '/ordner/%2Fprivate%2Ffolder'), overview);
+  assert.deepEqual(parseNavigationHash(base + '/ordner/new'), overview);
+});
+
 test('the legacy map address opens the world map and is rewritten to the current address', () => {
   assert.deepEqual(parseNavigationHash('#/karte'), { page: 'map' });
   assert.deepEqual(parseNavigationHash('#/karte/'), { page: 'map' });
@@ -67,6 +82,16 @@ test('the legacy map address opens the world map and is rewritten to the current
   // Unknown segments, including object prototype names, still fall back to the photo list.
   assert.deepEqual(parseNavigationHash('#/karten'), { page: 'people' });
   assert.deepEqual(parseNavigationHash('#/constructor'), { page: 'people' });
+});
+
+test('a saved map album draft can open directly without placing draft metadata in the address', () => {
+  const albumId = 'a'.repeat(32);
+  const entry = { page: 'map', mapAlbumId: albumId, mapAlbumDraft: true };
+  const path = `#/weltkarte/album/${albumId}/entwurf`;
+  assert.equal(navigationHash(entry), path);
+  assert.deepEqual(parseNavigationHash(path), entry);
+  assert.deepEqual(parseNavigationHash(path + '/extra'), { page: 'map', mapAlbumId: albumId });
+  assert.deepEqual(parseNavigationHash('#/weltkarte/album/missing/entwurf'), { page: 'map' });
 });
 
 test('photo list links can preselect one person by name', () => {

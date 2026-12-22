@@ -185,16 +185,20 @@ export function planAcceptChunks(groups: readonly BatchGroupLike[], excluded: Re
 
 /**
  * Faces an „accept all“ would assign: every proposed face of the person minus
- * the excluded ones and the loaded faces without a preview. Faces not loaded
- * yet count as selected; the user has not seen them to exclude them.
+ * the excluded ones and loaded faces without a preview. A partial refresh
+ * can retain stale exclusions for unloaded faces; they cannot subtract from
+ * the already known selected faces.
  */
 export function selectedTotal(faceCount: number, groups: readonly BatchGroupLike[], excluded: ReadonlySet<number>,
   unavailable: ReadonlySet<number> = new Set()) {
   const loaded = new Set(groups.flatMap((group) => group.face_ids));
-  let left = 0;
-  left += excluded.size;
-  for (const id of loaded) if (unavailable.has(id) && !excluded.has(id)) left += 1;
-  return Math.max(0, faceCount - left);
+  let selectedLoaded = 0;
+  let excludedUnloaded = excluded.size;
+  for (const id of loaded) {
+    if (excluded.has(id)) excludedUnloaded -= 1;
+    else if (!unavailable.has(id)) selectedLoaded += 1;
+  }
+  return selectedLoaded + Math.max(0, faceCount - loaded.size - excludedUnloaded);
 }
 
 /**
@@ -207,33 +211,6 @@ export function isSettledEntry(entry: { token: string; face_count: number; group
   if (!settled || settled.token !== entry.token) return false;
   if (entry.face_count > settled.faces.size) return false;
   return entry.groups.every((group) => group.face_ids.every((id) => settled.faces.has(id)));
-}
-
-/**
- * Faces the reviewer could actually look at: the shown part of a group that was on screen,
- * or all faces of a group that was expanded. `seenKeys` and `expandedKeys` hold group keys.
- */
-export function viewedBatchFaces(groups: readonly BatchGroupLike[], seenKeys: ReadonlySet<string>,
-  expandedKeys: ReadonlySet<string> = new Set(), perGroup = FACES_PER_GROUP) {
-  const viewed = new Set<number>();
-  for (const group of groups) {
-    const key = batchGroupKey(group);
-    const expanded = expandedKeys.has(key);
-    if (!expanded && !seenKeys.has(key)) continue;
-    (expanded ? group.face_ids : group.face_ids.slice(0, perGroup)).forEach((id) => viewed.add(id));
-  }
-  return viewed;
-}
-
-/**
- * Selected faces of the loaded groups the reviewer has not looked at: groups that never were on
- * screen, and faces behind „weitere anzeigen“. Faces of groups not loaded yet are counted by the caller.
- */
-export function countUnseenFaces(groups: readonly BatchGroupLike[], seenKeys: ReadonlySet<string>,
-  expandedKeys: ReadonlySet<string>, excluded: ReadonlySet<number>, unavailable: ReadonlySet<number> = new Set(),
-  perGroup = FACES_PER_GROUP) {
-  const viewed = viewedBatchFaces(groups, seenKeys, expandedKeys, perGroup);
-  return selectedBatchFaces(groups, excluded, unavailable).filter((id) => !viewed.has(id)).length;
 }
 
 /** The groups reduced to the faces in `allowed`; groups without any of them disappear. */

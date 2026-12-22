@@ -94,6 +94,7 @@ export interface GalleryImage {
   location_count: number;
   locations: GalleryLocation[];
   faces: GalleryFace[];
+  face_analysis_pending?: boolean;
   /** Loaded favorite state; live changes come from the favorites store. */
   is_favorite?: boolean;
 }
@@ -475,6 +476,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
                 : `Foto ${navigationIndex + 1} von ${navigationLength}`}
             {image.location_count > 1 && ` · ${image.location_count} Speicherorte`}
           </span>
+          {image.face_analysis_pending && <span>Gesichtsanalyse ausstehend</span>}
         </div>
         <div className="gallery-actions">
           <button type="button"

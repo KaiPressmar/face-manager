@@ -11,6 +11,7 @@ export type SettingsSection =
   | "daten"
   | "speicherorte"
   | "inhaltssuche"
+  | "modelle"
   | "sicherung"
   | "archivkorrektur";
 
@@ -29,6 +30,7 @@ export interface NavigationEntry {
   assignmentCaseId?: string;
   proposal?: ReviewProposal;
   reviewView?: ReviewView;
+  sharedFolderId?: string;
   importJobId?: string;
   manageFolders?: true;
   importSourceId?: string;
@@ -36,6 +38,7 @@ export interface NavigationEntry {
   geoSelection?: GeoPhotoSelection;
   geoSelectionEpoch?: number;
   mapAlbumId?: string;
+  mapAlbumDraft?: true;
   mapPhotoId?: number;
 }
 
@@ -113,9 +116,16 @@ const SETTINGS_SECTIONS = new Set<SettingsSection>([
   "daten",
   "speicherorte",
   "inhaltssuche",
+  "modelle",
   "sicherung",
   "archivkorrektur",
 ]);
+
+// SharedLibraries uses UUID hex IDs for registered folders and "library" for
+// the single legacy profile. Neither is derived from a path or device name.
+export function isSharedFolderRouteId(id?: string): id is string {
+  return id === "library" || (id !== undefined && /^[a-f0-9]{32}$/.test(id));
+}
 
 /** Build a static-host-safe URL. Hash routes are never sent to the web server. */
 export function navigationHash(entry: NavigationEntry): string {
@@ -154,14 +164,21 @@ export function navigationHash(entry: NavigationEntry): string {
     return entry.importSourceId ? `${base}/ordner/${entry.importSourceId}` : `${base}/ordner`;
   }
   if (entry.page === "people" && entry.importJobId) return `${base}/import/${entry.importJobId}`;
-  if (entry.page === "review" && entry.reviewView) return `${base}/${REVIEW_SEGMENTS[entry.reviewView]}`;
+  if (entry.page === "review" && entry.reviewView) {
+    const subpage = `${base}/${REVIEW_SEGMENTS[entry.reviewView]}`;
+    return entry.reviewView === "shared" && isSharedFolderRouteId(entry.sharedFolderId)
+      ? `${subpage}/ordner/${entry.sharedFolderId}` : subpage;
+  }
   if (entry.page === "settings" && entry.settingsSection !== undefined) {
     return `${base}/${entry.settingsSection}`;
   }
   if (entry.page === "people" && entry.geoSelection) return `${base}/auswahl`;
   // Bilder with one person preselected, e.g. from the profile. Only the unique `person.name` is used.
   if (entry.page === "people" && entry.personName) return `${base}/person/${encodeURIComponent(entry.personName)}`;
-  if (entry.page === "map" && entry.mapAlbumId) return `${base}/album/${entry.mapAlbumId}`;
+  if (entry.page === "map" && entry.mapAlbumId) {
+    const draftSuffix = entry.mapAlbumDraft ? "/entwurf" : "";
+    return `${base}/album/${entry.mapAlbumId}${draftSuffix}`;
+  }
   if (entry.page === "map" && entry.mapPhotoId !== undefined) return `${base}/foto/${entry.mapPhotoId}`;
   return base;
 }
@@ -217,6 +234,9 @@ export function parseNavigationHash(hash: string, state?: NavigationEntry | null
     return { page };
   }
   if (page === "map" && segments[1] === "album" && /^[a-f0-9]{32}$/.test(segments[2] ?? "")) {
+    if (segments.length === 4 && segments[3] === "entwurf") {
+      return { page, mapAlbumId: segments[2], mapAlbumDraft: true };
+    }
     return { page, mapAlbumId: segments[2] };
   }
   if (page === "map" && segments[1] === "foto") {
@@ -260,6 +280,10 @@ export function parseNavigationHash(hash: string, state?: NavigationEntry | null
       const archiveClusterId = segments[3] === "gruppe" ? positiveId(segments[4]) : undefined;
       return archiveClusterId === undefined ? { page, groupKey } : { page, groupKey, archiveClusterId };
     }
+  }
+  if (page === "review" && segments[1] === REVIEW_SEGMENTS.shared && segments[2] === "ordner" &&
+    segments.length === 4 && isSharedFolderRouteId(segments[3])) {
+    return { page, reviewView: "shared", sharedFolderId: segments[3] };
   }
   if (page === "review") {
     const match = (Object.keys(REVIEW_SEGMENTS) as ReviewView[]).find((view) => REVIEW_SEGMENTS[view] === segments[1]);

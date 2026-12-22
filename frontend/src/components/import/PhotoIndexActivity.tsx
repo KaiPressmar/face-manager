@@ -10,6 +10,44 @@ import { useVisualIndexStatus } from "../visual-search/VisualIndexStatus";
 
 const number = new Intl.NumberFormat("de-DE");
 const timestamp = new Intl.DateTimeFormat("de-DE", { dateStyle: "short", timeStyle: "medium" });
+const activePhases = new Set(["reconciling", "preparing", "indexing", "fingerprints"]);
+
+type IndexActivityState = "running" | "waiting" | "paused";
+
+function indexBlocker(index: VisualSearchStatus) {
+  if (index.paused || index.state === "paused") return undefined;
+  return photoIndexBlockedReasonLabel(index.storage_limited ? "storage" : index.blocked_reason);
+}
+
+function indexActivityState(index: VisualSearchStatus | undefined): IndexActivityState | undefined {
+  if (!index?.enabled || index.state === "disabled" || index.state === "unavailable") return undefined;
+  if (index.paused || index.state === "paused") return "paused";
+  if (index.phase === "ready") return undefined;
+  if (index.phase === "waiting" || indexBlocker(index)) return "waiting";
+  if (activePhases.has(index.phase ?? "") || index.state === "indexing") return "running";
+  return index.state === "pending" ? "waiting" : undefined;
+}
+
+interface PhotoIndexEntry {
+  label: string;
+  index: VisualSearchStatus;
+  state?: IndexActivityState;
+  stale: boolean;
+}
+
+export function usePhotoIndexActivities(open: boolean) {
+  const { status: similar, error: similarError } = useVisualIndexStatus(open);
+  const { status: semantic, error: semanticError } = useSemanticSearchStatus(open);
+  const indexes: PhotoIndexEntry[] = [];
+  if (similar?.enabled) indexes.push({
+    label: "Bildähnlichkeit", index: similar, state: indexActivityState(similar), stale: Boolean(similarError),
+  });
+  if (semantic?.enabled) indexes.push({
+    label: "Inhaltssuche", index: semantic,
+    state: semantic.model_operation ? undefined : indexActivityState(semantic), stale: Boolean(semanticError),
+  });
+  return indexes;
+}
 
 function waitingDuration(seconds: number | null | undefined) {
   if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds < 1) return undefined;
@@ -19,11 +57,11 @@ function waitingDuration(seconds: number | null | undefined) {
   return `${number.format(Math.floor(whole / 3600))} Std. ${number.format(Math.floor(whole / 60) % 60)} Min.`;
 }
 
-function IndexProgress({ label, index }: { label: string; index: VisualSearchStatus }) {
-  const phase = photoIndexPhaseLabel(index);
-  const blocker = !index.paused && (index.storage_limited
-    ? photoIndexBlockedReasonLabel("storage") : photoIndexBlockedReasonLabel(index.blocked_reason));
-  const waited = !index.paused && (blocker || index.phase === "waiting") ? waitingDuration(index.waiting_seconds) : undefined;
+function IndexProgress({ label, index, state, stale }: PhotoIndexEntry) {
+  const phase = (state === "waiting" ? "Wartet" : state === "paused" ? "Pausiert" : photoIndexPhaseLabel(index))
+    ?? (state === "running" ? "Bereitet Fotos vor" : undefined);
+  const blocker = indexBlocker(index);
+  const waited = !stale && state === "waiting" ? waitingDuration(index.waiting_seconds) : undefined;
   const committed = typeof index.last_commit_at === "number" ? new Date(index.last_commit_at * 1000) : undefined;
   const commitTime = committed && Number.isFinite(committed.getTime()) ? committed : undefined;
   return <li className="photo-index-activity__item">
@@ -31,6 +69,7 @@ function IndexProgress({ label, index }: { label: string; index: VisualSearchSta
       {phase && ` · ${phase}`}
     </p>
     {blocker && <p>{blocker}</p>}
+    {stale && <p>Letzter bekannter Stand.</p>}
     {(waited || commitTime || index.unavailable > 0) && <dl className="photo-index-activity__details">
       {waited && <><dt>Wartezeit</dt><dd>{waited}</dd></>}
       {commitTime && <><dt>Letzter Fortschritt</dt><dd>
@@ -41,15 +80,8 @@ function IndexProgress({ label, index }: { label: string; index: VisualSearchSta
   </li>;
 }
 
-function hasWork(status: VisualSearchStatus | undefined) {
-  return Boolean(status?.enabled && !status.paused &&
-    (status.state === "pending" || status.state === "indexing" || status.phase === "fingerprints"));
-}
-
-export default function PhotoIndexActivity() {
+export default function PhotoIndexActivity({ indexes }: { indexes: PhotoIndexEntry[] }) {
   const [work, setWork] = useState<PhotoWorkStatus>();
-  const { status: similar, error: similarError } = useVisualIndexStatus();
-  const { status: semantic, error: semanticError } = useSemanticSearchStatus();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const inFlight = useRef(false);
@@ -59,25 +91,33 @@ export default function PhotoIndexActivity() {
     if (busy) return;
     const controller = new AbortController();
     let timer: number | undefined;
+    let reading = false;
     async function read() {
+      window.clearTimeout(timer);
+      if (document.hidden || reading) return;
+      reading = true;
       try {
         const activity = await fetchPhotoWorkStatus(controller.signal);
         if (!controller.signal.aborted) setWork(activity);
       } catch { /* Retain the last known acceleration settings. */ }
-      if (controller.signal.aborted) return;
-      timer = window.setTimeout(() => void read(), 4000);
+      finally {
+        reading = false;
+        if (!controller.signal.aborted && !document.hidden) timer = window.setTimeout(() => void read(), 4000);
+      }
     }
+    document.addEventListener("visibilitychange", read);
     void read();
     return () => {
       controller.abort();
       window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", read);
     };
   }, [busy]);
 
-  const showIndexes = similar?.enabled || semantic?.enabled || work?.boosted;
+  const showIndexes = indexes.length > 0 || work?.boosted;
   if (!work && !showIndexes) return null;
-  const indexes = [["Bildähnlichkeit", similar], ["Inhaltssuche", semantic]] as const;
-  const pending = hasWork(similar) || hasWork(semantic);
+  const pending = indexes.some(({ index, state, stale }) => !stale && state !== "paused" &&
+    (index.state === "pending" || index.state === "indexing" || index.phase === "fingerprints"));
   const title = showIndexes ? "Fotoindizes" : "Hintergrundarbeit";
   const sharedBlocker = photoIndexBlockedReasonLabel(work?.index_blocked_reason);
   const modeHints = {
@@ -86,18 +126,15 @@ export default function PhotoIndexActivity() {
     idle: undefined,
   };
   const sharedHint = sharedBlocker ?? modeHints[work?.index_mode ?? "idle"];
-  const showSharedHint = sharedHint && !indexes.some(([, index]) =>
-    index?.enabled && !index.paused && photoIndexBlockedReasonLabel(index.blocked_reason) === sharedHint);
+  const showSharedHint = sharedHint && !indexes.some(({ index }) => indexBlocker(index) === sharedHint);
   const laneLimit = work?.index_lane_limit === undefined ? work?.effective_workers
     : Math.min(work.index_lane_limit, work.effective_workers ?? work.index_lane_limit);
   const activeWorkers = work?.active_workers;
   return <section className="activity-center__section photo-index-activity" aria-label={title}>
     <div className="activity-center__section-title">{title}</div>
-    {indexes.some(([, index]) => index?.enabled) && <ul className="photo-index-activity__list">
-      {indexes.map(([label, index]) => index?.enabled && <IndexProgress key={label} label={label} index={index} />)}
+    {indexes.length > 0 && <ul className="photo-index-activity__list">
+      {indexes.map((entry) => <IndexProgress key={entry.label} {...entry} />)}
     </ul>}
-    {similar?.enabled && similarError && <p>Der zuletzt bekannte Stand der Bildähnlichkeit wird angezeigt.</p>}
-    {semantic?.enabled && semanticError && <p>Der zuletzt bekannte Stand der Inhaltssuche wird angezeigt.</p>}
     {pending && showSharedHint && <p>{sharedHint}</p>}
     {pending && activeWorkers !== undefined && laneLimit !== undefined &&
       <p>Indexaufgaben · {number.format(activeWorkers)} aktiv · {number.format(laneLimit)} gleichzeitig möglich</p>}

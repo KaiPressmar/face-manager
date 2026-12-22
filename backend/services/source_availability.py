@@ -216,14 +216,14 @@ def _matches_verified_photo(
 
 
 def probe_photo_source(root: str | Path, *, expected: SourceExpectation | None = None,
-                       stop: Event | None = None) -> PhotoSourceProbe:
+                       stop: Event | None = None, require_mountinfo: bool = False) -> PhotoSourceProbe:
     """A changed mount is accepted only with original-byte evidence."""
     root = os.fspath(root)
     filesystem_root = filesystem_path(root)
     expected = expected or SourceExpectation()
     mounts = _linux_mountpoints()
     protected = next(iter(expected.known_mounts), expected.mountpoint)
-    if protected and mounts is None and sys.platform.startswith("linux"):
+    if (protected or require_mountinfo) and mounts is None and sys.platform.startswith("linux"):
         return PhotoSourceProbe(False, mountpoint=protected, reason="Eingehängte Datenträger konnten nicht geprüft werden.")
     missing = missing_source_mount(expected.known_mounts, mounts)
     if missing:

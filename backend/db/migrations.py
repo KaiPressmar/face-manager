@@ -285,6 +285,25 @@ def _add_catalog_visibility(conn: sqlite3.Connection) -> None:
     """)
 
 
+def create_pending_face_analysis_schema(conn: sqlite3.Connection) -> None:
+    """Keep local face analysis that could not run during photo import."""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(import_job)")}
+    if "face_analysis_only" not in columns:
+        conn.execute("ALTER TABLE import_job ADD COLUMN face_analysis_only INTEGER NOT NULL DEFAULT 0")
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS pending_face_analysis (
+            image_id INTEGER PRIMARY KEY REFERENCES image(id) ON DELETE CASCADE,
+            job_id TEXT NOT NULL REFERENCES import_job(id) ON DELETE RESTRICT,
+            content_hash TEXT NOT NULL,
+            path TEXT NOT NULL
+        )
+    """)
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS idx_pending_face_analysis_job
+        ON pending_face_analysis(job_id)
+    """)
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(2, "Record the embedding space of stored faces", _add_face_embedding_space),
     Migration(3, "Track photos whose analysis ended the app", _add_import_crash_tracking),
@@ -297,6 +316,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(8, "Count changes to face crops so browsers can keep them", _add_media_revision),
     Migration(9, "Remember excluded subfolders of managed import sources", _add_import_folder_exclusions),
     Migration(10, "Remember which managed folder branches are hidden from the catalog", _add_catalog_visibility),
+    Migration(11, "Keep imported photos awaiting face analysis", create_pending_face_analysis_schema),
 )
 SCHEMA_VERSION = MIGRATIONS[-1].version if MIGRATIONS else BASELINE_SCHEMA_VERSION
 

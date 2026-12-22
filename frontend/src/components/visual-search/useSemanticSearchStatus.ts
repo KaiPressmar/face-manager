@@ -135,8 +135,8 @@ export function useSemanticModelActivity() {
   return useSemanticSearchContext().modelActivity;
 }
 
-export function useSemanticSearchStatus() {
+export function useSemanticSearchStatus(active = true) {
   const { observe, ...state } = useSemanticSearchContext();
-  useEffect(observe, [observe]);
+  useEffect(() => active ? observe() : undefined, [active, observe]);
   return state;
 }

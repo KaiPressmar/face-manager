@@ -66,9 +66,9 @@ function DecisionPreview({ label, local, decision, image, loading, onDecoded, ch
   );
 }
 
-export default function SharedLibraryReview({ controller }: { controller: SharedLibraryController }) {
+export default function SharedLibraryReview({ controller, folderId }: { controller: SharedLibraryController; folderId?: string }) {
   usePersonStore();
-  const { resource, readError, working, configured, refresh, mutate } = controller;
+  const { resource, folders, readError, working, configured, refresh, mutate } = controller;
   const [selectedCase, setSelectedCase] = useState<SharedLibraryConflict | null>(null);
   const [needsReload, setNeedsReload] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -87,8 +87,14 @@ export default function SharedLibraryReview({ controller }: { controller: Shared
   const caseList = useRef<HTMLUListElement>(null);
   const caseOpener = useRef<HTMLButtonElement | null>(null);
   const openedCase = useRef<string | null>(null);
-  const conflicts = resource?.conflicts ?? [];
-  const count = resource?.conflict_count ?? conflicts.length;
+  const allConflicts = resource?.conflicts ?? [];
+  const requestedFolder = folderId && !readError ? folders.find((item) => item.folder_id === folderId) : undefined;
+  const folderConflicts = requestedFolder ? allConflicts.filter((item) => item.folder_id === folderId) : [];
+  const scopedFolder = folderConflicts.length ? requestedFolder : undefined;
+  const conflicts = scopedFolder ? folderConflicts : allConflicts;
+  const scope = scopedFolder ?? resource;
+  const count = scope?.conflict_count ?? conflicts.length;
+  const resolutionPending = scopedFolder ? scopedFolder.resolution_pending : folders.some((item) => item.resolution_pending);
   const current = selectedCase && conflicts.find(({ id }) => id === selectedCase.id);
   const folder = selectedCase && sharedLibraryConflictFolder(resource, selectedCase);
   const concurrent = selectedCase?.reason === "concurrent_choices";
@@ -181,8 +187,8 @@ export default function SharedLibraryReview({ controller }: { controller: Shared
       const next = await mutate(() => resolveSharedLibrary(selectedCase, choice));
       if (next) {
         closeCase();
-        if (!next.resolution_pending && !sharedLibraryConflictFolder(next, selectedCase)?.resolution_pending) {
-          setNotice("Die Entscheidung wurde zur Prüfung vorgemerkt.");
+        if (!sharedLibraryConflictFolder(next, selectedCase)?.resolution_pending) {
+          setNotice("Die Auswahl wurde zur Prüfung weitergegeben.");
         }
       }
     } catch (error) {
@@ -192,7 +198,7 @@ export default function SharedLibraryReview({ controller }: { controller: Shared
   };
 
   const reviewMessage = (() => {
-    if (folder?.resolution_pending) return "Die Entscheidung wird bereits geprüft.";
+    if (folder?.resolution_pending) return "Eine Entscheidung ist zur Prüfung vorgemerkt.";
     if (folder?.status === "read_only") return "Nur ansehen. Diese Freigabe ist schreibgeschützt.";
     if (folder?.preview) return "Nur ansehen. In der Vorschau lassen sich keine Entscheidungen übernehmen.";
     if (!editable) return "Nur ansehen. Zum Übernehmen muss die Freigabe verbunden und beschreibbar sein.";
@@ -206,21 +212,26 @@ export default function SharedLibraryReview({ controller }: { controller: Shared
   return (
     <section className="settings-card shared-library shared-library--review" aria-labelledby="shared-library-conflicts">
       <h2 id="shared-library-conflicts" className={selectedCase ? "shared-library__sr-only" : undefined}
-        tabIndex={-1} ref={conflictsHeading}>Abgleich prüfen</h2>
+        tabIndex={-1} ref={conflictsHeading}>{scopedFolder?.source_path
+          ? `Abgleich prüfen · ${pathBasename(scopedFolder.source_path)}` : "Abgleich prüfen"}</h2>
       {readError && <div className="settings-feedback settings-feedback--error">
         <p role="alert">{readError}</p>
         <button className="secondary-button" type="button" disabled={working} onClick={() => void refresh(true)}>Erneut prüfen</button>
       </div>}
       {!resource && !readError && <p role="status">Gemeinsamer Stand wird geladen …</p>}
+      {!selectedCase && folderId && resource && !scopedFolder && <p role="status">
+        Die Fallliste für diesen Ordner ist nicht verfügbar. Hier siehst du die Übersicht aller Ordner.
+      </p>}
+      {!selectedCase && scopedFolder && <a href={navigationHash({ page: "review", reviewView: "shared" })}>Alle Ordner ansehen</a>}
       {resource?.available === false && <p>Der gemeinsame Abgleich ist auf diesem Gerät nicht verfügbar.</p>}
       {resource && resource.available !== false && !configured && <p>Hier erscheinen offene Fälle eines eingerichteten gemeinsamen Ordners.</p>}
       {configured && <>
-        {!selectedCase && <p role="status">{resource.status === "checking" ? "Freigabe wird geprüft …" : count === 1 ? "1 Fall zu prüfen" : `${count} Fälle zu prüfen`}</p>}
-        {resource.error && <p role="alert">{resource.error}</p>}
-        {!selectedCase && resource.resolution_pending && <p role="status">Die Entscheidung ist zur Prüfung vorgemerkt.</p>}
-        {resource.concurrent_choices && !conflicts.some(({ reason }) => reason === "concurrent_choices") && <p role="status">Für ein Gesicht liegen unterschiedliche Entscheidungen vor. Sobald der Fall verfügbar ist, kannst du ihn hier prüfen.</p>}
-        {resource.choice_error && <p className="settings-feedback" role="alert">{resource.choice_error}</p>}
-        {resource.status === "online" && !conflicts.length && count === 0 && <p>Gerade sind keine Fälle offen.</p>}
+        {!selectedCase && <p role="status">{scope?.status === "checking" ? "Freigabe wird geprüft …" : count === 1 ? "1 Fall zu prüfen" : `${count} Fälle zu prüfen`}</p>}
+        {scope?.error && <p role="alert">{scope.error}</p>}
+        {!selectedCase && resolutionPending && <p role="status">Die Entscheidung ist zur Prüfung vorgemerkt.</p>}
+        {scope?.concurrent_choices && !conflicts.some(({ reason }) => reason === "concurrent_choices") && <p role="status">Für ein Gesicht liegen unterschiedliche Entscheidungen vor. Sobald der Fall verfügbar ist, kannst du ihn hier prüfen.</p>}
+        {scope?.choice_error && <p className="settings-feedback" role="alert">{scope.choice_error}</p>}
+        {scope?.status === "online" && !conflicts.length && count === 0 && <p>Gerade sind keine Fälle offen.</p>}
         {!conflicts.length && count > 0 && <p>Die Fälle sind noch nicht verfügbar. Lade den Stand erneut.</p>}
         {!conflicts.length && count > 0 && <button className="secondary-button" type="button" onClick={() => void refresh(true)}>Stand neu laden</button>}
         <div className="shared-library__conflicts">
@@ -294,7 +305,7 @@ export default function SharedLibraryReview({ controller }: { controller: Shared
         </div>
       </>}
       {working && <p role="status">Änderung wird gespeichert …</p>}
-      {notice && !resource?.resolution_pending && <p className="settings-feedback" role="status">{notice}</p>}
+      {notice && !resolutionPending && <p className="settings-feedback" role="status">{notice}</p>}
       {actionError && <p className="settings-feedback settings-feedback--error" role="alert">{actionError}</p>}
       {!selectedCase && resource?.available !== false && <a href={navigationHash({ page: "settings", settingsSection: "daten" })}>Gemeinsame Ordner in den Einstellungen</a>}
     </section>

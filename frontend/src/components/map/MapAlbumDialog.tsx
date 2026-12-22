@@ -534,11 +534,14 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
     return () => URL.revokeObjectURL(url);
   }, [previewPage]);
 
-  const beginExport = (format: "PNG" | "ZIP") => beginOperationActivity({
-    title: `Fotobuch als ${format} exportieren`,
-    target: { page: "map", mapAlbumId: opening.albumId },
-    linkLabel: opening.albumId ? "Zum Fotoalbum" : "Karte öffnen",
-  });
+  const beginExport = (format: "PNG" | "ZIP") => {
+    const savedDraft = Boolean(opening.albumId && draftPersisted && !dirty);
+    return beginOperationActivity({
+      title: `Fotobuch als ${format} exportieren`,
+      target: { page: "map", mapAlbumId: opening.albumId, mapAlbumDraft: savedDraft ? true : undefined },
+      linkLabel: savedDraft ? "Gespeicherten Entwurf öffnen" : opening.albumId ? "Karte zum Album öffnen" : "Karte öffnen",
+    });
+  };
 
   const save = async () => {
     if (!page || !canExport || busy || exportInFlight.current) return;

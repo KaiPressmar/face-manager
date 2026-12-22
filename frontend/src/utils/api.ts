@@ -353,6 +353,13 @@ export interface ImagePathCleanupStatus {
   started_at: string | null;
   completed_at: string | null;
   error: string | null;
+  scope?: ImagePathCleanupScope | null;
+}
+
+export interface ImagePathCleanupScope {
+  source_id: string;
+  library_id: string;
+  relative_path: string;
 }
 
 export interface UpdateSettingsPayload {
@@ -403,6 +410,7 @@ export interface FaceImage {
   thumbnail_version?: string | null;
   image_width?: number | null;
   image_height?: number | null;
+  face_analysis_pending?: boolean;
   /** Personal favorite marker; read through utils/favorites for the live state. */
   is_favorite?: boolean;
   location_count: number;
@@ -588,6 +596,8 @@ export interface ImportJob {
   photos_available?: number;
   review_ready?: boolean;
   review_face_count?: number;
+  pending_face_analysis?: number;
+  face_analysis_only?: boolean;
   has_earlier_run?: boolean;
   earlier_runs_added_images?: number;
   earlier_runs_processed_faces?: number;
@@ -2189,11 +2199,11 @@ export interface FavoritesUpdate {
 }
 
 /** Mark or unmark several selected photos as favorites. */
-export async function setFavorites(imageIds: number[], favorite: boolean): Promise<FavoritesUpdate> {
+export async function setFavorites(imageIds: number[], favorite: boolean, libraryId?: string): Promise<FavoritesUpdate> {
   return requestJson(`${API_BASE}/favorites`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ favorite, image_ids: imageIds }),
+    body: JSON.stringify({ favorite, image_ids: imageIds, library_id: libraryId }),
   }, "Die Favoriten konnten nicht gespeichert werden.");
 }
 

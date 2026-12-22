@@ -4,6 +4,7 @@ import base64
 import binascii
 import json
 import logging
+import math
 import sqlite3
 from collections import defaultdict
 from contextlib import closing
@@ -754,10 +755,16 @@ def decode_person_suggestion_cursor(cursor: str) -> tuple:
     if not (
         isinstance(key, list) and len(key) == 4 and isinstance(key[0], str)
         and isinstance(key[1], (int, float)) and not isinstance(key[1], bool)
-        and all(isinstance(value, int) and not isinstance(value, bool) for value in key[2:])
+        and all(type(value) is int and -(2**63) <= value < 2**63 for value in key[2:])
     ):
         raise ValueError("invalid cursor")
-    return key[0], float(key[1]), key[2], key[3]
+    try:
+        confidence = float(key[1])
+    except OverflowError as error:
+        raise ValueError("invalid cursor") from error
+    if not math.isfinite(confidence):
+        raise ValueError("invalid cursor")
+    return key[0], confidence, key[2], key[3]
 
 
 def _person_suggestion_item(row, epoch: str, *, summary: bool) -> dict:

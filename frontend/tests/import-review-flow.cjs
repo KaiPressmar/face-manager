@@ -7,6 +7,8 @@ module.exports = async function importReviewFlow(browser, errors, newPage, webBa
   const reviewHash = '#/gesichter-pruefen/ohne-namen/import/' + jobId;
   const newFaceIds = [101, 102, 103];
   const oldFaceIds = Array.from({ length: 12 }, (_, index) => 104 + index);
+  let pendingFaceAnalysis = true;
+  let analyzeRequests = 0;
   let ready = false;
   let assigned = false;
   let requestedImportPhotos = false;
@@ -24,8 +26,10 @@ module.exports = async function importReviewFlow(browser, errors, newPage, webBa
   const snapshot = () => ({
     jobs: [{
       id: jobId, folder_path: '/fotos/Urlaubsfotos mit einem besonders langen Ordnernamen',
-      status: 'running', created_at: '2025-06-12T10:00:00Z', stage: 'finalizing',
-      total_images: 3, processed_images: 3, added_images: 3, total_faces: 3, processed_faces: 3,
+      status: pendingFaceAnalysis ? 'paused' : 'running', created_at: '2025-06-12T10:00:00Z', stage: 'finalizing',
+      total_images: 3, processed_images: 3, added_images: 3,
+      total_faces: pendingFaceAnalysis ? 0 : 3, processed_faces: pendingFaceAnalysis ? 0 : 3,
+      pending_face_analysis: pendingFaceAnalysis ? 3 : 0, face_analysis_only: pendingFaceAnalysis,
       photos_available: 3, review_ready: ready, review_face_count: ready && !assigned ? 3 : 0,
     }, {
       id: completedJobId, folder_path: '/fotos/Andere Bildformate',
@@ -33,7 +37,8 @@ module.exports = async function importReviewFlow(browser, errors, newPage, webBa
       total_images: 0, processed_images: 0, added_images: 0, total_faces: 0, processed_faces: 0,
       unsupported_format_scan: { counts: { heic: 1, webp: 2 }, scope: 'folder', complete: true },
     }].filter((job) => job.id !== completedJobId || !historyRemoved),
-    active_job_id: jobId, running_count: 1, queued_count: 0,
+    active_job_id: pendingFaceAnalysis ? null : jobId, running_count: pendingFaceAnalysis ? 0 : 1,
+    queued_count: 0, paused_count: pendingFaceAnalysis ? 1 : 0,
   });
   const unrelated = { cluster_id: 78, cluster_label: 'Ältere offene Gruppe', person_name: null, face_count: 1 };
   const group = () => ({ cluster_id: 77, cluster_label: 'Gemischte Gruppe', person_name: null,
@@ -57,6 +62,12 @@ module.exports = async function importReviewFlow(browser, errors, newPage, webBa
       };
     });
     await page.route('**/api/imports', (route) => route.fulfill({ json: snapshot() }));
+    await page.route(`**/api/imports/${jobId}/resume`, (route) => {
+      assert.equal(route.request().method(), 'POST');
+      analyzeRequests += 1;
+      pendingFaceAnalysis = false;
+      return route.fulfill({ json: { id: jobId, status: 'queued' } });
+    });
     await page.route(`**/api/imports/${completedJobId}/history`, (route) => {
       assert.equal(route.request().method(), 'DELETE');
       historyDeletes += 1;
@@ -82,12 +93,16 @@ module.exports = async function importReviewFlow(browser, errors, newPage, webBa
     await page.route(/\/api\/images\?/, async (route) => {
       const url = new URL(route.request().url());
       if (url.searchParams.get('import_job_id') !== jobId) return route.continue();
+      assert.equal(url.searchParams.get('all_photos'), 'true');
       requestedImportPhotos = true;
       url.searchParams.delete('import_job_id');
       url.searchParams.set('limit', '3');
       const response = await route.fetch({ url: url.href });
       const json = await response.json();
-      return route.fulfill({ json: { ...json, total: 3, has_more: false } });
+      const items = pendingFaceAnalysis
+        ? json.items.map((image) => ({ ...image, faces: [], face_analysis_pending: true }))
+        : json.items;
+      return route.fulfill({ json: { ...json, items, total: 3, has_more: false } });
     });
     await page.route('**/api/clusters-overview', (route) => route.fulfill({ json: {
       clusters: [unrelated], review_groups: [], first_cluster: null,
@@ -124,6 +139,26 @@ module.exports = async function importReviewFlow(browser, errors, newPage, webBa
     await page.waitForFunction(() => window.testImportEvents);
     await publishImports();
     await activities.click();
+    const pendingTask = panel.locator(`[data-activity-task="import:${jobId}"]`);
+    await pendingTask.getByText('Gesichtsanalyse ausstehend: 3 Fotos', { exact: true }).waitFor();
+    assert.equal(await pendingTask.getByText('Keine Prüfung nötig', { exact: true }).count(), 0);
+    assert.equal(await pendingTask.getByText('Gesichter werden verarbeitet', { exact: true }).count(), 0);
+    const setup = pendingTask.getByRole('link', { name: 'Modelleinstellungen öffnen', exact: true });
+    assert.equal(await setup.getAttribute('href'), '#/einstellungen/modelle');
+    await pendingTask.getByRole('link', { name: 'Fotos ansehen', exact: true }).click();
+    await page.waitForURL(`**/#/bilder/import/${jobId}`);
+    await page.locator('.image-gallery-card').getByText('Gesichtsanalyse ausstehend', { exact: true }).first().waitFor();
+    assert.ok(requestedImportPhotos, 'Pending photos must remain available through their import scope');
+    assert.equal(analyzeRequests, 0, 'Viewing the imported pictures may not start face analysis');
+    await page.goto(`${webBase}/#/bilder`);
+    await activities.click();
+    await Promise.all([
+      page.waitForResponse(`**/api/imports/${jobId}/resume`),
+      pendingTask.getByRole('button', { name: /gesichter analysieren/i }).click(),
+    ]);
+    assert.equal(analyzeRequests, 1, 'Explicit analysis reuses the import resume endpoint');
+    requestedImportPhotos = false;
+    await publishImports();
     await panel.getByText('Gesichter werden verarbeitet', { exact: true }).waitFor();
     const formatResult = panel.locator('article').filter({ hasText: 'Andere Bildformate' });
     await formatResult.getByText('Abgeschlossen mit Hinweisen', { exact: true }).waitFor();
