@@ -52,6 +52,7 @@ export interface ClusterNavigationTarget {
   groupKey?: FaceReviewGroupKey;
   archiveClusterId?: number;
   reviewView?: ReviewView;
+  sharedFolderId?: string;
   personId?: number;
   assignmentFaceId?: number;
   assignmentMode?: AssignmentMode;
@@ -104,7 +105,8 @@ function reviewTarget(entry: NavigationEntry, token: number): ClusterNavigationT
   return { clusterId: entry.clusterId, groupKey: entry.groupKey, archiveClusterId: entry.archiveClusterId,
     personName: entry.personName, personId: entry.personId, assignmentFaceId: entry.assignmentFaceId,
     assignmentMode: entry.assignmentMode, assignmentCaseId: entry.assignmentCaseId,
-    proposal: entry.proposal, reviewView: entry.reviewView, importJobId: entry.importJobId, autoReview, token };
+    proposal: entry.proposal, reviewView: entry.reviewView, sharedFolderId: entry.sharedFolderId,
+    importJobId: entry.importJobId, autoReview, token };
 }
 
 function photoSelection(entry: NavigationEntry): GeoPhotoSelection | undefined {

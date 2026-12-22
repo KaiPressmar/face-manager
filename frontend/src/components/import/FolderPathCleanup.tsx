@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { fetchImagePathCleanup, type ImagePathCleanupScope, type ImagePathCleanupStatus } from "../../utils/api";
 import { countWithLabel } from "../../utils/germanFormatting";
 import { requestFolderImagePathCleanup, type ReviewedImagePathCleanupStatus } from "../../utils/libraryMaintenance";
+import { IMAGE_PATH_CLEANUP_ACTIVITY_ID, showActivity } from "./activityNavigation";
 import ImagePathCleanupPreviewDialog from "../settings/ImagePathCleanupPreviewDialog";
 
 function isWorking(snapshot?: ImagePathCleanupStatus) {
@@ -99,6 +100,11 @@ export default function FolderPathCleanup({ sourceId, libraryId, folder, relativ
     : "Die Auswirkungen werden geprüft …";
   const unavailable = disabled || Boolean(submitting) || running;
 
+  const openActivities = () => {
+    setPreviewOpen(false);
+    showActivity(IMAGE_PATH_CLEANUP_ACTIVITY_ID);
+  };
+
   return <div className="managed-sources__actions">
     <button type="button" className="secondary-button" aria-disabled={unavailable}
       onClick={() => { if (!unavailable) void start({ source_id: sourceId, library_id: libraryId, relative_path: relativePath }); }}>
@@ -107,10 +113,14 @@ export default function FolderPathCleanup({ sourceId, libraryId, folder, relativ
     {!previewOpen && review?.paths > 0 && !detail &&
       <button type="button" className="secondary-button" onClick={() => setPreviewOpen(true)}>Vorschau ansehen</button>}
     {!previewOpen && detail && <p role="alert">{detail}</p>}
-    {!previewOpen && running && <p role="status">{progress}</p>}
+    {!previewOpen && running && <>
+      <p role="status">{progress}</p>
+      <button type="button" className="secondary-button" onClick={openActivities}>In Aktivitäten ansehen</button>
+    </>}
     {!previewOpen && result && <p role="status">{!relativePath && currentPath && `„${currentPath}“: `}{result}</p>}
     {previewOpen && <ImagePathCleanupPreviewDialog busy={Boolean(submitting) || running} canClose={submitting !== "applying"}
-      error={detail} progress={progress}
+      error={detail} progress={progress} animateProgress={Boolean(submitting) || snapshot?.status === "running"}
+      onOpenActivities={running && !submitting ? openActivities : undefined}
       folder={folderLabel} review={review} onClose={() => setPreviewOpen(false)}
       onConfirm={(token) => snapshot?.scope && void start(snapshot.scope, token)} />}
   </div>;

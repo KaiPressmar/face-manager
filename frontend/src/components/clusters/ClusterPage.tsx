@@ -3085,7 +3085,8 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
         extra={!hasCompactList && savedReviewFilters}
         onSelect={selectReviewArea} />}
 
-      {sharedReviewActive && <SharedLibraryReview controller={sharedLibrary} />}
+      {sharedReviewActive && <SharedLibraryReview controller={sharedLibrary}
+        key={navigationTarget?.sharedFolderId} folderId={navigationTarget?.sharedFolderId} />}
       {!sharedReviewActive && <ReviewStatusLine message={reviewStatus} messageId={workflowFeedbackId} actions={feedbackShown && workflowFeedback && <>
         {workflowFeedback.kind === "success" && workflowFeedback.undoLabel && workflowFeedback.undoActionId && noticeUndo &&
           <button type="button" className="secondary-button review-workflow-feedback__undo" disabled={isMutating}

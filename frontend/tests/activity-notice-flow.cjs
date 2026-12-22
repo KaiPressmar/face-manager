@@ -293,9 +293,50 @@ async function liveAndSystemTasks(browser, errors, newPage, webBase, width, heig
   } finally { await page.close(); }
 }
 
+async function sharedFolderLinks(browser, errors, newPage, webBase) {
+  const page = await newPage(browser, 390, 844, errors);
+  const first = 'a'.repeat(32);
+  const second = 'b'.repeat(32);
+  const decision = { kind: 'unassigned', device: 'Beispielgerät' };
+  const makeCase = (folder_id, relative_path) => ({
+    id: folder_id, revision: 1, folder_id, relative_path, reason: 'different_decision',
+    can_resolve: false, local: decision, shared: decision,
+  });
+  const cases = [makeCase(first, 'erste.jpg'), makeCase(second, 'zweite.jpg')];
+  const folder = (id, name, conflict, resolution_pending = false) => ({
+    folder_id: id, source_path: '/demo/' + name, status: 'online', available: true,
+    conflict_count: 1, conflicts: [conflict], resolution_pending,
+  });
+  await page.route('**/api/shared-library', route => route.fulfill({ json: {
+    status: 'online', available: true, conflict_count: cases.length, conflicts: cases,
+    folders: [folder(first, 'Reise', cases[0], true), folder(second, 'Archiv', cases[1])],
+  } }));
+  try {
+    await page.goto(webBase + '/#/bilder');
+    await page.locator('.activity-center__trigger').click();
+    const popup = page.getByRole('region', {name:'Aktivitäten', exact: true});
+    const drilldown = popup.getByRole('link', {name:'Fälle für „Reise“ prüfen'});
+    await popup.getByText('Entscheidung zur Prüfung vorgemerkt', {exact:true}).waitFor();
+    assert.equal(await drilldown.getAttribute('href'), '#/gesichter-pruefen/abgleich/ordner/' + first);
+    await drilldown.click();
+    const scoped = page.getByRole('region', {name:'Abgleich prüfen · Reise'});
+    await scoped.getByText('erste.jpg', {exact:true}).waitFor();
+    assert.equal(await scoped.getByText('zweite.jpg', {exact:true}).count(), 0);
+    await scoped.getByRole('link', {name:'Alle Ordner ansehen'}).click();
+    const all = page.getByRole('region', {name:'Abgleich prüfen', exact:true});
+    await all.getByText('zweite.jpg', {exact:true}).waitFor();
+    await page.goto(webBase + '/#/gesichter-pruefen/abgleich/ordner/' + 'c'.repeat(32));
+    await all.getByText(/Fallliste für diesen Ordner ist nicht verfügbar/).waitFor();
+    await all.getByText('erste.jpg', {exact:true}).waitFor();
+    console.log('PASS activity links: folder-scoped shared conflicts, queued decision and missing-folder fallback');
+  } finally { await page.close(); }
+}
+
 module.exports = async function activityNoticeFlow(browser, errors, newPage, webBase) {
   await test(browser, errors, newPage, webBase, 1240, 800);
   await test(browser, errors, newPage, webBase, 390, 844);
+  await test(browser, errors, newPage, webBase, 320, 568);
   await liveAndSystemTasks(browser, errors, newPage, webBase, 1366, 768);
   await liveAndSystemTasks(browser, errors, newPage, webBase, 640, 360);
+  await sharedFolderLinks(browser, errors, newPage, webBase);
 };

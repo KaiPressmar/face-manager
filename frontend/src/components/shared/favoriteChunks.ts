@@ -9,6 +9,13 @@ export const FAVORITES_REQUEST_LIMIT = 10_000;
 export async function updateFavoritesChunked(imageIds: number[], favorite: boolean) {
   const ids = [...new Set(imageIds)];
   const libraryId = getVerifiedWorkspaceLibraryId();
+  if (!libraryId) {
+    return {
+      confirmed: 0,
+      unsent: ids,
+      error: new Error("Die Bibliothek wird noch geprüft. Versuche es gleich erneut."),
+    };
+  }
   let confirmed = 0;
   for (let start = 0; start < ids.length; start += FAVORITES_REQUEST_LIMIT) {
     if (getVerifiedWorkspaceLibraryId() !== libraryId) return { confirmed, unsent: [], changedLibrary: true };

@@ -30,6 +30,7 @@ export interface NavigationEntry {
   assignmentCaseId?: string;
   proposal?: ReviewProposal;
   reviewView?: ReviewView;
+  sharedFolderId?: string;
   importJobId?: string;
   manageFolders?: true;
   importSourceId?: string;
@@ -120,6 +121,12 @@ const SETTINGS_SECTIONS = new Set<SettingsSection>([
   "archivkorrektur",
 ]);
 
+// SharedLibraries uses UUID hex IDs for registered folders and "library" for
+// the single legacy profile. Neither is derived from a path or device name.
+export function isSharedFolderRouteId(id?: string): id is string {
+  return id === "library" || (id !== undefined && /^[a-f0-9]{32}$/.test(id));
+}
+
 /** Build a static-host-safe URL. Hash routes are never sent to the web server. */
 export function navigationHash(entry: NavigationEntry): string {
   const base = `#/${PAGE_SEGMENTS[entry.page]}`;
@@ -157,7 +164,11 @@ export function navigationHash(entry: NavigationEntry): string {
     return entry.importSourceId ? `${base}/ordner/${entry.importSourceId}` : `${base}/ordner`;
   }
   if (entry.page === "people" && entry.importJobId) return `${base}/import/${entry.importJobId}`;
-  if (entry.page === "review" && entry.reviewView) return `${base}/${REVIEW_SEGMENTS[entry.reviewView]}`;
+  if (entry.page === "review" && entry.reviewView) {
+    const subpage = `${base}/${REVIEW_SEGMENTS[entry.reviewView]}`;
+    return entry.reviewView === "shared" && isSharedFolderRouteId(entry.sharedFolderId)
+      ? `${subpage}/ordner/${entry.sharedFolderId}` : subpage;
+  }
   if (entry.page === "settings" && entry.settingsSection !== undefined) {
     return `${base}/${entry.settingsSection}`;
   }
@@ -269,6 +280,10 @@ export function parseNavigationHash(hash: string, state?: NavigationEntry | null
       const archiveClusterId = segments[3] === "gruppe" ? positiveId(segments[4]) : undefined;
       return archiveClusterId === undefined ? { page, groupKey } : { page, groupKey, archiveClusterId };
     }
+  }
+  if (page === "review" && segments[1] === REVIEW_SEGMENTS.shared && segments[2] === "ordner" &&
+    segments.length === 4 && isSharedFolderRouteId(segments[3])) {
+    return { page, reviewView: "shared", sharedFolderId: segments[3] };
   }
   if (page === "review") {
     const match = (Object.keys(REVIEW_SEGMENTS) as ReviewView[]).find((view) => REVIEW_SEGMENTS[view] === segments[1]);

@@ -35,7 +35,7 @@ import {
 } from "../../utils/api";
 import { getVerifiedWorkspaceLibraryId, subscribeToConnectionStatus, subscribeToTopic, subscribeToVerifiedLibraryIdentity, updatePhotoSourceScopes } from "../../utils/events";
 import { fetchImportSources } from "../../utils/importSources";
-import { navigationHash } from "../../utils/navigation";
+import { isSharedFolderRouteId, navigationHash } from "../../utils/navigation";
 import { countWithLabel } from "../../utils/germanFormatting";
 import { useApiResource } from "../../hooks/useApiResource";
 import ConfirmActionDialog from "../shared/ConfirmActionDialog";
@@ -43,7 +43,7 @@ import { useBoundedPanel } from "../layout/useBoundedPanel";
 import PhotoIndexActivity, { usePhotoIndexActivities } from "./PhotoIndexActivity";
 import { useModelPackageActivities } from "../setup/modelPackageActivity";
 import { useSemanticModelActivity } from "../visual-search/useSemanticSearchStatus";
-import { SHOW_ACTIVITY_EVENT } from "./activityNavigation";
+import { IMAGE_PATH_CLEANUP_ACTIVITY_ID, SHOW_ACTIVITY_EVENT } from "./activityNavigation";
 import { SUGGESTION_ACTIVITY_ID, suggestionBlockerActivityId, suggestionWorkLabel, useSuggestionActivity } from "../clusters/SuggestionActivity";
 import { ASSIGNMENT_REVIEW_ACTIVITY_ID, assignmentReviewActivityLabel, useAssignmentReviewActivity } from "../clusters/AssignmentReviewActivity";
 import { semanticModelTask } from "./semanticModelTask";
@@ -102,9 +102,10 @@ function pathCleanupTask(task: ImagePathCleanupStatus | null): BackgroundTaskVie
   ].filter(Boolean).join(" · ");
   const labels = { queued: "Wartet", running: "In Arbeit", completed: "Abgeschlossen", failed: "Nicht abgeschlossen" };
   return {
-    id: "library:path-cleanup", sourceId: "path-cleanup", kind: "library",
+    id: IMAGE_PATH_CLEANUP_ACTIVITY_ID, sourceId: "path-cleanup", kind: "library",
     controlState: status === "queued" || status === "running" ? status : "terminal",
     title: task.scope ? "Speicherorte im Ordner prüfen" : "Dateipfade prüfen", status: labels[status],
+    animateUnknownProgress: scanned === 0,
     summary: status === "queued" ? "Beginnt, sobald andere wichtige Aufgaben fertig sind."
       : status === "failed" ? "Die Pfadprüfung konnte nicht abgeschlossen werden."
       : status === "running" && scanned === 0 ? "Dateipfade werden geprüft." : counts,
@@ -1302,16 +1303,28 @@ const BackgroundTasksStatus: React.FC<{
             <div className="activity-center__section activity-center__section--shared" aria-label="Gemeinsame Ordner">
               <div className="activity-center__section-title">Gemeinsame Ordner</div>
               {sharedLibraryReadError && <p role="status">Der aktuelle Stand konnte nicht geladen werden.</p>}
-              {sharedFolders.map((folder) => (
-                <div className="activity-shared-library" key={folder.folder_id ?? "legacy"}>
-                  <strong>{folderName(folder.source_path ?? "")}</strong>
-                  {sharedCount > 1 && <small>{folder.source_path}</small>}
-                  {!sharedLibraryReadError && folder.assist_paused && !folder.paused && <small>Eigene Rechenhilfe pausiert</small>}
-                  <span>{sharedLibraryReadError ? "Letzter bekannter Stand" : SHARED_ACTIVITY_STATUS[folder.status]}</span>
-                  {Boolean(folder.peer_names?.length) && <small>Bekannte Geräte: {folder.peer_names?.join(", ")}</small>}
-                  {!sharedLibraryReadError && (folder.conflict_count ?? 0) > 0 && <small>{folder.conflict_count} zu prüfen</small>}
-                </div>
-              ))}
+              {sharedFolders.map((folder) => {
+                const folderId = folder.folder_id;
+                const folderNameLabel = folderName(folder.source_path ?? "");
+                const canOpenFolder = !sharedLibraryReadError && Boolean(folder.source_path) && isSharedFolderRouteId(folderId)
+                  && folder.conflicts?.some(({ folder_id }) => folder_id === folderId);
+                const conflicts = folder.conflict_count ?? folder.conflicts?.length ?? 0;
+                return (
+                  <div className="activity-shared-library" key={folderId ?? "legacy"}>
+                    <strong>{folderNameLabel}</strong>
+                    {sharedCount > 1 && <small>{folder.source_path}</small>}
+                    {!sharedLibraryReadError && folder.assist_paused && !folder.paused && <small>Eigene Rechenhilfe pausiert</small>}
+                    <span>{sharedLibraryReadError ? "Letzter bekannter Stand" : SHARED_ACTIVITY_STATUS[folder.status]}</span>
+                    {Boolean(folder.peer_names?.length) && <small>Bekannte Geräte: {folder.peer_names?.join(", ")}</small>}
+                    {!sharedLibraryReadError && folder.resolution_pending && <small>Entscheidung zur Prüfung vorgemerkt</small>}
+                    {canOpenFolder && <a href={navigationHash({ page: "review", reviewView: "shared", sharedFolderId: folderId })}
+                      aria-label={`Fälle für „${folderNameLabel}“ prüfen`} onClick={openTaskDetails}>
+                      {countWithLabel(conflicts, "Fall prüfen", "Fälle prüfen")}
+                    </a>}
+                    {!canOpenFolder && !sharedLibraryReadError && conflicts > 0 && <small>{conflicts} zu prüfen</small>}
+                  </div>
+                );
+              })}
               <a href="#/gesichter-pruefen/abgleich" onClick={openTaskDetails}>
                 {sharedConflicts > 0 ? `${sharedConflicts} beim Abgleich prüfen` : "Abgleich ansehen"}
               </a>
