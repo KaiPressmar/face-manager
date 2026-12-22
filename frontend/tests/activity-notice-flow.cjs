@@ -154,7 +154,9 @@ async function test(browser, errors, newPage, webBase, width, height) {
     await activityTrigger.and(page.locator(':focus')).waitFor();
     assert.equal(await toast.count(), 0);
     assert.ok(await pointerHits(close));
-    await page.mouse.click(10, height - 12);
+    const openBounds = await popup.boundingBox();
+    assert.ok(openBounds && openBounds.x > 0, "The popover needs an outside gutter");
+    await page.mouse.click(openBounds.x / 2, height - 12);
     await popup.waitFor({state:'hidden'});
 
     await page.getByRole('button', {name:'Bilder hinzufügen', exact:true}).click();
