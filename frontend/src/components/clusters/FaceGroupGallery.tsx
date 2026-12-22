@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ClusterFace, FaceImage, fetchImageDetail } from "../../utils/api";
 import FullscreenImageGallery from "../people/FullscreenImageGallery";
 import type { NavigateToFaceGroup } from "../people/FaceOverlay";
+import { canArchiveUnnamedFace } from "./ClusterFacesGrid";
 
 interface FaceGroupGalleryProps {
   faces: ClusterFace[];
@@ -12,6 +13,9 @@ interface FaceGroupGalleryProps {
   groupLabel: string;
   onClose: () => void;
   onNavigateToCluster: NavigateToFaceGroup;
+  onArchiveFace?: (face: ClusterFace) => void;
+  archiveBusy: boolean;
+  archiveError?: string;
 }
 
 const FaceGroupGallery: React.FC<FaceGroupGalleryProps> = ({
@@ -22,6 +26,9 @@ const FaceGroupGallery: React.FC<FaceGroupGalleryProps> = ({
   groupLabel,
   onClose,
   onNavigateToCluster,
+  onArchiveFace,
+  archiveBusy,
+  archiveError,
 }) => {
   const initialIndex = Math.max(
     0,
@@ -107,7 +114,12 @@ const FaceGroupGallery: React.FC<FaceGroupGalleryProps> = ({
           contextLabel,
           groupLabel,
           loading: isLoading,
-          error: loadError,
+          error: loadError || archiveError,
+          archiveBusy,
+          onArchiveFace:
+            onArchiveFace && !isLoading && !loadError && canArchiveUnnamedFace(activeFace)
+              ? () => onArchiveFace(activeFace)
+              : undefined,
         }}
       />
     </>

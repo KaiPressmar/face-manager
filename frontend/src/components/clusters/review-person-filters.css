@@ -28,7 +28,7 @@
   font: inherit;
 }
 
-@media (max-width: 380px) {
+@media (max-width: 280px) {
   .assignment-review .review-person-filters {
     grid-template-columns: minmax(0, 1fr);
   }

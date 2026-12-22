@@ -57,6 +57,10 @@
   margin: 0;
 }
 
+.assignment-review__filters:empty {
+  display: none;
+}
+
 .assignment-review__actions,
 .assignment-review__tabs,
 .assignment-review__scope {
@@ -111,18 +115,12 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(225px, 100%), 1fr));
   gap: 12px;
-  max-inline-size: 700px;
 }
 
 .assignment-review__neutral-comparison {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: clamp(8px, 2vw, 16px);
-  max-inline-size: 760px;
-}
-
-.assignment-review__single-comparison {
-  max-inline-size: 380px;
 }
 
 .assignment-review__comparison-group {
@@ -446,6 +444,17 @@
   .assignment-review__tabs button {
     min-inline-size: 0;
     padding-inline: 5px;
+  }
+
+  .assignment-review__filters:has(.assignment-review__mode + .assignment-review__weak-pair-filter) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .assignment-review__filters :is(.assignment-review__mode, .assignment-review__weak-pair-filter) {
+    min-inline-size: 0;
+    padding-inline: 5px;
+    white-space: normal;
   }
 }
 

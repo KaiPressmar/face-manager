@@ -42,13 +42,18 @@ export function useBoundedPanel(
     };
 
     position();
+    const onScroll = (event: Event) => {
+      if (!(event.target instanceof Node) || !surface.contains(event.target)) position();
+    };
     const observer = new ResizeObserver(position);
     observer.observe(trigger);
     observer.observe(surface);
     window.addEventListener(WORKSPACE_VIEWPORT_CHANGED, position);
+    window.addEventListener("scroll", onScroll, true);
     return () => {
       observer.disconnect();
       window.removeEventListener(WORKSPACE_VIEWPORT_CHANGED, position);
+      window.removeEventListener("scroll", onScroll, true);
       delete surface.dataset.floatingPlacement;
     };
   }, [open, anchor, panel]);

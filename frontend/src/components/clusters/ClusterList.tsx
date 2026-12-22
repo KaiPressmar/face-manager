@@ -23,7 +23,7 @@ import {
   planGroupSelection,
   selectGroupsLabel,
 } from "./groupSelectionLimits";
-import GlossaryHint from "../shared/GlossaryHint";
+import ReviewActionPopover from "./ReviewActionPopover";
 import "./cluster-list.css";
 
 const UNKNOWN_PERSON_LABEL = "Noch zu prüfen";
@@ -57,6 +57,8 @@ interface ClusterListProps {
   searchTerm: string;
   onSearch: (value: string) => void;
   searchAction?: React.ReactNode;
+  importFilter?: React.ReactNode;
+  importFiltered?: boolean;
   isLoading: boolean;
   ready: boolean;
   archiveLoading: boolean;
@@ -197,6 +199,8 @@ const ClusterList: React.FC<ClusterListProps> = ({
   searchTerm,
   onSearch,
   searchAction,
+  importFilter,
+  importFiltered,
   isLoading,
   ready,
   archiveLoading,
@@ -438,16 +442,32 @@ const ClusterList: React.FC<ClusterListProps> = ({
         ? faceCropUrl(cluster.representative_face_id)
         : undefined;
     const suggested = mode === "open" ? suggestedNames?.get(cluster.cluster_id) : undefined;
+    const faceCountLabel = countWithLabel(cluster.face_count, "Gesicht", "Gesichter");
+    const visibleLabel = mode === "open" && !ownLabel ? faceCountLabel : displayLabel;
+    const details = [
+      ownLabel && faceCountLabel,
+      newFaceCounts?.[cluster.cluster_id] &&
+        `${formatCount(newFaceCounts[cluster.cluster_id])} neu`,
+      suggested && `Vorschlag: ${personInfo(suggested).label ?? suggested}`,
+      isPlacementPending(cluster) && "Wird einsortiert …",
+    ]
+      .filter(Boolean)
+      .join(" · ");
     const card = (
       <button
         key={cluster.cluster_id}
         type="button"
         data-cluster-id={cluster.cluster_id}
-        className={`cluster-person-browser__cluster-card${portrait ? " cluster-list-row--with-portrait" : ""}`}
+        className={`cluster-person-browser__cluster-card${mode === "open" ? " cluster-list-row--open" : ""}${portrait ? " cluster-list-row--with-portrait" : ""}`}
         ref={(node) => {
           clusterRefs.current[cluster.cluster_id] = node;
         }}
         aria-pressed={isSelected}
+        aria-label={
+          visibleLabel === displayLabel
+            ? undefined
+            : [displayLabel, details].filter(Boolean).join(" ")
+        }
         title={ownLabel ? undefined : groupNumberLabel(cluster.cluster_id)}
         onClick={() => onSelect(cluster.cluster_id)}
       >
@@ -463,17 +483,8 @@ const ClusterList: React.FC<ClusterListProps> = ({
           />
         )}
         <span className="cluster-list-row__text">
-          <strong>{displayLabel}</strong>
-          {(() => {
-            const details = [
-              ownLabel && countWithLabel(cluster.face_count, "Gesicht", "Gesichter"),
-              newFaceCounts?.[cluster.cluster_id] &&
-                `${formatCount(newFaceCounts[cluster.cluster_id])} neu`,
-              suggested && `Vorschlag: ${personInfo(suggested).label ?? suggested}`,
-              isPlacementPending(cluster) && "Wird einsortiert …",
-            ].filter(Boolean);
-            return details.length > 0 && <small>{details.join(" · ")}</small>;
-          })()}
+          <strong>{visibleLabel}</strong>
+          {details && <small>{details}</small>}
         </span>
       </button>
     );
@@ -520,105 +531,115 @@ const ClusterList: React.FC<ClusterListProps> = ({
       </p>
     ) : null;
 
+  const openFilters = (onOpenSort || onOpenSize) && (
+    <div className="cluster-open-filters">
+      {onOpenSort && (
+        <label>
+          <span>Reihenfolge</span>
+          <select
+            value={openSort}
+            onChange={(event) => onOpenSort(event.currentTarget.value as OpenGroupSort)}
+          >
+            {OPEN_GROUP_SORTS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {onOpenSize && (
+        <label>
+          <span>Größe</span>
+          <select
+            value={openSize}
+            title={OPEN_GROUP_SIZES.find((option) => option.value === openSize)?.label}
+            onChange={(event) => onOpenSize(event.currentTarget.value as OpenGroupSize)}
+          >
+            {OPEN_GROUP_SIZES.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+    </div>
+  );
+  const selectGroups =
+    mode === "open" &&
+    onSelectGroups &&
+    unknownClusters.length > 0 &&
+    (() => {
+      const visibleIds = unknownClusters.map((cluster) => cluster.cluster_id);
+      const chosen = groupSelection ?? new Set<number>();
+      const allChosen = visibleIds.every((id) => chosen.has(id));
+      // Both limits of one action apply while choosing; the label says how many groups it takes.
+      const plan = planGroupSelection(unknownClusters, chosen, groupSelectionFaces);
+      return (
+        <button
+          type="button"
+          className="cluster-selection-status__link"
+          disabled={!allChosen && plan.add.length === 0}
+          title={!allChosen && plan.limitedBy ? groupLimitText(plan.limitedBy) : undefined}
+          // The page applies the same plan to all visible groups, so it can name the limit that stopped it.
+          onClick={() => onSelectGroups(visibleIds, !allChosen)}
+        >
+          {allChosen
+            ? "Sichtbare abwählen"
+            : selectGroupsLabel(visibleIds.length, plan, chosen.size)}
+        </button>
+      );
+    })();
+
+  const openFilterAction = mode === "open" && (openFilters || importFilter || searchAction);
+  const filterCount = Number(openSize !== "all") + Number(Boolean(importFiltered));
+  const hasFilterAction = openFilterAction || searchAction;
   return (
     <div className="cluster-nav-shell">
       <section className="cluster-nav-search">
         <div
-          className={`cluster-nav-search__row${searchAction ? " cluster-nav-search__row--with-action" : ""}`}
+          className={`cluster-nav-search__row${hasFilterAction ? " cluster-nav-search__row--with-action" : ""}`}
         >
           <label className="cluster-nav-search__field">
             <input
               aria-label={mode === "people" ? "Person suchen" : "Gesichtsgruppe suchen"}
               value={searchTerm}
               onChange={(event) => onSearch(event.target.value)}
-              placeholder={
-                mode === "people"
-                  ? "Person suchen"
-                  : mode === "open" && suggestedNames?.size
-                    ? "Gruppe oder Person suchen"
-                    : "Gesichtsgruppe suchen"
-              }
+              placeholder={mode === "people" ? "Person suchen" : "Gruppe suchen"}
               className="cluster-nav-search__input"
               type="search"
             />
           </label>
-          {searchAction}
+          {openFilterAction ? (
+            <ReviewActionPopover
+              label={filterCount ? `Filter (${filterCount})` : "Filter"}
+              keepMounted
+            >
+              <div className="cluster-queue-filters">
+                {importFilter}
+                {openFilters}
+                {searchAction}
+              </div>
+            </ReviewActionPopover>
+          ) : (
+            searchAction
+          )}
         </div>
-
-        {mode === "open" && (onOpenSort || onOpenSize) && (
-          <div className="cluster-open-filters">
-            {onOpenSort && (
-              <label>
-                <span>Reihenfolge</span>
-                <select
-                  value={openSort}
-                  onChange={(event) => onOpenSort(event.currentTarget.value as OpenGroupSort)}
-                >
-                  {OPEN_GROUP_SORTS.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            {onOpenSize && (
-              <label>
-                <span>Größe</span>
-                <select
-                  value={openSize}
-                  title={OPEN_GROUP_SIZES.find((option) => option.value === openSize)?.label}
-                  onChange={(event) => onOpenSize(event.currentTarget.value as OpenGroupSize)}
-                >
-                  {OPEN_GROUP_SIZES.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-          </div>
-        )}
 
         <div className="cluster-nav-search__meta">
           {mode === "open" && (
             <span>
-              {countWithLabel(
-                unknownClusters.length,
-                "offene Gesichtsgruppe",
-                "offene Gesichtsgruppen",
-              )}
+              {countWithLabel(unknownClusters.length, "Gruppe", "Gruppen")}
               {openTotal !== undefined &&
                 openTotal > safeClusters.length &&
                 ` von ${formatCount(openTotal)}`}{" "}
-              <GlossaryHint term="faceGroup" />
             </span>
           )}
-          {mode === "open" &&
-            onSelectGroups &&
-            unknownClusters.length > 0 &&
-            (() => {
-              const visibleIds = unknownClusters.map((cluster) => cluster.cluster_id);
-              const chosen = groupSelection ?? new Set<number>();
-              const allChosen = visibleIds.every((id) => chosen.has(id));
-              // Both limits of one action apply while choosing; the label says how many groups it takes.
-              const plan = planGroupSelection(unknownClusters, chosen, groupSelectionFaces);
-              return (
-                <button
-                  type="button"
-                  className="cluster-selection-status__link"
-                  disabled={!allChosen && plan.add.length === 0}
-                  title={!allChosen && plan.limitedBy ? groupLimitText(plan.limitedBy) : undefined}
-                  // The page applies the same plan to all visible groups, so it can name the limit that stopped it.
-                  onClick={() => onSelectGroups(visibleIds, !allChosen)}
-                >
-                  {allChosen
-                    ? "Sichtbare abwählen"
-                    : selectGroupsLabel(visibleIds.length, plan, chosen.size)}
-                </button>
-              );
-            })()}
+
+          {selectGroups && (
+            <ReviewActionPopover label="Auswahl">{selectGroups}</ReviewActionPopover>
+          )}
           {mode === "people" && (
             <span>{countWithLabel(personEntries.length, "Person", "Personen")}</span>
           )}
@@ -647,7 +668,7 @@ const ClusterList: React.FC<ClusterListProps> = ({
                 }}
               >
                 <span>{group.sectionLabel}</span>
-                <strong>{formatCount(group.cluster_count)}</strong>
+                <strong>{countWithLabel(group.face_count, "Gesicht", "Gesichter")}</strong>
               </button>
             ))}
           </section>

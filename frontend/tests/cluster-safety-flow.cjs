@@ -104,6 +104,10 @@ async function guardedLegacyManagement(browser, errors, newPage, webBase) {
     await face.check();
     await page.getByRole("button", { name: /^Ohne Namen / }).click();
     assert.ok(await face.isChecked(), "Clicking the active work area discarded the face selection");
+    await page
+      .locator(".cluster-detail-topbar")
+      .getByRole("button", { name: "Person zuweisen", exact: true })
+      .click();
     const person = page.getByRole("combobox", {
       name: "Person suchen oder neuen Namen eingeben",
       exact: true,
@@ -410,7 +414,15 @@ async function openStackFollowsSelection(browser, errors, newPage, webBase) {
 
     await page.goto(webBase + "/#/gesichter-pruefen/gruppe/44");
     await expectShown("Gruppe 44", "Opening a group from the list did not show it");
+    const moreActions = header.getByRole("button", {
+      name: "Weitere Gruppenaktionen",
+      exact: true,
+    });
+    await moreActions.click();
     await wholeGroup.click();
+    const assignmentEntry = header.getByRole("button", { name: "Person zuweisen", exact: true });
+    await assignmentEntry.and(page.locator(":focus")).waitFor();
+    await assignmentEntry.press("Enter");
     await person.and(page.locator(":focus")).waitFor();
     // Enter takes the only matching person into the field, the next Enter assigns; Enter never creates one.
     await person.fill("Ben");
@@ -431,8 +443,10 @@ async function openStackFollowsSelection(browser, errors, newPage, webBase) {
       Array.from({ length: 14 }, (_, index) => 4400 + index),
     );
     // Keyboard work continues in the next group instead of at the page start.
-    await wholeGroup.and(page.locator(":focus")).waitFor();
+    await assignmentEntry.and(page.locator(":focus")).waitFor();
+    await moreActions.click();
     assert.match(await wholeGroup.textContent(), /^Ganze Gruppe auswählen \(26 Gesichter\)$/);
+    await page.keyboard.press("Escape");
 
     // The notice offers the change history's undo for exactly this assignment.
     const notice = page
@@ -440,7 +454,7 @@ async function openStackFollowsSelection(browser, errors, newPage, webBase) {
       .filter({ hasText: "14 Gesichter „Ben Beispiel“ zugeordnet." });
     const undo = notice.getByRole("button", { name: "Zuordnung rückgängig", exact: true });
     assert.equal(await undo.getAttribute("aria-keyshortcuts"), "Control+Z");
-    assert.match(await undo.textContent(), /Strg\+Z/);
+    assert.match((await undo.getAttribute("title")) || "", /Strg\+Z/);
     await undo.click();
     await page
       .getByRole("status")
@@ -460,6 +474,10 @@ async function openStackFollowsSelection(browser, errors, newPage, webBase) {
       )
       .catch(() => assert.fail("Undo from the notice dropped focus"));
 
+    await page
+      .getByRole("complementary", { name: "Gesichtsgruppen und Suche" })
+      .getByRole("button", { name: /^Filter/ })
+      .click();
     await page.getByRole("combobox", { name: "Reihenfolge", exact: true }).selectOption("smallest");
     await expectShown("Gruppe 45", "After sorting the stack showed another group than the header");
     await page.getByRole("combobox", { name: "Größe", exact: true }).selectOption("2-3");
@@ -685,10 +703,8 @@ async function wholeGroupNamingAndRecovery(browser, errors, newPage, webBase) {
     exact: true,
   });
   const assign = page
-    .locator(
-      ".cluster-detail-topbar .cluster-action-button--primary, .cluster-workspace__main .cluster-assign-bar .cluster-action-button--primary",
-    )
-    .first();
+    .getByRole("dialog", { name: "Person zuweisen" })
+    .locator(".cluster-assign-bar .cluster-action-button--primary");
   const listTop = () =>
     page.locator(".cluster-workspace").evaluate((element) => element.getBoundingClientRect().top);
   try {
@@ -796,11 +812,15 @@ async function wholeGroupNamingAndRecovery(browser, errors, newPage, webBase) {
     await page.waitForFunction(
       () =>
         document.querySelector(".cluster-detail-topbar__entity strong")?.textContent ===
-        "Gruppe mit 3 Gesichtern",
+        "3 Gesichter",
     );
     assert.equal(await title.getAttribute("title"), "Gruppe 71");
 
     // The name field is there without marking anything and names the whole group.
+    const openAssignment = page
+      .locator(".cluster-detail-topbar")
+      .getByRole("button", { name: "Person zuweisen", exact: true });
+    await openAssignment.click();
     await person.waitFor();
     await page.getByText("Ganze Gruppe · 3 Gesichter", { exact: true }).waitFor();
     const chip = page.getByRole("button", { name: "Das ist Anna Beispiel", exact: true });
@@ -838,6 +858,7 @@ async function wholeGroupNamingAndRecovery(browser, errors, newPage, webBase) {
 
     // The write succeeds but the reload after it fails: after „erneut laden“ the work continues with
     // the group after the assigned one, not with the start of the list.
+    await openAssignment.click();
     await page.getByText("Ganze Gruppe · 2 Gesichter", { exact: true }).waitFor();
     await person.fill("Anna Beispiel");
     await page
@@ -856,6 +877,7 @@ async function wholeGroupNamingAndRecovery(browser, errors, newPage, webBase) {
         document.querySelector(".cluster-detail-topbar__entity strong")?.getAttribute("title") ===
         "Gruppe 73",
     );
+    await openAssignment.click();
     await page.getByText("Ganze Gruppe · 5 Gesichter", { exact: true }).waitFor();
     console.log(
       "PASS clustering safety: whole-group name field, suggestion chip, steady status line and retry after a failed reload",
@@ -1038,6 +1060,10 @@ async function pagedSuggestionsAndLargeGroups(browser, errors, newPage, webBase)
     await page.reload();
     const list = page.getByRole("complementary", { name: "Gesichtsgruppen und Suche" });
     await list.getByRole("button", { name: /Vorschlag: Zora Zuletzt/ }).waitFor();
+    const openAssignment = page
+      .locator(".cluster-detail-topbar")
+      .getByRole("button", { name: "Person zuweisen", exact: true });
+    await openAssignment.click();
     await page.getByRole("button", { name: "Das ist Zora Zuletzt", exact: true }).waitFor();
     // The inbox and its previews are not rendered while „Ohne Namen“ covers them.
     assert.equal(
@@ -1047,7 +1073,12 @@ async function pagedSuggestionsAndLargeGroups(browser, errors, newPage, webBase)
     );
 
     // Naming a group of 250 faces without marks asks first; Enter in the dialog cancels, it never confirms.
+    await page
+      .getByRole("dialog", { name: "Person zuweisen" })
+      .getByRole("button", { name: "Abbrechen" })
+      .click();
     await list.getByRole("button", { name: /^Gruppe mit 250 Gesichtern/ }).click();
+    await openAssignment.click();
     await page.getByText("Ganze Gruppe · 250 Gesichter", { exact: true }).waitFor();
     const person = page.getByRole("combobox", {
       name: "Person suchen oder neuen Namen eingeben",
@@ -1115,6 +1146,8 @@ async function groupSelectionLimits(browser, errors, newPage, webBase) {
     );
 
     await page.goto(webBase + "/#/gesichter-pruefen/ohne-namen");
+    const selectionMenu = list.getByRole("button", { name: "Auswahl", exact: true });
+    await selectionMenu.click();
     const selectAll = list.getByRole("button", {
       name: "Die ersten 4 Gruppen auswählen",
       exact: true,
@@ -1143,10 +1176,12 @@ async function groupSelectionLimits(browser, errors, newPage, webBase) {
       await list.locator(".cluster-open-row__check").nth(4).getAttribute("title"),
       "Eine gemeinsame Aktion umfasst höchstens 5.000 Gesichter.",
     );
+    await selectionMenu.click();
     await list
       .getByRole("button", { name: "Keine weitere Gruppe auswählbar", exact: true })
       .and(page.locator(":disabled"))
       .waitFor();
+    await page.keyboard.press("Escape");
 
     // The size filter shows its whole choice in the list, also at 200 % zoom (half the CSS width).
     const size = list.getByRole("combobox", { name: "Größe", exact: true });
@@ -1155,6 +1190,7 @@ async function groupSelectionLimits(browser, errors, newPage, webBase) {
       { width: 683, height: 384 },
     ]) {
       await page.setViewportSize(viewport);
+      if (!(await size.isVisible())) await list.getByRole("button", { name: /^Filter/ }).click();
       for (const value of ["11+", "4-10", "all"]) {
         await size.selectOption(value);
         const { text, room } = await size.evaluate((select) => {

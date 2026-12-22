@@ -389,6 +389,7 @@ interface Props {
   selectionMode: boolean;
   onCancelSelection: () => void;
   compactControls?: boolean;
+  workspaceControls?: boolean;
   onlineDetails?: boolean;
   onEnableOnlineDetails?: () => void;
   style?: MapStyle;
@@ -460,6 +461,7 @@ const WorldMap: React.FC<Props> = ({
   selectionMode,
   onCancelSelection,
   compactControls = false,
+  workspaceControls = false,
   onlineDetails = false,
   onEnableOnlineDetails,
   style = "standard",
@@ -967,7 +969,7 @@ const WorldMap: React.FC<Props> = ({
 
   return (
     <div className="gps-map__viewport">
-      {!compactControls && mapControls}
+      {!compactControls && !workspaceControls && mapControls}
       <div className="gps-map__canvas">
         <svg
           ref={svgRef}
@@ -1301,7 +1303,7 @@ const WorldMap: React.FC<Props> = ({
           <span aria-hidden="true" style={{ width: scale.pixels }} />
         </div>
       </div>
-      {compactControls && mapControls}
+      {(compactControls || workspaceControls) && mapControls}
       {detailScale && (
         <div className="gps-map__details-info">
           {!onlineDetails && (

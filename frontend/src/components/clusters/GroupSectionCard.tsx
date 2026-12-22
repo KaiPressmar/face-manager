@@ -11,6 +11,7 @@ export interface GroupSectionActions {
   markFaces: (faceIds: number[], selected: boolean) => void;
   reloadFaces: (clusterId: number) => void;
   toggleFace: (faceId: number) => void;
+  archiveFace: (face: ClusterFace) => void;
   openImage: (
     face: ClusterFace,
     groupFaces: ClusterFace[],
@@ -37,6 +38,9 @@ export interface GroupSectionCardProps {
   newCount: number;
   loadError: string | undefined;
   faceLoading: boolean;
+  canArchiveFace: boolean;
+  archiveBusy: boolean;
+  suppressRepeatedHeader: boolean;
   actions: GroupSectionActions;
 }
 
@@ -54,6 +58,9 @@ function GroupSectionCardView({
   newCount,
   loadError,
   faceLoading,
+  canArchiveFace,
+  archiveBusy,
+  suppressRepeatedHeader,
   actions,
 }: GroupSectionCardProps) {
   const sectionFaceIds = useMemo(
@@ -90,31 +97,33 @@ function GroupSectionCardView({
       tabIndex={-1}
       ref={ref}
     >
-      <header className="cluster-group-card__header">
-        {clusterId === null ? (
-          <div>{sectionTitle}</div>
-        ) : (
+      {!suppressRepeatedHeader && (
+        <header className="cluster-group-card__header">
+          {clusterId === null ? (
+            <div>{sectionTitle}</div>
+          ) : (
+            <button
+              className="cluster-group-card__title"
+              type="button"
+              aria-current={isActive || undefined}
+              tabIndex={isActive ? -1 : undefined}
+              onClick={() => {
+                if (!isActive) actions.selectCluster(clusterId);
+              }}
+            >
+              {sectionTitle}
+            </button>
+          )}
           <button
-            className="cluster-group-card__title"
+            className="cluster-selection-status__link"
             type="button"
-            aria-current={isActive || undefined}
-            tabIndex={isActive ? -1 : undefined}
-            onClick={() => {
-              if (!isActive) actions.selectCluster(clusterId);
-            }}
+            disabled={!loaded || sectionFaceIds.length === 0}
+            onClick={() => actions.markFaces(sectionFaceIds, !allMarked)}
           >
-            {sectionTitle}
+            {allMarked ? "Markierung entfernen" : newFaceIds ? "Neue auswählen" : "Alle auswählen"}
           </button>
-        )}
-        <button
-          className="cluster-selection-status__link"
-          type="button"
-          disabled={!loaded || sectionFaceIds.length === 0}
-          onClick={() => actions.markFaces(sectionFaceIds, !allMarked)}
-        >
-          {allMarked ? "Markierung entfernen" : newFaceIds ? "Neue auswählen" : "Alle auswählen"}
-        </button>
-      </header>
+        </header>
+      )}
       {clusterId !== null && loadError && (
         <div className="review-load-error" role="alert">
           <p>
@@ -133,6 +142,7 @@ function GroupSectionCardView({
       )}
       {(!loadError || loaded) && (
         <ClusterFacesGrid
+          active={isActive}
           faces={faces}
           newFaceIds={newFaceIds}
           getScrollContainer={actions.getScrollContainer}
@@ -141,6 +151,8 @@ function GroupSectionCardView({
           selectedFaceIds={checkedFaceIds}
           onToggleFace={actions.toggleFace}
           onOpenImage={openImage}
+          onArchiveFace={canArchiveFace ? actions.archiveFace : undefined}
+          archiveBusy={archiveBusy}
         />
       )}
     </section>

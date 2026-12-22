@@ -571,6 +571,10 @@ async function runViewport(browser, width, height) {
       .first()
       .click();
     await page
+      .getByRole("dialog", { name: "Gewählte Gruppen aussortieren?" })
+      .getByRole("button", { name: "Als unbekannte Person aussortieren", exact: true })
+      .click();
+    await page
       .getByText(/aussortiert|als unbekannt|Unbekannt/i)
       .first()
       .waitFor({ state: "visible" });

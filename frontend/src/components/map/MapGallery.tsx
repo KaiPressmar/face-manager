@@ -190,11 +190,12 @@ export default function MapGallery({
           aria-label="Fotos der Kartenauswahl"
         >
           <header className="gps-selection-gallery__header">
+            <button type="button" className="secondary-button" data-initial-focus onClick={onClose}>
+              Zurück zur Karte
+            </button>
             <div>
-              <h2>Fotos der Kartenauswahl</h2>
-              <p>
-                {opening.label} · {countWithLabel(total, "Foto", "Fotos")}
-              </p>
+              <h2>{opening.label}</h2>
+              <p>{countWithLabel(total, "Foto", "Fotos")}</p>
               {!!opening.inferredImageIds?.length && (
                 <p>Fotos ohne gespeicherten Standort sind nach Aufnahmezeit zugeordnet.</p>
               )}
@@ -213,9 +214,6 @@ export default function MapGallery({
                   Zum Album hinzufügen
                 </button>
               )}
-              <button type="button" data-initial-focus onClick={onClose}>
-                Zurück zur Karte
-              </button>
             </div>
           </header>
           <div className="gps-selection-gallery__content">

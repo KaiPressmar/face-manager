@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 
 import { formatCount } from "../../utils/germanFormatting";
 import { navigationHash } from "../../utils/navigation";
+import { useBoundedPanel } from "../layout/useBoundedPanel";
 import GlossaryHint from "../shared/GlossaryHint";
 import { REVIEW_TERMS } from "../shared/reviewTerms";
 import "./review-navigation.css";
@@ -52,9 +53,11 @@ export default function ReviewNavigation({
 }: Props) {
   const navRef = useRef<HTMLElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
+  const morePanelRef = useRef<HTMLDivElement>(null);
   const moreId = useId();
   const [moreOpen, setMoreOpen] = useState(false);
   const [measuredNarrow, setMeasuredNarrow] = useState(() => window.innerWidth <= NARROW_WIDTH);
+  useBoundedPanel(moreOpen, moreRef, morePanelRef);
   useLayoutEffect(() => {
     // The bar is a block that spans its container, so its own width is the width available.
     const container = narrow === undefined ? navRef.current : null;
@@ -70,6 +73,20 @@ export default function ReviewNavigation({
   const isNarrow = narrow ?? measuredNarrow;
   // A chosen area closes the menu; its tab then shows next to „Mehr“.
   useEffect(() => setMoreOpen(false), [current]);
+  useEffect(() => {
+    if (!moreOpen) return;
+    morePanelRef.current?.querySelector<HTMLElement>("button, a")?.focus({ preventScroll: true });
+    const dismissOutside = (event: PointerEvent) => {
+      if (
+        event.target instanceof Node &&
+        !moreRef.current?.contains(event.target) &&
+        !morePanelRef.current?.contains(event.target)
+      )
+        setMoreOpen(false);
+    };
+    document.addEventListener("pointerdown", dismissOutside);
+    return () => document.removeEventListener("pointerdown", dismissOutside);
+  }, [moreOpen]);
 
   const select = (target: ReviewNavigationTarget) => {
     setMoreOpen(false);
@@ -115,16 +132,14 @@ export default function ReviewNavigation({
   const currentMore = more.find(([target]) => target === current);
   const shownMore = isNarrow ? undefined : currentMore?.[1];
   const menu = more.filter(([target]) => isNarrow || target !== current).map(([, item]) => item);
-  const moreLabel =
+  const compactActiveLabel =
     isNarrow && currentMore
-      ? `Mehr Prüfbereiche, geöffnet: ${
-          currentMore[0] === "assignments"
-            ? REVIEW_TERMS.possibleErrors.label
-            : currentMore[0] === "people"
-              ? "Alle Zuordnungen"
-              : "Abgleich prüfen"
-        }`
-      : "Mehr Prüfbereiche";
+      ? currentMore[0] === "assignments"
+        ? REVIEW_TERMS.possibleErrors.label
+        : currentMore[0] === "people"
+          ? "Alle Zuordnungen"
+          : "Abgleich prüfen"
+      : undefined;
 
   return (
     <nav
@@ -147,6 +162,9 @@ export default function ReviewNavigation({
       </div>
       <div
         className="person-review-navigation__more"
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setMoreOpen(false);
+        }}
         onKeyDown={(event) => {
           if (event.key !== "Escape" || !moreOpen || event.defaultPrevented) return;
           event.preventDefault();
@@ -160,17 +178,26 @@ export default function ReviewNavigation({
             ref={moreRef}
             type="button"
             className="person-review-navigation__more-toggle"
-            aria-label={moreLabel}
+            aria-label={
+              compactActiveLabel
+                ? `Mehr Prüfbereiche, geöffnet: ${compactActiveLabel}`
+                : "Mehr Prüfbereiche"
+            }
             data-current={isNarrow && currentMore ? true : undefined}
             aria-expanded={moreOpen}
             aria-controls={moreId}
             onClick={() => setMoreOpen((open) => !open)}
           >
-            Mehr
+            {compactActiveLabel ?? "Mehr"}
             <span aria-hidden="true" className="person-review-navigation__chevron" />
           </button>
         )}
-        <div id={moreId} className="person-review-navigation__secondary" hidden={!moreOpen}>
+        <div
+          ref={morePanelRef}
+          id={moreId}
+          className="person-review-navigation__secondary"
+          hidden={!moreOpen}
+        >
           {menu}
         </div>
       </div>

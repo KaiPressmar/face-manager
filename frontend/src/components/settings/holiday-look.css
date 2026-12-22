@@ -1,0 +1,124 @@
+.holiday-settings {
+  --holiday-pine: #19493c;
+  --holiday-gold: #f1ce7b;
+  display: grid;
+  gap: 0.65rem;
+  margin-block: 1.25rem;
+}
+
+.holiday-settings__preview {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  overflow: hidden;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--holiday-gold);
+  border-radius: 0.65rem;
+  color: #fffaf0;
+  background: linear-gradient(115deg, #123227, var(--holiday-pine));
+}
+
+[data-color-scheme="light"] .holiday-settings__preview {
+  --holiday-gold: #78530e;
+  color: #193c30;
+  background: linear-gradient(115deg, #edf5e6, #dceadd);
+}
+
+.holiday-settings__preview h3,
+.holiday-settings__preview p {
+  margin: 0;
+  color: inherit;
+}
+
+.holiday-settings__preview h3 {
+  font-size: 1rem;
+}
+
+.holiday-settings__preview p {
+  margin-block-start: 0.2rem;
+}
+
+.holiday-settings__flake {
+  flex: none;
+  font-size: 1.65rem;
+  line-height: 1;
+  color: var(--holiday-gold);
+}
+
+.holiday-settings__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.holiday-settings__snow {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.holiday-settings__snow span {
+  position: absolute;
+  inset-block-start: -1.2em;
+  inset-inline-start: var(--snow-x);
+  font-size: var(--snow-size, 0.75rem);
+  opacity: 0;
+  animation: holiday-snow 2.8s var(--snow-delay, 0s) ease-in both;
+}
+
+.holiday-settings__snow span:nth-child(1) {
+  --snow-x: 7%;
+}
+.holiday-settings__snow span:nth-child(2) {
+  --snow-x: 28%;
+  --snow-delay: 0.65s;
+}
+.holiday-settings__snow span:nth-child(3) {
+  --snow-x: 45%;
+  --snow-delay: 1.5s;
+  --snow-size: 0.55rem;
+}
+.holiday-settings__snow span:nth-child(4) {
+  --snow-x: 67%;
+  --snow-delay: 0.4s;
+}
+.holiday-settings__snow span:nth-child(5) {
+  --snow-x: 85%;
+  --snow-delay: 2.1s;
+}
+.holiday-settings__snow span:nth-child(6) {
+  --snow-x: 93%;
+  --snow-delay: 1.05s;
+  --snow-size: 0.55rem;
+}
+.holiday-settings__snow span:nth-child(7) {
+  --snow-x: 18%;
+  --snow-delay: 2.7s;
+}
+
+@keyframes holiday-snow {
+  20%,
+  72% {
+    opacity: 0.65;
+  }
+  to {
+    opacity: 0;
+    transform: translate(0.7rem, 11rem);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .holiday-settings__snow span {
+    display: none;
+    animation: none;
+  }
+
+  .holiday-settings__snow span:last-child {
+    display: block;
+    inset: auto 0.5rem 0.25rem auto;
+    color: var(--holiday-gold);
+    opacity: 1;
+  }
+}

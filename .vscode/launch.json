@@ -17,8 +17,6 @@
         "${workspaceFolder}/backend/.venv",
         "--reload-exclude",
         "${workspaceFolder}/backend/tests",
-        "--reload-exclude",
-        "${workspaceFolder}/backend/.pytest_cache",
         "--host",
         "127.0.0.1",
         "--port",

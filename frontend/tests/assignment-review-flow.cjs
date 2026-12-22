@@ -476,6 +476,42 @@ module.exports = async function assignmentReviewFlow(
     );
     await page.setViewportSize({ width: 390, height: 740 });
     await page.getByText(/Der Ausschnitt öffnet das Originalfoto/).waitFor();
+    const profileActions = page.getByRole("button", {
+      name: "Gesamtes Personenprofil bearbeiten",
+      exact: true,
+    });
+    await profileActions.scrollIntoViewIfNeeded();
+    const cropGeometry = () =>
+      firstCrop.evaluate((crop) => ({
+        y: crop.getBoundingClientRect().y,
+        contentHeight: crop.closest(".page-content").scrollHeight,
+      }));
+    const beforeProfileActions = await cropGeometry();
+    await profileActions.press("Enter");
+    const profileActionPanel = page.getByRole("group", {
+      name: "Gesamtes Personenprofil bearbeiten",
+      exact: true,
+    });
+    await profileActionPanel
+      .getByText("Diese Aktionen betreffen alle Gesichter des Profils.")
+      .waitFor();
+    const profilePanelBounds = await profileActionPanel.boundingBox();
+    assert.ok(
+      profilePanelBounds &&
+        profilePanelBounds.x >= 0 &&
+        profilePanelBounds.x + profilePanelBounds.width <= 390 &&
+        profilePanelBounds.y >= 0 &&
+        profilePanelBounds.y + profilePanelBounds.height <= 740,
+      "The whole-profile action popover must fit the viewport",
+    );
+    assert.deepEqual(
+      await cropGeometry(),
+      beforeProfileActions,
+      "Opening tools moved the evidence",
+    );
+    await page.keyboard.press("Escape");
+    await profileActionPanel.waitFor({ state: "hidden" });
+    await profileActions.and(page.locator(":focus")).waitFor();
     const firstCheck = page.getByRole("checkbox", {
       name: `Gesicht ${first.face_id} auswählen`,
       exact: true,

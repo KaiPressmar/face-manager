@@ -79,6 +79,7 @@ import {
   usePersonStoreReady,
 } from "../../utils/personNames";
 import ConfirmActionDialog from "../shared/ConfirmActionDialog";
+import DialogFrame from "../shared/DialogFrame";
 import { showActivity } from "../import/activityNavigation";
 import {
   SUGGESTION_ACTIVITY_ID,
@@ -196,6 +197,7 @@ export default function PersonOutlierReview({
   const [historyRevision, setHistoryRevision] = useState(0);
   const [chooser, setChooser] = useState<{ targets: PersonOutlier[]; group?: boolean }>();
   const [confirmation, setConfirmation] = useState<Pending>();
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [gallery, setGallery] = useState<{ image: FaceImage; highlight: number }>();
   const [loadingPhoto, setLoadingPhoto] = useState(false);
 
@@ -747,15 +749,14 @@ export default function PersonOutlierReview({
               </>
             )}
           </div>
-          <details className="person-outliers__keys">
-            <summary>Tastenkürzel</summary>
-            <p>
-              <kbd>J</kbd>/<kbd>K</kbd> nächstes/vorheriges Gesicht · <kbd>Leertaste</kbd> auswählen
-              · <kbd>M</kbd> zum Vorschlag verschieben · <kbd>R</kbd> aus Person entfernen ·{" "}
-              <kbd>Eingabe</kbd> Foto öffnen · <kbd>Esc</kbd> Auswahl aufheben. Ohne Auswahl wirken
-              M und R auf das markierte Gesicht.
-            </p>
-          </details>
+          <button
+            type="button"
+            className="secondary-button person-outliers__keys"
+            aria-haspopup="dialog"
+            onClick={() => setShortcutsOpen(true)}
+          >
+            Tastenkürzel
+          </button>
           <ul
             ref={gridRef}
             className="person-outliers__grid"
@@ -827,6 +828,54 @@ export default function PersonOutlierReview({
       </div>
 
       {chooserDialog}
+      {shortcutsOpen && (
+        <div className="modal-backdrop">
+          <DialogFrame
+            title="Tastenkürzel"
+            className="person-outliers__dialog"
+            onClose={() => setShortcutsOpen(false)}
+          >
+            <dl className="person-outliers__shortcut-list">
+              <dt>
+                <kbd>J</kbd> / <kbd>K</kbd>
+              </dt>
+              <dd>Nächstes oder vorheriges Gesicht</dd>
+              <dt>
+                <kbd>Leertaste</kbd>
+              </dt>
+              <dd>Gesicht auswählen</dd>
+              <dt>
+                <kbd>M</kbd>
+              </dt>
+              <dd>Zu Vorschlägen verschieben</dd>
+              <dt>
+                <kbd>R</kbd>
+              </dt>
+              <dd>Aus Person entfernen</dd>
+              <dt>
+                <kbd>Eingabe</kbd>
+              </dt>
+              <dd>Originalfoto öffnen</dd>
+              <dt>
+                <kbd>Esc</kbd>
+              </dt>
+              <dd>Auswahl aufheben</dd>
+            </dl>
+            <p className="person-outliers__scope">
+              Ohne Auswahl wirken M und R auf das aktive Gesicht.
+            </p>
+            <div className="person-outliers__dialog-actions">
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => setShortcutsOpen(false)}
+              >
+                Schließen
+              </button>
+            </div>
+          </DialogFrame>
+        </div>
+      )}
       {confirmation && (
         <ConfirmActionDialog
           title={

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { useModalFocus } from "../../hooks/useModalFocus";
 import { imageFileUrl, imageThumbnailUrl } from "../../utils/api";
 import FavoriteToggle from "../shared/FavoriteToggle";
@@ -34,6 +34,9 @@ export interface ComparisonPhoto {
 }
 
 interface PhotoPaneProps {
+  id: string;
+  hintId: string;
+  label: string;
   photo: ComparisonPhoto;
   index: number;
   zoom: number;
@@ -76,9 +79,10 @@ function ComparisonZoom({
   );
 }
 
-const comparisonLabels = ["A · Referenz", "B · Vergleich"] as const;
-
 function PhotoPane({
+  id,
+  hintId,
+  label,
   photo,
   index,
   zoom,
@@ -119,13 +123,14 @@ function PhotoPane({
 
   return (
     <section
+      id={id}
       className="photo-comparison__pane"
       aria-label={name}
       data-compact-inactive={!visibleInCompact || undefined}
     >
       <header>
         <div className="photo-comparison__pane-title">
-          <span>{comparisonLabels[index]}</span>
+          <span>{label}</span>
           <h3 title={name}>{name}</h3>
         </div>
         {favorites && (
@@ -147,6 +152,7 @@ function PhotoPane({
         }}
         tabIndex={0}
         aria-label={`Bildausschnitt für ${name}`}
+        aria-describedby={hintId}
         onScroll={() => {
           if (!view.current || media.kind !== "ready") return;
           position.current = scrollFraction(view.current);
@@ -228,18 +234,24 @@ export default function PhotoComparisonDialog({
   photos,
   onClose,
   favorites = false,
+  neutral = false,
 }: {
   photos: readonly [ComparisonPhoto, ComparisonPhoto];
   onClose: () => void;
   /** Show the heart per photo; only for full photo data from the library. */
   favorites?: boolean;
+  /** Evidence groups are peers; neither is an established reference. */
+  neutral?: boolean;
 }) {
   const dialog = useRef<HTMLDivElement>(null);
+  const instanceId = useId();
+  const hintId = `${instanceId}-hint`;
   const viewports = useRef<Array<HTMLDivElement | null>>([]);
   const mirroredScroll = useRef<Array<{ left: number; top: number } | undefined>>([]);
   const [zoom, setZoom] = useState<[number, number]>([1, 1]);
   const [sync, setSync] = useState(false);
   const [compactPane, setCompactPane] = useState(0);
+  const comparisonLabels = [neutral ? "A · Foto" : "A · Referenz", "B · Vergleich"] as const;
   useModalFocus(dialog, onClose);
 
   const syncScroll = (index: number) => {
@@ -272,53 +284,63 @@ export default function PhotoComparisonDialog({
         aria-label="Fotos vergleichen"
       >
         <header className="photo-comparison__header">
-          <h2>Fotos vergleichen</h2>
-          <label>
-            <input
-              type="checkbox"
-              checked={sync}
-              onChange={(event) => {
-                setSync(event.target.checked);
-                mirroredScroll.current = [];
-                if (event.target.checked) {
-                  setZoom([zoom[compactPane], zoom[compactPane]]);
-                  const source = viewports.current[compactPane];
-                  const target = viewports.current[1 - compactPane];
-                  if (source && target) moveTo(target, scrollFraction(source));
-                }
-              }}
-            />{" "}
-            Zoom und Ausschnitt koppeln
-          </label>
-          <small className="photo-comparison__hint">Pfeiltasten verschieben den Ausschnitt</small>
-          <button type="button" className="secondary-button" onClick={onClose}>
+          <div className="photo-comparison__title">
+            <h2>Fotos vergleichen</h2>
+            <small id={hintId} className="photo-comparison__hint">
+              Pfeiltasten verschieben den Ausschnitt
+            </small>
+          </div>
+          <button type="button" className="secondary-button" onClick={onClose} data-initial-focus>
             Schließen
           </button>
-          <div className="photo-comparison__switch" role="group" aria-label="Foto wählen">
-            {comparisonLabels.map((label, index) => (
-              <button
-                key={label}
-                type="button"
-                className="secondary-button"
-                aria-pressed={compactPane === index}
-                onClick={() => setCompactPane(index)}
-              >
-                {label}
-              </button>
-            ))}
+          <div className="photo-comparison__controls">
+            <div className="photo-comparison__switch" role="group" aria-label="Foto wählen">
+              {comparisonLabels.map((label, index) => (
+                <button
+                  key={label}
+                  type="button"
+                  className="secondary-button"
+                  aria-controls={`${instanceId}-photo-${index}`}
+                  aria-pressed={compactPane === index}
+                  onClick={() => setCompactPane(index)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <label>
+              <input
+                type="checkbox"
+                checked={sync}
+                onChange={(event) => {
+                  setSync(event.target.checked);
+                  mirroredScroll.current = [];
+                  if (event.target.checked) {
+                    setZoom([zoom[compactPane], zoom[compactPane]]);
+                    const source = viewports.current[compactPane];
+                    const target = viewports.current[1 - compactPane];
+                    if (source && target) moveTo(target, scrollFraction(source));
+                  }
+                }}
+              />
+              Zoom und Ausschnitt koppeln
+            </label>
+            {sync && (
+              <ComparisonZoom
+                label="Zoom für beide Fotos"
+                zoom={zoom[0]}
+                onZoom={(value) => setZoom([value, value])}
+              />
+            )}
           </div>
-          {sync && (
-            <ComparisonZoom
-              label="Zoom für beide Fotos"
-              zoom={zoom[0]}
-              onZoom={(value) => setZoom([value, value])}
-            />
-          )}
         </header>
         <div className="photo-comparison__panes">
           {photos.map((photo, index) => (
             <PhotoPane
               key={photo.id}
+              id={`${instanceId}-photo-${index}`}
+              hintId={hintId}
+              label={comparisonLabels[index]}
               photo={photo}
               index={index}
               zoom={zoom[index]}

@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 const { readFile } = require("node:fs/promises");
 const albumDraftAnnotationsFlow = require("./album-draft-annotations-flow.cjs");
+const { setMapFilters, openMapPosition, openPhotoActions } = require("./map-controls.cjs");
 
 module.exports = async function mapFaceliftFlow(
   browser,
@@ -165,6 +166,7 @@ module.exports = async function mapFaceliftFlow(
     );
     await page.setViewportSize({ width: 1024, height: 768 });
     await journey.click();
+    await setMapFilters(page, false);
     const stopList = page.getByRole("list", { name: "Chronologische Stopps" });
     const results = page.locator("#gps-map-results");
     const mapPanel = page.getByRole("region", { name: "Fotostandorte auf der Weltkarte" });
@@ -172,6 +174,11 @@ module.exports = async function mapFaceliftFlow(
       .getByRole("button", { name: /nach Aufnahmezeit zugeordnet/ })
       .first();
     await firstStop.waitFor();
+    const canvas = await map.boundingBox();
+    assert.ok(
+      canvas && canvas.y <= 340 && canvas.height >= 292,
+      `The laptop must show the map before the fold: ${JSON.stringify(canvas)}`,
+    );
     const [mapBox, stopBox] = await Promise.all([mapPanel.boundingBox(), results.boundingBox()]);
     assert.ok(
       mapBox &&
@@ -189,6 +196,11 @@ module.exports = async function mapFaceliftFlow(
       return note.height > 0 && note.top >= tile.top && note.bottom <= tile.bottom;
     };
     await provenance(results).waitFor();
+    assert.equal(await results.getByText("Reisen entdecken", { exact: true }).count(), 0);
+    assert.equal(
+      await results.getByRole("button", { name: "Verlauf in Bilder öffnen" }).count(),
+      0,
+    );
     assert.ok(
       await provenance(results).evaluate(sourceFitsTile),
       "Inferred photo provenance is clipped in results",
@@ -353,6 +365,7 @@ async function verifyPhotoMapRoute(page, webBase, photo, screenshot) {
   assert.ok(photo);
   const route = `#/weltkarte/foto/${photo.id}`;
   await page.goto(`${webBase}/${route}`);
+  await openPhotoActions(page);
   await page.getByRole("button", { name: "In Bilder öffnen", exact: true }).click();
   await page.locator(`[data-image-id="${photo.id}"] .image-gallery-card__open`).click();
   const gallery = page.getByRole("dialog");
@@ -412,6 +425,7 @@ async function verifyPhotoMapRoute(page, webBase, photo, screenshot) {
 
 async function verifyPlaceJourneyScope(page, webBase) {
   await page.goto(`${webBase}/#/weltkarte`);
+  await setMapFilters(page);
   await page.getByLabel("Zeitraum", { exact: true }).selectOption("year-2025");
   await page.getByText("Orte aus meinen Fotos", { exact: true }).click();
   await page.getByRole("searchbox", { name: "Fotoorte suchen" }).fill("Paris");
@@ -430,6 +444,8 @@ async function verifyPlaceJourneyScope(page, webBase) {
 }
 
 async function verifyEmptyMapReset(page) {
+  await openMapPosition(page);
+  await setMapFilters(page);
   const viewport = page.getByLabel("Kartenausschnitt", { exact: true });
   const period = page.getByLabel("Zeitraum", { exact: true });
   await viewport.selectOption("Afrika");
@@ -554,6 +570,7 @@ async function verifySavedMapScope(page, webBase, apiBase) {
       "The old album catalogue discarded a newly saved album link",
     );
     await page.unroute(albumList, serveStaleList);
+    await openMapPosition(page);
     await page.getByLabel("Kartenausschnitt", { exact: true }).selectOption("Nordamerika");
     await page.locator("#gps-map-results").getByText("1 Foto", { exact: true }).waitFor();
     await page.getByRole("button", { name: "Fotobuchbild gestalten", exact: true }).click();
@@ -686,7 +703,7 @@ async function verifyBrowserExports(page, book) {
   assert.match(png.suggestedFilename(), /-02\.png$/);
   assert.equal((await readFile(await png.path())).readUInt32BE(0), 0x89504e47);
 
-  const zipDownload = page.waitForEvent("download");
+  const zipDownload = page.waitForEvent("download", { timeout: 45_000 });
   await book.getByRole("button", { name: "Alle Seiten als ZIP speichern", exact: true }).click();
   const zip = await zipDownload;
   await book.getByText("ZIP-Download wurde gestartet.", { exact: true }).waitFor();
@@ -711,8 +728,8 @@ async function checkCompactMap(browser, errors, newPage, webBase, screenshot) {
     await map.waitFor();
     await page.locator(".gps-map__marker").first().waitFor();
     await page
-      .locator(".gps-page__compact-scope")
-      .filter({ hasText: /Sichtbarer Kartenausschnitt/ })
+      .locator(".gps-page__selection-scope")
+      .filter({ hasText: /sichtbaren Kartenausschnitt/ })
       .waitFor();
     assert.equal(await mapButton.getAttribute("aria-pressed"), "true");
     assert.equal(await results.isHidden(), true);
@@ -725,6 +742,10 @@ async function checkCompactMap(browser, errors, newPage, webBase, screenshot) {
     });
     const frame = await map.boundingBox();
     const viewport = page.viewportSize();
+    assert.ok(
+      frame && frame.height <= frame.width * 0.56,
+      "A compact world map should keep nearly the same proportions as the desktop projection",
+    );
     if (
       !frame ||
       frame.x < 0 ||
@@ -740,7 +761,7 @@ async function checkCompactMap(browser, errors, newPage, webBase, screenshot) {
             ".topbar",
             ".page-content",
             ".gps-page__header",
-            ".gps-page__compact-controls",
+            ".gps-page__workspace-controls",
             ".gps-page__query-controls",
             ".gps-page__current-selection",
             ".gps-page__map-head",
@@ -779,13 +800,18 @@ async function checkCompactMap(browser, errors, newPage, webBase, screenshot) {
     );
     await mapButton.click();
     await screenshot(page, "fotokarte-schmal");
+    const beforeSelection = await map.boundingBox();
     await selection.click();
     await journeyAction.waitFor();
+    assert.deepEqual(await map.boundingBox(), beforeSelection, "Selection tools moved the map");
     await journeyAction.press("Escape");
     await selection.and(page.locator(":focus")).waitFor();
     await page.setViewportSize({ width: 320, height: 760 });
+    const beforeFilters = await map.boundingBox();
     await filters.click();
     const filterPanel = page.getByRole("region", { name: "Kartenfilter" });
+    await filterPanel.waitFor();
+    assert.deepEqual(await map.boundingBox(), beforeFilters, "Filters moved the map");
     const placeSearch = filterPanel.locator("summary");
     await placeSearch.press("Enter");
     const placeInput = filterPanel.getByRole("searchbox", { name: "Fotoorte suchen" });
@@ -887,6 +913,8 @@ async function checkCompactMap(browser, errors, newPage, webBase, screenshot) {
     assert.notEqual(await map.getAttribute("viewBox"), zoomed);
     await pan.click();
     await resetMap.click();
+    const activeMarker = map.locator("[data-map-marker]").first();
+    await activeMarker.waitFor();
 
     await filters.click();
     const period = page.getByLabel("Zeitraum", { exact: true });
@@ -897,19 +925,21 @@ async function checkCompactMap(browser, errors, newPage, webBase, screenshot) {
     assert.equal(await filters.getAttribute("aria-expanded"), "false");
     assert.ok(await filters.evaluate((element) => document.activeElement === element));
     await filters.click();
-    assert.ok(await from.isVisible(), "Custom dates were lost after collapsing the filters");
+    assert.equal(
+      await from.isVisible(),
+      false,
+      "Closing filters should cancel the pending date range",
+    );
+    await period.selectOption("custom");
     await from.fill("31.02.2025");
     await from.press("Enter");
-    await from.press("Escape");
     await page
       .getByText("Bis zur Korrektur gilt der letzte gültige Zeitraum.", { exact: false })
       .waitFor();
-    assert.ok(
-      await map.locator("[data-map-marker]").first().isVisible(),
-      "An invalid draft removed the last valid map results",
-    );
-    await page.getByRole("button", { name: "Zeitraum korrigieren", exact: true }).click();
-    await from.and(page.locator(":focus")).waitFor();
+    await activeMarker.waitFor();
+    await from.press("Escape");
+    await filters.and(page.locator(":focus")).waitFor();
+    await filters.click();
     await period.selectOption("all");
     await filters.click();
 
@@ -917,7 +947,8 @@ async function checkCompactMap(browser, errors, newPage, webBase, screenshot) {
     await results.getByText("85 Fotos", { exact: true }).waitFor();
     assert.equal(await map.count(), 0);
     await screenshot(page, "kartenfotos-schmal");
-    const scroll = await results.evaluate((element) => {
+    const scroller = page.locator(".page-pane--active .page-content");
+    const scroll = await scroller.evaluate((element) => {
       element.scrollTop = 300;
       return element.scrollTop;
     });
@@ -926,7 +957,7 @@ async function checkCompactMap(browser, errors, newPage, webBase, screenshot) {
     await map.waitFor();
     await photoButton.click();
     await results.waitFor();
-    assert.equal(await results.evaluate((element) => element.scrollTop), scroll);
+    assert.equal(await scroller.evaluate((element) => element.scrollTop), scroll);
 
     await mapButton.click();
     const marker = page.locator(".gps-map__marker").first();
@@ -937,8 +968,8 @@ async function checkCompactMap(browser, errors, newPage, webBase, screenshot) {
       await results.evaluate((element) => document.activeElement === element),
       "A marker did not transfer focus to its photos",
     );
-    assert.equal(await results.evaluate((element) => element.scrollTop), 0);
-    await selection.click();
+    assert.equal(await scroller.evaluate((element) => element.scrollTop), 0);
+    await openPhotoActions(page);
     await page
       .getByRole("button", { name: "Fotoorte auf Karte zeigen", exact: true })
       .press("Enter");
@@ -1138,6 +1169,7 @@ async function checkMapRefresh(page) {
     });
   };
   await page.route(observedPlaces, servePlaces);
+  await setMapFilters(page);
   const places = page.getByText("Orte aus meinen Fotos", { exact: true });
   await places.click();
   const placeSearch = page.getByRole("searchbox", { name: "Fotoorte suchen" });

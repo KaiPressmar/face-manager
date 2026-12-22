@@ -24,6 +24,7 @@ module.exports = async function appearanceSettingsFlow(browser, errors, newPage,
       return route.continue();
     });
 
+    await page.clock.setFixedTime(new Date(2026, 11, 22, 12));
     await page.goto(`${webBase}/#/einstellungen/darstellung`);
     const appearance = page.locator("#settings-darstellung");
     const design = appearance.getByRole("radiogroup", { name: "Darstellung" });
@@ -80,6 +81,40 @@ module.exports = async function appearanceSettingsFlow(browser, errors, newPage,
     await accent.getByRole("radio", { name: "Türkis", exact: true }).waitFor();
     assert.ok(await accent.getByRole("radio", { name: "Türkis", exact: true }).isChecked());
     assert.ok(await design.getByRole("radio", { name: "Hell", exact: true }).isChecked());
+    const themeMenu = page.getByRole("button", { name: /Farbschema der Anwendung/ });
+    await themeMenu.press("ArrowUp");
+    const offer = page.getByRole("menuitem", { name: "Weihnachtslook ausprobieren" });
+    await offer.and(page.locator(":focus")).waitFor();
+    await offer.press("Escape");
+    const enableHoliday = appearance.getByRole("button", { name: "Weihnachtslook aktivieren" });
+    assert.equal(await page.locator("html").getAttribute("data-holiday-look"), null);
+    await enableHoliday.press("Enter");
+    await page
+      .locator("html[data-holiday-look][data-color-scheme=light][data-custom-accent]")
+      .waitFor();
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await appearance.getByRole("button", { name: "Schnee kurz rieseln lassen" }).click();
+    const staticSnow = appearance.locator(".holiday-settings__snow span").last();
+    assert.equal(
+      await staticSnow.evaluate((flake) => getComputedStyle(flake).animationName),
+      "none",
+    );
+    await appearance.getByRole("button", { name: "Schnee stoppen" }).click();
+    await staticSnow.waitFor({ state: "detached" });
+    await page.reload();
+    await page
+      .locator("html[data-holiday-look][data-color-scheme=light][data-custom-accent]")
+      .waitFor();
+    await themeMenu.click();
+    await page.getByRole("menuitem", { name: "Weihnachtslook ausschalten" }).click();
+    await page
+      .locator("html:not([data-holiday-look])[data-color-scheme=light][data-custom-accent]")
+      .waitFor();
+    await page.clock.setFixedTime(new Date(2027, 1, 1, 12));
+    await themeMenu.click();
+    assert.equal(await offer.count(), 0, "Off-season appearance menu should not promote the look");
+    await page.keyboard.press("Escape");
+    await enableHoliday.waitFor();
     await page.emulateMedia({ forcedColors: "active" });
     assert.ok(await page.evaluate(() => matchMedia("(forced-colors: active)").matches));
     const reset = page.waitForResponse(

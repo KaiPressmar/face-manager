@@ -65,7 +65,7 @@ export const introduction: readonly HelpStep[] = [
   },
   {
     title: "Einstellungen",
-    text: "Unter „Mehr“ findest du „Einstellungen“. Dort wählst du zuerst die Darstellung. Weiter unten sicherst du deine Bibliothek, prüfst Updates und findest die Erkennungseinstellungen „Für Fortgeschrittene“.",
+    text: "Unter „Mehr“ findest du „Einstellungen“. Unter „Darstellung“ wählst du das Farbschema und auf Wunsch den Weihnachtslook. Weiter unten findest du Sicherungen, Updates und die Erkennungseinstellungen „Für Fortgeschrittene“.",
     anchors: ["nav-settings", "nav-more"],
   },
 ];
@@ -151,7 +151,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       {
         title: "Gesichter zuordnen",
         text: "Öffne unter „Ohne Namen“ eine Gesichtsgruppe, also Gesichter, die Face Manager als ähnlich erkannt hat. Markiere die passenden Gesichter, suche die Person oder lege sie neu an. Prüfe vor dem Bestätigen, wie viele Gesichter ausgewählt sind. Ohne Auswahl gilt der Name für die ganze Gruppe; mit einer Auswahl nur für die markierten Gesichter. Gib den Namen frei ein, zum Beispiel „Anna Müller“. Auch Namen mit Verwandtschaftswort wie „Tante Berta“ nimmt Face Manager an, ohne sie zur Namensprüfung zu markieren. Unter „Person verwalten“ pflegst du Vorname, Nachname und Spitzname getrennt. Überall erscheint ein kurzer Name: der Spitzname oder Vorname, bei gleichen Vornamen mit dem Anfang des Nachnamens, etwa „Anna M.“. Der vollständige Name steht im Tooltip und im Profil.",
-        note: "Mit „Größe“ und „Reihenfolge“ findest du etwa einzelne Gesichter schneller. Über die Häkchen vor den Gruppen ordnest du mehrere Gruppen auf einmal zu oder sortierst sie aus. Unter „Aus der Auswahl nehmen“ entfernst du markierte Gesichter aus der Gruppe oder legst sie als unbekannt oder ‚kein Gesicht‘ ab; abgelegte Gesichter findest du unter „Aussortiert“. Mit J und K springst du zur nächsten oder vorigen Gruppe, Leertaste oder X wählt die ganze Gruppe aus, Strg+Z oder „Zuordnung rückgängig“ in der Erfolgsmeldung macht die letzte Änderung rückgängig. Schlägt Face Manager für die Gruppe oder Auswahl eine Person vor, übernimmst du sie mit „Das ist …“ oder mit Enter. Passt beim Tippen im Namensfeld genau eine vorhandene Person, nimmt Enter diese Person. Fehlt ein Gesicht? Öffne das Foto, wähle „Gesicht markieren“ und zeichne einen Rahmen oder tippe zwei Ecken an.",
+        note: "Mit „Größe“ und „Reihenfolge“ findest du etwa einzelne Gesichter schneller. „Ganze Gruppe als unbekannt aussortieren“ gilt ohne vorheriges Markieren; mit Auswahl betrifft die Aktion nur die markierten Gesichter. Am Ausschnitt oder Original erreichst du die Aktion für genau ein Gesicht. Falsche Markierungen sind „Kein Gesicht“. Unter „Aussortiert“ kannst du solche Entscheidungen erneut prüfen. Mit J und K springst du zur nächsten oder vorigen Gruppe. Eine rückgängig machbare Entscheidung kannst du mit Strg+Z oder in der Erfolgsmeldung zurücknehmen. Fehlt ein Gesicht? Öffne das Foto, wähle „Gesicht markieren“ und zeichne einen Rahmen oder tippe zwei Ecken an.",
         anchors: ["unnamed"],
       },
     ],
@@ -167,12 +167,12 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       },
       {
         title: "Fotos nach Zeit filtern",
-        text: "Unter „Zeitraum“ wählst du ein Aufnahmejahr oder einen eigenen Zeitraum. In schmalen Fenstern findest du die Auswahl unter „Kartenfilter“.",
+        text: "Öffne „Kartenfilter“ und wähle unter „Zeitraum“ ein Aufnahmejahr oder einen eigenen Zeitraum.",
         anchors: ["map-period", "map-filters"],
       },
       {
         title: "Aufnahmeorte suchen",
-        text: "Unter „Ort suchen“ findest du Orte aus deinen Fotos. In einem schmalen Fenster öffnest du die Suche über „Kartenfilter“. Wähle einen Treffer, um den Ort auf der Karte zu sehen, oder grenze die Suche auf ein Aufnahmejahr ein.",
+        text: "Über „Kartenfilter“ findest du Orte aus deinen Fotos. Wähle einen Treffer, um den Ort auf der Karte zu sehen, oder grenze die Suche auf ein Aufnahmejahr ein.",
         anchors: ["map-search", "map-filters"],
       },
       {

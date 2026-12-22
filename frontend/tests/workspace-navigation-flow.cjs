@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const { openPhotoActions } = require("./map-controls.cjs");
 
 const marker = (page) => page.evaluate(() => window.history.state.faceManagerWorkspace);
 const waitForEntry = (page, id) =>
@@ -195,6 +196,7 @@ module.exports = async function workspaceNavigationFlow(
     await waitForEntry(page, map.id);
     assert.equal(await dialog.count(), 0, "Forward reopened a dismissed modal");
 
+    await openPhotoActions(page);
     await page
       .locator("#gps-map-results")
       .getByRole("button", { name: "In Bilder öffnen", exact: true })
@@ -264,6 +266,7 @@ module.exports = async function workspaceNavigationFlow(
     await back.click();
     await waitForEntry(page, fromCompactSettings.id);
 
+    await page.clock.setFixedTime(new Date(2026, 11, 22, 12));
     const theme = page.getByRole("button", { name: /^Farbschema der Anwendung/ });
     const activities = page.getByRole("button", { name: /^Aktivitäten(?: \(.+\))?$/ });
     for (const viewport of [
@@ -303,6 +306,11 @@ module.exports = async function workspaceNavigationFlow(
             .and(page.locator(":focus"))
             .waitFor();
           await page.keyboard.press("End");
+          await panel
+            .getByRole("menuitem", { name: "Weihnachtslook ausprobieren" })
+            .and(page.locator(":focus"))
+            .waitFor();
+          await page.keyboard.press("ArrowUp");
           await panel
             .getByRole("menuitemradio", { name: "Dunkel" })
             .and(page.locator(":focus"))
@@ -367,8 +375,12 @@ async function assignmentReviewTabsFlow(browser, errors, newPage, webBase) {
         assert.equal(await more.getAttribute("data-current"), "true");
         assert.equal(await current.count(), 0, "The current area crowds the phone tab bar");
       }
+      const barBefore = await tabs.boundingBox();
       await more.press("Enter");
       await allAssignments.waitFor();
+      assert.deepEqual(await tabs.boundingBox(), barBefore, "Opening More shifted the review bar");
+      const menuBox = await allAssignments.boundingBox();
+      assert.ok(menuBox && menuBox.y >= 0 && menuBox.y + menuBox.height <= height + 1);
       assert.equal(await current.getAttribute("aria-current"), "page");
       assert.equal(await tabs.locator('[aria-current="page"]').count(), 1);
       await page.keyboard.press("Escape");
@@ -552,6 +564,7 @@ async function libraryIdentityFlow(browser, errors, newPage, webBase, storageBlo
     await waitForLibrary(library);
     assert.equal((await marker(page)).generation, first.generation + 3);
 
+    await openPhotoActions(page);
     await page
       .locator("#gps-map-results")
       .getByRole("button", { name: "In Bilder öffnen", exact: true })

@@ -17,7 +17,6 @@
 }
 
 .person-directory--overview {
-  max-inline-size: min(100%, 72rem);
   gap: 16px;
 }
 
@@ -33,9 +32,9 @@
 }
 
 .person-directory__toolbar {
-  display: grid;
-  grid-template-columns: minmax(0, 29rem) max-content;
-  align-items: end;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
   gap: var(--toolbar-gap, 8px) 16px;
   padding-block-end: 12px;
   border-block-end: 1px solid var(--theme-border);
@@ -43,16 +42,12 @@
 
 .person-directory__toolbar .person-directory__review {
   min-block-size: 44px;
+  margin-inline-start: auto;
 }
 
-@media (max-width: 550px) {
-  .person-directory__toolbar {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .person-directory__toolbar .person-directory__review {
-    justify-self: start;
-  }
+.person-directory__toolbar .person-directory__search {
+  flex: 1 1 20rem;
+  max-inline-size: 32rem;
 }
 
 .person-directory > p,
@@ -152,7 +147,8 @@
   gap: 12px;
 }
 
-.person-directory__search label {
+.person-directory__search label,
+.person-directory__sort label {
   font-size: 0.875rem;
   color: var(--text-muted);
 }
@@ -188,48 +184,25 @@
 }
 
 .person-directory__grid:not(.person-directory__grid--photos) {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
-  column-gap: 16px;
-  align-items: start;
-}
-
-.person-directory__grid:not(.person-directory__grid--photos) > li {
-  border-block-end: 1px solid var(--theme-border);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 8rem), 1fr));
+  gap: clamp(8px, 1.6vw, 20px);
 }
 
 .person-directory__grid:not(.person-directory__grid--photos) .person-directory__tile {
-  grid-template-columns: 52px minmax(0, 1fr);
-  grid-template-rows: none;
-  grid-auto-rows: auto;
-  align-content: center;
-  column-gap: 12px;
-  row-gap: 2px;
-  align-items: center;
-  margin-block: 3px;
-  padding: 8px;
+  padding: 5px;
 }
 
 .person-directory__grid:not(.person-directory__grid--photos) .person-directory__preview {
-  grid-row: 1 / span 4;
+  margin-block-end: 4px;
 }
 
 .person-directory__grid:not(.person-directory__grid--photos) .person-directory__preview-fallback {
   font-size: 0.95rem;
 }
 
-.person-directory__grid:not(.person-directory__grid--photos) .person-directory__tile > strong {
-  align-self: end;
-}
-
-.person-directory__grid:not(.person-directory__grid--photos)
-  .person-directory__tile
-  > span:not(.person-directory__preview) {
-  align-self: start;
-}
-
 .person-directory__grid--photos {
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr));
-  gap: clamp(10px, 2vw, 22px);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 9rem), 1fr));
+  gap: clamp(8px, 1.5vw, 18px);
 }
 
 .person-directory__grid > li {
@@ -328,6 +301,8 @@
 .person-directory__photo-tools {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
 }
 
@@ -386,7 +361,6 @@
 }
 
 .person-directory__full-name {
-  grid-column: 2;
   color: var(--text-muted);
   font-size: 0.8rem;
   font-weight: 400;
@@ -394,7 +368,6 @@
 }
 
 .person-directory__review-mark {
-  grid-column: 2;
   justify-self: start;
   color: var(--accent-text, var(--accent));
   font-size: 0.72rem;
@@ -435,12 +408,21 @@
 }
 
 .person-directory__sort {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 8px;
+  display: grid;
+  min-inline-size: 0;
+  gap: 8px;
   color: var(--text-muted);
   font-size: var(--font-control);
+}
+
+.person-directory__sort select {
+  min-block-size: 44px;
+  max-inline-size: 100%;
+}
+
+.person-directory__review-overview {
+  border-block-start: 1px solid var(--theme-border);
+  padding-block-start: 8px;
 }
 
 .person-directory__notice {
@@ -548,13 +530,7 @@
     font-size: 0.8125rem;
   }
 
-  .person-directory__profile-meta :is(.person-directory__manage, .person-directory__show-photos) {
-    min-block-size: 24px;
-    padding: 0 4px;
-  }
-
-  .person-directory__review-overview > summary:not([hidden]) {
-    min-block-size: 32px;
-    padding-block: 4px;
+  .person-directory__profile-meta .person-directory__manage {
+    padding-inline: 5px;
   }
 }

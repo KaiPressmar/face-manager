@@ -170,6 +170,10 @@ async function checkPeopleHistory(page, webBase) {
   await gallery.waitFor({ state: "hidden" });
   await openOriginal.and(page.locator(":focus")).waitFor();
   await checkbox.check({ force: true });
+  await page
+    .locator(".cluster-detail-topbar")
+    .getByRole("button", { name: "Person zuweisen", exact: true })
+    .click();
   const owner = page.getByRole("combobox", { name: "Person suchen oder neuen Namen eingeben" });
   await owner.fill("Facelift Arbeitsprobe");
   const actionWritten = page.waitForResponse("**/api/faces/batch");
@@ -208,10 +212,10 @@ async function checkPeopleHistory(page, webBase) {
   });
   await restoredCheck.press("Space");
   await page.getByText("1 Gesicht markiert", { exact: true }).waitFor();
-  await page.getByText("Aus der Auswahl nehmen", { exact: true }).click();
+  await page.getByRole("button", { name: "Aussortieren…", exact: true }).click();
   const archiveWritten = page.waitForResponse("**/api/faces/batch");
   await page
-    .getByRole("button", { name: "Als unbekannt aussortieren (1 Gesicht)", exact: true })
+    .getByRole("button", { name: "Als unbekannte Person aussortieren (1 Gesicht)", exact: true })
     .click();
   const archived = await archiveWritten;
   assert.equal(archived.status(), 200, await archived.text());

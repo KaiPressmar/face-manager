@@ -42,6 +42,11 @@
   font-size: clamp(1.125rem, 3vw, 1.5rem);
   letter-spacing: -0.02em;
 }
+.gps-album-dialog__heading {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
 
 .gps-album-dialog__body {
   grid-area: body;
@@ -287,6 +292,9 @@
   font-variant-numeric: tabular-nums;
 }
 .gps-album-dialog__scope {
+  margin: 0;
+  color: var(--theme-text-secondary);
+  font-size: var(--font-control);
   font-weight: 650;
   overflow-wrap: anywhere;
 }

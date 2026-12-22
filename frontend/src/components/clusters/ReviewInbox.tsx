@@ -19,6 +19,7 @@ import {
   usePersonStore,
 } from "../../utils/personNames";
 import ReviewPersonSort, { type PersonSort } from "./ReviewPersonSort";
+import ReviewActionPopover from "./ReviewActionPopover";
 import {
   SUGGESTION_ACTIVITY_ID,
   suggestionBlockerActivityId,
@@ -262,13 +263,6 @@ const ComparisonFaces: React.FC<{ ids: number[]; busy: boolean; onOpenFace?: Ope
     </div>
   );
 };
-
-const MoreActions: React.FC<React.PropsWithChildren> = ({ children }) => (
-  <details className="review-inbox-more">
-    <summary>Weitere Aktionen</summary>
-    <div className="review-inbox-more__actions">{children}</div>
-  </details>
-);
 
 const facesLabel = (count: number) => (count === 1 ? "1 Gesicht" : `${count} Gesichter`);
 const archiveLabel = (item: ReviewSuggestion) =>
@@ -681,7 +675,7 @@ const ProposalDetail: React.FC<DetailProps> = ({
             Gesichtsgruppe öffnen
           </button>
         )}
-        <MoreActions>
+        <ReviewActionPopover label="Weitere Aktionen">
           {person && (
             <button
               type="button"
@@ -701,7 +695,7 @@ const ProposalDetail: React.FC<DetailProps> = ({
           >
             Vorschlag verwerfen
           </button>
-        </MoreActions>
+        </ReviewActionPopover>
       </footer>
     </section>
   );
@@ -1161,7 +1155,9 @@ const ReviewInbox: React.FC<Props> = ({
           />
         )}
         <span className="review-queue-row__text">
-          <strong>{label}</strong>
+          <strong>
+            {groupPosition === undefined ? label : `Gruppe ${formatCount(groupPosition)}`}
+          </strong>
           <small>{summary}</small>
         </span>
       </>

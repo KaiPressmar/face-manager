@@ -67,12 +67,10 @@ export default function MapTrips({
   onChange,
   onSave,
   initiallyOpen,
-  compact,
   helpOpenRequest,
   focusHelpSelection,
 }: Props & {
   initiallyOpen?: boolean;
-  compact?: boolean;
   helpOpenRequest?: number;
   focusHelpSelection?: boolean;
 }) {
@@ -131,13 +129,6 @@ export default function MapTrips({
       ? countWithLabel(matching.length, "Reisevorschlag", "Reisevorschläge")
       : `${matching.length} von ${countWithLabel(candidates.length, "Reisevorschlag", "Reisevorschlägen")}`;
   const days = selection ? selectedTripDays(selection) : [];
-  const currentPeriod = selection?.day
-    ? labelDay(selection.day)
-    : days.length > 0
-      ? days.length === 1
-        ? labelDay(days[0])
-        : `${labelDay(days[0])} – ${labelDay(days[days.length - 1])}`
-      : undefined;
   const selectedTripId = selection?.trip.id;
   useLayoutEffect(() => {
     if (nextFocusTripId.current === undefined) return;
@@ -145,11 +136,8 @@ export default function MapTrips({
     addedSuggestion.current?.focus();
   }, [visibleLimit]);
   useEffect(() => {
-    if (compact && selectedTripId) setOpen(false);
-  }, [compact, selectedTripId]);
-  useEffect(() => {
     if (helpOpenRequest) setOpen(true);
-  }, [compact, helpOpenRequest, selectedTripId]);
+  }, [helpOpenRequest, selectedTripId]);
   useEffect(() => {
     if (!helpOpenRequest || !focusHelpSelection || !open) return;
     const frame = requestAnimationFrame(() => {
@@ -188,21 +176,7 @@ export default function MapTrips({
       }}
     >
       <summary ref={summary} data-help-anchor="map-trips">
-        {selection ? (
-          compact ? (
-            <>
-              <strong>Reiseoptionen</strong>
-              <span>{selection.title || tripTitle(selection.trip, places)}</span>
-            </>
-          ) : (
-            <>
-              <strong>{selection.title || tripTitle(selection.trip, places)}</strong>
-              <span>{currentPeriod}</span>
-            </>
-          )
-        ) : (
-          <strong>Reisen entdecken</strong>
-        )}
+        <strong>{selection ? "Reiseoptionen" : "Reisen entdecken"}</strong>
       </summary>
       <div className="gps-map-discovery__content">
         {home ? (
@@ -214,8 +188,7 @@ export default function MapTrips({
           </div>
         ) : (
           <p>
-            Lege unter {compact ? "„Kartenfilter“ und „Ort suchen“" : "„Ort suchen“"} einen
-            Heimatort für An- und Rückreise fest.
+            Lege unter „Kartenfilter“ und „Ort suchen“ einen Heimatort für An- und Rückreise fest.
           </p>
         )}
         {selection ? (

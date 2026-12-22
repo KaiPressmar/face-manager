@@ -39,6 +39,7 @@ interface Props {
   onOpenFace?: (faceId: number, token: string, opener: HTMLButtonElement) => void;
   onShowGroups: () => void;
   onOpenUnnamed: () => void;
+  wideEvidence: boolean;
   /**
    * Shown now. While hidden (another tab or „Einzelne Gruppen“) the review stays mounted, so viewed faces,
    * expanded faces and the keyboard position survive (#321), but it renders no face images and loads nothing.
@@ -52,6 +53,7 @@ const number = (value: number) => value.toLocaleString("de-DE");
 const UNSEEN_CONFIRM_MIN = 50;
 const UNSEEN_CONFIRM_SHARE = 0.1;
 const UNSEEN_CONFIRM_FLOOR = 5;
+const WIDE_GROUP_PREVIEW_FACES = 72;
 const isInteractive = (el: HTMLElement) =>
   el.matches("button, a[href], input, select, textarea, [contenteditable]");
 /** „von 1 geladenen Gesicht“ / „von 12 geladenen Gesichtern“ */
@@ -72,7 +74,7 @@ interface GroupProps {
   unavailableKey: string;
   conflictKey: string;
   focusedFace: number;
-  expanded: boolean;
+  previewCount: number;
   /** Close to the screen: only then are the face previews rendered. */
   near: boolean;
   viewedKey: string;
@@ -93,7 +95,7 @@ const BatchGroup = memo(function BatchGroup({
   unavailableKey,
   conflictKey,
   focusedFace,
-  expanded,
+  previewCount,
   near,
   viewedKey,
   disabled,
@@ -121,7 +123,7 @@ const BatchGroup = memo(function BatchGroup({
     [viewedKey],
   );
   const key = batchGroupKey(group);
-  const shown = expanded ? group.face_ids : group.face_ids.slice(0, FACES_PER_GROUP);
+  const shown = group.face_ids.slice(0, previewCount);
   const hidden = group.face_ids.length - shown.length;
   const allExcluded = isGroupExcluded(excluded, group);
   const selectedCount = group.face_ids.filter(
@@ -234,7 +236,8 @@ const PersonBatchCard: React.FC<{
   busy: boolean;
   shown: boolean;
   onOpenFace?: Props["onOpenFace"];
-}> = ({ person, batch, busy, shown, onOpenFace }) => {
+  wideEvidence: boolean;
+}> = ({ person, batch, busy, shown, onOpenFace, wideEvidence }) => {
   const labelOf = usePersonLabeler();
   const name = labelOf(person.person_name);
   const {
@@ -307,14 +310,13 @@ const PersonBatchCard: React.FC<{
   const isExpanded = (group: PersonBatchGroup) =>
     expanded.has(batchGroupKey(group)) ||
     (conflictFaces.size > 0 && group.face_ids.some((id) => conflictFaces.has(id)));
+  const previewLimit = wideEvidence ? WIDE_GROUP_PREVIEW_FACES : FACES_PER_GROUP;
   const visibleCounts = useMemo(
     () =>
       person.groups.map((group) =>
-        isExpanded(group)
-          ? group.face_ids.length
-          : Math.min(FACES_PER_GROUP, group.face_ids.length),
+        isExpanded(group) ? group.face_ids.length : Math.min(previewLimit, group.face_ids.length),
       ),
-    [conflictFaces, expanded, person.groups],
+    [conflictFaces, expanded, person.groups, previewLimit],
   );
   const viewedFaces = useMemo(
     () => new Set(selected.filter((id) => viewed.has(id))),
@@ -564,7 +566,7 @@ const PersonBatchCard: React.FC<{
               unavailableKey={ids.filter((id) => state.unavailable.has(id)).join(",")}
               conflictKey={blocking.size ? ids.filter((id) => blocking.has(id)).join(",") : ""}
               focusedFace={focusGroup === index ? focusFaceIndex : -1}
-              expanded={isExpanded(group)}
+              previewCount={visibleCounts[index]}
               near={shown && (near.has(batchGroupKey(group)) || index < 2)}
               viewedKey={ids.filter((id) => viewed.has(id)).join(",")}
               disabled={disabled}
@@ -768,6 +770,7 @@ const PersonBatchReview: React.FC<Props> = ({
   onShowGroups,
   onOpenUnnamed,
   shown = true,
+  wideEvidence,
 }) => {
   const labelOf = usePersonLabeler();
   const { state, active } = batch;
@@ -943,6 +946,7 @@ const PersonBatchReview: React.FC<Props> = ({
           batch={batch}
           busy={busy}
           shown={shown}
+          wideEvidence={wideEvidence}
           onOpenFace={onOpenFace}
         />
       )}

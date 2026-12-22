@@ -21,7 +21,40 @@
   overflow: hidden;
 }
 
-.photo-comparison__header,
+.photo-comparison__header {
+  display: grid;
+  grid-template-areas: "title controls close";
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: 6px 12px;
+  padding: clamp(6px, 1vw, 12px);
+}
+
+.photo-comparison__title {
+  grid-area: title;
+}
+
+.photo-comparison__header > button {
+  grid-area: close;
+}
+
+.photo-comparison__controls {
+  grid-area: controls;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.photo-comparison__controls label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: 32px;
+  font-size: 0.875rem;
+}
+
 .photo-comparison__pane header,
 .photo-comparison__pane footer {
   display: flex;
@@ -59,6 +92,7 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   min-height: 0;
   gap: 1px;
+  border-block-start: 1px solid var(--border-solid);
   background: var(--border-solid);
 }
 
@@ -114,11 +148,35 @@
   display: none;
 }
 
-@media (max-width: 610px) {
+@media (max-width: 740px) {
+  .photo-comparison__header {
+    grid-template-areas: "title close" "controls controls";
+    grid-template-columns: minmax(0, 1fr) max-content;
+  }
+
+  .photo-comparison__controls {
+    justify-content: flex-start;
+  }
+
+  .photo-comparison__hint {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+
   .photo-comparison__switch {
-    display: flex;
-    flex-basis: 100%;
-    gap: 6px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    flex-grow: 1;
+    gap: 4px;
+  }
+
+  .photo-comparison__switch button {
+    padding-inline: 5px;
+    white-space: normal;
+  }
+
+  .photo-comparison__controls label {
+    min-width: max-content;
   }
 
   .photo-comparison__switch [aria-pressed="true"] {
@@ -137,6 +195,18 @@
     position: absolute;
     inset: 0;
     visibility: hidden;
+  }
+}
+
+@keyframes photo-comparison-pane-reveal {
+  from {
+    opacity: 0.84;
+  }
+}
+
+@media (max-width: 740px) and (prefers-reduced-motion: no-preference) {
+  .photo-comparison__pane:not([data-compact-inactive]) .photo-comparison__viewport {
+    animation: photo-comparison-pane-reveal 120ms ease-out;
   }
 }
 

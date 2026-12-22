@@ -9,8 +9,9 @@
 }
 
 .manual-face-dialog {
+  --manual-face-image-height: 48dvh;
   box-sizing: border-box;
-  width: min(900px, 100%);
+  width: min(1120px, 100%);
   max-height: calc(100vh - 24px);
   max-height: calc(100dvh - 24px);
   overflow: auto;
@@ -47,13 +48,27 @@
 
 .manual-face-content {
   display: grid;
-  gap: 10px;
+  gap: 16px;
   padding: 12px clamp(12px, 3vw, 24px) 20px;
 }
 
-.manual-face-content > p {
+.manual-face-area,
+.manual-face-assignment {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  min-inline-size: 0;
+}
+
+.manual-face-area > p,
+.manual-face-assignment > p {
   margin: 0;
   line-height: 1.5;
+}
+
+.manual-face-assignment {
+  padding-block-start: 12px;
+  border-block-start: 1px solid var(--border-solid);
 }
 
 .manual-face-content p[role="alert"] {
@@ -237,9 +252,33 @@
   }
 }
 
-.manual-face-content > h3 {
+.manual-face-area > h3,
+.manual-face-assignment > h3 {
   margin: 0;
   font-size: 1rem;
+}
+
+@media (min-width: 920px) {
+  .manual-face-dialog {
+    --manual-face-image-height: 54dvh;
+  }
+
+  .manual-face-content {
+    grid-template-columns: minmax(0, 1fr) minmax(15rem, 19rem);
+  }
+
+  .manual-face-assignment {
+    align-self: start;
+    padding-block-start: 0;
+    padding-inline-start: 16px;
+    border-block-start: 0;
+    border-inline-start: 1px solid var(--border-solid);
+  }
+
+  .manual-face-dialog .cluster-assign-bar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .manual-face-anchor {

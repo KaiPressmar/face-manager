@@ -5,6 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { chromium } = require("playwright");
+const { setMapFilters, openMapPosition } = require("./map-controls.cjs");
 
 const [webBase, fixture] = process.argv.slice(2);
 assert.ok(webBase && fixture, "Provide the frontend URL and fixture directory");
@@ -21,6 +22,7 @@ async function screenshot(page, label) {
 }
 
 async function selectYear(page, year) {
+  await setMapFilters(page);
   const updated = page.waitForResponse((response) => {
     const url = new URL(response.url());
     return (
@@ -49,6 +51,7 @@ async function checkLocations(page) {
     url.searchParams.set("limit", "8");
     return route.continue({ url: url.href });
   });
+  await setMapFilters(page);
   await page.getByText("Orte aus meinen Fotos", { exact: true }).click();
   const placeSearch = page.getByRole("searchbox", { name: "Fotoorte suchen" });
   await placeSearch.fill("Marseille");
@@ -112,6 +115,7 @@ async function checkLocations(page) {
       response.ok()
     );
   });
+  await openMapPosition(page);
   await page.getByLabel("Kartenausschnitt", { exact: true }).selectOption("Nordamerika");
   assert.equal(
     (await (await outside).json()).total,
@@ -120,7 +124,7 @@ async function checkLocations(page) {
   );
   await results.getByText("31 Fotos", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Filterbereich zeigen", exact: true }).click();
-  await results.getByRole("button", { name: "Verlauf dieser Auswahl", exact: true }).click();
+  await results.getByRole("button", { name: "Verlauf in Marseille", exact: true }).click();
   await page.getByText(/Stopps · 31 Fotos/).waitFor();
   await results.getByRole("button", { name: "Reisealbum erstellen", exact: true }).waitFor();
   await page
@@ -135,6 +139,7 @@ async function checkLocations(page) {
 }
 
 async function checkJourney(page) {
+  await page.getByRole("button", { name: "Weltkarte anzeigen", exact: true }).click();
   await page.getByRole("button", { name: "Verlauf", exact: true }).click();
   const map = page.getByRole("group", { name: "Weltkarte mit Fotostandorten" });
   const markers = map.getByRole("button", { name: /\d+ Stopps an dieser Stelle/ });
@@ -174,7 +179,10 @@ async function checkJourney(page) {
   assert.ok((await trips.getByRole("button").count()) < manifest.trips.length);
   await tripSearch.clear();
   await vacation.click();
-  await page.getByRole("button", { name: "Reisefilter entfernen" }).waitFor();
+  await page
+    .getByRole("region", { name: "Ausgewählte Reise" })
+    .getByRole("button", { name: "Zurück zu den Reisen" })
+    .waitFor();
   await page.getByText("37 Stopps", { exact: false }).first().waitFor();
   await page.getByRole("button", { name: "Route einpassen" }).click();
   const framed = await map.getAttribute("viewBox");
@@ -267,6 +275,7 @@ async function checkPhotobook(page) {
   await showDesign.click();
   assert.equal(await area.inputValue(), "viewport");
   await area.selectOption({ label: "Ganze Auswahl einrahmen" });
+  await dialog.getByLabel("Format", { exact: true }).selectOption("a4");
   await dialog.getByLabel("Titel", { exact: true }).fill("Provence und Côte d’Azur · 2025");
   await dialog.getByLabel("Farbwelt", { exact: true }).selectOption("coast");
   await showPreview.click();

@@ -36,6 +36,7 @@ class _ReviewSelection(BaseModel):
     action: Literal["assign_person", "mark_unknown_person", "mark_not_face"]
     faces: list[_ReviewFace] = Field(min_length=1, max_length=MAX_PARTIAL_FACES)
     person_name: str | None = Field(default=None, max_length=256)
+    expected_target_person_id: int | None = Field(default=None, strict=True, gt=0, le=_MAX_ID)
 
 
 def _require_library(expected, actual):
@@ -85,7 +86,14 @@ def create_import_review_router(
             _require_library(selection.library_id, actual_library)
             face_ids = list(expected)
             if selection.action == "assign_person":
-                result = assign_faces_to_person(face_ids, name, record_history=record_history, validate=validate)
+                target = (
+                    {"expected_target_person_id": selection.expected_target_person_id}
+                    if "expected_target_person_id" in selection.model_fields_set
+                    else {}
+                )
+                result = assign_faces_to_person(
+                    face_ids, name, record_history=record_history, validate=validate, **target
+                )
             else:
                 status = (
                     FACE_REVIEW_STATUS_UNKNOWN_PERSON

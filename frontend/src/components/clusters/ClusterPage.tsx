@@ -1,5 +1,7 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import { createPortal } from "react-dom";
+
 import type { ClusterNavigationTarget } from "../../App";
 import {
   acceptPersonSuggestionsWithHistory,
@@ -75,6 +77,7 @@ import {
 import { countWithLabel, formatCount } from "../../utils/germanFormatting";
 import { workspaceLayoutScale } from "../../utils/workspaceZoom";
 import GroupSectionCard, { type GroupSectionActions } from "./GroupSectionCard";
+import { canArchiveUnnamedFace } from "./ClusterFacesGrid";
 import FaceGroupGallery from "./FaceGroupGallery";
 import ClusterList, { isPlacementPending } from "./ClusterList";
 import PersonBatchReview from "./PersonBatchReview";
@@ -107,7 +110,8 @@ import {
 } from "./autoReviewStart";
 import LibraryBusyNotice from "../shared/LibraryBusyNotice";
 import ConfirmActionDialog from "../shared/ConfirmActionDialog";
-import { REVIEW_TERMS } from "../shared/reviewTerms";
+import DialogFrame from "../shared/DialogFrame";
+import ReviewActionPopover from "./ReviewActionPopover";
 import ReviewInbox from "./ReviewInbox";
 import PersonReviewOverview from "./PersonReviewOverview";
 import PersonAssignment, { type PersonOption } from "./PersonAssignment";
@@ -173,6 +177,23 @@ type BatchActionType =
   | "mark_unknown_person"
   | "mark_not_face"
   | "restore_to_manual_review";
+type SortOutAction = "mark_unknown_person" | "mark_not_face";
+
+interface SortOutConfirmation {
+  action: SortOutAction;
+  faces: ClusterFace[];
+  groups: number;
+  librarySignal: AbortSignal;
+  view: ReviewWorkspaceView;
+  clusterId: number | null;
+  navigationToken?: number;
+  clearsGroupSelection: boolean;
+}
+
+const SORT_OUT_LABELS: Record<SortOutAction, string> = {
+  mark_unknown_person: "Als unbekannte Person aussortieren",
+  mark_not_face: "Als Fehlerkennung aussortieren",
+};
 
 type SelectionTarget =
   { type: "cluster"; clusterId: number } | { type: "group"; groupKey: FaceReviewGroupKey };
@@ -267,7 +288,9 @@ const REMAP_LOOKUPS = 6;
 const REMAP_TIMEOUT_MS = 6_000;
 /** Concurrent face loads for an action on several selected groups. */
 const GROUP_LOAD_CONCURRENCY = 6;
-const COMPACT_REVIEW_QUERY = "(max-width: 1180px), (max-height: 660px)";
+const REVIEW_SPLIT_WIDTH = 880;
+const WIDE_EVIDENCE_WIDTH = 1240;
+const INITIAL_COMPACT_REVIEW_QUERY = "(max-width: 1050px), (max-height: 660px)";
 
 const DEFAULT_REVIEW_GROUPS: FaceReviewGroupSummary[] = [
   { group_key: "unknown_person", label: "Unbekannte Personen", face_count: 0, cluster_count: 0 },
@@ -346,21 +369,17 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
   const profileCorrection = profileId !== undefined;
   const proposalDetail = navigationTarget?.proposal;
   const [matchesCompact, setMatchesCompact] = useState(
-    () => window.matchMedia(COMPACT_REVIEW_QUERY).matches,
+    () => window.matchMedia(INITIAL_COMPACT_REVIEW_QUERY).matches,
   );
   const [narrowReviewNav, setNarrowReviewNav] = useState(() => window.innerWidth <= 600);
+  const [wideEvidence, setWideEvidence] = useState(false);
+  const [wideOverview, setWideOverview] = useState(false);
   const compact = matchesCompact && Boolean(onNavigateReview);
   const hasGroupDestination =
     navigationTarget?.clusterId !== undefined || Boolean(navigationTarget?.groupKey);
   const compactDetail = compact && !profileCorrection && hasGroupDestination;
-  const showDetail = !compact || compactDetail || profileCorrection;
-  useEffect(() => {
-    const media = window.matchMedia(COMPACT_REVIEW_QUERY);
-    const update = () => setMatchesCompact(media.matches);
-    update();
-    media.addEventListener("change", update);
-    return () => media.removeEventListener("change", update);
-  }, []);
+  const showDetail = (!compact && !wideOverview) || hasGroupDestination || profileCorrection;
+  const canSelectGroupsFromList = !profileCorrection && !hasGroupDestination;
   const [clusters, setClusters] = useState<ClusterSummary[]>([]);
   const importJobId =
     navigationTarget?.reviewView === "open" ? navigationTarget.importJobId : undefined;
@@ -581,6 +600,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
   const focusNextGroupUntil = useRef<number>();
   // Full picture behind a face crop, so a crop can be judged in its context.
   const [faceGallery, setFaceGallery] = useState<FaceGalleryContext | null>(null);
+  const lastGalleryArchiveAttempt = useRef<FaceGalleryContext | null>(null);
   const suggestionPhotoRequest = useRef<AbortController | null>(null);
   const groupPhotoRequest = useRef<AbortController | null>(null);
   const personManagementRequest = useRef<AbortController>();
@@ -602,6 +622,9 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
   /** Known faces per selected group, to follow it through a background regrouping. */
   const groupSelectionFaces = useRef(new Map<number, number[]>());
   const [groupProgress, setGroupProgress] = useState<{ done: number; total: number }>();
+  const [sortOutConfirmation, setSortOutConfirmation] = useState<SortOutConfirmation>();
+  const [assignmentEditorOpen, setAssignmentEditorOpen] = useState(false);
+  const preparingSortOut = useRef(false);
   /** Group that vanished in a background regrouping while it was open; being followed. */
   const remapRef = useRef<number | null>(null);
   const [remapVersion, setRemapVersion] = useState(0);
@@ -726,6 +749,8 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
       );
       setSelectedFaceIds([]);
       setDetailModal(null);
+      setSortOutConfirmation(undefined);
+      setAssignmentEditorOpen(false);
       setFaceGallery(null);
       setWorkflowFeedback(null);
       setAssignmentRevision((value) => value + 1);
@@ -738,6 +763,13 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
 
   const selectedClusterId = selectedTarget?.type === "cluster" ? selectedTarget.clusterId : null;
   const selectedReviewGroupKey = selectedTarget?.type === "group" ? selectedTarget.groupKey : null;
+  const sortOutContext = useMemo(
+    () => ({ active, workspaceView, selectedClusterId, token: navigationTarget?.token }),
+    [active, navigationTarget?.token, selectedClusterId, workspaceView],
+  );
+  const currentSortOutContext = useRef(sortOutContext);
+  currentSortOutContext.current = sortOutContext;
+  useEffect(() => setSortOutConfirmation(undefined), [sortOutContext]);
   const isDetailsLoading =
     selectedClusterId !== null
       ? loadingClusterIds.has(selectedClusterId)
@@ -1145,7 +1177,10 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
   const selectedClusterLabel =
     selectedTarget?.type === "cluster"
       ? selectedSummary
-        ? groupTitle(selectedSummary)
+        ? groupTitle({
+            ...selectedSummary,
+            face_count: actionSection?.faceCount ?? selectedSummary.face_count,
+          })
         : groupNumberLabel(selectedTarget.clusterId)
       : actionSection?.label || selectedReviewGroupSummary?.label || "Arbeitsliste";
 
@@ -2779,6 +2814,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
     markFaces: (_faceIds: number[], _selected: boolean) => undefined as void,
     reloadFaces: (_clusterId: number) => undefined as void,
     toggleFace: (_faceId: number) => undefined as void,
+    archiveFace: (_face: ClusterFace) => undefined as void,
     openImage: (
       _face: ClusterFace,
       _groupFaces: ClusterFace[],
@@ -2791,6 +2827,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
     markFaces: setFaceGroupSelection,
     reloadFaces: (clusterId) => void loadClusterFaces(clusterId, true),
     toggleFace: toggleFaceSelection,
+    archiveFace: (face) => archiveIndividualFace(face),
     openImage: (face, groupFaces, groupLabel, opener) =>
       void openFaceContext(face, groupFaces, groupLabel, faceGalleryContextLabel, opener),
   };
@@ -2803,6 +2840,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
       markFaces: (faceIds, selected) => sectionHandlers.current.markFaces(faceIds, selected),
       reloadFaces: (clusterId) => sectionHandlers.current.reloadFaces(clusterId),
       toggleFace: (faceId) => sectionHandlers.current.toggleFace(faceId),
+      archiveFace: (face) => sectionHandlers.current.archiveFace(face),
       openImage: (face, groupFaces, groupLabel, opener) =>
         sectionHandlers.current.openImage(face, groupFaces, groupLabel, opener),
       getScrollContainer: getDetailScroller,
@@ -2827,6 +2865,8 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
     action: BatchActionType,
     faceIds: number[],
     personName?: string,
+    snapshot?: readonly ClusterFace[],
+    onApplied?: () => void,
   ) => {
     if (faceIds.length === 0 || isMutating) {
       return;
@@ -2853,8 +2893,9 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
     }
     payload.expected_faces = [];
     const libraryIds = new Set<string | undefined>();
+    const snapshotById = snapshot && new Map(snapshot.map((face) => [face.id, face]));
     for (const id of faceIds) {
-      const face = scopeFacesById.get(id);
+      const face = (snapshotById ?? scopeFacesById).get(id);
       if (!face) return;
       libraryIds.add(face.assignment_library_id);
       payload.expected_faces.push({
@@ -2879,6 +2920,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
 
     const { signal } = libraryRequests.current;
     noteReviewFocus();
+    if (faceGallery || assignmentEditorOpen) focusNextGroupUntil.current = Date.now() + 15_000;
     setIsMutating(true);
     setWorkflowFeedback(null);
     const write = echo.begin(`faces_batch:${action}`);
@@ -2890,8 +2932,11 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
       workflowFallback.set(remainingScopeAfterSelection());
       const result = await batchUpdateFaces(payload);
       if (signal.aborted) return;
+      onApplied?.();
       setAssignmentRevision((value) => value + 1);
-      setSelectedFaceIds([]);
+      setAssignmentEditorOpen(false);
+      const appliedFaces = new Set(faceIds);
+      setSelectedFaceIds((current) => current.filter((id) => !appliedFaces.has(id)));
       setDetailModal(null);
       if (result.history_action) {
         setWorkflowFeedback({
@@ -2912,9 +2957,10 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
               : `${countWithLabel(faceIds.length, "Gesicht", "Gesichter")} wurden „${personLabel(payload.person_name)}“ zugewiesen.`,
         });
       } else if (action === "mark_unknown_person" || action === "mark_not_face") {
+        const reason = action === "mark_unknown_person" ? "unbekannte Person" : "Fehlerkennung";
         setWorkflowFeedback({
           kind: "success",
-          message: `${countWithLabel(result.updated_count ?? faceIds.length, "Gesicht", "Gesichter")} aussortiert.`,
+          message: `${countWithLabel(result.updated_count ?? faceIds.length, "Gesicht", "Gesichter")} als ${reason} aussortiert.`,
         });
       } else if (action === "restore_to_manual_review") {
         setWorkflowFeedback({
@@ -2961,6 +3007,26 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
       setIsMutating(false);
     }
   };
+
+  function archiveIndividualFace(face: ClusterFace) {
+    if (
+      workspaceView !== "open" ||
+      isMutating ||
+      !scopeFacesById.has(face.id) ||
+      !canArchiveUnnamedFace(face)
+    )
+      return;
+    lastGalleryArchiveAttempt.current = faceGallery;
+    void handleBatchAction(
+      "mark_unknown_person",
+      [face.id],
+      undefined,
+      [face],
+      faceGallery
+        ? () => setFaceGallery((current) => (current === faceGallery ? null : current))
+        : undefined,
+    );
+  }
 
   // ---- „Ohne Namen“: one action for several selected groups ----
 
@@ -3020,6 +3086,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
       }
       next.add(clusterId);
       rememberGroupFaces(clusterId);
+      setWideOverview(true);
     }
     setGroupSelection(next);
   };
@@ -3042,6 +3109,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
         next.add(id);
         rememberGroupFaces(id);
       }
+      if (plan.add.length) setWideOverview(true);
       setGroupLimit(plan.limitedBy ?? undefined);
     }
     setGroupSelection(next);
@@ -3086,13 +3154,14 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
   }, [clusters, listReady]);
 
   /** Faces of the given groups, from the cache when it is current, otherwise loaded a few at a time. */
-  const loadGroupFaces = async (clusterIds: number[], signal: AbortSignal) => {
+  const loadGroupFaces = async (clusterIds: number[], signal: AbortSignal, refresh = false) => {
     const summaries = new Map(clustersRef.current.map((cluster) => [cluster.cluster_id, cluster]));
     const result = new Map<number, ClusterDetails | null>();
     const missing: number[] = [];
     for (const id of clusterIds) {
       const cached = clusterDetailsMapRef.current[id];
-      if (cached && cached.face_count === summaries.get(id)?.face_count) result.set(id, cached);
+      if (!refresh && cached && cached.face_count === summaries.get(id)?.face_count)
+        result.set(id, cached);
       else missing.push(id);
     }
     let done = result.size;
@@ -3112,18 +3181,75 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
     return result;
   };
 
-  const runGroupAction = async (
-    action: "assign_person" | "mark_unknown_person" | "mark_not_face",
-    personName?: string,
+  const confirmSortOut = (
+    action: SortOutAction,
+    faces: ClusterFace[],
+    groups: number,
+    clearsGroupSelection = false,
   ) => {
+    if (!faces.length || faces.length > MAX_HISTORY_STEP_FACES) return;
+    setSortOutConfirmation({
+      action,
+      faces,
+      groups,
+      librarySignal: libraryRequests.current.signal,
+      view: workspaceView,
+      clusterId: selectedClusterId,
+      navigationToken: navigationTarget?.token,
+      clearsGroupSelection,
+    });
+  };
+
+  const prepareGroupSortOut = async (action: SortOutAction) => {
+    if (!selectedGroupIds.length || isMutating || preparingSortOut.current) return;
+    const { signal } = libraryRequests.current;
+    const requestContext = currentSortOutContext.current;
+    preparingSortOut.current = true;
+    setIsMutating(true);
+    setWorkflowFeedback(null);
+    try {
+      const details = await loadGroupFaces(selectedGroupIds, signal, true);
+      if (signal.aborted || currentSortOutContext.current !== requestContext) return;
+      const groups = selectedGroupIds.map((id) => details.get(id));
+      const faces = groups.flatMap((group) => group?.faces ?? []);
+      if (
+        groups.some((group, index) => {
+          const id = selectedGroupIds[index];
+          if (!group?.faces.length || group.faces.length !== openFaceCounts.get(id)) return true;
+          const known = groupSelectionFaces.current.get(id) ?? [];
+          const observed = new Set(group.faces.map((face) => face.id));
+          return known.some((faceId) => !observed.has(faceId));
+        }) ||
+        faces.length > MAX_GROUP_ACTION_FACES ||
+        faces.some((face) => !canArchiveUnnamedFace(face))
+      ) {
+        await loadSidebarData(true);
+        throw new Error("Die gewählten Gruppen haben sich geändert. Prüfe die Auswahl erneut.");
+      }
+      confirmSortOut(action, faces, groups.length, true);
+    } catch (error) {
+      if (!signal.aborted && currentSortOutContext.current === requestContext)
+        setWorkflowFeedback({
+          kind: "error",
+          message:
+            error instanceof Error ? error.message : "Die Gruppen konnten nicht geprüft werden.",
+        });
+    } finally {
+      preparingSortOut.current = false;
+      setGroupProgress(undefined);
+      setIsMutating(false);
+    }
+  };
+
+  const assignSelectedGroups = async (personName: string) => {
     const ids = selectedGroupIds;
     const name = personName?.trim();
-    if (!ids.length || isMutating || (action === "assign_person" && !name)) return;
+    if (!ids.length || isMutating || !name) return;
     const { signal } = libraryRequests.current;
     noteReviewFocus();
     setIsMutating(true);
     setWorkflowFeedback(null);
-    const write = echo.begin(`faces_batch:${action}`);
+    const write = echo.begin("faces_batch:assign_person");
     try {
       const details = await loadGroupFaces(ids, signal);
       if (signal.aborted) return;
@@ -3164,9 +3290,9 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
           : [],
       );
       const result = await batchUpdateFaces({
-        action,
+        action: "assign_person",
         face_ids: faces.map((face) => face.id),
-        ...(action === "assign_person" ? { person_name: name } : {}),
+        person_name: name,
         expected_faces: faces.map(({ id, cluster_id, review_status, person_name }) => ({
           id,
           cluster_id,
@@ -3182,18 +3308,14 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
       setWorkflowFeedback({
         kind: "success",
         undoActionId: result.history_action?.id,
-        undoLabel: action === "assign_person" ? "Zuordnung rückgängig" : "Änderung rückgängig",
-        openSuggestions: action === "assign_person",
+        undoLabel: "Zuordnung rückgängig",
+        openSuggestions: true,
         message: result.history_action
           ? `${describeFaceAction(result.history_action)} (${groups}).`
-          : action === "assign_person"
-            ? `${countWithLabel(faces.length, "Gesicht", "Gesichter")} aus ${groups} „${personLabel(name)}“ zugewiesen.`
-            : `${countWithLabel(faces.length, "Gesicht", "Gesichter")} aus ${groups} aussortiert.`,
+          : `${countWithLabel(faces.length, "Gesicht", "Gesichter")} aus ${groups} „${personLabel(name)}“ zugewiesen.`,
       });
-      if (action === "assign_person") {
-        rememberAssignedPerson(name!);
-        ensurePersonsLoaded(true);
-      }
+      rememberAssignedPerson(name);
+      ensurePersonsLoaded(true);
       refreshImportReview();
       await refreshAfterWrite(write, async () => {
         await loadSidebarData(true);
@@ -3243,6 +3365,17 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
     canSelectWholeGroup &&
     workspaceView === "open" &&
     selectedTarget?.type === "cluster";
+  const entireGroupFaces =
+    wholeGroupByDefault && actionSection
+      ? actionSection.faces.filter((face) => scopeFacesById.has(face.id))
+      : [];
+  const canSortOutEntireGroup =
+    entireGroupFaces.length > 0 &&
+    entireGroupFaces.length <= MAX_HISTORY_STEP_FACES &&
+    entireGroupFaces.length === actionSectionFaceIds.length &&
+    entireGroupFaces.length === actionSection?.faceCount &&
+    entireGroupFaces.every(canArchiveUnnamedFace);
+  const groupDetailArchivable = workspaceView === "open" && !profileCorrection;
   const assignFaceIds = hasFaceSelection
     ? checkedFaceIds
     : wholeGroupByDefault
@@ -3301,7 +3434,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
       : undefined;
   }, [assignFaceIds, matchingCandidate?.cluster_id, matchingDetail]);
   // After an action the marked faces and with them the name field are gone. Keyboard work continues on
-  // „Ganze Gruppe auswählen“ of the group that is open now instead of on the page start (P2-02).
+  // The keyboard continues at an action in the open group instead of the page start.
   useEffect(() => {
     const until = focusNextGroupUntil.current;
     if (until !== undefined && !active) {
@@ -3316,7 +3449,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
     }
     const header = headerRef.current;
     const wholeGroupButton = header?.querySelector<HTMLButtonElement>(
-      "[data-select-whole-group]:enabled",
+      "[data-select-whole-group]:enabled, [data-review-primary]:enabled",
     );
     // The next group may still be chosen or its faces may still be loading; the effect runs again then.
     const failed =
@@ -3349,6 +3482,14 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
       action === "remove_from_cluster" ? removableFaceIds : checkedFaceIds,
     );
   };
+
+  const openAssignmentEditor = () => setAssignmentEditorOpen(true);
+  const focusAssignmentEntry = () =>
+    requestAnimationFrame(() =>
+      headerRef.current
+        ?.querySelector<HTMLElement>('[data-review-primary], [role="combobox"]')
+        ?.focus({ preventScroll: true }),
+    );
 
   const handleRenameCluster = async () => {
     if (selectedTarget?.type !== "cluster" || isMutating) {
@@ -3426,13 +3567,13 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
     const actions: Array<{ action: BatchActionType; label: string; description: string }> = [
       {
         action: "mark_unknown_person",
-        label: "Als unbekannt aussortieren",
+        label: SORT_OUT_LABELS.mark_unknown_person,
         description:
           "Legt die Gesichter als unbekannte Person ab und berücksichtigt diese Entscheidung künftig.",
       },
       {
         action: "mark_not_face",
-        label: "Als Fehlerkennung aussortieren",
+        label: SORT_OUT_LABELS.mark_not_face,
         description: "Legt Fehlerkennungen ab und berücksichtigt diese Entscheidung künftig.",
       },
     ];
@@ -3481,6 +3622,8 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
       source?: "explicit" | "navigation" | "scroll" | "system";
     } = {},
   ) => {
+    if (options.source !== "scroll" && options.source !== "system") setAssignmentEditorOpen(false);
+    setWideOverview(false);
     if (
       onNavigateReview &&
       options.source !== "navigation" &&
@@ -3510,6 +3653,8 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
   };
 
   const selectReviewGroup = (groupKey: FaceReviewGroupKey) => {
+    setAssignmentEditorOpen(false);
+    setWideOverview(false);
     if (onNavigateReview) {
       onNavigateReview({ groupKey });
       return;
@@ -3558,6 +3703,9 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
 
   const selectWorkspaceView = (view: ReviewWorkspaceView, overview = false) => {
     setWorkflowFeedback(null);
+    if (overview || workspaceView !== view) setAssignmentEditorOpen(false);
+    if (overview) setWideOverview(true);
+    else if (workspaceView !== view) setWideOverview(false);
     if (onNavigateReview) {
       if (workspaceView !== view || sharedReviewActive || overview)
         onNavigateReview({
@@ -3640,7 +3788,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
         explicitScope
         inputLabel="Person für die ausgewählten Gruppen suchen oder neuen Namen eingeben"
         onRetry={() => ensurePersonsLoaded(true)}
-        onAssign={(name) => void runGroupAction("assign_person", name)}
+        onAssign={(name) => void assignSelectedGroups(name)}
       />
       <div
         className="cluster-group-selection__actions"
@@ -3653,16 +3801,16 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
           className="cluster-action-button"
           disabled={isMutating}
           title="Legt die Gesichter als unbekannte Person ab und berücksichtigt diese Entscheidung künftig."
-          onClick={() => void runGroupAction("mark_unknown_person")}
+          onClick={() => void prepareGroupSortOut("mark_unknown_person")}
         >
-          Unbekannt
+          Unbekannte Person
         </button>
         <button
           type="button"
           className="cluster-action-button"
           disabled={isMutating}
           title="Legt Fehlerkennungen ab und berücksichtigt diese Entscheidung künftig."
-          onClick={() => void runGroupAction("mark_not_face")}
+          onClick={() => void prepareGroupSortOut("mark_not_face")}
         >
           Fehlerkennung
         </button>
@@ -3728,13 +3876,21 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
   useLayoutEffect(() => {
     const page = reviewPageRef.current;
     if (!page) return;
+    const shortWindow = window.matchMedia("(max-height: 660px)");
     const update = () => {
-      if (page.clientWidth) setNarrowReviewNav(page.clientWidth <= 600);
+      if (!page.clientWidth) return;
+      setNarrowReviewNav(page.clientWidth <= 600);
+      setMatchesCompact(page.clientWidth < REVIEW_SPLIT_WIDTH || shortWindow.matches);
+      setWideEvidence(page.clientWidth >= WIDE_EVIDENCE_WIDTH && !shortWindow.matches);
     };
     const observer = new ResizeObserver(update);
     update();
     observer.observe(page);
-    return () => observer.disconnect();
+    shortWindow.addEventListener("change", update);
+    return () => {
+      observer.disconnect();
+      shortWindow.removeEventListener("change", update);
+    };
   }, []);
 
   const loadingSuggestionCount =
@@ -3776,6 +3932,12 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
     },
   ]);
   const feedbackShown = Boolean(workflowFeedback) && reviewStatus === feedbackStatus;
+  const galleryArchiveError =
+    faceGallery &&
+    faceGallery === lastGalleryArchiveAttempt.current &&
+    workflowFeedback?.kind === "error"
+      ? `${workflowFeedback.message} Schließe das Original und prüfe das Gesicht erneut.`
+      : undefined;
   const suggestionPaneShown =
     workspaceView === "suggestions" && !sharedReviewActive && !profileCorrection;
   const personPaneShown = suggestionPaneShown && suggestionMode === "person" && !proposalDetail;
@@ -3795,7 +3957,14 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
   );
 
   useShortcuts?.({
-    enabled: active && !sharedReviewActive && detailModal === null && faceGallery === null,
+    enabled:
+      active &&
+      !sharedReviewActive &&
+      detailModal === null &&
+      faceGallery === null &&
+      !sortOutConfirmation &&
+      !wholeGroupConfirm &&
+      !assignmentEditorOpen,
     workspaceView,
     busy: isMutating,
     selectedClusterId,
@@ -3806,6 +3975,172 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
     setMarkedFaces: setSelectedFaceIds,
   });
 
+  const evidenceFirst = workspaceView === "open" && showDetail;
+  const importScopeInQueue =
+    !compactDetail && !partialImportShown && (!importJobId || importReview?.review_ready);
+  const statusInQueue = !compact && evidenceFirst && importScopeInQueue;
+  const reviewStatusLine = !sharedReviewActive && (
+    <ReviewStatusLine
+      message={
+        assignmentEditorOpen && workflowFeedback?.kind === "error" ? undefined : reviewStatus
+      }
+      messageId={workflowFeedbackId}
+      actions={
+        feedbackShown &&
+        workflowFeedback && (
+          <>
+            {workflowFeedback.kind === "success" &&
+              workflowFeedback.undoLabel &&
+              workflowFeedback.undoActionId &&
+              noticeUndo && (
+                <button
+                  type="button"
+                  className="secondary-button review-workflow-feedback__undo"
+                  disabled={isMutating}
+                  aria-label={workflowFeedback.undoLabel}
+                  aria-keyshortcuts="Control+Z"
+                  title="Strg+Z macht die letzte Änderung rückgängig."
+                  onClick={noticeUndo}
+                >
+                  Rückgängig
+                </button>
+              )}
+            {workflowFeedback.openUnnamed && workspaceView === "archive" && (
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={isMutating}
+                onClick={() => selectWorkspaceView("open")}
+              >
+                Ohne Namen öffnen
+              </button>
+            )}
+            {workflowFeedback.openSuggestions && workspaceView === "open" && (
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={isMutating}
+                aria-label="Weitere passende Gesichter prüfen"
+                onClick={() => selectWorkspaceView("suggestions")}
+              >
+                Vorschläge prüfen
+              </button>
+            )}
+          </>
+        )
+      }
+    />
+  );
+  const importScope = workspaceView === "open" &&
+    !sharedReviewActive &&
+    !profileCorrection &&
+    (importJobs.length > 0 || importJobId) && (
+      <div className="review-import-scope">
+        <label>
+          <span>Gesichtsgruppen filtern</span>
+          <select
+            value={importJobId ?? ""}
+            disabled={isMutating}
+            onChange={(event) => {
+              const jobId = event.currentTarget.value;
+              setWorkflowFeedback(null);
+              onNavigateReview?.({ reviewView: "open", importJobId: jobId || undefined });
+            }}
+          >
+            <option value="">Alle offenen</option>
+            {importJobId && !importJobs.some((job) => job.id === importJobId) && (
+              <option value={importJobId}>Aus diesem Import</option>
+            )}
+            {importJobs.map((job) => (
+              <option key={job.id} value={job.id}>
+                Import: {importReviewLabel(job)}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+    );
+  const importScopeStatus = importReview?.review_ready && !partialImportShown && (
+    <p className="review-load-status" role="status">
+      {importGroupsPending
+        ? "Gesichtsgruppen werden geladen …"
+        : openClusters.length === 0
+          ? "Keine offenen Gesichter aus diesem Import."
+          : countWithLabel(
+              openClusters.length,
+              "Gruppe aus diesem Import",
+              "Gruppen aus diesem Import",
+            )}
+    </p>
+  );
+
+  const personAssignmentForm = assignFaceIds.length > 0 && (
+    <PersonAssignment
+      key={`${selectedClusterId ?? selectedReviewGroupKey}-${actionSection?.key ?? "selection"}-${assignmentRevision}-${assignmentScopeEpoch}`}
+      people={profileCorrection ? persons.filter((person) => person.id !== profileId) : persons}
+      peopleStatus={peopleStatus}
+      busy={isMutating}
+      faceCount={assignFaceIds.length}
+      wholeGroup={wholeGroupSelected || wholeGroupByDefault}
+      currentPersonName={profileCorrection ? profileName : undefined}
+      explicitScope
+      suggestion={
+        matchingSuggestion
+          ? {
+              personName: labelOf(matchingSuggestion.person_name),
+              // Accepting records a suggestion acceptance, not a manual assignment.
+              onAccept: () => {
+                if (isMutating) return;
+                confirmWholeGroup(labelOf(matchingSuggestion.person_name), () => {
+                  // The accepted group leaves the list: continue with the next one, like after an assignment.
+                  workflowFallback.set(remainingScopeAfterSelection());
+                  noteReviewFocus();
+                  void handleAcceptSelectedPeople([
+                    {
+                      cluster_id: matchingSuggestion.cluster_id,
+                      person_id: matchingSuggestion.person_id,
+                      proposal_token: matchingSuggestion.proposal_token,
+                      face_ids: matchingSuggestion.face_ids,
+                      scope: "detail",
+                    },
+                  ]).then((accepted) => {
+                    if (accepted) {
+                      setAssignmentEditorOpen(false);
+                      return;
+                    }
+                    workflowFallback.clear();
+                    focusNextGroupUntil.current = undefined;
+                  });
+                });
+              },
+            }
+          : undefined
+      }
+      onRetry={() => ensurePersonsLoaded(true)}
+      onAssign={(name) => {
+        const faceIds = assignFaceIds;
+        confirmWholeGroup(
+          labelOf(name),
+          () => void handleBatchAction("assign_person", faceIds, name),
+        );
+      }}
+    />
+  );
+
+  const wholeGroupSelection = canSelectWholeGroup && !hasFaceSelection && (
+    <button
+      className="cluster-action-button"
+      type="button"
+      data-select-whole-group
+      disabled={isMutating}
+      onClick={() => {
+        setFaceGroupSelection(actionSectionFaceIds, true);
+        focusAssignmentEntry();
+      }}
+    >
+      Ganze Gruppe auswählen ({countWithLabel(actionSectionFaceIds.length, "Gesicht", "Gesichter")})
+    </button>
+  );
   return (
     <div
       ref={reviewPageRef}
@@ -3814,6 +4149,8 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
       data-compact-review={compact || undefined}
       data-compact-detail={hasCompactDetail || undefined}
       data-compact-list={hasCompactList || undefined}
+      data-wide-evidence={wideEvidence || undefined}
+      data-evidence-first={evidenceFirst || undefined}
       data-profile-correction={profileCorrection || undefined}
       data-focused-proposal={proposalDetail ? true : undefined}
       className={
@@ -3839,32 +4176,29 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
               hasCompactDetail ? "cluster-compact-navigation" : "cluster-workspace-navigation"
             }
           >
-            {hasCompactDetail && (
+            {(hasCompactDetail ||
+              (showDetail &&
+                !compact &&
+                !profileCorrection &&
+                workspaceView !== "suggestions" &&
+                selectedTarget)) && (
               <button
                 type="button"
                 className="secondary-button cluster-compact-back"
                 ref={compactBackRef}
                 onClick={() => {
-                  compactFocus.current = "list";
+                  if (hasCompactDetail) compactFocus.current = "list";
                   selectWorkspaceView(workspaceView, true);
+                  if (!hasCompactDetail)
+                    requestAnimationFrame(() =>
+                      sidebarRef.current
+                        ?.querySelector<HTMLInputElement>('input[type="search"]')
+                        ?.focus({ preventScroll: true }),
+                    );
                 }}
               >
-                <span aria-hidden="true">←</span> Zur Gruppenliste
-              </button>
-            )}
-            {hasCompactDetail && hasFaceSelection && (
-              <button
-                className="secondary-button cluster-compact-selection"
-                type="button"
-                onClick={() => {
-                  const header = headerRef.current;
-                  header?.scrollIntoView({ block: "start" });
-                  header
-                    ?.querySelector<HTMLInputElement>('[role="combobox"]')
-                    ?.focus({ preventScroll: true });
-                }}
-              >
-                Auswahl bearbeiten ({checkedFaceIds.length})
+                <span aria-hidden="true">←</span>{" "}
+                {hasCompactDetail ? "Zur Gruppenliste" : "Gruppenübersicht"}
               </button>
             )}
             <FaceActionHistory
@@ -3921,7 +4255,6 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
           }}
           sharedLibraryConfigured={sharedLibrary.configured}
           narrow={narrowReviewNav}
-          extra={!hasCompactList && savedReviewFilters}
           onSelect={selectReviewArea}
         />
       )}
@@ -3933,54 +4266,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
           folderId={navigationTarget?.sharedFolderId}
         />
       )}
-      {!sharedReviewActive && (
-        <ReviewStatusLine
-          message={reviewStatus}
-          messageId={workflowFeedbackId}
-          actions={
-            feedbackShown &&
-            workflowFeedback && (
-              <>
-                {workflowFeedback.kind === "success" &&
-                  workflowFeedback.undoLabel &&
-                  workflowFeedback.undoActionId &&
-                  noticeUndo && (
-                    <button
-                      type="button"
-                      className="secondary-button review-workflow-feedback__undo"
-                      disabled={isMutating}
-                      aria-keyshortcuts="Control+Z"
-                      title="Strg+Z macht die letzte Änderung rückgängig."
-                      onClick={noticeUndo}
-                    >
-                      {workflowFeedback.undoLabel} <kbd aria-hidden="true">Strg+Z</kbd>
-                    </button>
-                  )}
-                {workflowFeedback.openUnnamed && workspaceView === "archive" && (
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    disabled={isMutating}
-                    onClick={() => selectWorkspaceView("open")}
-                  >
-                    Ohne Namen öffnen
-                  </button>
-                )}
-                {workflowFeedback.openSuggestions && workspaceView === "open" && (
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    disabled={isMutating}
-                    onClick={() => selectWorkspaceView("suggestions")}
-                  >
-                    Weitere passende Gesichter prüfen
-                  </button>
-                )}
-              </>
-            )
-          }
-        />
-      )}
+      {!statusInQueue && reviewStatusLine}
       {!sharedReviewActive && workspaceView !== "suggestions" && listError && (
         <div className="review-load-error" role="alert">
           <p>
@@ -4004,32 +4290,37 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
             {referenceHint}
           </p>
         )}
-        {showSuggestionModes && (
-          <div className="person-batch-mode" role="group" aria-label="Vorschläge anzeigen">
-            <button
-              type="button"
-              aria-pressed={suggestionMode === "person"}
-              onClick={() => setSuggestionModeChoice("person")}
-            >
-              Pro Person{" "}
-              {batchHasItems ? (
-                <b>{formatCount(batch.state.total)}</b>
-              ) : (
-                <span className="person-batch-mode__status">noch nicht bereit</span>
-              )}
-            </button>
-            <button
-              type="button"
-              aria-pressed={suggestionMode === "groups"}
-              onClick={() => setSuggestionModeChoice("groups")}
-            >
-              Einzelne Gruppen{" "}
-              {suggestionsLoading && !perGroupCount ? (
-                loadingCount
-              ) : (
-                <b>{formatCount(perGroupCount)}</b>
-              )}
-            </button>
+        {!proposalDetail && (showSuggestionModes || savedReviewFilters) && (
+          <div className="review-suggestion-tools">
+            {showSuggestionModes && (
+              <div className="person-batch-mode" role="group" aria-label="Vorschläge anzeigen">
+                <button
+                  type="button"
+                  aria-pressed={suggestionMode === "person"}
+                  onClick={() => setSuggestionModeChoice("person")}
+                >
+                  Pro Person{" "}
+                  {batchHasItems ? (
+                    <b>{formatCount(batch.state.total)}</b>
+                  ) : (
+                    <span className="person-batch-mode__status">noch nicht bereit</span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={suggestionMode === "groups"}
+                  onClick={() => setSuggestionModeChoice("groups")}
+                >
+                  Einzelne Gruppen{" "}
+                  {suggestionsLoading && !perGroupCount ? (
+                    loadingCount
+                  ) : (
+                    <b>{formatCount(perGroupCount)}</b>
+                  )}
+                </button>
+              </div>
+            )}
+            {savedReviewFilters}
           </div>
         )}
         {/* Once opened it stays mounted, so switching tabs or to „Einzelne Gruppen“ keeps seen groups, expanded
@@ -4037,6 +4328,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
         {personPaneMounted && (
           <PersonBatchReview
             shown={personPaneShown}
+            wideEvidence={wideEvidence}
             batch={batch}
             busy={isMutating}
             personScoped={suggestionPersonId !== undefined}
@@ -4116,48 +4408,18 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
           />
         </div>
       </div>
-      {workspaceView === "open" &&
-        !sharedReviewActive &&
-        !profileCorrection &&
-        (importJobs.length > 0 || importJobId) && (
-          <div className="review-import-scope">
-            <label>
-              <span>Gesichtsgruppen filtern</span>
-              <select
-                value={importJobId ?? ""}
-                disabled={isMutating}
-                onChange={(event) => {
-                  const jobId = event.currentTarget.value;
-                  setWorkflowFeedback(null);
-                  onNavigateReview?.({ reviewView: "open", importJobId: jobId || undefined });
-                }}
-              >
-                <option value="">Alle offenen</option>
-                {importJobId && !importJobs.some((job) => job.id === importJobId) && (
-                  <option value={importJobId}>Aus diesem Import</option>
-                )}
-                {importJobs.map((job) => (
-                  <option key={job.id} value={job.id}>
-                    Import: {importReviewLabel(job)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {importReview?.review_ready && !partialImportShown && (
-              <span role="status">
-                {importGroupsPending
-                  ? "Gesichtsgruppen werden geladen …"
-                  : openClusters.length === 0
-                    ? "Keine offenen Gesichter aus diesem Import."
-                    : countWithLabel(
-                        openClusters.length,
-                        "Gruppe aus diesem Import",
-                        "Gruppen aus diesem Import",
-                      )}
-              </span>
-            )}
-          </div>
-        )}
+      {!compactDetail && !importScopeInQueue && importScope}
+      {!importScopeInQueue &&
+        (!compactDetail || importGroupsPending || openClusters.length === 0) &&
+        importScopeStatus}
+      {compactDetail && importJobId && (
+        <p
+          className="review-import-context"
+          title={selectedImport ? importReviewLabel(selectedImport) : undefined}
+        >
+          {selectedImport ? `Import: ${importReviewLabel(selectedImport)}` : "Aus diesem Import"}
+        </p>
+      )}
       {importJobId && !sharedReviewActive && workspaceView === "open" && partialImportShown && (
         <div onFocus={() => setWorkingImport(importJobId)}>
           <PartialImportReview
@@ -4200,7 +4462,11 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
         !sharedReviewActive &&
         !partialImportShown &&
         (!importJobId || importReview?.review_ready) && (
-          <div className="cluster-workspace">
+          <div
+            className="cluster-workspace"
+            data-overview={!showDetail || undefined}
+            data-group-selection-unavailable={!canSelectGroupsFromList || undefined}
+          >
             <aside
               className="cluster-workspace__sidebar"
               ref={sidebarRef}
@@ -4208,6 +4474,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
               tabIndex={-1}
               aria-label="Gesichtsgruppen und Suche"
             >
+              {importScopeInQueue && importScopeStatus}
               <ClusterList
                 mode={workspaceView}
                 clusters={workspaceView === "open" ? listedOpenClusters : clusters}
@@ -4226,11 +4493,11 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
                 groupSelection={profileCorrection ? undefined : groupSelection}
                 groupSelectionFaces={selectedGroupFaceCount}
                 onToggleGroup={profileCorrection ? undefined : toggleGroupSelection}
-                onSelectGroups={profileCorrection ? undefined : selectGroups}
-                selectionPanel={groupSelectionPanel}
+                onSelectGroups={canSelectGroupsFromList ? selectGroups : undefined}
+                selectionPanel={showDetail ? undefined : groupSelectionPanel}
                 newFaceCounts={reviewClusterCounts}
                 reviewGroups={reviewGroups}
-                selected={selectedClusterId}
+                selected={showDetail ? selectedClusterId : null}
                 selectedReviewGroupKey={selectedReviewGroupKey}
                 highlightedClusterId={highlightedClusterId}
                 onSelect={(clusterId) => {
@@ -4248,7 +4515,9 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
                 searchTerm={clusterSearch}
                 onOpenSearchEmpty={setOpenSearchEmpty}
                 onSearch={setClusterSearch}
-                searchAction={hasCompactList ? savedReviewFilters : undefined}
+                searchAction={savedReviewFilters}
+                importFilter={importScopeInQueue ? importScope : undefined}
+                importFiltered={Boolean(importJobId)}
                 isLoading={isListLoading}
                 ready={listReady}
                 archiveLoading={loadingArchive !== null}
@@ -4258,6 +4527,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
                   showDetail ? undefined : () => void loadTargetDetails(selectedTarget, true)
                 }
               />
+              {statusInQueue && reviewStatusLine}
             </aside>
 
             {showDetail && (
@@ -4283,6 +4553,13 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
                   <div className="cluster-detail-layout">
                     <header
                       ref={headerRef}
+                      data-compact-selection={
+                        (hasCompactDetail &&
+                          workspaceView === "open" &&
+                          hasFaceSelection &&
+                          !assignmentEditorOpen) ||
+                        undefined
+                      }
                       className={
                         selectedTarget.type === "cluster" &&
                         highlightedClusterId === selectedTarget.clusterId
@@ -4295,6 +4572,13 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
                           <div className="cluster-detail-topbar__headline">
                             <div className="cluster-detail-topbar__entity">
                               <strong
+                                aria-label={
+                                  workspaceView === "open" &&
+                                  selectedSummary &&
+                                  !selectedSummary.cluster_label?.trim()
+                                    ? selectedClusterLabel
+                                    : undefined
+                                }
                                 title={
                                   selectedSummary?.person_name?.trim()
                                     ? labelOf(selectedSummary.person_name.trim()) !==
@@ -4309,8 +4593,27 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
                               >
                                 {selectedSummary?.person_name?.trim()
                                   ? labelOf(selectedSummary.person_name.trim())
-                                  : selectedClusterLabel}
+                                  : workspaceView === "open" &&
+                                      selectedSummary &&
+                                      !selectedSummary.cluster_label?.trim()
+                                    ? countWithLabel(
+                                        actionSection?.faceCount ?? selectedSummary.face_count,
+                                        "Gesicht",
+                                        "Gesichter",
+                                      )
+                                    : selectedClusterLabel}
                               </strong>
+                              {workspaceView === "open" &&
+                                selectedSummary?.cluster_label?.trim() && (
+                                  <span className="cluster-detail-topbar__group-count">
+                                    {" · "}
+                                    {countWithLabel(
+                                      actionSection?.faceCount ?? selectedSummary.face_count,
+                                      "Gesicht",
+                                      "Gesichter",
+                                    )}
+                                  </span>
+                                )}
                             </div>
                             {selectedSummary?.person_name?.trim() && (
                               <div className="cluster-detail-topbar__entity cluster-detail-topbar__entity--secondary">
@@ -4318,6 +4621,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
                               </div>
                             )}
                             {selectedTarget.type === "group" &&
+                              !hasCompactDetail &&
                               actionSection &&
                               selectedReviewGroupSummary && (
                                 <div className="cluster-detail-topbar__entity cluster-detail-topbar__entity--secondary">
@@ -4328,6 +4632,43 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
                         </div>
 
                         <div className="cluster-detail-toolbar">
+                          {evidenceFirst && assignFaceIds.length > 0 && (
+                            <button
+                              className="primary-button cluster-compact-assign"
+                              type="button"
+                              data-review-primary
+                              aria-haspopup="dialog"
+                              disabled={isMutating}
+                              onClick={openAssignmentEditor}
+                            >
+                              Person zuweisen
+                            </button>
+                          )}
+
+                          {workspaceView === "open" && hasFaceSelection && (
+                            <ReviewActionPopover label="Aussortieren…">
+                              {secondaryActions
+                                .filter(
+                                  ({ action }) =>
+                                    action === "mark_unknown_person" || action === "mark_not_face",
+                                )
+                                .map(renderSecondaryAction)}
+                            </ReviewActionPopover>
+                          )}
+                          {workspaceView === "open" && canSortOutEntireGroup && (
+                            <button
+                              className="cluster-action-button"
+                              type="button"
+                              disabled={!groupDetailArchivable || isMutating}
+                              aria-label="Ganze Gruppe als unbekannt aussortieren"
+                              title="Ganze Gruppe als unbekannt aussortieren"
+                              onClick={() =>
+                                confirmSortOut("mark_unknown_person", entireGroupFaces, 1)
+                              }
+                            >
+                              Aussortieren…
+                            </button>
+                          )}
                           {!profileCorrection && selectedSummary?.person_name?.trim() && (
                             <button
                               className="cluster-action-button"
@@ -4342,6 +4683,50 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
                                 : "Person bearbeiten"}
                             </button>
                           )}
+                          {selectedTarget.type === "group" &&
+                            secondaryActions
+                              .filter(({ action }) => action === "restore_to_manual_review")
+                              .map(renderSecondaryAction)}
+
+                          {secondaryActions.length > 0 &&
+                            (!profileCorrection || hasFaceSelection) && (
+                              <ReviewActionPopover
+                                label={
+                                  workspaceView === "open"
+                                    ? "Weitere Gruppenaktionen"
+                                    : "Weitere Aktionen"
+                                }
+                                triggerText={workspaceView === "open" ? "…" : undefined}
+                                key={selectedClusterId ?? selectedReviewGroupKey ?? "default"}
+                              >
+                                {evidenceFirst && wholeGroupSelection}
+                                {selectedTarget.type === "cluster" && (
+                                  <button
+                                    className="cluster-action-button"
+                                    type="button"
+                                    disabled={isMutating}
+                                    onClick={() => setDetailModal({ type: "rename_cluster" })}
+                                  >
+                                    Gesichtsgruppe umbenennen
+                                  </button>
+                                )}
+                                {secondaryActions
+                                  .filter(
+                                    ({ action }) =>
+                                      action !== "restore_to_manual_review" &&
+                                      (workspaceView !== "open" ||
+                                        action !== "mark_unknown_person"),
+                                  )
+                                  .map(renderSecondaryAction)}
+                                {selectedTarget.type === "cluster" &&
+                                  checkedFaceIds.length > removableFaceIds.length && (
+                                    <p className="cluster-secondary-actions__scope">
+                                      „Aus Gesichtsgruppe lösen“ betrifft nur die markierten
+                                      Gesichter der geöffneten Gruppe.
+                                    </p>
+                                  )}
+                              </ReviewActionPopover>
+                            )}
                           <div className="cluster-detail-toolbar__selection">
                             <span
                               className="cluster-selection-status__count"
@@ -4351,7 +4736,9 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
                               {hasFaceSelection
                                 ? `${countWithLabel(checkedFaceIds.length, "Gesicht", "Gesichter")} markiert`
                                 : wholeGroupByDefault
-                                  ? "Ohne Markierung gilt der Name für die ganze Gruppe."
+                                  ? evidenceFirst
+                                    ? ""
+                                    : "Ohne Markierung gilt der Name für die ganze Gruppe."
                                   : canSelectWholeGroup
                                     ? "Keine Gesichter ausgewählt"
                                     : "Wähle die Gesichter aus, die du bearbeiten möchtest."}
@@ -4365,11 +4752,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
                                   disabled={isMutating}
                                   onClick={() => {
                                     setFaceGroupSelection(actionSectionNewFaceIds, true);
-                                    requestAnimationFrame(() =>
-                                      headerRef.current
-                                        ?.querySelector<HTMLInputElement>('[role="combobox"]')
-                                        ?.focus({ preventScroll: true }),
-                                    );
+                                    focusAssignmentEntry();
                                   }}
                                 >
                                   Nur neue auswählen (
@@ -4392,7 +4775,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
                                     const header = headerRef.current;
                                     (
                                       header?.querySelector<HTMLElement>(
-                                        "[data-select-whole-group]",
+                                        "[data-select-whole-group], [data-review-primary]",
                                       ) ??
                                       header?.querySelector<HTMLElement>(
                                         ".cluster-selection-status__count",
@@ -4403,137 +4786,13 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
                               >
                                 Auswahl aufheben
                               </button>
-                            ) : (
-                              canSelectWholeGroup && (
-                                <button
-                                  className="cluster-action-button"
-                                  type="button"
-                                  data-select-whole-group
-                                  disabled={isMutating}
-                                  onClick={() => {
-                                    setFaceGroupSelection(actionSectionFaceIds, true);
-                                    requestAnimationFrame(() =>
-                                      headerRef.current
-                                        ?.querySelector<HTMLInputElement>('[role="combobox"]')
-                                        ?.focus({ preventScroll: true }),
-                                    );
-                                  }}
-                                >
-                                  Ganze Gruppe auswählen (
-                                  {countWithLabel(
-                                    actionSectionFaceIds.length,
-                                    "Gesicht",
-                                    "Gesichter",
-                                  )}
-                                  )
-                                </button>
-                              )
-                            )}
+                            ) : !evidenceFirst ? (
+                              wholeGroupSelection
+                            ) : null}
                           </div>
-
-                          {selectedTarget.type === "group" &&
-                            secondaryActions
-                              .filter(({ action }) => action === "restore_to_manual_review")
-                              .map(renderSecondaryAction)}
-
-                          {secondaryActions.length > 0 &&
-                            (!profileCorrection || hasFaceSelection) && (
-                              <details
-                                className="cluster-secondary-actions"
-                                key={selectedClusterId ?? selectedReviewGroupKey ?? "default"}
-                              >
-                                <summary>
-                                  {selectedTarget.type === "group"
-                                    ? "Weitere Aktionen"
-                                    : REVIEW_TERMS.removeFromSelection.label}
-                                </summary>
-                                <div className="cluster-quick-actions-inline">
-                                  {selectedTarget.type === "cluster" && (
-                                    <p className="cluster-secondary-actions__scope">
-                                      {REVIEW_TERMS.removeFromSelection.explanation}
-                                    </p>
-                                  )}
-                                  {selectedTarget.type === "cluster" && (
-                                    <button
-                                      className="cluster-action-button"
-                                      type="button"
-                                      disabled={isMutating}
-                                      onClick={() => setDetailModal({ type: "rename_cluster" })}
-                                    >
-                                      Gesichtsgruppe umbenennen
-                                    </button>
-                                  )}
-                                  {secondaryActions
-                                    .filter(({ action }) => action !== "restore_to_manual_review")
-                                    .map(renderSecondaryAction)}
-                                  {selectedTarget.type === "cluster" &&
-                                    checkedFaceIds.length > removableFaceIds.length && (
-                                      <p className="cluster-secondary-actions__scope">
-                                        „Aus Gesichtsgruppe lösen“ betrifft nur die markierten
-                                        Gesichter der geöffneten Gruppe.
-                                      </p>
-                                    )}
-                                </div>
-                              </details>
-                            )}
                         </div>
                       </div>
-                      {assignFaceIds.length > 0 && (
-                        <PersonAssignment
-                          key={`${selectedClusterId ?? selectedReviewGroupKey}-${actionSection?.key ?? "selection"}-${assignmentRevision}-${assignmentScopeEpoch}`}
-                          people={
-                            profileCorrection
-                              ? persons.filter((person) => person.id !== profileId)
-                              : persons
-                          }
-                          peopleStatus={peopleStatus}
-                          busy={isMutating}
-                          faceCount={assignFaceIds.length}
-                          wholeGroup={wholeGroupSelected || wholeGroupByDefault}
-                          currentPersonName={profileCorrection ? profileName : undefined}
-                          explicitScope
-                          suggestion={
-                            matchingSuggestion
-                              ? {
-                                  personName: labelOf(matchingSuggestion.person_name),
-                                  // Accepting records a suggestion acceptance, not a manual assignment.
-                                  onAccept: () => {
-                                    if (isMutating) return;
-                                    confirmWholeGroup(
-                                      labelOf(matchingSuggestion.person_name),
-                                      () => {
-                                        // The accepted group leaves the list: continue with the next one, like after an assignment.
-                                        workflowFallback.set(remainingScopeAfterSelection());
-                                        noteReviewFocus();
-                                        void handleAcceptSelectedPeople([
-                                          {
-                                            cluster_id: matchingSuggestion.cluster_id,
-                                            person_id: matchingSuggestion.person_id,
-                                            proposal_token: matchingSuggestion.proposal_token,
-                                            face_ids: matchingSuggestion.face_ids,
-                                            scope: "detail",
-                                          },
-                                        ]).then((accepted) => {
-                                          if (accepted) return;
-                                          workflowFallback.clear();
-                                          focusNextGroupUntil.current = undefined;
-                                        });
-                                      },
-                                    );
-                                  },
-                                }
-                              : undefined
-                          }
-                          onRetry={() => ensurePersonsLoaded(true)}
-                          onAssign={(name) => {
-                            const faceIds = assignFaceIds;
-                            confirmWholeGroup(
-                              labelOf(name),
-                              () => void handleBatchAction("assign_person", faceIds, name),
-                            );
-                          }}
-                        />
-                      )}
+                      {!evidenceFirst && personAssignmentForm}
                     </header>
 
                     <div
@@ -4600,6 +4859,14 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
                                 section.clusterId !== null &&
                                 loadingClusterIds.has(section.clusterId)
                               }
+                              suppressRepeatedHeader={
+                                evidenceFirst &&
+                                section.key === activeSectionKey &&
+                                section.loaded &&
+                                !section.placementPending
+                              }
+                              canArchiveFace={groupDetailArchivable}
+                              archiveBusy={isMutating}
                               actions={sectionActions}
                             />
                           ))}
@@ -4761,6 +5028,44 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
 
       {active && <LibraryBusyNotice />}
 
+      {active &&
+        evidenceFirst &&
+        assignmentEditorOpen &&
+        personAssignmentForm &&
+        createPortal(
+          <div
+            className="modal-backdrop"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget && !isMutating)
+                setAssignmentEditorOpen(false);
+            }}
+          >
+            <DialogFrame
+              title="Person zuweisen"
+              className="review-person-picker"
+              busy={isMutating}
+              onClose={() => setAssignmentEditorOpen(false)}
+            >
+              {personAssignmentForm}
+              {workflowFeedback?.kind === "error" && (
+                <p className="review-workflow-feedback" role="alert">
+                  {workflowFeedback.message}
+                </p>
+              )}
+              <footer>
+                <button
+                  className="secondary-button"
+                  type="button"
+                  disabled={isMutating}
+                  onClick={() => setAssignmentEditorOpen(false)}
+                >
+                  Abbrechen
+                </button>
+              </footer>
+            </DialogFrame>
+          </div>,
+          document.body,
+        )}
       {wholeGroupConfirm && (
         <ConfirmActionDialog
           title="Ganze Gruppe zuordnen?"
@@ -4781,6 +5086,43 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
         </ConfirmActionDialog>
       )}
 
+      {sortOutConfirmation &&
+        active &&
+        !sortOutConfirmation.librarySignal.aborted &&
+        sortOutConfirmation.navigationToken === navigationTarget?.token &&
+        sortOutConfirmation.view === workspaceView &&
+        sortOutConfirmation.clusterId === selectedClusterId && (
+          <ConfirmActionDialog
+            title={
+              sortOutConfirmation.groups === 1
+                ? "Ganze Gruppe aussortieren?"
+                : "Gewählte Gruppen aussortieren?"
+            }
+            confirmLabel={SORT_OUT_LABELS[sortOutConfirmation.action]}
+            onClose={() => setSortOutConfirmation(undefined)}
+            onConfirm={async () => {
+              const { action, faces, librarySignal } = sortOutConfirmation;
+              if (!librarySignal.aborted)
+                await handleBatchAction(
+                  action,
+                  faces.map((face) => face.id),
+                  undefined,
+                  faces,
+                  sortOutConfirmation.clearsGroupSelection ? clearGroupSelection : undefined,
+                );
+            }}
+          >
+            <p>
+              {countWithLabel(sortOutConfirmation.faces.length, "Gesicht", "Gesichter")} aus{" "}
+              {countWithLabel(sortOutConfirmation.groups, "Gruppe", "Gruppen")} werden{" "}
+              {sortOutConfirmation.action === "mark_unknown_person"
+                ? "als unbekannte Personen"
+                : "als Fehlerkennungen"}{" "}
+              aussortiert. Die Originalfotos bleiben unverändert.
+            </p>
+          </ConfirmActionDialog>
+        )}
+
       {!sharedReviewActive && faceGallery && (
         <FaceGroupGallery
           faces={faceGallery.faces}
@@ -4788,6 +5130,9 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
           initialImage={faceGallery.initialImage}
           contextLabel={faceGallery.contextLabel}
           groupLabel={faceGallery.groupLabel}
+          onArchiveFace={groupDetailArchivable ? archiveIndividualFace : undefined}
+          archiveBusy={isMutating || Boolean(galleryArchiveError)}
+          archiveError={galleryArchiveError}
           onClose={() => {
             setFaceGallery(null);
             if (faceGallery.opener) {
