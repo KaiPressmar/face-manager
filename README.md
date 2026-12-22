@@ -129,7 +129,7 @@ Unter Linux merkt sich Face Manager auch erkannte Datenträger, die innerhalb ei
 
 Mit **Speicherort ändern** prüfst du einen verschobenen Ordner am neuen Pfad. Die Vorschau zeigt verifizierte, unklare und fehlende Fotos. Bestätige den passenden Ordner mit **Neuen Speicherort übernehmen**. Bei mehreren passenden Dateien hilft **Unklare Speicherorte prüfen**. Die gewöhnliche Ordnerprüfung ist wieder verfügbar, sobald du die Vorschau übernommen oder verworfen hast.
 
-![Ordnerverwaltung mit einem gefundenen neuen Foto und den Aktionen zur Prüfung und zum Import](docs/screenshots/photo-sources.webp)
+![Ordnerverwaltung mit einem gefundenen neuen Foto und den Aktionen zur Speicherortprüfung und zum Import](docs/screenshots/photo-sources.webp)
 
 ![Ordnerverwaltung in einem schmalen Fenster](docs/screenshots/photo-sources-compact.webp)
 
@@ -180,7 +180,7 @@ Ein laufender Import lässt gültige Vorschläge bedienbar. Nach einer Bestätig
 
 [Karte Pro Person im schmalen Fenster](docs/screenshots/people-suggestion-batch-compact.webp)
 
-![Rückfrage in „Pro Person“: 50 von 74 Gesichtern noch nicht gesehen, mit den Wahlmöglichkeiten „Nur gesehene zuordnen“, „Alle zuordnen“ und „Zurück“](docs/screenshots/people-suggestion-batch-confirm.webp)
+![Rückfrage in „Pro Person“: 65 von 74 Gesichtern noch nicht gesehen, mit den Wahlmöglichkeiten „Nur gesehene zuordnen“, „Alle zuordnen“ und „Zurück“](docs/screenshots/people-suggestion-batch-confirm.webp)
 
 ![Detailansicht eines Personenvorschlags mit Gesichtsauswahl und Vergleichsfotos](docs/screenshots/people-suggestion-detail.webp)
 
@@ -415,9 +415,9 @@ In der Hilfe zu Reisealben öffnet **Verlauf öffnen und weiter** die richtige K
 
 Verbinde oder mounte einen fehlenden Fotospeicher und wähle bei Bedarf **Jetzt erneut prüfen**. „Aktivitäten“ zeigt die laufende Prüfung. Sobald Face Manager die Originale wieder verifizieren kann, verschwindet die Warnung. Bei der Gesichtsgruppierung erscheinen die Schritte zum Speichern und Aufbereiten der Ergebnisse nach der Prüfung der Gesichter.
 
-Bei Gesichtsvorschlägen unterscheidet **Aktivitäten**, ob die Berechnung noch wartet oder bereits läuft. Über **Vorschläge ansehen** öffnest du die passende Prüfung. Sicherungen, Wiederherstellungen und Sammelumbenennungen erscheinen während der Arbeit ebenfalls hier. Die Dateiauswahl bleibt im zugehörigen Dialog; bei einem Browser-Download meldet die App den Start, nicht einen bestätigten Speicherort.
+Bei Gesichtsvorschlägen unterscheidet **Aktivitäten**, ob die Berechnung noch wartet oder bereits läuft. Über **Vorschläge ansehen** öffnest du die passende Prüfung. Sicherungen, Wiederherstellungen und Sammelumbenennungen erscheinen während der Arbeit ebenfalls hier. Nach einem Fotobuch-Export kannst du zum vorhandenen gespeicherten Entwurf zurückkehren. Die Dateiauswahl bleibt im zugehörigen Dialog; bei einem Browser-Download meldet die App den Start, nicht einen bestätigten Speicherort.
 
-Warten Vorschläge eindeutig auf einen einzelnen laufenden Import, führt **Import in Aktivitäten ansehen** zu seiner Fortschrittsanzeige. Stehen mehrere Importe an, bleibt der Hinweis allgemein.
+Warten Vorschläge eindeutig auf einen einzelnen laufenden Import, führt **Import in Aktivitäten ansehen** zu seiner Fortschrittsanzeige. Stehen mehrere Importe an, bleibt der Hinweis allgemein. Aus einer Warnung über einen fehlenden Originalspeicher führt **Ordner ansehen** zur konkreten Quelle, wenn sie noch eindeutig zugeordnet ist.
 
 **Mögliche Fehler** zeigt in der Prüfansicht und in **Aktivitäten**, ob Face Manager auf die nächste Prüfung wartet oder gerade Gesichter prüft. Bereits vorhandene Hinweise bleiben zum Prüfen verfügbar.
 

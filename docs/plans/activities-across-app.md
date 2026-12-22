@@ -505,5 +505,4 @@ Windows-/Ubuntu-Wege ausführen.
 die vorhandenen Chromium-Abläufe `activityNotice`, `personBatchReview` und
 `importReview` in einer separaten synthetischen Bibliothek ausgeführt; alle
 drei bestanden. Zwei unabhängige Reviews schärften Wartegründe, Ergebnisstand,
-Wiederverbindung und die Reihenfolge der Umsetzung. Die neuen Abnahmefälle
-beschreiben die geplante Änderung und wurden noch nicht implementiert.
+Wiederverbindung und die Reihenfolge der Umsetzung. Der [gemeinsame Umsetzungsnachweis](app-design-and-layout.md#7-gemeinsamer-umsetzungsnachweis) trennt diese Erhebung vom aktuellen Stand. Die Browserabläufe decken auch Fortschritt und Ziellinks beim Modelltransfer, die Übersicht wartender oder pausierter Fotoindizes, die gezielte Vorschau für fehlende Speicherorte und die Rückkehr zum gespeicherten Fotobuchentwurf ab. Eine native Fenster- und Screenreader-Abnahme folgt nicht aus diesen Tests.
