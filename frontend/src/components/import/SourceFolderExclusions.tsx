@@ -3,6 +3,7 @@ import { countWithLabel } from "../../utils/germanFormatting";
 import { confirmImportSourceCatalogVisibility, previewImportSourceCatalogVisibility,
   type CatalogVisibilityPreview, type ImportSource } from "../../utils/importSources";
 import ConfirmActionDialog from "../shared/ConfirmActionDialog";
+import FolderPathCleanup from "./FolderPathCleanup";
 
 interface FolderBranch {
   name: string;
@@ -157,6 +158,8 @@ export default function SourceFolderExclusions({ source, libraryId, saving, bloc
           {explicitlyHidden ? "In Bibliothek einblenden …" : "Aus Bibliothek ausblenden …"}
         </button>
       </form>
+      {target.trim() && <FolderPathCleanup key={target} sourceId={source.id} libraryId={libraryId}
+        folder={source.folder_path} relativePath={target} disabled={editing || blocked} />}
     </>}
     {preview && <ConfirmActionDialog
       title={preview.hidden ? "Ordnerzweig aus Bibliothek ausblenden?" : "Ordnerzweig in Bibliothek einblenden?"}

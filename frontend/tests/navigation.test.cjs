@@ -69,6 +69,16 @@ test('the legacy map address opens the world map and is rewritten to the current
   assert.deepEqual(parseNavigationHash('#/constructor'), { page: 'people' });
 });
 
+test('a saved map album draft can open directly without placing draft metadata in the address', () => {
+  const albumId = 'a'.repeat(32);
+  const entry = { page: 'map', mapAlbumId: albumId, mapAlbumDraft: true };
+  const path = `#/weltkarte/album/${albumId}/entwurf`;
+  assert.equal(navigationHash(entry), path);
+  assert.deepEqual(parseNavigationHash(path), entry);
+  assert.deepEqual(parseNavigationHash(path + '/extra'), { page: 'map', mapAlbumId: albumId });
+  assert.deepEqual(parseNavigationHash('#/weltkarte/album/missing/entwurf'), { page: 'map' });
+});
+
 test('photo list links can preselect one person by name', () => {
   for (const personName of ['Anna', 'Dr. Anna Müller / Schmidt', '100% Ärger #1', 'Tante Berta?']) {
     const entry = { page: 'people', personName };

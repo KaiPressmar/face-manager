@@ -43,6 +43,7 @@ from .api.persons import create_persons_router
 from .api.reclustering import create_reclustering_router
 from .api.face_review_groups import create_face_review_groups_router
 from .api.import_sources import create_import_sources_router, normalized_source_path
+from .api.image_path_cleanup import create_image_path_cleanup_router
 from .api.map import router as map_router
 from .api.media_revision_header import install_media_revision_header
 from .api.semantic_search import create_semantic_search_router
@@ -176,7 +177,7 @@ from .services.lock_monitor import slow_requests
 from .services.shared_libraries import shared_library_preview
 from .services.shared_sync_import import SharedImportAnalysis
 from .services.pipeline import ImportCancelled, ImportProcessor, acquire_face_processing_slot
-from .services.image_path_cleanup import CleanupReviewChanged, ImagePathCleanup
+from .services.image_path_cleanup import ImagePathCleanup
 from .services.rename_candidate_warmup import RenameCandidateWarmup
 from .services.library_backup_status import last_library_export, record_library_export
 from .services.person_suggestion_worker import (
@@ -4013,39 +4014,7 @@ def get_folders(request: Request):
     return tree
 
 
-@app.get("/api/maintenance/image-paths")
-def api_get_image_path_cleanup():
-    """Return the current or most recent image path validation state."""
-    return image_path_cleanup.snapshot()
-
-
-@app.post("/api/maintenance/image-paths")
-def api_start_image_path_cleanup(remove_missing: bool = False):
-    """Queue a low-priority validation of every stored image location."""
-    if remove_missing:
-        raise HTTPException(status_code=409, detail="Prüfe zuerst die Auswirkungen der Bereinigung.")
-    with library.write_lock:
-        library.get_generation()
-        return image_path_cleanup.start("manual_check")
-
-
-@app.post("/api/maintenance/image-paths/review")
-def api_review_image_path_cleanup():
-    with library.write_lock:
-        return image_path_cleanup.start("manual_review", generation=library.get_generation())
-
-
-class _CleanupConfirmation(BaseModel):
-    token: str = Field(min_length=1, max_length=64)
-
-
-@app.post("/api/maintenance/image-paths/removal")
-def api_confirm_image_path_cleanup(confirmation: _CleanupConfirmation):
-    with library.write_lock:
-        try:
-            return image_path_cleanup.start("manual", generation=library.get_generation(), review_token=confirmation.token)
-        except CleanupReviewChanged as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
+app.include_router(create_image_path_cleanup_router(image_path_cleanup))
 
 
 def _stored_image_geometry(row) -> tuple[int, int, int] | None:

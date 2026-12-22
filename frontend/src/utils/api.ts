@@ -353,6 +353,13 @@ export interface ImagePathCleanupStatus {
   started_at: string | null;
   completed_at: string | null;
   error: string | null;
+  scope?: ImagePathCleanupScope | null;
+}
+
+export interface ImagePathCleanupScope {
+  source_id: string;
+  library_id: string;
+  relative_path: string;
 }
 
 export interface UpdateSettingsPayload {

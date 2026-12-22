@@ -94,7 +94,7 @@ const activityList = new Intl.ListFormat("de-DE");
 function pathCleanupTask(task: ImagePathCleanupStatus | null): BackgroundTaskView | null {
   if (!task || task.status === "idle") return null;
   const { status, scanned_paths: scanned, unavailable_paths: unavailable, removed_paths: removed } = task;
-  if (status === "completed" && task.reason !== "manual" && removed === 0) return null;
+  if (status === "completed" && task.reason !== "manual" && !task.scope && removed === 0) return null;
   const counts = [
     `${activityNumber.format(scanned)} ${scanned === 1 ? "Dateipfad" : "Dateipfade"} geprüft`,
     unavailable > 0 ? `${activityNumber.format(unavailable)} nicht erreichbar` : "",
@@ -104,13 +104,16 @@ function pathCleanupTask(task: ImagePathCleanupStatus | null): BackgroundTaskVie
   return {
     id: "library:path-cleanup", sourceId: "path-cleanup", kind: "library",
     controlState: status === "queued" || status === "running" ? status : "terminal",
-    title: "Dateipfade prüfen", status: labels[status],
+    title: task.scope ? "Speicherorte im Ordner prüfen" : "Dateipfade prüfen", status: labels[status],
     summary: status === "queued" ? "Beginnt, sobald andere wichtige Aufgaben fertig sind."
       : status === "failed" ? "Die Pfadprüfung konnte nicht abgeschlossen werden."
       : status === "running" && scanned === 0 ? "Dateipfade werden geprüft." : counts,
     tone: status === "queued" ? "waiting" : status === "running" ? "active" : status,
     progress: null, etaSeconds: null, elapsedSeconds: null, finishedAt: task.completed_at,
-    details: { href: navigationHash({ page: "settings", settingsSection: "speicherorte" }), label: "Pfadprüfung ansehen" },
+    details: task.scope ? {
+      href: navigationHash({ page: "people", manageFolders: true, importSourceId: task.scope.source_id }),
+      label: "Ordner und Ergebnis ansehen",
+    } : { href: navigationHash({ page: "settings", settingsSection: "speicherorte" }), label: "Pfadprüfung ansehen" },
   };
 }
 

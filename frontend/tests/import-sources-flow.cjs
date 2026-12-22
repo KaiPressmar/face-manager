@@ -21,6 +21,7 @@ function source(id, folderPath, fields = {}) {
 module.exports = async function importSourcesFlow(browser, errors, newPage, webBase) {
   const page = await newPage(browser, 320, 720, errors);
   let finishAutomationSave;
+  let finishCleanup;
   try {
     await page.addInitScript(() => {
       const NativeEventSource = window.EventSource;
@@ -37,6 +38,25 @@ module.exports = async function importSourcesFlow(browser, errors, newPage, webB
       known_folders: ['Familie/Alte Bilder'], excluded_folders: [],
     })]]);
     const actions = [];
+    const cleanupRequests = [];
+    const cleanupScope = {
+      source_id: knownSourceId, library_id: libraryId, relative_path: 'Nicht mehr da/Enkelordner',
+    };
+    const cleanupPreview = {
+      status: 'completed', reason: 'manual_review', scope: cleanupScope, started_at: lastSuccess,
+      scanned_paths: 2, unavailable_paths: 2, removed_paths: 0, removed_images: 0,
+      review: { token: 'preview-for-this-subtree', paths: 2, photos: 1, faces: 0, assignments: 0,
+        album_memberships: 0, album_covers: 0, favorites: 0 },
+    };
+    const pendingCleanup = new Promise((resolve) => { finishCleanup = resolve; });
+    await page.route('**/api/maintenance/image-paths/folder/*', async (route) => {
+      cleanupRequests.push(route.request().postDataJSON());
+      const applying = route.request().url().endsWith('/removal');
+      if (applying) await pendingCleanup;
+      return route.fulfill({ json: applying ? { ...cleanupPreview,
+        reason: 'manual', removed_paths: 2, removed_images: 1, review: null,
+      } : cleanupPreview });
+    });
     let finishScan = () => {};
     let finishRelink = () => {};
     const pendingAutomationSave = new Promise((resolve) => { finishAutomationSave = resolve; });
@@ -157,6 +177,23 @@ module.exports = async function importSourcesFlow(browser, errors, newPage, webB
     assert.deepEqual(sources.get(knownSourceId).catalog_hidden_folders, []);
     assert.deepEqual(sources.get(knownSourceId).excluded_folders, ['Nicht mehr da/Enkelordner']);
 
+    const checkSubfolder = original.getByRole('button', { name: 'Speicherorte im Unterordner prüfen …' });
+    await checkSubfolder.click();
+    const cleanup = page.getByRole('dialog', { name: 'Auswirkungen der Bereinigung' });
+    await cleanup.getByText('2 fehlende Speicherorte', { exact: true }).waitFor();
+    await cleanup.getByText(`${oldPath} / ${cleanupScope.relative_path}`, { exact: true }).waitFor();
+    assert.deepEqual(cleanupRequests, [cleanupScope]);
+    await cleanup.getByRole('button', { name: 'Fehlende Einträge entfernen' }).click();
+    await cleanup.getByRole('status').filter({ hasText: 'Die Bereinigung wird eingereiht' }).waitFor();
+    assert.ok(await cleanup.getByRole('button', { name: 'Abbrechen' }).isDisabled());
+    await page.keyboard.press('Escape');
+    assert.ok(await cleanup.isVisible());
+    finishCleanup();
+    await original.getByRole('status').filter({
+      hasText: '2 fehlende Speicherorte und 1 Foto aus der Bibliothek entfernt.',
+    }).waitFor();
+    assert.deepEqual(cleanupRequests, [cleanupScope, { ...cleanupScope, token: cleanupPreview.review.token }]);
+
     assert.equal(await original.getByRole('checkbox', { name: 'Neue Fotos automatisch importieren' }).isChecked(), false);
     await original.getByRole('checkbox', { name: 'Automatisch prüfen' }).click();
     await original.getByRole('status').filter({ hasText: 'Änderung wird gespeichert …' }).waitFor();
@@ -243,6 +280,7 @@ module.exports = async function importSourcesFlow(browser, errors, newPage, webB
     await checkWaitingImport(page);
     console.log('PASS import sources: discovery, retry, keyboard, automatic checks, native selection and verified relink');
   } finally {
+    finishCleanup?.();
     finishAutomationSave?.();
     await page.close();
   }
