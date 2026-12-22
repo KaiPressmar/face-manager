@@ -156,7 +156,8 @@ async function test(browser, errors, newPage, webBase, width, height) {
     assert.ok(await pointerHits(close));
     const openBounds = await popup.boundingBox();
     assert.ok(openBounds && openBounds.x > 0, "The popover needs an outside gutter");
-    await page.mouse.click(openBounds.x / 2, height - 12);
+    // Stay in the window gutter, not halfway across the photo grid when the popup is right-aligned.
+    await page.mouse.click(Math.min(10, openBounds.x / 2), height - 12);
     await popup.waitFor({state:'hidden'});
 
     await page.getByRole('button', {name:'Bilder hinzufügen', exact:true}).click();
