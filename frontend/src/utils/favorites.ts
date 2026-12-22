@@ -245,7 +245,7 @@ export function toggleFavorite(imageId: number, loaded?: boolean) {
  * Mark or unmark several photos. The change shows at once and is undone when
  * saving fails; the error is rethrown for the caller's notice.
  */
-export async function updateFavorites(imageIds: number[], favorite: boolean): Promise<number> {
+export async function updateFavorites(imageIds: number[], favorite: boolean, libraryId?: string): Promise<number[]> {
   ensureSubscriptions();
   const unique = [...new Set(imageIds)];
   // A photo whose heart is being saved follows the newest wish through that request.
@@ -253,7 +253,7 @@ export async function updateFavorites(imageIds: number[], favorite: boolean): Pr
     if (pending.has(id)) setFavorite(id, favorite);
   }
   const ids = unique.filter((id) => !pending.has(id));
-  if (!ids.length) return 0;
+  if (!ids.length) return [];
   const epoch = storeEpoch;
   const previous = new Map(ids.map((id) => [id, overrides.get(id)] as const));
   for (const id of ids) {
@@ -270,14 +270,21 @@ export async function updateFavorites(imageIds: number[], favorite: boolean): Pr
     }
   };
   try {
-    const result = await setFavorites(ids, favorite);
-    if (epoch !== storeEpoch) return result.changed;
-    recordRevision(ids, result.revision);
+    const result = await setFavorites(ids, favorite, libraryId);
+    if (epoch !== storeEpoch) return [];
+    const acknowledged = new Set(result.image_ids);
+    recordRevision(result.image_ids, result.revision);
     release();
-    ids.forEach(settleDeferred);
+    for (const [id, value] of previous) {
+      if (!acknowledged.has(id) && !isBusy(id)) {
+        if (value === undefined) overrides.delete(id);
+        else overrides.set(id, value);
+      }
+      settleDeferred(id);
+    }
     emitStore();
-    emitChange({ imageIds: ids, favorite, origin: "local" });
-    return result.changed;
+    if (result.image_ids.length) emitChange({ imageIds: result.image_ids, favorite, origin: "local" });
+    return result.image_ids;
   } catch (error) {
     if (epoch !== storeEpoch) throw error;
     release();

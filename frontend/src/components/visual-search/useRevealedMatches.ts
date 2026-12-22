@@ -27,8 +27,10 @@ export function currentReveal(state: RevealState, resetKey: unknown, total: numb
 }
 
 /** State after one click; `total` may grow beyond the list of the previous render. */
-export function revealMore(state: RevealState, resetKey: unknown, total: number, step = REVEAL_STEP): RevealState {
-  const { count } = currentReveal(state, resetKey, total, step);
+export function revealMore(
+  state: RevealState, resetKey: unknown, total: number, step = REVEAL_STEP, previousTotal = total,
+): RevealState {
+  const { count } = currentReveal(state, resetKey, previousTotal, step);
   const next = nextRevealCount(count, total, step);
   return next > count ? { key: resetKey, count: next, from: count } : { key: resetKey, count };
 }
@@ -48,7 +50,7 @@ export function useRevealedMatches<T extends { id: number }>(items: T[] | undefi
   const { count, from } = currentReveal(state, resetKey, total, step);
   const visible = items ? items.slice(0, count) : [];
   const firstNewId = from === undefined ? undefined : items?.[from]?.id;
-  const showMore = (nextTotal = total) => setState(revealMore(state, resetKey, nextTotal, step));
+  const showMore = (nextTotal = total) => setState(revealMore(state, resetKey, nextTotal, step, total));
   return { visible, hasMore: count < total, showMore, firstNewId };
 }
 

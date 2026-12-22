@@ -417,15 +417,24 @@ def write_pool_plan(
             _checkpoint(activity)
             wait(WAIT_POLL_SECONDS)
 
+    def cancel_admitted_write() -> bool:
+        # A pause can only wait outside the transaction, where it holds no SQLite lock.
+        if cancel_token is None or not cancel_token.is_set():
+            return False
+        cur.execute("ROLLBACK")
+        return True
+
     try:
         for batch in _transactions(steps, max(1, int(max_faces or WRITE_CHUNK_FACES))):
             if not await_turn():
                 return result
             waiting_since = clock()
             cur.execute("BEGIN IMMEDIATE")
-            writing_since = clock()
-            observe("writer_wait", writing_since - waiting_since)
             try:
+                writing_since = clock()
+                observe("writer_wait", writing_since - waiting_since)
+                if cancel_admitted_write():
+                    return result
                 check_identity()
                 with (pause_face_action_watch(cur, enabled=history_watch_enabled),
                       preserve_metadata_during_regrouping(cur)):
@@ -452,6 +461,8 @@ def write_pool_plan(
             return result
         cur.execute("BEGIN IMMEDIATE")
         try:
+            if cancel_admitted_write():
+                return result
             check_identity()
             if state.touched or state.targets:
                 cur.execute("""

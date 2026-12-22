@@ -8,6 +8,7 @@ import ImageGrid, {
   type ImageGridSize,
 } from "./ImageGrid";
 import PhotoTimelineFilter, { monthLabel } from "./PhotoTimelineFilter";
+import { SELECT_ALL_CAP, useSelectAllPhotos, type PhotoListQuery } from "./useSelectAllPhotos";
 import ConfirmActionDialog from "../shared/ConfirmActionDialog";
 import PhotoComparisonDialog from "./PhotoComparisonDialog";
 import { SavedPhotoFilters } from "../shared/SavedFilters";
@@ -23,7 +24,7 @@ import type { VisualSearchScope } from "../visual-search/VisualSearchDialog";
 import { useWorkspaceNavigation } from "../../hooks/useWorkspaceNavigation";
 import { useUiPreferences } from "../../hooks/useUiPreferences";
 import { useFavoritesRefresh } from "../../utils/favorites";
-import { updateFavoritesChunked } from "../shared/favoriteChunks";
+import { favoriteResultMessage, updateFavoritesChunked } from "../shared/favoriteChunks";
 import { FavoriteHeartIcon } from "../shared/FavoriteToggle";
 
 const SemanticSearchDialog = lazy(() => import("../visual-search/SemanticSearchDialog"));
@@ -33,9 +34,6 @@ export type ImageGroupingMode = "date" | "folder";
 export type SortDirection = "desc" | "asc";
 
 const PAGE_SIZE = 120;
-/** "Alle Treffer wählen" collects at most this many photos. */
-const SELECT_ALL_CAP = 2000;
-const SELECT_ALL_PAGE_SIZE = 200;
 const REFRESH_PAGE_SIZE = 200;
 const MAX_GEOMETRY_REQUESTS = 4;
 const LIVE_REFRESH_BATCH_MS = 2500;
@@ -257,8 +255,6 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
   const selectionMoreButton = useRef<HTMLButtonElement>(null);
   const selectionMoreId = useId();
   const [selectionMoreOpen, setSelectionMoreOpen] = useState(false);
-  const [selectAllProgress, setSelectAllProgress] = useState<{ loaded: number; total: number } | null>(null);
-  const selectAllRequest = useRef<AbortController | null>(null);
   const selectionViewAnchor = useRef<{ scroller: HTMLElement; imageId: string; offset: number }>();
   const [selectedAlbumImages, setSelectedAlbumImages] = useState<ReadonlySet<number> | null>(null);
   const selectedAlbumImagesRef = useRef(selectedAlbumImages);
@@ -298,16 +294,23 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
   const [sortDirection, setSortDirection] = useState<SortDirection>("desc");
   const [displayedQueryKey, setDisplayedQueryKey] = useState("");
   const [jump, setJump] = useState<PhotoJump>();
-  const filterQueryKey = useMemo(() => JSON.stringify({
-    folders: selectedFolders, persons: selectedPersons, faceStatuses, geoSelection, photoSearch,
+  const photoQuery = useMemo<PhotoListQuery>(() => ({
+    folders: selectedFolders, persons: selectedPersons, faceStatuses, selection: geoSelection, search: photoSearch,
     sortBy: groupingMode, sortDirection,
   }), [faceStatuses, geoSelection, groupingMode, photoSearch, selectedFolders, selectedPersons, sortDirection]);
+  // Keep the key format used by remembered workspace positions.
+  const filterQueryKey = useMemo(() => {
+    const { selection, search, folders, persons, faceStatuses, sortBy, sortDirection } = photoQuery;
+    return JSON.stringify({ folders, persons, faceStatuses, geoSelection: selection, photoSearch: search, sortBy, sortDirection });
+  }, [photoQuery]);
   // After a jump on the timeline the list starts at `baseOffset`: images[0] is photo #baseOffset of the query.
   // The jump only applies to the filters it was made for.
   const baseOffset = jump && jump.queryKey === filterQueryKey ? jump.offset : 0;
   const requestedQueryKey = baseOffset ? `${filterQueryKey}#${baseOffset}` : filterQueryKey;
   const searchResultsPending = displayedPhotoSearch !== photoSearchDraft.trim();
   const staleResults = searchResultsPending || displayedQueryKey !== requestedQueryKey;
+  const { progress: selectAllProgress, cancel: cancelSelectAll, selectAll } =
+    useSelectAllPhotos(photoQuery, requestedQueryKey, active && photoSelectionActive && !staleResults);
   const latestQueryRef = useRef(0);
   const queryRequestRef = useRef<AbortController | null>(null);
   const loadMoreRequestRef = useRef(0);
@@ -341,7 +344,10 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
   const handledRetry = useRef(0);
   // Only a favorites-filtered list changes with a heart; other lists keep their
   // loaded pages and show the live state through the favorites store.
-  useFavoritesRefresh(favoritesOnly, () => setRetryRefresh((value) => value + 1));
+  useFavoritesRefresh(favoritesOnly, () => {
+    cancelSelectAll();
+    setRetryRefresh((value) => value + 1);
+  });
 
   useLayoutEffect(() => {
     selectedAlbumImagesRef.current = selectedAlbumImages;
@@ -350,12 +356,6 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
   useLayoutEffect(() => {
     selectionAnchor.current = null;
   }, [requestedQueryKey]);
-
-  // "Alle Treffer wählen" belongs to the list it started on.
-  useEffect(() => {
-    selectAllRequest.current?.abort();
-  }, [filterQueryKey]);
-  useEffect(() => () => selectAllRequest.current?.abort(), []);
 
   // Ending the selection removes the toolbar above the grid. Keep the photos where they were.
   useLayoutEffect(() => {
@@ -413,6 +413,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
       };
     },
     restore: (snapshot) => {
+      cancelSelectAll();
       pendingResume.current = snapshot;
       loadedResume.current = undefined;
       setSelectedFolders(snapshot?.folders ?? []);
@@ -540,13 +541,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
 
     const prefetchPromise: Promise<void> = (async () => {
       const page = await fetchImages({
-        folders: selectedFolders,
-        persons: selectedPersons,
-        search: photoSearch,
-        faceStatuses,
-        selection: geoSelection,
-        sortBy: groupingMode,
-        sortDirection,
+        ...photoQuery,
         limit: PAGE_SIZE,
         offset,
         signal,
@@ -618,8 +613,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
         let page: ImagePage;
         do {
           page = await fetchImages({
-            folders: selectedFolders, persons: selectedPersons, search: photoSearch, faceStatuses, selection: geoSelection,
-            sortBy: groupingMode, sortDirection,
+            ...photoQuery,
             limit: Math.min(REFRESH_PAGE_SIZE, targetCount - items.length), offset: baseOffset + items.length,
             signal: request.signal,
           });
@@ -676,15 +670,17 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
       request.abort();
       if (queryRequestRef.current === request) queryRequestRef.current = null;
     };
-  }, [baseOffset, clearGeometryRequests, faceStatuses, geoSelection, groupingMode, photoSearch, queryRevision, retryLoad, selectedFolders, selectedPersons, sortDirection]);
+  }, [baseOffset, clearGeometryRequests, photoQuery, queryRevision, retryLoad]);
 
   useEffect(() => {
+    cancelSelectAll();
     setSelectedAlbumImages(null);
-  }, [faceStatuses, geoSelection, photoSearch, selectedFolders, selectedPersons]);
+  }, [cancelSelectAll, faceStatuses, geoSelection, photoSearch, selectedFolders, selectedPersons]);
 
   useEffect(() => {
     const closeGalleryAfterRestore = (update: { reason?: string }) => {
       if (update?.reason !== "database_import") return;
+      cancelSelectAll();
       latestQueryRef.current += 1;
       loadMoreRequestRef.current += 1;
       loadingPageRef.current = undefined;
@@ -728,6 +724,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
     };
     const storeLiveChange = (update: PhotoLibraryUpdate) => {
       closeGalleryAfterRestore(update);
+      if (update?.reason === "image_deleted") cancelSelectAll();
       if (update?.reason === "library_identity") return false;
       if (update?.reason === "database_import") {
         reclusterChangedPhotos.current = false;
@@ -814,8 +811,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
         const deepImport = kind === "import-progress" && count > REFRESH_PAGE_SIZE;
         if (kind !== "full" && !showNewPhotos.current && (deepImport || keepPhotoView() || newPhotosRef.current > 0)) {
           const preview = await fetchImages({
-            folders: selectedFolders, persons: selectedPersons, search: photoSearch, faceStatuses, selection: geoSelection,
-            sortBy: groupingMode, sortDirection, limit: 1, signal: request.signal,
+            ...photoQuery, limit: 1, signal: request.signal,
           });
           if (request.signal.aborted || !isMounted || latestQueryRef.current !== requestId) return false;
           const added = Math.max(0, preview.total - totalImagesRef.current);
@@ -829,13 +825,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
         let page: ImagePage;
         do {
           page = await fetchImages({
-            folders: selectedFolders,
-            persons: selectedPersons,
-            search: photoSearch,
-            faceStatuses,
-            selection: geoSelection,
-            sortBy: groupingMode,
-            sortDirection,
+            ...photoQuery,
             limit: Math.min(REFRESH_PAGE_SIZE, count - offset),
             offset: baseOffset + offset,
             signal: request.signal,
@@ -1020,7 +1010,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
       document.removeEventListener("pointerdown", noteUserActivity, true);
       window.removeEventListener("focus", refreshIfChanged);
     };
-  }, [active, baseOffset, clearGeometryRequests, faceStatuses, geoSelection, groupingMode, isLoadingMore, photoSearch, queryRevision, removeMissingAlbumPhotos, requestedQueryKey, retryRefresh, selectedFolders, selectedPersons, sortDirection]);
+  }, [active, baseOffset, cancelSelectAll, clearGeometryRequests, isLoadingMore, photoQuery, queryRevision, removeMissingAlbumPhotos, requestedQueryKey, retryRefresh]);
 
   const loadMoreImages = async () => {
     if (!isMountedRef.current || staleResults || isLoading || loadingPageRef.current !== undefined ||
@@ -1072,13 +1062,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
       if (prefetchRequestOffset.current === offset) await prefetchPromiseRef.current?.catch(() => undefined);
       if (signal?.aborted || latestQueryRef.current !== requestId) return;
       const page = takePrefetchedPage() ?? await fetchImages({
-        folders: selectedFolders,
-        persons: selectedPersons,
-        search: photoSearch,
-        faceStatuses,
-        selection: geoSelection,
-        sortBy: groupingMode,
-        sortDirection,
+        ...photoQuery,
         limit: PAGE_SIZE,
         offset,
         signal,
@@ -1222,12 +1206,19 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
       returnToStart();
       return;
     }
+    if (offset === baseOffset) {
+      pageHeaderRef.current?.closest(".page-content")?.scrollTo({ top: 0 });
+      return;
+    }
     checkpoint();
     pendingResume.current = undefined;
     setJump({ queryKey: filterQueryKey, offset, month });
   };
   const returnToStart = () => {
-    if (!baseOffset) return;
+    if (!baseOffset) {
+      pageHeaderRef.current?.closest(".page-content")?.scrollTo({ top: 0 });
+      return;
+    }
     pendingResume.current = undefined;
     setJump(undefined);
   };
@@ -1265,9 +1256,10 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
     </> : undefined;
   const selectedCount = selectedAlbumImages?.size ?? 0;
   const selectionBlocked = albumPending || staleResults || isLoading || loadError;
+  const bulkActionsBlocked = selectionBlocked || selectAllProgress !== null;
   const comparisonPhotos = selectedCount === 2 ? images.filter((image) => selectedAlbumImages?.has(image.id)) : [];
   const toggleAlbumPhoto = useCallback((id: number, extend: boolean) => {
-    if (selectionBlocked) return;
+    if (bulkActionsBlocked) return;
     if (extend && selectionAnchor.current !== null) {
       const start = images.findIndex((image) => image.id === selectionAnchor.current);
       const end = images.findIndex((image) => image.id === id);
@@ -1285,45 +1277,27 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
       else next.add(id);
       return next;
     });
-  }, [images, selectionBlocked]);
+  }, [bulkActionsBlocked, images]);
   const selectShown = () => {
-    if (selectionBlocked) return;
+    if (bulkActionsBlocked) return;
     selectionAnchor.current = null;
     setSelectedAlbumImages((current) => new Set([...(current ?? []), ...images.map((image) => image.id)]));
   };
-  // All photos of the current list, in list order, up to SELECT_ALL_CAP; the filters are those of the list.
-  const selectAllHits = async () => {
-    if (selectionBlocked || selectAllRequest.current || totalImages <= images.length) return;
-    const request = new AbortController();
-    selectAllRequest.current = request;
-    const expected = Math.min(totalImages, SELECT_ALL_CAP);
-    const ids: number[] = [];
-    setSelectAllProgress({ loaded: 0, total: expected });
+  const selectAllHits = () => {
+    if (bulkActionsBlocked || totalImages <= images.length) return;
     setAlbumStatus(undefined);
-    try {
-      while (ids.length < expected) {
-        const page = await fetchImages({
-          folders: selectedFolders, persons: selectedPersons, search: photoSearch, faceStatuses, selection: geoSelection,
-          sortBy: groupingMode, sortDirection,
-          limit: Math.min(SELECT_ALL_PAGE_SIZE, expected - ids.length), offset: ids.length, signal: request.signal,
-        });
-        if (request.signal.aborted) return;
-        ids.push(...page.items.map((image) => image.id));
-        setSelectAllProgress({ loaded: Math.min(ids.length, expected), total: expected });
-        if (!page.has_more || page.items.length === 0) break;
-      }
-      selectionAnchor.current = null;
-      setSelectedAlbumImages((current) => new Set([...(current ?? []), ...ids]));
-      setAlbumStatus({ text: totalImages > SELECT_ALL_CAP
-        ? `Es sind nur die ersten ${SELECT_ALL_CAP.toLocaleString("de-DE")} Treffer gewählt.`
-        : `${countWithLabel(ids.length, "Treffer", "Treffer")} gewählt.` });
-    } catch (error) {
-      if (request.signal.aborted) return;
-      setAlbumStatus({ text: error instanceof Error ? error.message : "Die Treffer konnten nicht gewählt werden.", error: true });
-    } finally {
-      if (selectAllRequest.current === request) selectAllRequest.current = null;
-      setSelectAllProgress(null);
-    }
+    void selectAll(totalImages, {
+      onComplete: (ids) => {
+        selectionAnchor.current = null;
+        setSelectedAlbumImages((current) => current && new Set([...current, ...ids]));
+        setAlbumStatus({ text: totalImages > SELECT_ALL_CAP
+          ? `Es sind nur die ersten ${SELECT_ALL_CAP.toLocaleString("de-DE")} Treffer gewählt.`
+          : `${countWithLabel(ids.length, "Treffer", "Treffer")} gewählt.` });
+      },
+      onError: (error) => {
+        setAlbumStatus({ text: error instanceof Error ? error.message : "Die Treffer konnten nicht gewählt werden.", error: true });
+      },
+    });
   };
   // Remember which photo is on screen, so closing the toolbar does not move the grid.
   const rememberViewportAnchor = () => {
@@ -1348,14 +1322,14 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
       ? albumSelectionButton.current : albumLibraryButton.current;
     target?.focus({ preventScroll: true });
     selectionAnchor.current = null;
-    selectAllRequest.current?.abort();
+    cancelSelectAll();
     rememberViewportAnchor();
     setSelectionMoreOpen(false);
     setAlbumStatus(undefined);
     setSelectedAlbumImages(null);
   };
   const updateActiveAlbum = async (removal?: NonNullable<typeof albumRemoval>) => {
-    if (!albumId || albumMutation.current || staleResults || isLoading || loadError ||
+    if (!albumId || albumMutation.current || bulkActionsBlocked ||
         (removal && removal.albumId !== albumId)) {
       if (removal) throw new Error("Die Albumauswahl ist nicht verfügbar. Lade die Fotos erneut.");
       return;
@@ -1387,16 +1361,22 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
   };
   // Marks every selected photo, including ones that are not loaded in the grid.
   const updateSelectedFavorites = async (favorite: boolean) => {
-    if (albumMutation.current || staleResults || isLoading || loadError || !selectedAlbumImages?.size) return;
+    if (albumMutation.current || bulkActionsBlocked || !selectedAlbumImages?.size) return;
     const ids = [...selectedAlbumImages];
     albumMutation.current = true;
     setAlbumPending(true);
     setAlbumStatus(undefined);
     try {
-      await updateFavoritesChunked(ids, favorite);
+      const result = await updateFavoritesChunked(ids, favorite);
+      if (result.changedLibrary) return;
       selectionAnchor.current = null;
       rememberViewportAnchor();
       setSelectionMoreOpen(false);
+      if (result.confirmed !== ids.length) {
+        setSelectedAlbumImages(new Set(result.unsent));
+        setAlbumStatus({ text: favoriteResultMessage(result, ids.length), error: true });
+        return;
+      }
       setSelectedAlbumImages(null);
       setAlbumStatus({ text: `${countWithLabel(ids.length, "Foto", "Fotos")} ${favorite ? "zu Favoriten hinzugefügt" : "aus Favoriten entfernt"}.` });
       window.requestAnimationFrame(() => albumSelectionButton.current?.focus({ preventScroll: true }));
@@ -1426,6 +1406,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
     />}
     {albumPickerIds !== null && <AlbumPickerDialog imageIds={albumPickerIds}
       onClose={() => setAlbumPickerIds(null)} onSaved={(album, { created }) => {
+        cancelSelectAll();
         const empty = albumPickerIds.length === 0;
         if (empty) setAlbumFilter(album, true);
         rememberViewportAnchor();
@@ -1565,8 +1546,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
         photoTools={<>
           <PhotoDateFilter from={startDate} to={endDate} onApply={setDateRange} />
           {timelineAvailable && <PhotoTimelineFilter filterKey={filterQueryKey} onJump={jumpToOffset}
-            query={{ folders: selectedFolders, persons: selectedPersons, search: photoSearch, faceStatuses, selection: geoSelection,
-              sortBy: groupingMode, sortDirection }} />}
+            query={photoQuery} />}
           <SavedPhotoFilters
             value={{ search: photoSearchDraft.trim(), folders: selectedFolders, persons: selectedPersons, statuses: faceStatuses,
               fromDate: startDate, toDate: endDate, ...(favoritesOnly && { favoritesOnly: true }) }}
@@ -1599,9 +1579,13 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
           {(images.length > 0 || selectedAlbumImages !== null) && <button type="button" className="filter-bar__control"
             ref={albumSelectionButton} aria-pressed={selectedAlbumImages !== null} disabled={albumPending || staleResults || isLoading || loadError}
             onClick={() => {
+              if (photoSelectionActive) {
+                endSelection();
+                return;
+              }
               setAlbumStatus(undefined);
               selectionAnchor.current = null;
-              setSelectedAlbumImages(selectedAlbumImages ? null : new Set());
+              setSelectedAlbumImages(new Set());
             }}>Fotos auswählen</button>}
         </>}
       >
@@ -1665,18 +1649,18 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
           ? `${selectAllProgress.loaded.toLocaleString("de-DE")} von ${selectAllProgress.total.toLocaleString("de-DE")} werden gewählt …`
           : `${selectedCount.toLocaleString("de-DE")} ausgewählt`}</span>
         {selectAllProgress && <button type="button" className="secondary-button"
-          onClick={() => selectAllRequest.current?.abort()}>Abbrechen</button>}
+          onClick={cancelSelectAll}>Abbrechen</button>}
         <button type="button" className="neon-button" aria-label="Zum Album hinzufügen"
-          disabled={albumPending || staleResults || isLoading || loadError || selectedCount === 0}
+          disabled={bulkActionsBlocked || selectedCount === 0}
           onClick={() => setAlbumPickerIds([...selectedAlbumImages])}>
           <span>Zum Album<span className="photo-selection-toolbar__album-label-suffix"> hinzufügen</span></span>
         </button>
         <div className="photo-selection-toolbar__actions">
           <button type="button" className="secondary-button" title="Alle ausgewählten Fotos als Favoriten markieren"
-            disabled={albumPending || staleResults || isLoading || loadError || selectedCount === 0}
+            disabled={bulkActionsBlocked || selectedCount === 0}
             onClick={() => void updateSelectedFavorites(true)}>Zu Favoriten</button>
           {albumId && <button type="button" className="secondary-button photo-selection-toolbar__remove"
-            disabled={albumPending || staleResults || isLoading || loadError || selectedCount === 0}
+            disabled={bulkActionsBlocked || selectedCount === 0}
             onClick={() => setAlbumRemoval({ albumId, name: activeAlbum?.name ?? "Album", ids: [...selectedAlbumImages] })}>
             Aus Album entfernen
           </button>}
@@ -1693,31 +1677,32 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
             <div id={selectionMoreId} hidden={!selectionMoreOpen} className="photo-selection-more__panel"
               role="group" aria-label="Weitere Auswahlaktionen">
               <button type="button" className="secondary-button"
-                disabled={albumPending || staleResults || isLoading || loadError}
+                disabled={bulkActionsBlocked}
                 aria-label={`Bisher gezeigte Fotos wählen (${images.length.toLocaleString("de-DE")})`}
                 onClick={() => { selectShown(); closeSelectionMore(); }}>Bisher gezeigte {images.length.toLocaleString("de-DE")} wählen</button>
               {totalImages > images.length && <button type="button" className="secondary-button"
-                disabled={albumPending || staleResults || isLoading || loadError || selectAllProgress !== null}
-                onClick={() => { void selectAllHits(); closeSelectionMore(); }}>
+                disabled={bulkActionsBlocked}
+                onClick={() => { selectAllHits(); closeSelectionMore(); }}>
                 {totalImages > SELECT_ALL_CAP
                   ? `Ersten ${SELECT_ALL_CAP.toLocaleString("de-DE")} Treffer wählen`
                   : `Alle ${totalImages.toLocaleString("de-DE")} Treffer wählen`}
               </button>}
               <button type="button" className="secondary-button"
-                disabled={albumPending || staleResults || isLoading || loadError || selectedCount === 0}
+                disabled={selectionBlocked || (selectedCount === 0 && !selectAllProgress)}
                 onClick={() => {
+                  cancelSelectAll();
                   selectionAnchor.current = null;
                   setSelectedAlbumImages(new Set());
                   closeSelectionMore();
                 }}>Auswahl aufheben</button>
               <button type="button" className="secondary-button" title="Alle ausgewählten Fotos aus den Favoriten entfernen"
-                disabled={albumPending || staleResults || isLoading || loadError || selectedCount === 0}
+                disabled={bulkActionsBlocked || selectedCount === 0}
                 onClick={() => void updateSelectedFavorites(false)}>Aus Favoriten</button>
               <button type="button" className="secondary-button"
                 aria-disabled={selectedCount !== 2 || undefined}
                 aria-describedby={selectedCount !== 2 ? "compare-photos-hint" : undefined}
                 title={selectedCount !== 2 ? "Genau 2 Fotos auswählen" : undefined}
-                disabled={selectedCount === 2 && (selectionBlocked || comparisonPhotos.length !== 2)}
+                disabled={selectedCount === 2 && (bulkActionsBlocked || comparisonPhotos.length !== 2)}
                 onClick={() => {
                   if (selectedCount === 2 && comparisonPhotos.length === 2) {
                     setComparison([comparisonPhotos[0], comparisonPhotos[1]]);
@@ -1725,7 +1710,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
                   }
                 }}>Fotos vergleichen</button>
               {selectedCount !== 2 && <span id="compare-photos-hint" className="photo-selection-toolbar__hint">Genau 2 Fotos auswählen</span>}
-              {albumId && selectedCount === 1 && <button type="button" className="secondary-button" disabled={albumPending || staleResults || isLoading || loadError}
+              {albumId && selectedCount === 1 && <button type="button" className="secondary-button" disabled={bulkActionsBlocked}
                 onClick={() => void updateActiveAlbum()}>Als Titelbild festlegen</button>}
             </div>
           </div>
@@ -1804,6 +1789,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
           ? { title: "Keine Favoriten für diese Filter.", text: "Ändere die aktiven Filter, um andere Bilder zu sehen." }
           : { title: "Noch keine Favoriten. Markiere Fotos mit dem Herz, um sie hier zu sammeln." }) : undefined}
         photoSelection={selectedAlbumImages ?? undefined}
+        selectionActionsBlocked={selectAllProgress !== null}
         onToggleSelection={toggleAlbumPhoto}
         onRemoveFromAlbum={albumId && !selectionBlocked ? (ids) => setAlbumRemoval({ albumId, name: activeAlbum?.name ?? "Album", ids }) : undefined}
         onSelectShown={selectShown}
@@ -1822,6 +1808,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
           }));
         }}
         onImageDeleted={(imageId) => {
+          cancelSelectAll();
           removeMissingAlbumPhotos(new Set([imageId]));
           setImages((current) => current.filter((image) => image.id !== imageId));
           totalImagesRef.current = Math.max(0, totalImagesRef.current - 1);

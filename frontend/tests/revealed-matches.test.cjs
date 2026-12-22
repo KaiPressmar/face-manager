@@ -73,6 +73,12 @@ test('a longer list continues after the revealed matches without a reset', () =>
   assert.deepEqual(currentReveal(more, key, 80), { count: 54, from: 30 });
 });
 
+test('adding weaker matches starts after the shown strong matches, even below one step', () => {
+  const key = {};
+  const more = revealMore(fresh(key), key, 53, REVEAL_STEP, 3);
+  assert.deepEqual(currentReveal(more, key, 53), { count: 27, from: 3 });
+});
+
 test('the count label uses German number formatting', () => {
   assert.equal(revealedCountLabel(24, 60), '24 von 60 Treffern angezeigt');
   assert.equal(revealedCountLabel(1200, 2400), '1.200 von 2.400 Treffern angezeigt');

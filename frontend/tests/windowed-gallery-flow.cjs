@@ -433,6 +433,14 @@ async function photoNavigationFlow(browser, errors, newPage, webBase) {
     { month: '2026-01', count: 100, offset: 300 } ] };
   const listRequests = [];
   let holdSelection = null;
+  const pauseSelectionPage = () => {
+    let release, markRequested;
+    const response = new Promise((resolve) => { release = resolve; });
+    const requested = new Promise((resolve) => { markRequested = resolve; });
+    const hold = { response, markRequested };
+    holdSelection = hold;
+    return { requested, release: () => { if (holdSelection === hold) holdSelection = null; release(); } };
+  };
   try {
     await page.addInitScript(() => {
       window.EventSource = class extends EventTarget {
@@ -447,7 +455,10 @@ async function photoNavigationFlow(browser, errors, newPage, webBase) {
       const limit = Number(params.get('limit'));
       const source = params.get('search') === 'wenige' ? photos.slice(0, 30) : photos;
       listRequests.push({ offset, limit, search: params.get('search'), sort: params.get('sort_direction') });
-      if (holdSelection && limit === 200 && offset === 200) await holdSelection;
+      if (holdSelection && limit === 200 && offset === 200) {
+        holdSelection.markRequested();
+        await holdSelection.response;
+      }
       const items = source.slice(offset, offset + limit);
       return route.fulfill({ json: { items, offset, limit, total: source.length,
         has_more: offset + items.length < source.length, available_persons: [] } });
@@ -543,44 +554,99 @@ async function photoNavigationFlow(browser, errors, newPage, webBase) {
     await page.waitForTimeout(1800);
     assert.deepEqual(listRequests.slice(before).filter((request) => request.limit > 1 && request.offset < 150), [],
       'A background refresh read the list from its start while it was jumped');
-    await pane.evaluate((element) => { element.scrollTop = 0; });
+    const repeatMonth = async (button, offset) => {
+      if (await filtersToggle.getAttribute('aria-expanded') !== 'true') await filtersToggle.evaluate((element) => element.click());
+      const summary = page.locator('.library-timeline > summary');
+      await summary.evaluate((element) => element.click());
+      await button.and(page.locator(':enabled')).waitFor();
+      const scrollTop = await pane.evaluate((element) => { element.scrollTop = 650; return element.scrollTop; });
+      assert.ok(scrollTop > 500, 'The viewport is below the first photo before selecting the month again');
+      const readsBeforeJump = listRequests.length;
+      // Avoid Playwright scrolling the button into view before the click.
+      await button.evaluate((element) => element.click());
+      await page.locator('.library-timeline[open]').waitFor({ state: 'detached' });
+      await page.waitForFunction((selector) => document.querySelector(selector).scrollTop < 2, paneSelector);
+      assert.ok(!listRequests.slice(readsBeforeJump).some((request) => request.offset === offset && request.limit === 120),
+        'Repeating a month resets the scroll without reloading the same first page');
+    };
+    await repeatMonth(february, 150);
     await chip.click();
     await page.locator('[data-image-id="2001"]').waitFor();
     await chip.waitFor({ state: 'hidden' });
     assert.equal((await cardIds())[0], 2001);
+    await repeatMonth(page.getByRole('button', { name: 'März 2026, 150 Fotos, ab hier anzeigen', exact: true }), 0);
 
-    // Select the photos shown so far, then every hit with progress and cancel.
-    await page.getByRole('button', { name: 'Fotos auswählen', exact: true }).click();
+    // Select the photos shown so far, then start a bulk selection.
+    const selecting = page.getByRole('button', { name: 'Fotos auswählen', exact: true });
+    await selecting.click();
     const more = page.getByRole('button', { name: 'Mehr', exact: true });
     const menu = page.getByRole('group', { name: 'Weitere Auswahlaktionen' });
     await more.click();
     await menu.getByRole('button', { name: 'Bisher gezeigte Fotos wählen (120)', exact: true }).click();
     await page.getByRole('status').filter({ hasText: '120 ausgewählt' }).waitFor();
+    const progress = page.getByRole('status').filter({ hasText: '200 von 400 werden gewählt …' });
+    const noSelection = page.getByRole('status').filter({ hasText: '0 ausgewählt' });
+    const startBulkSelection = async () => {
+      await more.click();
+      await menu.getByRole('button', { name: 'Alle 400 Treffer wählen', exact: true }).click();
+    };
+    const first = pauseSelectionPage();
+    listRequests.length = 0;
+    await startBulkSelection();
+    await first.requested;
+    await progress.waitFor();
+    const toolbar = page.getByRole('group', { name: 'Fotoauswahl', exact: true });
+    assert.ok(await toolbar.getByRole('button', { name: 'Zum Album hinzufügen', exact: true }).isDisabled());
+    assert.ok(await toolbar.getByRole('button', { name: 'Zu Favoriten', exact: true }).isDisabled());
+    await crowded.locator('.image-gallery-card__open').click({ button: 'right' });
+    const contextMenu = page.getByRole('menu', { name: 'Fotoaktionen' });
+    assert.ok(await contextMenu.getByRole('menuitem', { name: /Auswahl zu Favoriten hinzufügen/ }).isDisabled());
+    assert.ok(await contextMenu.getByRole('menuitem', { name: /120 Fotos zum Album hinzufügen/ }).isDisabled());
+    await page.keyboard.press('Escape');
     await more.click();
     await menu.getByRole('button', { name: 'Auswahl aufheben', exact: true }).click();
-    await page.getByRole('status').filter({ hasText: '0 ausgewählt' }).waitFor();
-    let release;
-    holdSelection = new Promise((resolve) => { release = resolve; });
-    listRequests.length = 0;
-    await more.click();
-    await menu.getByRole('button', { name: 'Alle 400 Treffer wählen', exact: true }).click();
-    await page.getByRole('status').filter({ hasText: '200 von 400 werden gewählt …' }).waitFor();
+    await noSelection.waitFor();
+
+    // A previous response may still arrive while the next selection is running.
+    const second = pauseSelectionPage();
+    await startBulkSelection();
+    await second.requested;
+    first.release();
+    await progress.waitFor();
     await page.getByRole('button', { name: 'Abbrechen', exact: true }).click();
-    release();
-    await page.getByRole('status').filter({ hasText: '0 ausgewählt' }).waitFor();
-    holdSelection = null;
-    await more.click();
-    await menu.getByRole('button', { name: 'Alle 400 Treffer wählen', exact: true }).click();
+    second.release();
+    await noSelection.waitFor();
+
+    const third = pauseSelectionPage();
+    await startBulkSelection();
+    await third.requested;
+    await selecting.click();
+    third.release();
+    await toolbar.waitFor({ state: 'hidden' });
+    await selecting.click();
+    await noSelection.waitFor();
+    await startBulkSelection();
     await page.getByRole('status').filter({ hasText: '400 ausgewählt' }).waitFor();
     await page.getByRole('status').filter({ hasText: '400 Treffer gewählt.' }).waitFor();
     const fetched = listRequests.filter((request) => request.limit === 200).map((request) => request.offset);
     assert.deepEqual([...new Set(fetched)], [0, 200], 'All hits are read in two pages of 200 with the list filters');
-    await page.getByRole('button', { name: 'Auswahl beenden', exact: true }).click();
-
-    // A short list uses the same positioned grid.
+    // A deletion changes the offsets of an otherwise unchanged query.
+    const changed = pauseSelectionPage();
+    await startBulkSelection();
+    await changed.requested;
+    await page.evaluate(() => window.galleryEvents.dispatchEvent(
+      new MessageEvent('clusters', { data: JSON.stringify({ reason: 'image_deleted' }) })));
+    await progress.waitFor({ state: 'hidden' });
+    changed.release();
+    // Changing the filter cancels the request and a short list still uses the positioned grid.
+    const last = pauseSelectionPage();
+    await startBulkSelection();
+    await last.requested;
     await page.getByRole('searchbox', { name: 'Fotos suchen' }).fill('wenige');
     await page.waitForFunction(() => document.querySelectorAll('.image-window__card').length > 0
       && document.querySelector('.filter-bar__result')?.textContent?.includes('30'));
+    last.release();
+    await toolbar.waitFor({ state: 'hidden' });
     assert.ok(ordered(await cardIds()));
     assert.equal(await page.locator('.masonry-column').count(), 0);
     console.log('PASS photo navigation: reading-order grid, face label chip, timeline jump, select all hits and remembered face markers');

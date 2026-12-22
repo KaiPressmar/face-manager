@@ -2189,11 +2189,11 @@ export interface FavoritesUpdate {
 }
 
 /** Mark or unmark several selected photos as favorites. */
-export async function setFavorites(imageIds: number[], favorite: boolean): Promise<FavoritesUpdate> {
+export async function setFavorites(imageIds: number[], favorite: boolean, libraryId?: string): Promise<FavoritesUpdate> {
   return requestJson(`${API_BASE}/favorites`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ favorite, image_ids: imageIds }),
+    body: JSON.stringify({ favorite, image_ids: imageIds, library_id: libraryId }),
   }, "Die Favoriten konnten nicht gespeichert werden.");
 }
 
