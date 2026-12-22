@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { getVerifiedWorkspaceLibraryId, subscribeToVerifiedLibraryIdentity } from "../../utils/events";
 import { navigationHash, type NavigationEntry } from "../../utils/navigation";
-import type { BackgroundTaskView } from "./BackgroundTasksStatus";
+import type { BackgroundTaskView } from "./activityTaskView";
 
 interface OperationOptions {
   title: string;

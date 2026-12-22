@@ -1,4 +1,4 @@
-import type { BackgroundTaskView } from "../import/BackgroundTasksStatus";
+import type { BackgroundTaskView } from "../import/activityTaskView";
 import { navigationHash } from "../../utils/navigation";
 import { type ModelKind, type ModelOperation, type ModelPackage, useModelPackage } from "./useModelPackage";
 
@@ -48,6 +48,7 @@ function modelPackageTask(kind: ModelKind, model: ModelPackage): BackgroundTaskV
     title: title[kind], controlState: unknown ? "queued" : running ? "running" : "terminal",
     status: unknown ? "Stand unbekannt" : running ? "In Arbeit" : operation.state === "completed" ? "Installiert" : "Nicht abgeschlossen",
     tone: unknown ? "attention" : running ? "active" : operation.state,
+    animateUnknownProgress: true,
     summary: unknown ? "Der Modellstatus konnte nicht geladen werden."
       : progress ? (progress.transfer ?? progress.label)
       : operation.state === "completed" ? "Das Modell ist installiert." : "Öffne die Modelleinstellungen für den nächsten Schritt.",

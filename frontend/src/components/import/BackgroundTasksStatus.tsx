@@ -15,7 +15,6 @@ import {
   fetchPhotoSourceAvailability,
   fetchUpdateDownloadState,
   ImagePathCleanupStatus,
-  ImportIssue,
   ImportIssueKind,
   ImportJob,
   ImportQueueState,
@@ -52,13 +51,11 @@ import { SUGGESTION_ACTIVITY_ID, suggestionBlockerActivityId, suggestionWorkLabe
 import { ASSIGNMENT_REVIEW_ACTIVITY_ID, assignmentReviewActivityLabel, useAssignmentReviewActivity } from "../clusters/AssignmentReviewActivity";
 import { semanticModelTask } from "./semanticModelTask";
 import { useOperationActivities } from "./operationActivity";
+import type { BackgroundTaskView, TaskTone } from "./activityTaskView";
 import TaskActionIcon from "./TaskActionIcon";
 import { importSkippedImages } from "./importSkippedImages";
 import "./activities.css";
 
-type TaskTone = "active" | "waiting" | "completed" | "attention" | "failed" | "cancelled";
-type TaskKind = "import" | "groups" | "previews" | "library";
-type TaskControlState = "queued" | "waiting_for_source" | "running" | "paused" | "cancelling" | "restarting" | "terminal";
 /** Why the server ended a cancelled group task; older servers do not send it. */
 type ClusterCancelReason = "superseded" | "user" | "shutdown";
 type ClusterTask = AutoClusterTask & { cancel_reason?: ClusterCancelReason | null };
@@ -72,31 +69,6 @@ interface LibraryActivity {
   unavailable: number;
   finished_at: string | null;
 }
-
-export type BackgroundTaskView = {
-  id: string;
-  sourceId: string;
-  kind: TaskKind;
-  controlState: TaskControlState;
-  title: string;
-  status: string;
-  summary: string;
-  unsupportedFormatSummary?: string;
-  earlierResult?: string;
-  error?: string | null;
-  retryFolder?: string;
-  retryScope?: "issues" | "folder";
-  issues?: ImportIssue[];
-  issueCount?: number;
-  tone: TaskTone;
-  progress: number | null;
-  etaSeconds: number | null;
-  elapsedSeconds: number | null;
-  finishedAt: string | null;
-  details?: { href: string; label: string };
-  blockingImportActivityId?: string;
-  importResults?: { photos: number; faces: number; ready: boolean };
-};
 
 const TERMINAL_IMPORT_STATUSES = new Set<ImportJob["status"]>([
   "completed",
@@ -200,6 +172,7 @@ function suggestionTask(activity: ReturnType<typeof useSuggestionActivity>, jobs
     id: SUGGESTION_ACTIVITY_ID, sourceId: "person-suggestions", kind: "library",
     title: "Gesichtsvorschläge", status: running ? "In Arbeit" : "Wartet",
     summary: suggestionWorkLabel(activity, work) ?? "",
+    animateUnknownProgress: true,
     tone: running ? "active" : "waiting", controlState: running ? "running" : "queued",
     progress: null, etaSeconds: null, elapsedSeconds: null, finishedAt: null,
     blockingImportActivityId: jobs.some((job) => job.status === "running" && `import:${job.id}` === blocker) ? blocker : undefined,
@@ -1475,7 +1448,7 @@ const TaskRow: React.FC<{
         <strong>{task.title}</strong>
         <span>{task.status}</span>
       </div>
-      {task.summary && ((task.id === "library:semantic-model" || task.id === "library:person-suggestions") && task.controlState === "running" && task.progress === null
+      {task.summary && (task.animateUnknownProgress && task.controlState === "running" && task.progress === null
         ? <LoadingStatus>{task.summary}</LoadingStatus> : <p>{task.summary}</p>)}
       {task.unsupportedFormatSummary && <p data-import-format-summary>{task.unsupportedFormatSummary}</p>}
       {task.importResults && (task.importResults.photos > 0 || task.importResults.ready) && (

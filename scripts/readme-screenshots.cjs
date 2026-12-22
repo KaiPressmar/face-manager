@@ -353,10 +353,11 @@ const scenes = {
     const page = await newPage(browser, DESKTOP);
     await openProPerson(page);
     await page.getByRole('button', { name: /^Alle \d+ Gesichter „Eileen“ zuordnen/ }).first().click();
-    const unseen = page.getByRole('button', { name: /^Alle \d+ zuordnen$/ });
+    const dialog = page.getByRole('dialog');
+    const unseen = dialog.getByRole('button', { name: /^Alle \d+ zuordnen$/ });
     await unseen.waitFor();
     await capture(page, 'people-suggestion-batch-confirm');
-    await page.getByRole('button', { name: 'Zurück', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Zurück', exact: true }).click();
   },
   async 'people-suggestion-batch-compact'(browser) {
     const page = await newPage(browser, COMPACT);
