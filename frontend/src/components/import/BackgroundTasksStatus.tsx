@@ -15,7 +15,6 @@ import {
   fetchPhotoSourceAvailability,
   fetchUpdateDownloadState,
   ImagePathCleanupStatus,
-  ImportIssueKind,
   ImportJob,
   ImportQueueState,
   pauseAutoClusterTask,
@@ -37,21 +36,20 @@ import {
 import { getVerifiedWorkspaceLibraryId, subscribeToConnectionStatus, subscribeToTopic, subscribeToVerifiedLibraryIdentity, updatePhotoSourceScopes } from "../../utils/events";
 import { fetchImportSources } from "../../utils/importSources";
 import { navigationHash } from "../../utils/navigation";
-import { pathBasename } from "../../utils/pathDisplay";
 import { countWithLabel } from "../../utils/germanFormatting";
 import { useApiResource } from "../../hooks/useApiResource";
 import ConfirmActionDialog from "../shared/ConfirmActionDialog";
 import { useBoundedPanel } from "../layout/useBoundedPanel";
 import PhotoIndexActivity, { usePhotoIndexActivities } from "./PhotoIndexActivity";
-import LoadingStatus from "../shared/LoadingStatus";
 import { useModelPackageActivities } from "../setup/modelPackageActivity";
 import { useSemanticModelActivity } from "../visual-search/useSemanticSearchStatus";
-import { SHOW_ACTIVITY_EVENT, showActivity } from "./activityNavigation";
+import { SHOW_ACTIVITY_EVENT } from "./activityNavigation";
 import { SUGGESTION_ACTIVITY_ID, suggestionBlockerActivityId, suggestionWorkLabel, useSuggestionActivity } from "../clusters/SuggestionActivity";
 import { ASSIGNMENT_REVIEW_ACTIVITY_ID, assignmentReviewActivityLabel, useAssignmentReviewActivity } from "../clusters/AssignmentReviewActivity";
 import { semanticModelTask } from "./semanticModelTask";
 import { useOperationActivities } from "./operationActivity";
 import type { BackgroundTaskView, TaskTone } from "./activityTaskView";
+import ActivityTaskRow, { formatFriendlyDuration } from "./ActivityTaskRow";
 import TaskActionIcon from "./TaskActionIcon";
 import { importSkippedImages } from "./importSkippedImages";
 import "./activities.css";
@@ -76,28 +74,8 @@ const TERMINAL_IMPORT_STATUSES = new Set<ImportJob["status"]>([
   "cancelled",
 ]);
 
-const issueLabels: Record<ImportIssueKind, string> = {
-  directory_unavailable: "Ordner nicht erreichbar",
-  image_unavailable: "Datei nicht erreichbar",
-  image_unreadable: "Datei kann nicht als Bild gelesen werden",
-  analysis_interrupted: "Analyse wurde wiederholt abgebrochen",
-  image_changed: "Datei wurde geändert",
-  image_failed: "Datei konnte nicht verarbeitet werden",
-};
-
 function finiteDuration(value: number | null | undefined): number | null {
   return value != null && Number.isFinite(value) ? Math.max(0, value) : null;
-}
-
-export function formatFriendlyDuration(seconds: number | null): string | null {
-  if (seconds == null || !Number.isFinite(seconds)) return null;
-  const rounded = Math.max(0, Math.round(seconds));
-  if (rounded < 45) return "weniger als 1 Min.";
-  if (rounded < 3600) return `${Math.max(1, Math.ceil(rounded / 60))} Min.`;
-  const hours = Math.floor(rounded / 3600);
-  const minutes = Math.ceil((rounded % 3600) / 300) * 5;
-  if (minutes >= 60) return `${hours + 1} Std.`;
-  return minutes > 0 ? `${hours} Std. ${minutes} Min.` : `${hours} Std.`;
 }
 
 function folderName(path: string) {
@@ -582,20 +560,6 @@ export function calculateOverallEta(
   }
 
   return durations.length > 0 ? durations.reduce((sum, duration) => sum + duration, 0) : null;
-}
-
-function finishedLabel(timestamp: string | null): string {
-  if (!timestamp) return "Kürzlich";
-  const date = new Date(timestamp);
-  if (Number.isNaN(date.getTime())) return "Kürzlich";
-  const today = new Date();
-  const sameDay = date.toDateString() === today.toDateString();
-  const yesterday = new Date(today);
-  yesterday.setDate(today.getDate() - 1);
-  const time = date.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
-  if (sameDay) return `Heute, ${time}`;
-  if (date.toDateString() === yesterday.toDateString()) return `Gestern, ${time}`;
-  return date.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
 }
 
 const SHARED_ACTIVITY_STATUS = {
@@ -1293,7 +1257,7 @@ const BackgroundTasksStatus: React.FC<{
 
           {attentionNotes.length > 0 && <section className="activity-center__section" aria-label="Handlung nötig">
             <h3 className="activity-center__section-title">Handlung nötig</h3>
-            {attentionNotes.map((task) => <TaskRow key={task.id} task={task} onOpenDetails={openTaskDetails} />)}
+            {attentionNotes.map((task) => <ActivityTaskRow key={task.id} task={task} onOpenDetails={openTaskDetails} />)}
           </section>}
 
           {listedTasks.length > 0 && (
@@ -1301,7 +1265,7 @@ const BackgroundTasksStatus: React.FC<{
               <h3 className="activity-center__section-title">Aktuell</h3>
               <div className="activity-center__tasks">
                 {listedTasks.map((task) => (
-                  <TaskRow
+                  <ActivityTaskRow
                     key={task.id}
                     task={task}
                     busy={busyTaskId === task.id}
@@ -1326,7 +1290,7 @@ const BackgroundTasksStatus: React.FC<{
             <section className="activity-center__section" aria-label="Wartung und Updates">
               <div className="activity-center__section-title">Wartung und Updates</div>
               <div className="activity-center__tasks">
-                {passiveNotes.map((task) => <TaskRow key={task.id} task={task} onOpenDetails={openTaskDetails} />)}
+                {passiveNotes.map((task) => <ActivityTaskRow key={task.id} task={task} onOpenDetails={openTaskDetails} />)}
               </div>
             </section>
           )}
@@ -1373,7 +1337,7 @@ const BackgroundTasksStatus: React.FC<{
             {history.length > 0 ? (
               <div className="activity-center__history">
               {(expandedHistory ? history : history.slice(0, 3)).map((task) => (
-                  <TaskRow
+                  <ActivityTaskRow
                     key={task.id}
                     task={task}
                     history
@@ -1412,158 +1376,6 @@ const BackgroundTasksStatus: React.FC<{
           : <>„{historyConfirmation.title}“ wird dauerhaft aus der Historie gelöscht.</>}
       </ConfirmActionDialog>}
     </div>
-  );
-};
-
-const TaskRow: React.FC<{
-  task: BackgroundTaskView;
-  history?: boolean;
-  busy?: boolean;
-  onPause?: () => void;
-  onResume?: () => void;
-  onCancel?: () => void;
-  onRetry?: () => void;
-  onDelete?: () => void;
-  onOpenDetails?: (event: React.MouseEvent<HTMLAnchorElement>) => void;
-}> = ({
-  task,
-  history = false,
-  busy = false,
-  onPause,
-  onResume,
-  onCancel,
-  onRetry,
-  onDelete,
-  onOpenDetails,
-}) => {
-  const duration = formatFriendlyDuration(history ? task.elapsedSeconds : task.etaSeconds);
-  const { blockingImportActivityId } = task;
-  const pause = !history && ["queued", "waiting_for_source", "running"].includes(task.controlState) ? onPause : undefined;
-  const cancel = !history && task.controlState !== "cancelling" && task.controlState !== "restarting" ? onCancel : undefined;
-  // Background upkeep is stopped, not "cancelled": only imports are the user's own work to abort.
-  const systemTask = task.kind === "groups" || task.kind === "previews";
-  return (
-    <article className={`activity-task activity-task--${task.tone}`} tabIndex={-1} data-activity-task={task.id}>
-      <div className="activity-task__topline">
-        <strong>{task.title}</strong>
-        <span>{task.status}</span>
-      </div>
-      {task.summary && (task.animateUnknownProgress && task.controlState === "running" && task.progress === null
-        ? <LoadingStatus>{task.summary}</LoadingStatus> : <p>{task.summary}</p>)}
-      {task.unsupportedFormatSummary && <p data-import-format-summary>{task.unsupportedFormatSummary}</p>}
-      {task.importResults && (task.importResults.photos > 0 || task.importResults.ready) && (
-        <div className="activity-task__results">
-          {task.importResults.photos > 0 && <div>
-            <span>{countWithLabel(task.importResults.photos, "Foto verfügbar", "Fotos verfügbar")}</span>
-            <a href={navigationHash({ page: "people", importJobId: task.sourceId })} onClick={onOpenDetails}>Fotos ansehen</a>
-          </div>}
-          <div>
-            <span>{!task.importResults.ready ? "Gesichter werden verarbeitet"
-              : task.importResults.faces > 0 ? countWithLabel(task.importResults.faces, "Gesicht zu prüfen", "Gesichter zu prüfen")
-                : "Keine Prüfung nötig"}</span>
-            {task.importResults.ready && task.importResults.faces > 0 &&
-              <a href={navigationHash({ page: "review", reviewView: "open", importJobId: task.sourceId })}
-                onClick={onOpenDetails}>Neue Gesichter prüfen</a>}
-          </div>
-        </div>
-      )}
-      {task.earlierResult && <p>{task.earlierResult}</p>}
-      {task.error && <p className="import-job__error">{task.error}</p>}
-      {!!task.issues?.length && (
-        <details className="activity-task__issues">
-          <summary>Betroffene Pfade ansehen</summary>
-          <ul>
-            {task.issues.map((issue, index) => (
-              <li key={`${issue.kind}:${issue.path}:${index}`}>
-                <strong>{pathBasename(issue.path)}</strong>
-                <span>{issueLabels[issue.kind]}</span>
-                <small>{issue.path}</small>
-              </li>
-            ))}
-          </ul>
-          {(task.issueCount ?? 0) > task.issues.length && (
-            <p>{task.issues.length} von {task.issueCount} betroffenen Pfaden werden angezeigt.</p>
-          )}
-        </details>
-      )}
-      {!history && task.progress != null && (
-        <div
-          className="activity-task__progress"
-          role="progressbar"
-          aria-label={`Fortschritt: ${Math.round(task.progress)} Prozent`}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.round(task.progress)}
-        >
-          <div style={{ width: `${task.progress}%` }} />
-        </div>
-      )}
-      {(history || (duration && task.controlState === "running")) && (
-        <div className="activity-task__meta">
-          <span>{history ? finishedLabel(task.finishedAt) : `Fertig in ca. ${duration}`}</span>
-          {history && duration && <span>Dauer: {duration}</span>}
-        </div>
-      )}
-      <div className="activity-task__actions">
-        {task.details && <a href={task.details.href} onClick={onOpenDetails}>{task.details.label}</a>}
-        {blockingImportActivityId && <button type="button" onClick={() => showActivity(blockingImportActivityId)}>
-          Import ansehen
-        </button>}
-        {history && onRetry && (
-          <button type="button" disabled={busy} onClick={onRetry}>
-            {task.retryScope === "issues" ? "Ausgelassene Pfade erneut prüfen" : "Ordner erneut prüfen"}
-          </button>
-        )}
-        {!history && (task.controlState === "paused" || task.controlState === "waiting_for_source") && onResume && (
-          <button
-            type="button"
-            className="activity-task__action activity-task__action--resume"
-            disabled={busy}
-            onClick={onResume}
-            aria-label={`${task.title} ${task.controlState === "waiting_for_source" ? "jetzt erneut versuchen" : "fortsetzen"}`}
-          >
-            {task.controlState === "waiting_for_source" ? "Jetzt erneut versuchen" : "Fortsetzen"}
-          </button>
-        )}
-        {(pause || cancel) && <div className="activity-task__controls">
-          {pause && (
-            <button
-              type="button"
-              className="activity-task__action"
-              disabled={busy}
-              onClick={pause}
-              aria-label={`${task.title} pausieren`}
-            >
-              Pausieren
-            </button>
-          )}
-          {cancel && (
-            <button
-              type="button"
-              className={`activity-task__action${systemTask ? "" : " activity-task__action--stop"}`}
-              disabled={busy}
-              onClick={cancel}
-              aria-label={`${task.title} ${systemTask ? "anhalten" : "abbrechen"}`}
-              title={systemTask ? "Hält diese Aufgabe der Hintergrundpflege an" : undefined}
-            >
-              {systemTask ? "Anhalten" : "Abbrechen"}
-            </button>
-          )}
-        </div>}
-        {history && onDelete && (
-          <button
-            type="button"
-            className="task-icon-button task-icon-button--danger"
-            disabled={busy}
-            onClick={onDelete}
-            aria-label={`${task.title} aus der Historie löschen`}
-            title="Aus Historie löschen"
-          >
-            <TaskActionIcon name="delete" />
-          </button>
-        )}
-      </div>
-    </article>
   );
 };
 
