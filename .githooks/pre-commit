@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+
+cd "$(git rev-parse --show-toplevel)"
+python=backend/.venv/bin/python
+if [ ! -x "$python" ]; then
+  printf 'Development tools are missing. Run ./scripts/setup-dev.sh in this checkout.\n' >&2
+  exit 1
+fi
+
+exec "$python" -m pre_commit run --hook-stage pre-commit
