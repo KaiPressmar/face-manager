@@ -104,6 +104,21 @@ Face Manager targets Windows and Ubuntu PCs and laptops. Validate UI changes in
 a desktop window and a smaller laptop window with a mouse and keyboard. Include
 window resizing and text zoom where the change affects layout or navigation.
 
+For changes to library migrations or regrouping, run the **Ubuntu packaged
+regroup smoke test**. Extract the candidate `.deb` with `dpkg-deb -x` and set
+`candidate_bundle` to the extracted `opt/face-manager` directory. Point
+`--legacy-bundle` at a package with an older schema to test the schema upgrade
+as well:
+
+```bash
+/usr/bin/python3 -IB scripts/check-packaged-regroup.py --bundle "$candidate_bundle" --legacy-bundle /opt/face-manager
+```
+
+The test starts the packaged backend without a desktop window and checks that
+review decisions survive a running regroup, cancellation, and a fresh startup.
+It only uses a disposable synthetic library and does not download models.
+Omit `--legacy-bundle` to test a recipe upgrade without changing the schema.
+
 The manually triggered **Windows and Ubuntu SMB interoperability proof** drives
 separate Windows UNC and Ubuntu 26.04 CIFS clients against a temporary Windows
 SMB share on one host. To run it directly, use elevated PowerShell on a Windows
