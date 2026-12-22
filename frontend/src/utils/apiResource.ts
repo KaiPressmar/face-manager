@@ -4,7 +4,7 @@ export interface ApiResourceState<T> {
   loading: boolean;
 }
 
-/** `"reset"` also drops the current data before reloading (e.g. after a library swap). */
+/** `"reset"` immediately invalidates data and the active load, even if the reload is debounced. */
 export type TopicReaction = boolean | "reset";
 
 export interface ApiResourceOptions<T, Topic extends string> {
@@ -38,7 +38,6 @@ export function createApiResource<T, Topic extends string = string>(
   let state: ApiResourceState<T> = { data: undefined, error: "", loading: true };
   let controller: AbortController | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let pendingReset = false;
   let stopped = true;
   const unsubscribers: Array<() => void> = [];
 
@@ -69,15 +68,19 @@ export function createApiResource<T, Topic extends string = string>(
   const flush = () => {
     timer = undefined;
     if (stopped) return;
-    if (pendingReset) update({ data: undefined });
-    pendingReset = false;
     load();
   };
 
   const onTopic = (topic: Topic, payload: unknown) => {
+    if (stopped) return;
     const reaction = shouldReload ? shouldReload(topic, payload) : true;
     if (!reaction) return;
-    if (reaction === "reset") pendingReset = true;
+    if (reaction === "reset") {
+      controller?.abort();
+      controller = null;
+      update({ data: undefined, error: "", loading: true });
+    }
+    if (stopped) return;
     if (debounceMs <= 0) {
       flush();
       return;

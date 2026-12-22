@@ -6,7 +6,7 @@
   },
   "src/utils/api.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 9
+      "count": 8
     }
   },
   "src/utils/apiResource.ts": {

@@ -95,6 +95,33 @@ test("bursts of topic events are coalesced into one reload", async () => {
   assert.equal(h.calls.length, 2);
 });
 
+test("a library reset invalidates visible and in-flight data before the debounced reload", async () => {
+  const h = harness({
+    topics: ["clusters"],
+    debounceMs: 10,
+    shouldReload: (_topic, payload) => (payload.reason === "database_import" ? "reset" : true),
+  });
+  h.resource.start({ data: "previous library", error: "", loading: false });
+  assert.equal(h.last().data, "previous library");
+  h.handlers.get("clusters")({ reason: "database_import" });
+  assert.equal(h.calls[0].signal.aborted, true);
+  assert.deepEqual(h.last(), { data: undefined, error: "", loading: true });
+  assert.equal(h.calls.length, 1);
+
+  h.calls[0].resolve("late previous-library result");
+  await Promise.resolve();
+  assert.equal(h.last().data, undefined);
+  assert.equal(h.calls.length, 1);
+
+  h.handlers.get("clusters")({ reason: "albums_changed" });
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(h.calls.length, 2);
+  assert.equal(h.last().data, undefined);
+  h.calls[1].resolve("new library");
+  await tick();
+  assert.deepEqual(h.last(), { data: "new library", error: "", loading: false });
+});
+
 test("pending debounce is cancelled by stop", async () => {
   const h = harness({ topics: ["clusters"], debounceMs: 10 });
   h.resource.start();
@@ -102,6 +129,21 @@ test("pending debounce is cancelled by stop", async () => {
   h.resource.stop();
   await new Promise((resolve) => setTimeout(resolve, 30));
   assert.equal(h.calls.length, 1);
+});
+
+test("stopping after a library reset leaves no delayed reload", async () => {
+  const h = harness({
+    topics: ["clusters"],
+    debounceMs: 10,
+    shouldReload: () => "reset",
+  });
+  h.resource.start({ data: "previous library", error: "", loading: false });
+  h.handlers.get("clusters")({ reason: "database_import" });
+  h.resource.stop();
+  h.calls[0].resolve("late previous-library result");
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.last().data, undefined);
 });
 
 test("errors surface their message and the next load clears them", async () => {
