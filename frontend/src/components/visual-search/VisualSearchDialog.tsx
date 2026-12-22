@@ -19,7 +19,9 @@ import {
   visualSearchStatusLabel,
   type VisualSearchMatch,
   type VisualSearchResult,
+  type VisualSearchFilter,
 } from "./visualSearchApi";
+import SearchScopeField, { type SearchScopeChoice } from "./SearchScopeField";
 import { useVisualIndexStatus } from "./VisualIndexStatus";
 import { VisualModelSetup } from "../setup/ModelPackageControls";
 import { useModelPackage } from "../setup/useModelPackage";
@@ -27,9 +29,10 @@ import { focusRevealedMatch, revealedCountLabel, useRevealedMatches } from "./us
 import "./visual-search.css";
 
 type LibraryPhoto = { id: number; filename: string; thumbnail_version?: string | null };
-export type VisualSearchScope = { label: string; favoritesOnly?: true } & (
-  { albumId: string } | { personId: number } | { favoritesOnly: true }
-);
+export type VisualSearchScope = VisualSearchFilter & {
+  label?: string;
+  omitted?: readonly string[];
+};
 type Reference = { photo: LibraryPhoto } | { file: File };
 type SettingsAction = "enable" | "disable" | "pause" | "resume" | "clear";
 const MIN_VISIBLE_SIMILARITY = 0.55;
@@ -67,12 +70,13 @@ export default function VisualSearchDialog({
   const matchesHeading = useRef<HTMLHeadingElement>(null);
   const settingsRequest = useRef<AbortController>();
   const headingId = useId();
-  const scopeId = useId();
   const [reference, setReference] = useState<Reference | undefined>(
     initialPhoto ? { photo: initialPhoto } : undefined,
   );
   const [preview, setPreview] = useState<{ file: File; url: string }>();
-  const [useScope, setUseScope] = useState(false);
+  const [scopeChoice, setScopeChoice] = useState<SearchScopeChoice>(
+    scope?.omitted?.length ? "" : scope?.label ? "scope" : "library",
+  );
   const {
     status,
     error: statusError,
@@ -185,10 +189,9 @@ export default function VisualSearchDialog({
     typeof status.phase === "string" &&
     status.state !== "unavailable",
   );
-  const canQuery = canSearch || canQueueReference;
-  const albumId = useScope && scope && "albumId" in scope ? scope.albumId : undefined;
-  const personId = useScope && scope && "personId" in scope ? scope.personId : undefined;
-  const favoritesOnly = useScope && scope?.favoritesOnly === true ? (true as const) : undefined;
+  const canQuery = Boolean(scopeChoice) && (canSearch || canQueueReference);
+  const selected = scopeChoice === "scope" ? scope : undefined;
+  const { albumId, personId, personNames, fromDate, toDate, favoritesOnly } = selected ?? {};
   const openPhotos =
     onOpenPhotos || navigateToPhotos
       ? (imageIds: number[]) => {
@@ -205,10 +208,7 @@ export default function VisualSearchDialog({
     const request = new AbortController();
     const source =
       "photo" in reference ? { imageId: reference.photo.id } : { file: reference.file };
-    const selectedScope =
-      albumId || personId !== undefined || favoritesOnly
-        ? { albumId, personId, favoritesOnly }
-        : undefined;
+    const selectedScope = { albumId, personId, personNames, fromDate, toDate, favoritesOnly };
     let retryTimer: number | undefined;
     setSearchError("");
     async function run(allowRetry: boolean) {
@@ -236,7 +236,17 @@ export default function VisualSearchDialog({
       request.abort();
       window.clearTimeout(retryTimer);
     };
-  }, [albumId, canQuery, favoritesOnly, personId, reference, searchRevision]);
+  }, [
+    albumId,
+    canQuery,
+    favoritesOnly,
+    fromDate,
+    personId,
+    personNames,
+    reference,
+    searchRevision,
+    toDate,
+  ]);
 
   const sourcePhoto = reference && "photo" in reference ? reference.photo : undefined;
   const sourceName = example?.name || sourcePhoto?.filename || "Ausgangsfoto";
@@ -405,24 +415,15 @@ export default function VisualSearchDialog({
                   Ausgangsfoto verwenden
                 </button>
               )}
-              {scope ? (
-                <div className="visual-search-dialog__scope">
-                  <label htmlFor={scopeId}>Suchbereich</label>
-                  <select
-                    id={scopeId}
-                    value={useScope ? "scope" : "library"}
-                    onChange={(event) => {
-                      clearResults();
-                      setUseScope(event.target.value === "scope");
-                    }}
-                  >
-                    <option value="library">Ganze Bibliothek</option>
-                    <option value="scope">{scope.label}</option>
-                  </select>
-                </div>
-              ) : (
-                <p>Suchbereich: ganze Bibliothek</p>
-              )}
+              <SearchScopeField
+                label={scope?.label}
+                omitted={scope?.omitted}
+                value={scopeChoice}
+                onChange={(choice) => {
+                  clearResults();
+                  setScopeChoice(choice);
+                }}
+              />
             </div>
             {fileError && (
               <p className="visual-search-dialog__error" role="alert">
@@ -431,11 +432,12 @@ export default function VisualSearchDialog({
             )}
             {!reference && <p>Wähle ein JPEG-, PNG- oder WebP-Bild von diesem Gerät.</p>}
             {reference &&
+              scopeChoice &&
               !canQuery &&
               (status.state === "pending" || status.state === "indexing") && (
                 <p>Die Suche startet, sobald erste Fotos vorbereitet sind.</p>
               )}
-            {reference && !canQuery && status.paused && (
+            {reference && scopeChoice && !canQuery && status.paused && (
               <p>Setze die Vorbereitung fort, um nach diesem Bild zu suchen.</p>
             )}
             {searchStage === "searching" && (

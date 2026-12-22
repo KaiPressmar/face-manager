@@ -169,9 +169,16 @@ async function albumLibraryFlow(browser, errors, newPage, webBase) {
       await zoom.first().getByRole("button", { name: "150 %", exact: true }).click();
       assert.equal(await zoomPressed(zoom.last(), "Einpassen"), "true");
       await comparison.getByRole("checkbox", { name: "Zoom und Ausschnitt koppeln" }).check();
-      await zoom.first().getByRole("button", { name: "200 %", exact: true }).click();
-      assert.equal(await zoomPressed(zoom.last(), "200 %"), "true");
+      const linkedZoom = comparison.getByRole("group", { name: "Zoom für beide Fotos" });
+      assert.equal(await zoom.count(), 1);
+      await linkedZoom.getByRole("button", { name: "200 %", exact: true }).click();
       await page.setViewportSize({ width: 320, height: 640 });
+      await comparison.getByRole("button", { name: "B · Vergleich" }).press("Enter");
+      await comparison.getByRole("button", { name: "B · Vergleich", pressed: true }).waitFor();
+      assert.equal(await comparison.getByRole("region").count(), 1);
+      assert.equal(await zoomPressed(linkedZoom, "200 %"), "true");
+      await comparison.getByRole("checkbox", { name: "Zoom und Ausschnitt koppeln" }).uncheck();
+      assert.equal(await zoomPressed(zoom, "200 %"), "true");
       assert.equal(await comparison.evaluate((node) => node.scrollWidth - node.clientWidth), 0);
 
       await page.keyboard.press("Escape");
@@ -265,7 +272,10 @@ async function albumLibraryFlow(browser, errors, newPage, webBase) {
     await libraryRemoval.waitFor({ state: "hidden" });
     await removeOriginal.and(page.locator(":focus")).waitFor();
     const details = gallery.getByRole("region", { name: "Bilddetails" });
+    const viewOptions = details.locator("summary", { hasText: "Darstellung" });
     const detailsWidth = details.getByRole("combobox", { name: "Breite der Bilddetails" });
+    assert.equal(await detailsWidth.isVisible(), false);
+    await viewOptions.click();
     await detailsWidth.selectOption("narrow");
     const narrow = await details.evaluate((panel) => panel.getBoundingClientRect().width);
     await detailsWidth.selectOption("wide");
@@ -278,6 +288,7 @@ async function albumLibraryFlow(browser, errors, newPage, webBase) {
       .getByRole("button", { name: /in Galerie öffnen/ })
       .click();
     await details.waitFor();
+    await viewOptions.click();
     assert.equal(await detailsWidth.inputValue(), "wide");
     await rememberDetails.uncheck();
     await detailsWidth.selectOption("medium");

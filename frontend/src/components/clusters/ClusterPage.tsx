@@ -119,6 +119,7 @@ import FaceActionHistory, { describeFaceAction } from "./FaceActionHistory";
 import { useWorkspaceNavigation } from "../../hooks/useWorkspaceNavigation";
 import { fetchPersonProfile, type PersonDirectoryEntry } from "../../utils/personDirectoryApi";
 import { importReviewLabel, useImportReview } from "./useImportReview";
+import PartialImportReview from "./PartialImportReview";
 import { SavedReviewFilters } from "../shared/SavedFilters";
 import type { ReviewFilter } from "../../utils/savedFilters";
 import "./cluster-workspace.css";
@@ -455,6 +456,17 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
     error: importReviewError,
     refresh: refreshImportReview,
   } = useImportReview(active && workspaceView === "open" && !sharedReviewActive, importJobId);
+  const selectedImport = importJobs.find((job) => job.id === importJobId);
+  const importHasPartialReview = Boolean(
+    importJobId &&
+    selectedImport?.photos_available &&
+    !["completed", "cancelled", "failed"].includes(selectedImport.status) &&
+    !importReview?.review_ready,
+  );
+  const [workingImport, setWorkingImport] = useState<string>();
+  const partialImportShown = Boolean(
+    importJobId && (importHasPartialReview || workingImport === importJobId),
+  );
 
   // Every change also reaches this window as an event. Own writes reload right
   // away; their echo must not reload the same data a second time.
@@ -4083,7 +4095,11 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
             reviewSuggestions={reviewSuggestions}
             busy={isMutating}
             personSuggestionsBlocked={personSuggestionsBlocked}
-            loading={suggestionsLoading || suggestionsPending}
+            loading={suggestionsLoading}
+            pending={suggestionsPending}
+            canOpenNewFaces={
+              !sharedReviewActive && suggestionPersonId === undefined && openClusters.length > 0
+            }
             error={suggestionsError}
             onRetry={loadSuggestions}
             onOpenCluster={(clusterId) => {
@@ -4127,7 +4143,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
                 ))}
               </select>
             </label>
-            {importReview?.review_ready && (
+            {importReview?.review_ready && !partialImportShown && (
               <span role="status">
                 {importGroupsPending
                   ? "Gesichtsgruppen werden geladen …"
@@ -4142,9 +4158,29 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
             )}
           </div>
         )}
+      {importJobId && !sharedReviewActive && workspaceView === "open" && partialImportShown && (
+        <div onFocus={() => setWorkingImport(importJobId)}>
+          <PartialImportReview
+            key={importJobId}
+            jobId={importJobId}
+            complete={importReview?.review_ready === true}
+            running={selectedImport?.status === "running"}
+            onComplete={() => setWorkingImport(undefined)}
+            onSaved={(action) => {
+              setWorkflowFeedback({
+                kind: "success",
+                message: `${describeFaceAction(action)}.`,
+                undoActionId: action.id,
+                undoLabel: "Zuordnung rückgängig",
+              });
+            }}
+          />
+        </div>
+      )}
       {importJobId &&
         !sharedReviewActive &&
         workspaceView === "open" &&
+        !partialImportShown &&
         !importReview?.review_ready &&
         (importReviewError ? (
           <div className="review-load-error" role="alert">
@@ -4162,6 +4198,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
         ))}
       {workspaceView !== "suggestions" &&
         !sharedReviewActive &&
+        !partialImportShown &&
         (!importJobId || importReview?.review_ready) && (
           <div className="cluster-workspace">
             <aside

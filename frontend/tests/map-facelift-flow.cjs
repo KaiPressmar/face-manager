@@ -443,10 +443,15 @@ async function verifyEmptyMapReset(page) {
 async function verifyTravelDraftShortcut(page, webBase, apiBase) {
   await page.goto(`${webBase}/#/weltkarte`);
   await page.getByRole("button", { name: "Verlauf", exact: true }).click();
+  const openedSelection = page.waitForResponse(
+    (response) => response.url().endsWith("/api/albums/photo-selection") && response.ok(),
+  );
   await page
     .locator("#gps-map-results")
     .getByRole("button", { name: "Reisealbum erstellen", exact: true })
     .click();
+  const photoSnapshot = await (await openedSelection).json();
+  assert.ok(photoSnapshot.image_ids.length > 0);
   const picker = page.getByRole("dialog", { name: "Reisealbum erstellen" });
   const name = "Reisealbum mit gespeichertem Entwurf";
   await picker.getByLabel("Albumname", { exact: true }).fill(name);
@@ -454,7 +459,12 @@ async function verifyTravelDraftShortcut(page, webBase, apiBase) {
     (response) => response.url().endsWith("/api/albums") && response.request().method() === "POST",
   );
   await picker.getByRole("button", { name: "Reisealbum erstellen", exact: true }).click();
-  const { id } = await (await created).json();
+  const saved = await created;
+  const request = saved.request().postDataJSON();
+  assert.deepEqual(request.image_ids, photoSnapshot.image_ids);
+  assert.equal(request.expected_library_id, photoSnapshot.expected_library_id);
+  assert.equal(request.selection, undefined);
+  const { id } = await saved.json();
   try {
     const shortcut = page.getByRole("button", {
       name: "Zum Fotobuch des Reisealbums",
@@ -700,6 +710,10 @@ async function checkCompactMap(browser, errors, newPage, webBase, screenshot) {
     const results = page.locator("#gps-map-results");
     await map.waitFor();
     await page.locator(".gps-map__marker").first().waitFor();
+    await page
+      .locator(".gps-page__compact-scope")
+      .filter({ hasText: /Sichtbarer Kartenausschnitt/ })
+      .waitFor();
     assert.equal(await mapButton.getAttribute("aria-pressed"), "true");
     assert.equal(await results.isHidden(), true);
     assert.equal(await filters.getAttribute("aria-expanded"), "false");
@@ -792,7 +806,8 @@ async function checkCompactMap(browser, errors, newPage, webBase, screenshot) {
     await compactPeriod.selectOption("last-year");
     await filterPanel.getByRole("button", { name: "Fertig", exact: true }).click();
     await filters.and(page.locator(":focus")).waitFor();
-    assert.equal(await selection.getAttribute("aria-describedby"), "gps-map-active-filters");
+    assert.equal(await filters.getAttribute("aria-describedby"), "gps-map-active-filters");
+    assert.match(await filters.innerText(), /Kartenfilter\s*\(1\)/);
     await photoButton.click();
     await mapButton.click();
     await filters.click();

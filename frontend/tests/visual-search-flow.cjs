@@ -379,6 +379,29 @@ module.exports = async function visualSearchFlow(browser, errors, newPage, webBa
 
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
+    const gallerySearch = page.getByRole("searchbox", { name: "Fotos suchen" });
+    await gallerySearch.fill(source.filename);
+    await gallerySearch.press("Enter");
+    await openExampleSearch();
+    const range = dialog.getByRole("combobox", { name: "Suchbereich", exact: true });
+    assert.equal(await range.inputValue(), "");
+    await dialog
+      .getByText("Nicht anwendbare Filter der Bilderansicht: Dateiname oder Pfad.")
+      .waitFor();
+    const beforeChoice = requests.filter((request) => request === "POST example").length;
+    await dialog
+      .locator('input[type="file"]')
+      .setInputFiles({ name: "Albumbeispiel.png", mimeType: "image/png", buffer: exampleBytes });
+    await dialog.getByText("Albumbeispiel.png", { exact: true }).waitFor();
+    assert.equal(requests.filter((request) => request === "POST example").length, beforeChoice);
+    const withRemainingScope = page.waitForRequest(
+      (request) => new URL(request.url()).searchParams.get("album_id") === albumId,
+    );
+    await range.selectOption("scope");
+    await withRemainingScope;
+
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
     await page
       .getByRole("navigation", { name: "Hauptnavigation" })
       .getByRole("link", { name: "Personen", exact: true })
@@ -388,13 +411,12 @@ module.exports = async function visualSearchFlow(browser, errors, newPage, webBa
     const personId = Number(await profile.getAttribute("data-directory-person"));
     await profile.click();
     await page.locator(".person-directory__grid--photos button").first().click();
-    await openSimilarity.click();
     const scopedQuery = page.waitForRequest(
       (request) =>
         new URL(request.url()).pathname === "/api/visual-search/query" &&
         request.postDataJSON().person_id === personId,
     );
-    await dialog.getByRole("combobox", { name: "Suchbereich", exact: true }).selectOption("scope");
+    await openSimilarity.click();
     await scopedQuery;
     await dialog.getByRole("heading", { name: "Bildvergleich" }).waitFor();
 

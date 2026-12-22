@@ -13,6 +13,7 @@ module.exports = async function importReviewFlow(browser, errors, newPage, webBa
   let assigned = false;
   let requestedImportPhotos = false;
   let reviewReads = 0;
+  let partialWrites = 0;
   let holdNextReview = false;
   let reviewStarted;
   let releaseReview;
@@ -362,10 +363,75 @@ module.exports = async function importReviewFlow(browser, errors, newPage, webBa
     );
     await page.setViewportSize({ width: 1920, height: 1080 });
     assert.equal(await panel.getByRole("link", { name: "Neue Gesichter prüfen" }).count(), 0);
+    const activeReview = panel.getByRole("link", { name: "Verarbeitete Gesichter prüfen" });
+    await activeReview.waitFor();
+    assert.equal(await activeReview.getAttribute("href"), reviewHash);
     await panel.getByRole("link", { name: "Fotos ansehen" }).click();
     await page.waitForURL(`**/#/bilder/import/${jobId}`);
     await page.getByText("3 Bilder", { exact: true }).waitFor();
     assert.ok(requestedImportPhotos, "The gallery did not request photos scoped to this import");
+
+    const partialPage = await newPage(browser, 390, 844, errors);
+    await partialPage.addInitScript(() => {
+      window.EventSource = class TestPartialImportEvents extends EventTarget {
+        static CONNECTING = 0;
+        readyState = 0;
+        constructor() {
+          super();
+          queueMicrotask(() => this.onopen?.(new Event("open")));
+        }
+        close() {}
+      };
+    });
+    await partialPage.route(/\/api\/faces\/401\/crop/, (route) =>
+      route.fulfill({
+        contentType: "image/svg+xml",
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"/>',
+      }),
+    );
+    await partialPage.route(`**/api/imports/${jobId}/review`, (route) =>
+      route.fulfill({ json: { review_ready: false, face_ids: [], group_counts: {} } }),
+    );
+    await partialPage.route("**/api/imports", (route) => route.fulfill({ json: snapshot() }));
+    await partialPage.route(`**/api/imports/${jobId}/review/partial`, (route) => {
+      if (route.request().method() === "GET")
+        return route.fulfill({
+          json: {
+            library_id: "import-review-fixture",
+            review_ready: false,
+            items: partialWrites < 2 ? [{ id: 401, image_id: 501, revision: "first" }] : [],
+            next_after: null,
+          },
+        });
+      partialWrites += 1;
+      assert.deepEqual(route.request().postDataJSON(), {
+        library_id: "import-review-fixture",
+        action: "assign_person",
+        person_name: "Anna Beispiel",
+        faces: [{ id: 401, revision: "first" }],
+      });
+      return partialWrites === 1
+        ? route.fulfill({ status: 503, json: { detail: "Speicherzugriff belegt." } })
+        : route.fulfill({ json: { status: "ok", updated_count: 1 } });
+    });
+    try {
+      await partialPage.goto(`${webBase}/${reviewHash}`);
+      const partial = partialPage.getByRole("region", { name: "Verarbeitete Gesichter prüfen" });
+      const face = partial.getByRole("checkbox", { name: "Gesicht 1" });
+      await face.waitFor();
+      assert.equal(await face.isChecked(), false);
+      await face.check();
+      await partial.getByRole("textbox", { name: "Person" }).fill("Anna Beispiel");
+      const save = partial.getByRole("button", { name: "Person zuweisen" });
+      await save.click();
+      await partial.getByRole("alert").getByText("Speicherzugriff belegt.").waitFor();
+      assert.equal(await face.isChecked(), true);
+      await save.click();
+      await partial.getByText("1 Gesicht zugeordnet.").waitFor();
+      assert.equal(ready, false, "Manual review should work before import completion");
+    } finally {
+      await partialPage.close();
+    }
 
     ready = true;
     await publishImports();

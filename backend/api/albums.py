@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from ..services import albums
 from ..services.geo_query import GeoPhotoSelection
 from ..services.journey import JourneyDetail
+from ..services.library_epoch import get_library_epoch
 from . import library
 from .photo_selection import _GeoSelectionBody, validated_photo_selection
 
@@ -203,6 +204,13 @@ class _AlbumPhotoSelectionBody(BaseModel):
 
     image_ids: list[_AlbumImageId] | None = None
     selection: _GeoSelectionBody | None = None
+    expected_library_id: Annotated[str, Field(min_length=1, max_length=128)] | None = None
+
+    @model_validator(mode="after")
+    def require_snapshot_ids(self):
+        if self.expected_library_id is not None and (self.image_ids is None or self.selection is not None):
+            raise ValueError("Ein festgelegter Bereich benötigt eine konkrete Fotoliste.")
+        return self
 
     def photo_kwargs(self):
         return {
@@ -232,12 +240,14 @@ class _AlbumRemovePhotosBody(BaseModel):
     image_ids: list[_AlbumImageId]
 
 
-def _album_call(operation, *args, write=False, **kwargs):
+def _album_call(operation, *args, write=False, expected_library_id=None, **kwargs):
     generation = library.get_generation()
     # The database restore takes the same operation lock before it replaces
     # the library. A write cannot commit into a newly imported database.
     with library.write_lock if write else nullcontext():
         library.get_generation(generation)
+        if expected_library_id is not None and expected_library_id != get_library_epoch():
+            raise HTTPException(status_code=409, detail="Die Bibliothek wurde gewechselt. Wähle die Fotos erneut.")
         try:
             result = operation(*args, **kwargs)
         except albums.AlbumWriteBusyError as exc:
@@ -267,6 +277,15 @@ def get_albums():
     return {"albums": _album_call(albums.list_albums)}
 
 
+@router.post("/photo-selection")
+def get_album_photo_selection(data: _GeoSelectionBody):
+    epoch = get_library_epoch()
+    ids = _album_call(albums.snapshot_album_photos, data.to_selection())
+    if epoch != get_library_epoch():
+        raise HTTPException(status_code=409, detail="Die Bibliothek wurde gewechselt. Wähle die Fotos erneut.")
+    return {"image_ids": ids, "expected_library_id": epoch}
+
+
 @router.get("/{album_id}")
 def get_album(album_id: str):
     _validate_album_id(album_id)
@@ -279,6 +298,8 @@ def create_album(data: _AlbumCreateBody):
         albums.create_album,
         data.name,
         write=True,
+        expected_library_id=data.expected_library_id,
+        require_visible=data.expected_library_id is not None,
         **data.photo_kwargs(),
         journey=data.journey.metadata() if data.journey is not None else None,
         layout_draft=data.layout_draft.model_dump(exclude_none=True) if data.layout_draft is not None else None,
@@ -308,7 +329,14 @@ def delete_album(album_id: str):
 @router.post("/{album_id}/photos")
 def add_album_photos(album_id: str, data: _AlbumPhotoSelectionBody):
     _validate_album_id(album_id)
-    return _album_call(albums.add_album_photos, album_id, write=True, **data.photo_kwargs())
+    return _album_call(
+        albums.add_album_photos,
+        album_id,
+        write=True,
+        expected_library_id=data.expected_library_id,
+        require_visible=data.expected_library_id is not None,
+        **data.photo_kwargs(),
+    )
 
 
 @router.delete("/{album_id}/photos")

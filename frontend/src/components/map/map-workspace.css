@@ -346,15 +346,11 @@
   border-color: var(--accent-border);
   background: var(--accent-soft);
 }
-.gps-page__filter-button[data-filtered]::after {
-  display: inline-block;
-  inline-size: 0.4em;
-  block-size: 0.4em;
-  margin-inline-start: 0.4em;
-  vertical-align: middle;
-  border-radius: 50%;
-  background: var(--theme-action);
-  content: "";
+.gps-page__compact-scope {
+  margin: 0 0 8px;
+  color: var(--text-muted);
+  font-size: var(--font-control);
+  overflow-wrap: anywhere;
 }
 .gps-page__filter-done {
   margin-inline-start: auto;

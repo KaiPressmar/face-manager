@@ -67,6 +67,11 @@ the idempotent baseline in `backend/db/schema.py`; never change an existing
 step. Algorithms never overwrite recorded human decisions (assignments,
 rejections, separations, confirmations).
 
+## User interface
+
+For new or changed interfaces, follow the [UI guidelines](docs/ui-guidelines.md)
+and apply them in the existing UI review.
+
 ## Separate release notes from developer notes
 
 Before finishing any implementation, review the complete local diff and classify

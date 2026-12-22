@@ -383,6 +383,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
   const selectionMoreId = useId();
   const [selectionMoreOpen, setSelectionMoreOpen] = useState(false);
   const selectionViewAnchor = useRef<{ scroller: HTMLElement; imageId: string; offset: number }>();
+  const selectionReturnFocus = useRef<HTMLButtonElement>();
   const [selectedAlbumImages, setSelectedAlbumImages] = useState<ReadonlySet<number> | null>(null);
   const selectedAlbumImagesRef = useRef(selectedAlbumImages);
   const selectionAnchor = useRef<number | null>(null);
@@ -532,8 +533,11 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
 
   // Ending the selection removes the toolbar above the grid. Keep the photos where they were.
   useLayoutEffect(() => {
+    if (photoSelectionActive) return;
+    selectionReturnFocus.current?.focus({ preventScroll: true });
+    selectionReturnFocus.current = undefined;
     const anchor = selectionViewAnchor.current;
-    if (photoSelectionActive || !anchor) return;
+    if (!anchor) return;
     selectionViewAnchor.current = undefined;
     const card = anchor.scroller.querySelector<HTMLElement>(`[data-image-id="${anchor.imageId}"]`);
     if (!card) return;
@@ -1456,18 +1460,6 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
       </button>
     </header>
   );
-  const visualSearchScope: VisualSearchScope | undefined = activeAlbum
-    ? {
-        albumId: activeAlbum.id,
-        label: favoritesOnly
-          ? `Album „${activeAlbum.name}“, nur Favoriten`
-          : `Album „${activeAlbum.name}“`,
-        ...(favoritesOnly && { favoritesOnly: true as const }),
-      }
-    : favoritesOnly
-      ? { favoritesOnly: true, label: "Favoriten" }
-      : undefined;
-
   const importDialog = showImport && (
     <FolderPickerModal
       onClose={(started) => {
@@ -1511,6 +1503,35 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
   } else if (endDate) {
     dateRange = `Bis ${displayDate(endDate)}`;
   }
+  const searchPersonNames = selectedPersons.length ? selectedPersons : undefined;
+  const searchScopeLabel = [
+    albumId && (activeAlbum ? `Album „${activeAlbum.name}“` : "Aktuelles Album"),
+    searchPersonNames?.join(", "),
+    dateRange && `Aufnahmezeitraum: ${dateRange}`,
+    favoritesOnly && "Nur Favoriten",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const omittedSearchFilters = [
+    selectedFolders.length ? "Ordner" : "",
+    faceStatuses.length ? "Prüfstatus" : "",
+    photoSearch || displayedPhotoSearch ? "Dateiname oder Pfad" : "",
+    geoSelection?.bounds ? "Kartenausschnitt" : "",
+    geoSelection?.import_job_id ? "Import" : "",
+    geoSelection?.image_ids ? "Aktuell angezeigte Fotomenge" : "",
+  ].filter(Boolean);
+  const visualSearchScope: VisualSearchScope | undefined =
+    searchScopeLabel || omittedSearchFilters.length
+      ? {
+          label: searchScopeLabel || undefined,
+          omitted: omittedSearchFilters,
+          albumId,
+          personNames: searchPersonNames,
+          fromDate: startDate,
+          toDate: endDate,
+          favoritesOnly: favoritesOnly ? true : undefined,
+        }
+      : undefined;
   const setFavoritesFilter = (enabled: boolean) => {
     if (enabled === favoritesOnly) return;
     checkpoint();
@@ -1728,7 +1749,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
       images.length > 0 && !staleResults && !isLoading && !loadError
         ? albumSelectionButton.current
         : albumLibraryButton.current;
-    target?.focus({ preventScroll: true });
+    selectionReturnFocus.current = target ?? undefined;
     selectionAnchor.current = null;
     cancelSelectAll();
     rememberViewportAnchor();
@@ -1996,6 +2017,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
         resultSingular="Bild"
         resultsUnavailable={loadError}
         panelContext={active ? queryRevision : -1}
+        photoSelectionActive={photoSelectionActive}
         photoSearch={
           <div className="photo-library-search">
             <form
@@ -2180,8 +2202,9 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
             {(images.length > 0 || selectedAlbumImages !== null) && (
               <button
                 type="button"
-                className="filter-bar__control"
+                className="filter-bar__control photo-library-select"
                 ref={albumSelectionButton}
+                aria-label="Fotos auswählen"
                 aria-pressed={selectedAlbumImages !== null}
                 disabled={albumPending || staleResults || isLoading || loadError}
                 onClick={() => {
@@ -2194,7 +2217,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
                   setSelectedAlbumImages(new Set());
                 }}
               >
-                Fotos auswählen
+                <span className="photo-library-select__noun">Fotos </span>auswählen
               </button>
             )}
           </>
@@ -2622,15 +2645,18 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
         <Suspense fallback={null}>
           <SemanticSearchDialog
             scope={
-              albumId || startDate || endDate || favoritesOnly
+              searchScopeLabel
                 ? {
                     album_id: albumId,
+                    person_names: searchPersonNames,
                     from_date: startDate,
                     to_date: endDate,
                     ...(favoritesOnly && { favoritesOnly: true as const }),
                   }
                 : undefined
             }
+            scopeLabel={searchScopeLabel}
+            omitted={omittedSearchFilters}
             onClose={() => setShowSemanticSearch(false)}
           />
         </Suspense>

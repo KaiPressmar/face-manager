@@ -150,6 +150,20 @@ module.exports = async function photoSearchFlow(browser, errors, newPage, webBas
       true,
       "Photo search and selection controls must fit at 200% text size",
     );
+    await page.evaluate(() => (document.documentElement.style.fontSize = ""));
+    await page.setViewportSize({ width: 390, height: 844 });
+    const result = page.locator(".filter-bar__result").getByText(/^\d+ Bilder$/);
+    await result.waitFor();
+    const searchBox = await search.boundingBox();
+    const filterBox = await toggle.boundingBox();
+    const resultBox = await result.boundingBox();
+    const browseBox = await page.locator(".filter-bar__browse-actions").boundingBox();
+    assert.ok(Math.abs(searchBox.y - filterBox.y) < 12, "Filter stays on the search row");
+    assert.ok(
+      browseBox.y <= resultBox.y &&
+        resultBox.y + resultBox.height <= browseBox.y + browseBox.height,
+      "The unfiltered result count fits on the same row as the browse actions",
+    );
     console.log(
       "PASS photo search: full library, history, latest input, literal symbols, empty results and compact keyboard focus",
     );

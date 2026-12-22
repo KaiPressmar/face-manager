@@ -912,7 +912,7 @@ async function photoNavigationFlow(browser, errors, newPage, webBase) {
     const third = pauseSelectionPage();
     await startBulkSelection();
     await third.requested;
-    await selecting.click();
+    await page.getByRole("button", { name: "Auswahl beenden", exact: true }).click();
     third.release();
     await toolbar.waitFor({ state: "hidden" });
     await selecting.click();

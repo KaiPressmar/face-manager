@@ -348,13 +348,13 @@ async function photobookScrollTo(locator) {
 const scenes = {
   async appearance(browser) {
     const page = await newPage(browser, { width: 1440, height: 1000 });
-    await open(page, "#/einstellungen/darstellung");
+    await open(page, "#/einstellungen");
     await openThemeMenu(page);
     await capture(page, "appearance");
   },
   async "appearance-compact"(browser) {
     const page = await newPage(browser, COMPACT);
-    await open(page, "#/einstellungen/darstellung");
+    await open(page, "#/einstellungen");
     await openThemeMenu(page);
     await capture(page, "appearance-compact");
   },

@@ -27,7 +27,12 @@ import MapTrips from "./MapTrips";
 import MapObservedPlaces from "./MapObservedPlaces";
 import AlbumPickerDialog from "../shared/AlbumPickerDialog";
 import type { HelpMapAction } from "../shared/helpTopics";
-import { updatePhotoAlbum, usePhotoAlbums, type PhotoAlbum } from "../../utils/photoAlbums";
+import {
+  updatePhotoAlbum,
+  usePhotoAlbums,
+  type AlbumJourney,
+  type PhotoAlbum,
+} from "../../utils/photoAlbums";
 import {
   applyTripSelection,
   photoIdsForTrip,
@@ -316,8 +321,9 @@ const MapPage: React.FC<Props> = ({
   const [trip, setTrip] = useState<TripSelection>();
   const [saveSelection, setSaveSelection] = useState<{
     selection: GeoPhotoSelection;
-    count: number;
-    travel: boolean;
+    label: string;
+    journey?: AlbumJourney;
+    initialName?: string;
   }>();
   const [savedTrip, setSavedTrip] = useState<{ album: PhotoAlbum; book: MapAlbumOpening }>();
   const savedTripRef = useRef<HTMLParagraphElement>(null);
@@ -1049,6 +1055,10 @@ const MapPage: React.FC<Props> = ({
     favoritesOnly ||
     trip
   );
+  const activeFilterCount = [region, queryFrom || queryTo, albumId, favoritesOnly].filter(
+    Boolean,
+  ).length;
+  const areaScopeLabel = region ? "Fester Bereich" : "Sichtbarer Kartenausschnitt";
   const selectionCount = isJourney
     ? journey
       ? `${countWithLabel(journey.stops.length, "Stopp", "Stopps")} · ${countWithLabel(journey.photo_count, "Foto", "Fotos")}`
@@ -1121,15 +1131,37 @@ const MapPage: React.FC<Props> = ({
       );
     }
   };
-  const openAlbumPicker = (
-    opener: HTMLElement,
-    chosen: GeoPhotoSelection,
-    count: number,
-    travel = false,
-  ) => {
+  const openAlbumPicker = (opener: HTMLElement, chosen: GeoPhotoSelection, travel = false) => {
     setSavedTrip(undefined);
     albumPickerOpener.current = opener;
-    setSaveSelection({ selection: chosen, count, travel });
+    const source = travel
+      ? trip?.title || "Verlauf"
+      : chosen.image_ids
+        ? "Ausgewählte Fotos"
+        : areaScopeLabel;
+    const label = [
+      source,
+      travel || !region ? undefined : regionName,
+      describeMapDates(chosen.from_date, chosen.to_date),
+      chosen.album_id && selectedAlbum?.name,
+      chosen.favorites_only && "Favoriten",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    setSaveSelection({
+      selection: chosen,
+      label,
+      ...(travel && {
+        initialName: trip?.title || `Reise ${tripDays[0] || queryFrom}`.trim(),
+        journey: {
+          detail: journeyDetail,
+          from_date: tripDays[0],
+          to_date: tripDays[tripDays.length - 1],
+          arrival_included: trip?.includeArrival,
+          departure_included: trip?.includeDeparture,
+        },
+      }),
+    });
   };
   const tripDays = useMemo(
     () => journey?.stops.flatMap((stop) => [stop.start.slice(0, 10), stop.end.slice(0, 10)]).sort(),
@@ -1656,10 +1688,7 @@ const MapPage: React.FC<Props> = ({
           In Bilder öffnen
         </button>
       )}
-      <button
-        type="button"
-        onClick={(event) => openAlbumPicker(event.currentTarget, selection, imageTotal)}
-      >
+      <button type="button" onClick={(event) => openAlbumPicker(event.currentTarget, selection)}>
         Zum Album hinzufügen
       </button>
       {!isJourney && region && (
@@ -1742,9 +1771,7 @@ const MapPage: React.FC<Props> = ({
             <button
               type="button"
               data-help-anchor="map-save-trip"
-              onClick={(event) =>
-                openAlbumPicker(event.currentTarget, journeySelection, journey.photo_count, true)
-              }
+              onClick={(event) => openAlbumPicker(event.currentTarget, journeySelection, true)}
             >
               Reisealbum erstellen
             </button>
@@ -1773,8 +1800,7 @@ const MapPage: React.FC<Props> = ({
         if (choosingHelpTrip && next && next.trip.id !== trip?.trip.id) onHelpTripSelected?.();
       }}
       onSave={(opener) => {
-        if (journeySelection && journey)
-          openAlbumPicker(opener, journeySelection, journey.photo_count, true);
+        if (journeySelection && journey) openAlbumPicker(opener, journeySelection, true);
       }}
     />
   );
@@ -2020,19 +2046,19 @@ const MapPage: React.FC<Props> = ({
             data-help-anchor="map-filters"
             aria-expanded={filtersOpen}
             aria-controls="gps-map-filters"
+            aria-describedby={activeFilterCount ? "gps-map-active-filters" : undefined}
             onClick={() => {
               setFiltersOpen(!filtersOpen);
               setSelectionOpen(false);
             }}
           >
             Kartenfilter
+            {activeFilterCount > 0 && <span aria-hidden="true"> ({activeFilterCount})</span>}
           </button>
           <button
             type="button"
             ref={selectionButton}
             className="gps-page__filter-button"
-            data-filtered={hasFilters || undefined}
-            aria-describedby={hasFilters ? "gps-map-active-filters" : undefined}
             data-help-anchor="map-selection"
             aria-expanded={selectionOpen}
             aria-controls="gps-map-selection"
@@ -2043,12 +2069,26 @@ const MapPage: React.FC<Props> = ({
           >
             Auswahl
           </button>
-          {hasFilters && (
+          {activeFilterCount > 0 && (
             <span id="gps-map-active-filters" hidden>
-              Filter sind aktiv.
+              {countWithLabel(activeFilterCount, "Filter aktiv", "Filter aktiv")}
             </span>
           )}
         </div>
+      )}
+      {compactLayout && !selectionOpen && (
+        <p className="gps-page__compact-scope">
+          {[
+            isJourney ? trip?.title || "Verlauf" : areaScopeLabel,
+            regionName,
+            dateLabel,
+            selectedAlbum?.name,
+            favoritesOnly && "Favoriten",
+            selectionCount,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
       )}
 
       <section
@@ -2828,31 +2868,12 @@ const MapPage: React.FC<Props> = ({
       )}
       {active && saveSelection && (
         <AlbumPickerDialog
-          selection={
-            saveSelection.selection.bounds || !saveSelection.selection.image_ids
-              ? saveSelection.selection
-              : undefined
-          }
-          imageIds={saveSelection.selection.bounds ? undefined : saveSelection.selection.image_ids}
-          photoCount={saveSelection.count}
-          initialName={
-            saveSelection.travel
-              ? trip?.title || `Reise ${tripDays?.[0] || queryFrom}`.trim()
-              : undefined
-          }
-          journey={
-            saveSelection.travel
-              ? {
-                  detail: journeyDetail,
-                  from_date: tripDays?.[0],
-                  to_date: tripDays?.[tripDays.length - 1],
-                  arrival_included: trip?.includeArrival,
-                  departure_included: trip?.includeDeparture,
-                }
-              : undefined
-          }
+          selection={saveSelection.selection}
+          scopeLabel={saveSelection.label}
+          initialName={saveSelection.initialName}
+          journey={saveSelection.journey}
           onSaved={(savedAlbum) => {
-            if (!saveSelection.travel) return;
+            if (!saveSelection.journey) return;
             setSavedTrip({
               album: savedAlbum,
               book: { ...makePhotobookOpening(savedAlbum), scopeTitle: savedAlbum.name },

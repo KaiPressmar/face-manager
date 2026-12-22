@@ -5,8 +5,8 @@ from __future__ import annotations
 import heapq
 import json
 import logging
-import shutil
 import os
+import shutil
 import sqlite3
 import stat
 import struct
@@ -32,11 +32,13 @@ from ..models.semantic_model import SemanticModelBusy
 from ..models.visual_model import VisualModelUnavailable
 from .catalog_visibility import register_catalog_functions, visible_photo_sql
 from .geo_query import GeoPhotoSelection, photo_selection_sql
+from .image_listing import active_photo_people_sql
+from .person_names import normalize_person_name_key
+from .photo_identity import RegisteredPhotoChanged, file_identity, matches_file_identity, open_registered_photo
 from .photo_index_changes import read_changes, read_state
 from .photo_work import MAX_PHOTO_WORKERS
 from .source_retry_scope import photo_source_scope
 from .visual_vector_cache import VectorMatrix, VisualVectorCache, build_matrix, rank_matrix
-from .photo_identity import RegisteredPhotoChanged, file_identity, matches_file_identity, open_registered_photo
 
 logger = logging.getLogger(__name__)
 MAX_IMAGE_PIXELS = 40_000_000
@@ -269,6 +271,7 @@ def _photo_variant_scores(fingerprints: list[bytes | None], query: bytes) -> np.
 class PhotoSearchScope:
     selection: GeoPhotoSelection
     person_id: int | None = None
+    person_names: tuple[str, ...] = ()
 
     def sql(self) -> tuple[str, list]:
         # The registered library and index queries use the table name as alias.
@@ -280,6 +283,10 @@ class PhotoSearchScope:
                 WHERE f.image_id = image.id AND c.person_id = ? AND f.review_status = ?
             )""")
             params.extend((self.person_id, schema.FACE_REVIEW_STATUS_ACTIVE))
+        if self.person_names:
+            people_sql, people_params = active_photo_people_sql("image.id", self.person_names)
+            filters.append(people_sql)
+            params.extend(people_params)
         return " AND ".join(filters), params
 
     def sources(self) -> tuple[str, list, PhotoSearchScope]:
@@ -627,6 +634,7 @@ class VisualSearchService:
                 with closing(sqlite3.connect(database_uri, uri=True, timeout=0.3)) as conn:
                     conn.row_factory = sqlite3.Row
                     register_catalog_functions(conn)
+                    conn.create_function("person_name_key", 1, normalize_person_name_key, deterministic=True)
                     yield conn
             except sqlite3.OperationalError as error:
                 if sqlite_is_busy(error):
@@ -2188,7 +2196,7 @@ class VisualSearchService:
         if eligible_ids is None:
             return ()
         if isinstance(eligible_ids, PhotoSearchScope):
-            return (eligible_ids.selection, eligible_ids.person_id)
+            return (eligible_ids.selection, eligible_ids.person_id, eligible_ids.person_names)
         return None
 
     def _remember(self, cache: OrderedDict, key, value, limit: int) -> None:

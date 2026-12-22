@@ -343,6 +343,37 @@ module.exports = async function semanticSearchFlow(browser, errors, newPage, web
       "All matches open, not only the revealed ones",
     );
     await page.getByRole("button", { name: "Treffer der Inhaltssuche entfernen" }).waitFor();
+    assert.equal(await page.evaluate(() => window.faceManagerBack()), true);
+    await page.getByRole("button", { name: "Albumfilter entfernen" }).waitFor();
+    await page.getByRole("button", { name: "Aufnahmezeitraum entfernen" }).waitFor();
+    assert.equal(
+      await page.getByRole("button", { name: "Treffer der Inhaltssuche entfernen" }).count(),
+      0,
+      "Returning restores the search origin, not a combination of origin filters and result IDs",
+    );
+
+    // Applying a filename query is not silently allowed to widen the next model query.
+    const gallerySearch = page.getByRole("searchbox", { name: "Fotos suchen" });
+    await gallerySearch.fill(first.filename);
+    await gallerySearch.press("Enter");
+    await modes.press("Enter");
+    await opener.press("Enter");
+    const scope = dialog.getByRole("combobox", { name: "Suchbereich", exact: true });
+    await dialog
+      .getByText("Nicht anwendbare Filter der Bilderansicht: Dateiname oder Pfad.")
+      .waitFor();
+    assert.equal(await scope.inputValue(), "");
+    await field.fill("Wasser");
+    assert.equal(
+      await dialog.getByRole("button", { name: "Nach Inhalt suchen" }).isDisabled(),
+      true,
+    );
+    await scope.selectOption("scope");
+    await dialog.getByRole("button", { name: "Nach Inhalt suchen" }).click();
+    await dialog.getByRole("heading", { name: "Treffer", exact: true }).waitFor();
+    assert.equal(query.album_id, albumId);
+    assert.equal(query.from_date, "2000-01-01");
+    await dialog.getByRole("button", { name: "Schließen", exact: true }).click();
 
     await page.route("**/api/imports", (route) =>
       route.request().method() === "POST"

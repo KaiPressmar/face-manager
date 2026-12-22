@@ -164,6 +164,7 @@
   opacity: 1;
 }
 
+.app-shell.app-shell--task .topbar-import-button,
 .app-shell--photos:has(.collection-start) .topbar-import-button,
 .app-shell--photos:has(.photo-selection-toolbar) .topbar-import-button {
   border-color: transparent;
@@ -171,6 +172,7 @@
   color: var(--theme-text);
 }
 
+.app-shell.app-shell--task .topbar-import-button:hover:not(:disabled),
 .app-shell--photos:has(.collection-start) .topbar-import-button:hover,
 .app-shell--photos:has(.photo-selection-toolbar) .topbar-import-button:hover {
   border-color: transparent;

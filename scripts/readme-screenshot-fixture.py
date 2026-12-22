@@ -172,7 +172,7 @@ def fetch_models(cache: Path) -> dict:
     from backend.models import semantic_model, visual_model
 
     cache.mkdir(parents=True, exist_ok=True)
-    archive = download(semantic_model._DOWNLOAD_URL, cache / "semantic-model.zip")
+    archive = download(semantic_model.SEMANTIC_ARCHIVE_URL, cache / "semantic-model.zip")
     checkpoint = download(visual_model._CHECKPOINT_URL, cache / "visual-checkpoint.pth")
     return {"semantic": archive, "visual": checkpoint}
 

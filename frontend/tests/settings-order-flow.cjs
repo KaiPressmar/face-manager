@@ -32,6 +32,15 @@ async function settingsOrder(browser, errors, newPage, webBase) {
       .waitFor();
     await page.locator("#settings-erkennung .settings-advanced-tag").waitFor();
 
+    const taskSearch = page.getByRole("searchbox", { name: "Einstellungen finden" });
+    await taskSearch.fill("Backup");
+    await taskSearch.press("Enter");
+    await page
+      .getByRole("heading", { name: "Daten sichern und wiederherstellen" })
+      .and(page.locator(":focus"))
+      .waitFor();
+    assert.match(page.url(), /#\/einstellungen\/sicherung$/);
+
     // Editing the section in the address bar while on the page scrolls there (it used to be ignored).
     await page.evaluate(() => {
       location.hash = "#/einstellungen/dateinamen";

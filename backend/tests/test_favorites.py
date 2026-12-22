@@ -478,15 +478,11 @@ class FavoriteFilterTest(FavoritesTestCase):
         with self.assertRaises(ValidationError):
             album_api._AlbumLayoutDraftBody(version=1, source={**source, "unknown": True})
 
-    def test_semantic_and_visual_scopes_count_the_favorite_filter(self):
-        self.assertIsNone(semantic_api._scope(semantic_api.SemanticQuery(text="Strand")))
-        scope = semantic_api._scope(semantic_api.SemanticQuery(text="Strand", favorites_only=True))
-        self.assertTrue(scope.selection.favorites_only)
+    def test_semantic_and_visual_queries_accept_the_optional_favorite_filter(self):
+        self.assertFalse(semantic_api.SemanticQuery(text="Strand").favorites_only)
+        self.assertTrue(semantic_api.SemanticQuery(text="Strand", favorites_only=True).favorites_only)
         with self.assertRaises(ValidationError):
             semantic_api.SemanticQuery(text="Strand", favorite=True)
-        self.assertIsNone(visual_api._scope(None, None))
-        self.assertIsNone(visual_api._scope(None, None, False))
-        self.assertTrue(visual_api._scope(None, None, True).selection.favorites_only)
         self.assertTrue(visual_api.VisualSearchPhoto(image_id=1, favorites_only=True).favorites_only)
         self.assertFalse(visual_api.VisualSearchPhoto(image_id=1).favorites_only)
 

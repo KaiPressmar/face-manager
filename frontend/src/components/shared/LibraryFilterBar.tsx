@@ -84,6 +84,7 @@ interface LibraryFilterBarProps {
   onFaceStatusesChange?: (statuses: string[]) => void;
   onResetFilters?: () => void;
   photoSearch?: React.ReactNode;
+  photoSelectionActive?: boolean;
   actions?: React.ReactNode;
   photoTools?: React.ReactNode;
   activeFilters?: React.ReactNode;
@@ -112,6 +113,7 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
   onFaceStatusesChange,
   onResetFilters,
   photoSearch,
+  photoSelectionActive = false,
   actions,
   photoTools,
   activeFilters,
@@ -349,10 +351,35 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
       )}
     </div>
   );
+  const filterToggle = (
+    <button
+      ref={filtersToggle}
+      type="button"
+      className="filter-bar__control filter-bar__toggle"
+      data-help-anchor={photoPanel ? "photo-filters" : undefined}
+      aria-label="Filter und Sortierung"
+      aria-expanded={filtersOpen}
+      aria-controls={filtersId}
+      aria-description={
+        activeFilterCount > 0
+          ? countWithLabel(activeFilterCount, "aktiver Filter", "aktive Filter")
+          : undefined
+      }
+      onClick={() => setFiltersOpen((open) => !open)}
+    >
+      <span className="filter-bar__toggle-label">Filter und Sortierung</span>
+      <span className="filter-bar__toggle-label--compact">Filter</span>
+      {activeFilterCount > 0 && <b aria-hidden="true">{activeFilterCount}</b>}
+    </button>
+  );
 
   return (
     <section
-      className={photoPanel ? "filter-bar filter-bar--photos" : "filter-bar"}
+      className={
+        photoPanel
+          ? `filter-bar filter-bar--photos${photoSelectionActive ? " filter-bar--selecting" : ""}`
+          : "filter-bar"
+      }
       aria-label="Suche und Filter"
       onKeyDown={
         filtersOpen
@@ -380,26 +407,19 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
         {!photoPanel && result}
 
         <div className="filter-bar__actions">
-          {actions}
-          <button
-            ref={filtersToggle}
-            type="button"
-            className="filter-bar__control filter-bar__toggle"
-            data-help-anchor={photoPanel ? "photo-filters" : undefined}
-            aria-label="Filter und Sortierung"
-            aria-expanded={filtersOpen}
-            aria-controls={filtersId}
-            aria-description={
-              activeFilterCount > 0
-                ? countWithLabel(activeFilterCount, "aktiver Filter", "aktive Filter")
-                : undefined
-            }
-            onClick={() => setFiltersOpen((open) => !open)}
-          >
-            <span className="filter-bar__toggle-label">Filter und Sortierung</span>
-            <span className="filter-bar__toggle-label--compact">Filter</span>
-            {activeFilterCount > 0 && <b aria-hidden="true">{activeFilterCount}</b>}
-          </button>
+          {photoPanel ? (
+            <>
+              {filterToggle}
+              <div className="filter-bar__browse-actions" hidden={photoSelectionActive}>
+                {actions}
+              </div>
+            </>
+          ) : (
+            <>
+              {actions}
+              {filterToggle}
+            </>
+          )}
         </div>
         {photoPanel && (
           <div className="filter-bar__matching">
@@ -421,7 +441,7 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
         <div className="filter-bar__panel-header">
           <strong>Filter und Sortierung</strong>
           <button type="button" className="filter-bar__control" onClick={dismissFilters}>
-            Fertig
+            Schließen
           </button>
         </div>
         <div className="filter-bar__tools">

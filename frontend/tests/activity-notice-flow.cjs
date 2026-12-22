@@ -306,6 +306,11 @@ async function liveAndSystemTasks(browser, errors, newPage, webBase, width, heig
       { topic, body },
     );
   await page.route("**/api/imports", (route) => route.fulfill({ json: emptyQueue }));
+  // The earlier real import can schedule a delayed path scan. Its initial HTTP snapshot
+  // would otherwise affect this test even though background events are mocked.
+  await page.route("**/api/maintenance/image-paths", (route) =>
+    route.fulfill({ json: { status: "idle" } }),
+  );
   try {
     await page.goto(webBase + "/#/bilder");
     const trigger = page.locator(".activity-center__trigger");

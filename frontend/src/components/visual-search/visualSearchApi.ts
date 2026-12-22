@@ -108,7 +108,14 @@ export interface VisualSearchResult {
 
 type SettingsChange = { enabled: boolean } | { paused: boolean };
 type SearchSource = { imageId: number } | { file: File };
-type SearchScope = { albumId?: string; personId?: number; favoritesOnly?: true };
+export type VisualSearchFilter = {
+  albumId?: string;
+  personId?: number;
+  personNames?: readonly string[];
+  fromDate?: string;
+  toDate?: string;
+  favoritesOnly?: true;
+};
 
 export class VisualReferencePendingError extends Error {}
 
@@ -152,17 +159,23 @@ export const clearVisualSearchIndex = (signal?: AbortSignal) =>
 
 export function searchSimilarPhotos(
   source: SearchSource,
-  scope?: SearchScope,
+  scope?: VisualSearchFilter,
   signal?: AbortSignal,
 ) {
   const fallback = "Ähnliche Fotos konnten nicht gesucht werden.";
   const albumId = scope?.albumId;
   const personId = scope?.personId;
+  const personNames = scope?.personNames;
+  const fromDate = scope?.fromDate;
+  const toDate = scope?.toDate;
   const favoritesOnly = scope?.favoritesOnly ? true : undefined;
   if ("file" in source) {
     const params = new URLSearchParams();
     if (albumId) params.set("album_id", albumId);
     if (personId !== undefined) params.set("person_id", String(personId));
+    for (const person of personNames ?? []) params.append("person_names", person);
+    if (fromDate) params.set("from_date", fromDate);
+    if (toDate) params.set("to_date", toDate);
     if (favoritesOnly) params.set("favorites_only", "true");
     const query = params.size ? `?${params}` : "";
     return visualRequest<VisualSearchResult>(`/example${query}`, fallback, {
@@ -179,6 +192,9 @@ export function searchSimilarPhotos(
       image_id: source.imageId,
       album_id: albumId,
       person_id: personId,
+      person_names: personNames,
+      from_date: fromDate,
+      to_date: toDate,
       favorites_only: favoritesOnly,
     }),
     signal,

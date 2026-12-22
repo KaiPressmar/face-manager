@@ -189,6 +189,17 @@
   flex: 0 1 auto;
 }
 
+.filter-bar__browse-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--toolbar-gap);
+}
+
+.filter-bar__browse-actions[hidden] {
+  display: none;
+}
+
 .app-shell--photos .photo-selection-toolbar {
   position: sticky;
   inset-block-start: 0;
@@ -528,30 +539,47 @@
 }
 
 :root[data-workspace-tight] .app-shell--photos .filter-bar.filter-bar--photos {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr) max-content;
   grid-template-areas:
-    "search search"
+    "search toggle"
+    "actions matching";
+  gap: 0.35rem 0.5rem;
+  align-items: center;
+}
+
+:root[data-workspace-tight]
+  .app-shell--photos
+  .filter-bar.filter-bar--photos:not(.filter-bar--selecting):has(.library-active-filters) {
+  grid-template-areas:
+    "search toggle"
     "actions actions"
     "matching matching";
-  gap: 0.35rem 0.5rem;
+}
+
+:root[data-workspace-tight] .app-shell--photos .filter-bar.filter-bar--selecting {
+  grid-template-areas:
+    "search toggle"
+    "matching matching";
 }
 
 :root[data-workspace-tight] .filter-bar--photos .photo-library-search {
   grid-area: search;
 }
 
-:root[data-workspace-tight] .app-shell--photos .filter-bar--photos > .filter-bar__controls {
+:root[data-workspace-tight]
+  .app-shell--photos
+  .filter-bar--photos
+  :is(.filter-bar__controls, .filter-bar__actions) {
   display: contents;
 }
-:root[data-workspace-tight] .filter-bar--photos .filter-bar__actions {
+:root[data-workspace-tight] .filter-bar--photos .filter-bar__browse-actions {
   grid-area: actions;
-  gap: 0.35rem;
+  gap: 0.25rem;
 }
 
-:root[data-workspace-tight] .filter-bar--photos .filter-bar__actions > button {
-  flex: 1 1 auto;
-  justify-content: center;
-  padding-inline: 0.5rem;
+:root[data-workspace-tight] .filter-bar--photos .filter-bar__toggle {
+  grid-area: toggle;
+  justify-self: end;
 }
 
 :root[data-workspace-tight] .app-shell--photos .filter-bar--photos > .filter-bar__panel {
@@ -561,6 +589,21 @@
 
 :root[data-workspace-tight] .filter-bar--photos .filter-bar__matching {
   grid-area: matching;
+}
+
+:root[data-workspace-tight]
+  .filter-bar--photos:not(.filter-bar--selecting):not(:has(.library-active-filters))
+  .filter-bar__matching {
+  justify-self: end;
+  max-inline-size: min(7rem, 27vw);
+}
+
+:root[data-workspace-tight] .filter-bar--photos .photo-library-select__noun {
+  display: none;
+}
+
+:root[data-workspace-tight] .filter-bar--photos .photo-library-select {
+  text-transform: capitalize;
 }
 :root[data-workspace-tight] .filter-bar--photos .filter-bar__toggle-label {
   display: none;
@@ -608,8 +651,12 @@
   .app-shell--photos
   .photo-library-search
   :is(.filter-bar__control, .filter-bar__search),
-:root[data-workspace-tight] .app-shell--photos .filter-bar--photos .filter-bar__actions > button {
+:root[data-workspace-tight]
+  .app-shell--photos
+  .filter-bar--photos
+  :is(.filter-bar__toggle, .filter-bar__browse-actions > button) {
   min-height: 44px;
+  padding-inline: 0.5rem;
 }
 
 @media (max-width: 400px) {

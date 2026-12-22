@@ -162,6 +162,12 @@
 
 .visual-search-dialog__scope select {
   padding: 4px 8px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.visual-search-dialog__scope p {
+  grid-column: 1 / -1;
 }
 
 .visual-search-dialog__pair {
@@ -294,7 +300,12 @@
   gap: var(--toolbar-gap, 8px) 12px;
 }
 .semantic-search-form:has(select) {
-  grid-template-columns: minmax(0, 1fr) minmax(0, max-content) max-content;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) max-content;
+}
+
+.semantic-search-form .visual-search-dialog__scope {
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0;
 }
 
 .semantic-search-form label {

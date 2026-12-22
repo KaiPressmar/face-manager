@@ -678,32 +678,6 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
           aria-label="Bilddetails"
           hidden={!detailsOpen}
         >
-          <label className="gallery-details__preference">
-            <input
-              type="checkbox"
-              checked={rememberDetails}
-              onChange={(event) =>
-                setPreference("photo_gallery_details_open", event.target.checked)
-              }
-            />
-            Details beim Öffnen anzeigen
-          </label>
-          <label className="gallery-details__preference gallery-details__width">
-            Breite der Bilddetails
-            <select
-              value={detailsWidth}
-              onChange={(event) => {
-                const width = event.currentTarget.value;
-                if (width === "narrow" || width === "medium" || width === "wide") {
-                  setPreference("photo_gallery_details_width", width);
-                }
-              }}
-            >
-              <option value="narrow">Schmal</option>
-              <option value="medium">Mittel</option>
-              <option value="wide">Breit</option>
-            </select>
-          </label>
           {(capturedLabel || (imageWidth && imageHeight) || photoLocation) && (
             <dl className="gallery-facts">
               {capturedLabel && (
@@ -745,14 +719,6 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
             </dl>
           )}
           <div className="gallery-actions">
-            <button
-              type="button"
-              className={showFaces ? "gallery-action--active" : ""}
-              aria-pressed={showFaces}
-              onClick={() => setShowFaces((current) => !current)}
-            >
-              Gesichtsrahmen
-            </button>
             <button type="button" onClick={copyImage} disabled={!originalSize}>
               Bild kopieren
             </button>
@@ -849,6 +815,45 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
               ))}
             </div>
           )}
+          <details className="gallery-details__view">
+            <summary>Darstellung</summary>
+            <div className="gallery-actions">
+              <button
+                type="button"
+                className={showFaces ? "gallery-action--active" : ""}
+                aria-pressed={showFaces}
+                onClick={() => setShowFaces((current) => !current)}
+              >
+                Gesichtsrahmen
+              </button>
+            </div>
+            <label className="gallery-details__preference">
+              <input
+                type="checkbox"
+                checked={rememberDetails}
+                onChange={(event) =>
+                  setPreference("photo_gallery_details_open", event.target.checked)
+                }
+              />
+              Details beim Öffnen anzeigen
+            </label>
+            <label className="gallery-details__preference gallery-details__width">
+              Breite der Bilddetails
+              <select
+                value={detailsWidth}
+                onChange={(event) => {
+                  const width = event.currentTarget.value;
+                  if (width === "narrow" || width === "medium" || width === "wide") {
+                    setPreference("photo_gallery_details_width", width);
+                  }
+                }}
+              >
+                <option value="narrow">Schmal</option>
+                <option value="medium">Mittel</option>
+                <option value="wide">Breit</option>
+              </select>
+            </label>
+          </details>
           {onDelete && !sequence && (
             <div className="gallery-danger-zone">
               <button

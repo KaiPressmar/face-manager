@@ -13,6 +13,40 @@
   letter-spacing: -0.04em;
 }
 
+.settings-task-search {
+  max-inline-size: 24rem;
+  margin-block-start: 12px;
+}
+
+.settings-task-search label {
+  display: grid;
+  gap: 5px;
+  color: var(--text-muted);
+  font-size: var(--font-control);
+}
+
+.settings-task-search input {
+  min-block-size: 40px;
+  min-inline-size: 0;
+  padding-inline: 10px;
+  border: 1px solid var(--theme-control-border);
+  border-radius: var(--radius-sm);
+  background: var(--theme-panel);
+  color: var(--text);
+  font: inherit;
+}
+
+.settings-task-search input:focus-visible {
+  outline: 2px solid var(--theme-focus);
+  outline-offset: 2px;
+}
+
+.settings-task-search ul {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
 .settings-page .settings-nav {
   gap: 4px;
   padding: 0;
