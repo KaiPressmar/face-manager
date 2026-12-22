@@ -11,13 +11,27 @@ module.exports = async function modelSetupFlow(browser, errors, newPage, webBase
   let finishFace, finishVisual;
   const faceTransfer = new Promise((resolve) => { finishFace = resolve; });
   const visualTransfer = new Promise((resolve) => { finishVisual = resolve; });
-  const receipt = (operation) => ({ id: operation.id, method: operation.method, state: 'completed', finished_at: new Date().toISOString() });
+  const receipt = (operation) => ({
+    id: operation.id, request_id: operation.request_id, method: operation.method,
+    state: 'completed', finished_at: new Date().toISOString(),
+  });
   const semanticStatus = () => ({
     enabled: false, paused: false, indexed: 0, total: 0, unavailable: 0, limit: 50000,
     state: 'disabled', model_installed: semanticInstalled, model_health: semanticInstalled ? 'ready' : 'missing',
     model_bytes: 377366538, model_download_url: 'https://example.invalid/siglip.zip', encoder_version: 'fixture',
   });
   try {
+    // Simulate a lost POST response without emitting an unrelated browser console failure.
+    await page.addInitScript(() => {
+      const fetch = window.fetch.bind(window);
+      window.fetch = async (input, init) => {
+        const response = await fetch(input, init);
+        if (typeof input === 'string' && input.endsWith('/api/setup/face-model/import')) {
+          throw new TypeError('Fixture: lost import response');
+        }
+        return response;
+      };
+    });
     await page.route('**/api/updates/check?**', (route) => route.fulfill({ json: { update_available: false } }));
     await page.route('**/api/images?**', (route) => route.fulfill({
       json: { items: [], total: 0, offset: 0, limit: 40, has_more: false, available_persons: [] },
@@ -28,11 +42,14 @@ module.exports = async function modelSetupFlow(browser, errors, newPage, webBase
       assert.equal(request.method(), 'POST');
       assert.equal(request.headers()['x-face-model-authorized'], 'true');
       assert.equal(request.headers()['content-type'], 'application/zip');
+      const requestId = request.headers()['x-model-setup-request-id'];
+      assert.match(requestId, /^[0-9a-f]{32}$/);
       actions.push('face');
-      faceOperation = { id: 'face-fixture', state: 'running', method: 'file', phase: 'uploading', received_bytes: 4000, total_bytes: 8000 };
+      faceOperation = {
+        id: 'face-fixture', request_id: requestId, state: 'running',
+        method: 'file', phase: 'uploading', received_bytes: 4000, total_bytes: 8000,
+      };
       await faceTransfer;
-      faceInstalled = true;
-      faceOperation = receipt(faceOperation);
       return route.fulfill({ json: { installed: true } });
     });
     await page.route('**/api/setup/visual-model', (route) => route.fulfill({ json: { installed: visualInstalled, operation: visualOperation } }));
@@ -85,6 +102,19 @@ module.exports = async function modelSetupFlow(browser, errors, newPage, webBase
     await page.getByRole('navigation', { name: 'Daten und Wartung' }).getByRole('button', { name: 'Modelle', exact: true }).click();
     const face = page.getByRole('region', { name: 'Gesichtserkennung', exact: true });
     await face.waitFor();
+    await face.getByLabel('Gesichtsmodell (ZIP)').waitFor({ state: 'attached' });
+    // Settings is already observing an idle model when a second client starts work.
+    faceOperation = { id: 'external-face', state: 'running', method: 'file', phase: 'verifying' };
+    await page.getByRole('button', { name: /^Aktivitäten(?:$| \()/ }).click();
+    const panel = page.getByRole('region', { name: 'Aktivitäten', exact: true });
+    const external = panel.locator('[data-activity-task="model-package:external-face"]');
+    await external.getByText('Modellpaket wird geprüft …', { exact: true }).waitFor();
+    faceOperation = {
+      ...receipt(faceOperation), state: 'failed', error: 'Vorherige Einrichtung abgebrochen.',
+    };
+    await external.getByText('Nicht abgeschlossen', { exact: true }).waitFor();
+    await panel.getByRole('button', { name: 'Aktivitäten schließen' }).click();
+
     const upload = face.getByRole('button', { name: 'Gesichtsmodell importieren' });
     await face.getByLabel('Gesichtsmodell (ZIP)').setInputFiles({
       name: 'fixture.zip', mimeType: 'application/zip', buffer: Buffer.from('mock archive'),
@@ -94,7 +124,6 @@ module.exports = async function modelSetupFlow(browser, errors, newPage, webBase
     await upload.click();
     await face.getByRole('progressbar', { name: 'Modellübertragung' }).waitFor();
     await face.getByRole('button', { name: 'In Aktivitäten ansehen', exact: true }).click();
-    const panel = page.getByRole('region', { name: 'Aktivitäten', exact: true });
     const activity = panel.locator('[data-activity-task="model-package:face-fixture"]');
     await activity.and(page.locator(':focus')).waitFor();
     assert.equal(await activity.getByRole('progressbar').getAttribute('aria-valuenow'), '50');
@@ -103,6 +132,17 @@ module.exports = async function modelSetupFlow(browser, errors, newPage, webBase
     await activity.getByText('Modell wird installiert …', { exact: true }).waitFor();
     assert.equal(await activity.getByRole('progressbar').count(), 0);
     finishFace();
+    const warning = face.getByText('Die Verbindung wurde unterbrochen.', { exact: false });
+    await warning.waitFor();
+    const confirmed = receipt(faceOperation);
+    faceInstalled = true;
+    faceOperation = { ...confirmed, id: 'other-receipt', request_id: '0'.repeat(32) };
+    const otherReceipt = panel.locator('[data-activity-task="model-package:other-receipt"]');
+    await otherReceipt.getByText('Installiert', { exact: true }).waitFor();
+    assert.equal(await warning.isVisible(), true, 'An unrelated successful receipt must not hide a transfer warning.');
+    faceOperation = confirmed;
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await warning.waitFor({ state: 'hidden' });
     await face.getByText('Modell installiert.', { exact: true }).waitFor();
     await activity.getByText('Installiert', { exact: true }).waitFor();
     await face.getByText('Berechtigtes ZIP-Paket importieren', { exact: true }).waitFor();

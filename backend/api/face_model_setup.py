@@ -29,7 +29,7 @@ def create_face_model_setup_router() -> APIRouter:
     @router.get("")
     def get_status(response: Response):
         response.headers["Cache-Control"] = "no-store"
-        return {**face_model_status(), **activity.snapshot()}
+        return activity.status(lambda: face_model_status()["installed"])
 
     @router.post("/import")
     async def upload_model(request: Request):
@@ -48,7 +48,7 @@ def create_face_model_setup_router() -> APIRouter:
             raise HTTPException(409, "Das Gesichtsmodell wird bereits installiert.")
         try:
             expected = int(length) if length is not None else None
-            activity.begin("file", "uploading", expected)
+            activity.begin("file", "uploading", expected, request_id=request.headers.get("x-model-setup-request-id"))
             data_root = get_data_root()
             data_root.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryFile(dir=data_root) as archive:

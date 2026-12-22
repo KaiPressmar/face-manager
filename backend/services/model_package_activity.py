@@ -1,5 +1,7 @@
 """Keep the last observed model setup operation available to all local views."""
 
+import re
+from collections.abc import Callable
 from datetime import datetime, timezone
 from threading import Lock
 from uuid import uuid4
@@ -10,15 +12,30 @@ class ModelPackageActivity:
         self._lock = Lock()
         self._snapshot: dict | None = None
 
-    def snapshot(self) -> dict:
+    def status(self, check_installed: Callable[[], bool]) -> dict:
+        # A phase update mutates the current record; starting or finishing
+        # replaces it. Only repeat the filesystem probe if the record changed.
         with self._lock:
-            return {"operation": self._snapshot.copy()} if self._snapshot else {}
+            previous = self._snapshot
+        installed = check_installed()
+        with self._lock:
+            current = self._snapshot
+            operation = current.copy() if current else None
+        if current is not previous:
+            # Keep this snapshot even if a further operation starts during the
+            # one retry. Do not pair a new completion with an earlier probe.
+            installed = check_installed()
+        return {"installed": installed, **({"operation": operation} if operation else {})}
 
-    def begin(self, method: str, phase: str, total_bytes: int | None = None) -> None:
+    def begin(self, method: str, phase: str, total_bytes: int | None = None, *, request_id: str | None = None) -> None:
+        correlation = {}
+        if request_id is not None and len(request_id) == 32 and re.fullmatch(r"[0-9a-f]{32}", request_id):
+            correlation["request_id"] = request_id
         with self._lock:
             self._snapshot = {
                 "id": uuid4().hex, "method": method, "state": "running", "phase": phase,
                 "received_bytes": 0 if total_bytes else None, "total_bytes": total_bytes,
+                **correlation,
             }
 
     def progress(self, phase: str, received_bytes: int | None = None, total_bytes: int | None = None) -> None:
@@ -35,4 +52,5 @@ class ModelPackageActivity:
                 "state": "failed" if error else "completed",
                 "finished_at": datetime.now(timezone.utc).isoformat(),
                 **({"error": error} if error else {}),
+                **({"request_id": self._snapshot["request_id"]} if "request_id" in self._snapshot else {}),
             }

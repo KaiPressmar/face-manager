@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from backend.api.visual_model_setup import create_visual_model_setup_router
 from backend.models import visual_model
 from backend.models.visual_model import VisualModelUnavailable, load_visual_encoder, visual_model_installed
+from backend.services.model_package_activity import ModelPackageActivity
 
 
 class VisualModelSetupTests(unittest.TestCase):
@@ -31,6 +32,7 @@ class VisualModelSetupTests(unittest.TestCase):
         app.include_router(create_visual_model_setup_router(data, wake))
         client = TestClient(app)
         route = "/api/setup/visual-model"
+        request_id = "a" * 32
         observed_ids = []
 
         def download(root, progress):
@@ -42,6 +44,7 @@ class VisualModelSetupTests(unittest.TestCase):
                 self.assertEqual(response.headers["Cache-Control"], "no-store")
                 operation = response.json()["operation"]
                 self.assertEqual((operation["state"], operation["phase"]), ("running", phase))
+                self.assertEqual(operation["request_id"], request_id)
                 observed_ids.append(operation["id"])
 
         with patch("backend.api.visual_model_setup.visual_model_installed", return_value=False), patch(
@@ -50,13 +53,33 @@ class VisualModelSetupTests(unittest.TestCase):
             self.assertEqual(client.get(route).json(), {"installed": False})
             self.assertEqual(client.post(f"{route}/download").status_code, 400)
             install.assert_not_called()
-            response = client.post(f"{route}/download", headers={"X-Model-Setup": "1"})
+            response = client.post(f"{route}/download", headers={
+                "X-Model-Setup": "1", "X-Model-Setup-Request-Id": request_id,
+            })
             self.assertEqual(response.json(), {"installed": True})
             install.assert_called_once()
             wake.assert_called_once_with()
             receipt = client.get(route).json()["operation"]
             self.assertEqual(receipt["state"], "completed")
+            self.assertEqual(receipt["request_id"], request_id)
+            self.assertNotEqual(receipt["id"], request_id)
             self.assertEqual(observed_ids, [receipt["id"]] * 4)
+
+    def test_completion_during_status_probe_checks_installation_again(self):
+        activity = ModelPackageActivity()
+        activity.begin("download", "installing")
+
+        def finish_during_first_check():
+            if check_installed.call_count == 1:
+                activity.finish()
+                return False
+            return True
+
+        check_installed = Mock(side_effect=finish_during_first_check)
+        status = activity.status(check_installed)
+        self.assertTrue(status["installed"])
+        self.assertEqual(status["operation"]["state"], "completed")
+        self.assertEqual(check_installed.call_count, 2)
 
     def test_reports_measured_transfer_then_checks_and_publishes_weights(self):
         weights = b"fixture tensor bytes"

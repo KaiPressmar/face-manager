@@ -77,6 +77,7 @@ class FaceModelSetupTest(unittest.TestCase):
     def test_active_import_reports_its_phase_and_rejects_a_second_request(self):
         url = "/api/setup/face-model"
         body = self.archive().getvalue()
+        request_id = "1" * 32
         observed = []
 
         def capture_phase(phase):
@@ -84,6 +85,7 @@ class FaceModelSetupTest(unittest.TestCase):
             self.assertFalse(state["installed"])
             self.assertEqual(state["operation"]["state"], "running")
             self.assertEqual(state["operation"]["phase"], phase)
+            self.assertEqual(state["operation"]["request_id"], request_id)
             observed.append(state["operation"]["id"])
 
         def install(archive, on_publish):
@@ -98,10 +100,14 @@ class FaceModelSetupTest(unittest.TestCase):
             setup.install_face_model(archive, publish)
 
         with patch.object(api, "install_face_model", side_effect=install):
-            self.assertEqual(self.client.post(f"{url}/import", content=body, headers=self.headers).status_code, 200)
+            response = self.client.post(f"{url}/import", content=body, headers={
+                **self.headers, "X-Model-Setup-Request-Id": request_id,
+            })
+            self.assertEqual(response.status_code, 200)
         operation = self.client.get(url).json()["operation"]
         self.assertEqual(observed, [operation["id"], operation["id"]])
         self.assertEqual(operation["state"], "completed")
+        self.assertEqual(operation["request_id"], request_id)
 
     def test_requires_acknowledgement_and_limits_upload_during_streaming(self):
         url = "/api/setup/face-model/import"
@@ -110,12 +116,15 @@ class FaceModelSetupTest(unittest.TestCase):
         self.assertEqual(response.status_code, 422)
         self.assertFalse(self.root.exists())
         with patch.object(api, "FACE_MODEL_ARCHIVE_MAX_BYTES", 32):
-            response = self.client.post(url, content=iter([b"0" * 22, b"0" * 22]), headers=self.headers)
+            response = self.client.post(url, content=iter([b"0" * 22, b"0" * 22]), headers={
+                **self.headers, "X-Model-Setup-Request-Id": "not-a-correlation-id",
+            })
         self.assertEqual(response.status_code, 413)
         self.assertEqual(setup.face_model_status(), {"installed": False})
         failed = self.client.get("/api/setup/face-model").json()["operation"]
         self.assertEqual(failed["state"], "failed")
         self.assertEqual(failed["error"], response.json()["detail"])
+        self.assertNotIn("request_id", failed)
 
     def test_invalid_archive_cannot_change_active_model(self):
         setup.install_face_model(self.archive())

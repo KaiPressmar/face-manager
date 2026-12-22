@@ -20,16 +20,16 @@ def create_visual_model_setup_router(data_root, on_installed) -> APIRouter:
     @router.get("")
     def status(response: Response):
         response.headers["Cache-Control"] = "no-store"
-        return {"installed": visual_model_installed(data_root), **activity.snapshot()}
+        return activity.status(lambda: visual_model_installed(data_root))
 
     @router.post("/download")
-    def download(x_model_setup: str = Header(default="")):
+    def download(x_model_setup: str = Header(default=""), x_model_setup_request_id: str | None = Header(default=None)):
         if x_model_setup != "1":
             raise HTTPException(400, "Starte den Download unter „Modelle einrichten“.")
         if not transfer_lock.acquire(blocking=False):
             raise HTTPException(409, "Das Modell wird bereits heruntergeladen.")
         try:
-            activity.begin("download", "preparing")
+            activity.begin("download", "preparing", request_id=x_model_setup_request_id)
             download_visual_model(data_root, activity.progress)
             activity.finish()
         except (OSError, ValueError, zipfile.BadZipFile, KeyError) as error:
