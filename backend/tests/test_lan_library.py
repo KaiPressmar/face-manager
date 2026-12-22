@@ -82,7 +82,9 @@ class LanLibraryTests(unittest.TestCase):
 
     def _person(self):
         with closing(schema.get_conn()) as conn, conn:
-            conn.execute("INSERT INTO person(id,name,first_name,last_name) VALUES (7,'Anna Beispiel','Anna','Beispiel')")
+            conn.execute(
+                "INSERT INTO person(id,name,first_name,last_name) VALUES (7,'Anna Beispiel','Anna','Beispiel')"
+            )
             conn.execute("INSERT INTO cluster(id,person_id) VALUES (9,7)")
             conn.execute(
                 """INSERT INTO face(image_id,cluster_id,review_status,bbox_x,bbox_y,bbox_w,bbox_h)
@@ -98,17 +100,37 @@ class LanLibraryTests(unittest.TestCase):
         first_page = self.client.get("/api/lan/library/photos", params={"limit": 1}).json()
         self.assertTrue(first_page["has_more"])
         self.assertEqual(first_page["items"][0]["id"], 2)
-        selected = self.client.get("/api/lan/library/photos", params={
-            "year": 2026, "person_id": 7, "favorites_only": True,
-        }).json()
-        self.assertEqual(selected, {"has_more": False, "items": [{
-            "id": 1, "filename": "portrait.jpg", "captured_at": "2026-03-10T12:15:00",
-            "is_favorite": True, "people": [{"id": 7, "name": "Anna"}], "latitude": 44, "longitude": 178,
-        }]})
+        selected = self.client.get(
+            "/api/lan/library/photos",
+            params={
+                "year": 2026,
+                "person_id": 7,
+                "favorites_only": True,
+            },
+        ).json()
+        self.assertEqual(
+            selected,
+            {
+                "has_more": False,
+                "items": [
+                    {
+                        "id": 1,
+                        "filename": "portrait.jpg",
+                        "captured_at": "2026-03-10T12:15:00",
+                        "is_favorite": True,
+                        "people": [{"id": 7, "name": "Anna"}],
+                        "latitude": 44,
+                        "longitude": 178,
+                    }
+                ],
+            },
+        )
         photo = self.client.get("/api/lan/library/photos/1").json()
         self.assertEqual(photo, selected["items"][0])
         profiles = self.client.get("/api/lan/library/people").json()
-        self.assertEqual(profiles, {"items": [{"id": 7, "name": "Anna", "photo_count": 1, "photo_id": 1}], "has_more": False})
+        self.assertEqual(
+            profiles, {"items": [{"id": 7, "name": "Anna", "photo_count": 1, "photo_id": 1}], "has_more": False}
+        )
         self.assertEqual(self.client.get("/api/lan/library/people/7").json(), profiles["items"][0])
 
         bounds = dict(west=175, east=-175, south=40, north=50)
@@ -169,12 +191,18 @@ class LanLibraryTests(unittest.TestCase):
 
             async def begin(self, port, origin):
                 self.session_id = self._quic.get_next_available_stream_id()
-                self.http.send_headers(self.session_id, [
-                    (b":method", b"CONNECT"), (b":scheme", b"https"),
-                    (b":authority", f"127.0.0.1:{port}".encode()), (b":path", b"/lan"),
-                    (b":protocol", b"webtransport"), (b"origin", origin.encode()),
-                    (b"sec-webtransport-http3-draft", b"draft02"),
-                ])
+                self.http.send_headers(
+                    self.session_id,
+                    [
+                        (b":method", b"CONNECT"),
+                        (b":scheme", b"https"),
+                        (b":authority", f"127.0.0.1:{port}".encode()),
+                        (b":path", b"/lan"),
+                        (b":protocol", b"webtransport"),
+                        (b"origin", origin.encode()),
+                        (b"sec-webtransport-http3-draft", b"draft02"),
+                    ],
+                )
                 self.transmit()
                 return await asyncio.wait_for(self.connected, timeout=5)
 
@@ -198,7 +226,9 @@ class LanLibraryTests(unittest.TestCase):
             pixels.save(original)
         self._photo(1, None, content_hash=hashlib.sha256(original.read_bytes()).hexdigest())
         config = LanConfig(
-            IPv4Interface("127.0.0.1/8"), bootstrap_url="https://photos.example.net/face-manager/lan/", port=0,
+            IPv4Interface("127.0.0.1/8"),
+            bootstrap_url="https://photos.example.net/face-manager/lan/",
+            port=0,
         )
 
         async def exercise():
@@ -212,7 +242,9 @@ class LanLibraryTests(unittest.TestCase):
                 token = invitation["einladung"][0]
                 pin = invitation["pin"][0]
                 quic = QuicConfiguration(
-                    is_client=True, alpn_protocols=H3_ALPN, max_datagram_frame_size=65536,
+                    is_client=True,
+                    alpn_protocols=H3_ALPN,
+                    max_datagram_frame_size=65536,
                     verify_mode=ssl.CERT_NONE,
                 )
                 async with connect("127.0.0.1", port, configuration=quic, create_protocol=BrowserProtocol) as client:
@@ -257,7 +289,9 @@ class LanLibraryTests(unittest.TestCase):
 
                 async with connect("127.0.0.1", port, configuration=quic, create_protocol=BrowserProtocol) as client:
                     self.assertEqual(await client.begin(port, "https://photos.example.net"), 200)
-                    self.assertEqual((await client.request("POST", "/api/lan/resume", {"token": resume}))[0]["status"], 401)
+                    self.assertEqual(
+                        (await client.request("POST", "/api/lan/resume", {"token": resume}))[0]["status"], 401
+                    )
                     self.assertEqual((await client.request("DELETE", favorite))[0]["status"], 401)
             finally:
                 await access.close()

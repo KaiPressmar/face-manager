@@ -62,6 +62,4 @@ def is_confirmed_missing(path: str, expected_device: int | None = None) -> bool:
         parent = os.stat(os.path.dirname(source) or ".")
     except OSError:
         return False
-    return stat.S_ISDIR(parent.st_mode) and (
-        expected_device is None or parent.st_dev == expected_device
-    )
+    return stat.S_ISDIR(parent.st_mode) and (expected_device is None or parent.st_dev == expected_device)

@@ -15,8 +15,14 @@ export interface Appearance {
 export function accentVariables(accent: string | null): Record<string, string> {
   const valid = readAccent(accent);
   if (!valid) return {};
-  return Object.fromEntries((["dark", "light"] as const).flatMap((scheme) =>
-    Object.entries(accentRoles(valid, scheme)).map(([role, color]) => [`--user-accent-${scheme}-${role}`, color])));
+  return Object.fromEntries(
+    (["dark", "light"] as const).flatMap((scheme) =>
+      Object.entries(accentRoles(valid, scheme)).map(([role, color]) => [
+        `--user-accent-${scheme}-${role}`,
+        color,
+      ]),
+    ),
+  );
 }
 
 export function readCachedAccent(): string | null {
@@ -57,13 +63,15 @@ export function applyTheme(mode: ThemeMode, accent: string | null = readCachedAc
   const { dataset, style } = document.documentElement;
   const variables = accentVariables(accent);
   for (const property of Array.from(style)) {
-    if (property.startsWith("--user-accent-") && !(property in variables)) style.removeProperty(property);
+    if (property.startsWith("--user-accent-") && !(property in variables))
+      style.removeProperty(property);
   }
   for (const [property, value] of Object.entries(variables)) style.setProperty(property, value);
   if (readAccent(accent)) dataset.customAccent = "true";
   else delete dataset.customAccent;
   dataset.theme = mode;
-  dataset.colorScheme = mode === "system" ? (window.matchMedia(SYSTEM_LIGHT_QUERY).matches ? "light" : "dark") : mode;
+  dataset.colorScheme =
+    mode === "system" ? (window.matchMedia(SYSTEM_LIGHT_QUERY).matches ? "light" : "dark") : mode;
   try {
     window.localStorage.setItem(STORAGE_KEY, mode);
     if (readAccent(accent)) window.localStorage.setItem(ACCENT_STORAGE_KEY, accent!);

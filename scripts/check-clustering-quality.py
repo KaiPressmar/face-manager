@@ -14,7 +14,7 @@ algorithm; it is not a measure of quality on real faces.
 from __future__ import annotations
 
 import argparse
-from collections import Counter, defaultdict
+from collections import Counter
 import json
 from pathlib import Path
 import sys
@@ -69,7 +69,7 @@ def generate(seed):
         first = center()
         gap = random.uniform(0.2, 0.35)
         mix = 1 - gap  # cosine between centroids
-        second = unit(mix * first + np.sqrt(1 - mix ** 2) * unit(random.standard_normal(DIMENSION)))
+        second = unit(mix * first + np.sqrt(1 - mix**2) * unit(random.standard_normal(DIMENSION)))
         for centroid in (first, second):
             count = int(random.integers(6, 12))
             add(np.tile(centroid, (count, 1)), sigmas(count, 0.5, 0.75), "lookalike", next_person)
@@ -78,8 +78,12 @@ def generate(seed):
     for _ in range(10):
         base = center()
         clean, bad = int(random.integers(3, 6)), int(random.integers(3, 7))
-        add(np.tile(base, (clean + bad, 1)),
-            np.concatenate([sigmas(clean, 0.5, 0.7), sigmas(bad, 1.0, 1.5)]), "low_quality", next_person)
+        add(
+            np.tile(base, (clean + bad, 1)),
+            np.concatenate([sigmas(clean, 0.5, 0.7), sigmas(bad, 1.0, 1.5)]),
+            "low_quality",
+            next_person,
+        )
         next_person += 1
     # Drift (aging): the centroid walks away; the ends are about 0.5-0.7 apart.
     for _ in range(10):
@@ -87,7 +91,7 @@ def generate(seed):
         count = int(random.integers(10, 16))
         progress = np.linspace(0, 1, count)[:, None]
         distance = random.uniform(0.5, 0.7)
-        walk = unit(start * (1 - distance) + direction * np.sqrt(2 * distance - distance ** 2) * progress)
+        walk = unit(start * (1 - distance) + direction * np.sqrt(2 * distance - distance**2) * progress)
         add(walk, sigmas(count, 0.4, 0.6), "drift", next_person)
         next_person += 1
     # One large identity.
@@ -104,7 +108,7 @@ def generate(seed):
     # Group faces into photos of 1-4 faces, never two faces of one identity in a photo.
     order = random.permutation(count)
     photo_ids = np.empty(count, dtype=np.int64)
-    photo, members, index = 0, set(), 0
+    photo, members = 0, set()
     target = int(random.integers(1, 5))
     for row in order:
         if people[row] in members or len(members) >= target:
@@ -116,15 +120,21 @@ def generate(seed):
 
 def cluster(vectors, photo_ids):
     from backend.services.storage import (
-        DEFAULT_CLUSTER_DISTANCE_THRESHOLD, _derive_clustering_profile,
+        DEFAULT_CLUSTER_DISTANCE_THRESHOLD,
+        _derive_clustering_profile,
     )
     from backend.models.clustering import cluster_inbox_faces
 
     profile = _derive_clustering_profile(DEFAULT_CLUSTER_DISTANCE_THRESHOLD)
     return cluster_inbox_faces(
-        vectors, profile["neighbor_threshold"], capture_ids=photo_ids, photo_ids=photo_ids,
-        stable_ids=list(range(len(vectors))), cohesion_threshold=profile["cohesion_threshold"],
-        outlier_threshold=profile["outlier_threshold"], merge_threshold=profile["merge_threshold"],
+        vectors,
+        profile["neighbor_threshold"],
+        capture_ids=photo_ids,
+        photo_ids=photo_ids,
+        stable_ids=list(range(len(vectors))),
+        cohesion_threshold=profile["cohesion_threshold"],
+        outlier_threshold=profile["outlier_threshold"],
+        merge_threshold=profile["merge_threshold"],
     )
 
 
@@ -142,13 +152,15 @@ def score(people, labels):
     for (person, label), count in joint.items():
         if count > majority.get(label, (0, None))[0]:
             majority[label] = (count, person)
-    false = sum(1 for person, label in zip(people.tolist(), labels.tolist())
-                if majority[label][1] != person)
+    false = sum(1 for person, label in zip(people.tolist(), labels.tolist()) if majority[label][1] != person)
     return {
-        "bcubed_precision": round(precision, 4), "bcubed_recall": round(recall, 4),
+        "bcubed_precision": round(precision, 4),
+        "bcubed_recall": round(recall, 4),
         "bcubed_f1": round(2 * precision * recall / (precision + recall), 4),
         "false_assignment_rate": round(false / n, 4),
-        "faces": n, "identities": len(per_person), "clusters": len(per_cluster),
+        "faces": n,
+        "identities": len(per_person),
+        "clusters": len(per_cluster),
     }
 
 
@@ -157,8 +169,10 @@ def evaluate():
     for seed in SEEDS:
         vectors, people, photo_ids, _ = generate(seed)
         runs.append(score(people, cluster(vectors, photo_ids)))
-    mean = {key: round(sum(run[key] for run in runs) / len(runs), 4)
-            for key in ("bcubed_precision", "bcubed_recall", "bcubed_f1", "false_assignment_rate")}
+    mean = {
+        key: round(sum(run[key] for run in runs) / len(runs), 4)
+        for key in ("bcubed_precision", "bcubed_recall", "bcubed_f1", "false_assignment_rate")
+    }
     return {"seeds": list(SEEDS), "mean": mean, "runs": runs}
 
 
@@ -180,8 +194,10 @@ def main():
     if mean["bcubed_f1"] < baseline["bcubed_f1"] - F1_TOLERANCE:
         failures.append(f"BCubed F1 {mean['bcubed_f1']} fell below baseline {baseline['bcubed_f1']} - {F1_TOLERANCE}")
     if mean["false_assignment_rate"] > baseline["false_assignment_rate"] + FALSE_ASSIGNMENT_TOLERANCE:
-        failures.append(f"False-assignment rate {mean['false_assignment_rate']} exceeds baseline "
-                        f"{baseline['false_assignment_rate']} + {FALSE_ASSIGNMENT_TOLERANCE}")
+        failures.append(
+            f"False-assignment rate {mean['false_assignment_rate']} exceeds baseline "
+            f"{baseline['false_assignment_rate']} + {FALSE_ASSIGNMENT_TOLERANCE}"
+        )
     for failure in failures:
         print(f"FAIL: {failure}", file=sys.stderr)
     return 1 if failures else 0

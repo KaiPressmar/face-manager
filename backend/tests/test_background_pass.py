@@ -12,8 +12,9 @@ class YieldingPassTest(unittest.TestCase):
         self.now += seconds
 
     def _gate(self, may_publish, may_continue=None, **options):
-        return YieldingPass(may_publish, may_continue, clock=lambda: self.now, wait=self._wait,
-                            check_seconds=.05, **options)
+        return YieldingPass(
+            may_publish, may_continue, clock=lambda: self.now, wait=self._wait, check_seconds=0.05, **options
+        )
 
     def test_without_a_continue_gate_any_blocked_publication_stops_the_pass(self):
         self.assertFalse(self._gate(Mock(return_value=False))())
@@ -24,20 +25,20 @@ class YieldingPassTest(unittest.TestCase):
         gate = self._gate(publish, lambda: True, may_progress=lambda: False)
         self.assertTrue(gate())
         self.assertTrue(gate())  # Throttled: no gate is consulted within the check interval.
-        self.now += .05
+        self.now += 0.05
         self.assertTrue(gate())
         self.assertEqual(publish.call_count, 3)
-        self.assertAlmostEqual(gate.paused_seconds, .05)
+        self.assertAlmostEqual(gate.paused_seconds, 0.05)
 
     def test_a_steady_stream_of_reads_slows_the_pass_but_cannot_starve_it(self):
         gate = self._gate(lambda: False, lambda: True)
         work = 0.0
         for _ in range(100):
             self.assertTrue(gate())
-            self.now += .2  # One chunk of work.
-            work += .2
+            self.now += 0.2  # One chunk of work.
+            work += 0.2
         # Every chunk is followed by a pause of about its own length.
-        self.assertAlmostEqual(gate.paused_seconds, work, delta=.3)
+        self.assertAlmostEqual(gate.paused_seconds, work, delta=0.3)
         self.assertIsNone(gate.stop_reason)
 
     def test_an_awaited_pass_ignores_reads_but_not_writes(self):
@@ -46,7 +47,7 @@ class YieldingPassTest(unittest.TestCase):
         gate.stop_yielding_to_reads()
         for _ in range(10):
             self.assertTrue(gate.wait_until_publishable(strict=False))
-            self.now += .2
+            self.now += 0.2
         self.assertEqual(gate.paused_seconds, 0)
         writing[0] = True
         gate._wait = lambda seconds: (setattr(self, "now", self.now + seconds), writing.__setitem__(0, False))
@@ -74,7 +75,7 @@ class YieldingPassTest(unittest.TestCase):
         publish = Mock(side_effect=[False, False, True])
         gate = self._gate(publish, lambda: True)
         self.assertTrue(gate.wait_until_publishable())
-        self.assertAlmostEqual(gate.paused_seconds, .1)
+        self.assertAlmostEqual(gate.paused_seconds, 0.1)
         gate = self._gate(lambda: False, lambda: True, max_pause_seconds=1)
         self.assertFalse(gate.wait_until_publishable())
         self.assertEqual(gate.stop_reason, "pause_budget")

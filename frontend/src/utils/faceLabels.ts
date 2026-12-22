@@ -31,7 +31,7 @@ export function faceLabelText(
 ): string {
   if (face.review_status === "unknown_person") return "Als unbekannt aussortiert";
   if (face.review_status === "not_face") return "Kein Gesicht";
-  return face.person_name ? labelOf?.(face.person_name) ?? face.person_name : "Nicht zugewiesen";
+  return face.person_name ? (labelOf?.(face.person_name) ?? face.person_name) : "Nicht zugewiesen";
 }
 
 /**
@@ -87,10 +87,7 @@ export function assignLabelLanes(
       } else {
         // All lanes busy: use the one that frees up earliest, so badges stay
         // spread out instead of piling back onto the first lane.
-        lane = laneEnds.reduce(
-          (best, end, index) => (end < laneEnds[best] ? index : best),
-          0,
-        );
+        lane = laneEnds.reduce((best, end, index) => (end < laneEnds[best] ? index : best), 0);
       }
     }
     // Never shrink a lane's occupancy — that would make it look free again.

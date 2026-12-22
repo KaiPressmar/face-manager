@@ -1,15 +1,14 @@
-import React, {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 
 import { fetchSettings, updateSettings, type AppSettings } from "../utils/api";
 import { subscribeToTopic } from "../utils/events";
-import { applyTheme, readCachedAccent, readCachedTheme, type Appearance, type ThemeMode } from "../utils/theme";
+import {
+  applyTheme,
+  readCachedAccent,
+  readCachedTheme,
+  type Appearance,
+  type ThemeMode,
+} from "../utils/theme";
 import { readAccent } from "../utils/accentColor";
 
 type PersistedAppearance = Pick<AppSettings, "ui_theme" | "ui_accent_color" | "library_id">;
@@ -28,10 +27,11 @@ interface ThemeContextValue {
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
-export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
-  children,
-}) => {
-  const [appearance, setAppearance] = useState<Appearance>(() => ({ mode: readCachedTheme(), accent: readCachedAccent() }));
+export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [appearance, setAppearance] = useState<Appearance>(() => ({
+    mode: readCachedTheme(),
+    accent: readCachedAccent(),
+  }));
   const currentAppearance = useRef(appearance);
   const applyAppearance = useCallback((next: Appearance) => {
     currentAppearance.current = next;
@@ -48,70 +48,109 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
   // Before the first authoritative read, cached values are only for display.
   // Keep the user's edited fields so the untouched values come from the DB.
   const unhydratedEdits = useRef<Partial<Appearance>>({});
-  const hydrateAppearance = useCallback((settings: PersistedAppearance, edits: Partial<Appearance> = {}) => {
-    libraryId.current = settings.library_id;
-    loadedThemeLibraryId.current = settings.library_id;
-    unhydratedEdits.current = {};
-    applyAppearance({ mode: settings.ui_theme, accent: readAccent(settings.ui_accent_color), ...edits });
-  }, [applyAppearance]);
-  const adoptPersistedSettings = useCallback((settings: PersistedAppearance) => {
-    // A settings page may finish its own restore read after the user edits.
-    if (settings.library_id && settings.library_id === editedLibraryId.current
-        && settings.library_id === loadedThemeLibraryId.current) return;
-    if (settings.library_id && (!libraryId.current || settings.library_id === libraryId.current)
-        && Object.keys(unhydratedEdits.current).length) {
-      hydrateAppearance(settings, unhydratedEdits.current);
-      return;
-    }
-    revision.current += 1;
-    editedLibraryId.current = undefined;
-    setSaveFailed(false);
-    hydrateAppearance(settings);
-  }, [hydrateAppearance]);
+  const hydrateAppearance = useCallback(
+    (settings: PersistedAppearance, edits: Partial<Appearance> = {}) => {
+      libraryId.current = settings.library_id;
+      loadedThemeLibraryId.current = settings.library_id;
+      unhydratedEdits.current = {};
+      applyAppearance({
+        mode: settings.ui_theme,
+        accent: readAccent(settings.ui_accent_color),
+        ...edits,
+      });
+    },
+    [applyAppearance],
+  );
+  const adoptPersistedSettings = useCallback(
+    (settings: PersistedAppearance) => {
+      // A settings page may finish its own restore read after the user edits.
+      if (
+        settings.library_id &&
+        settings.library_id === editedLibraryId.current &&
+        settings.library_id === loadedThemeLibraryId.current
+      )
+        return;
+      if (
+        settings.library_id &&
+        (!libraryId.current || settings.library_id === libraryId.current) &&
+        Object.keys(unhydratedEdits.current).length
+      ) {
+        hydrateAppearance(settings, unhydratedEdits.current);
+        return;
+      }
+      revision.current += 1;
+      editedLibraryId.current = undefined;
+      setSaveFailed(false);
+      hydrateAppearance(settings);
+    },
+    [hydrateAppearance],
+  );
 
   useEffect(() => {
     let cancelled = false;
     let readingLibraryId: string | undefined;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     const reload = (expectedLibraryId?: string, retry = true) => {
-      if (expectedLibraryId && (loadedThemeLibraryId.current === expectedLibraryId
-          || (pendingRead.current && readingLibraryId === expectedLibraryId))) return;
+      if (
+        expectedLibraryId &&
+        (loadedThemeLibraryId.current === expectedLibraryId ||
+          (pendingRead.current && readingLibraryId === expectedLibraryId))
+      )
+        return;
       clearTimeout(retryTimer);
       const readRevision = revision.current;
-      const request = fetchSettings().then((settings) => {
-        if (cancelled || pendingRead.current !== request) return;
-        if (expectedLibraryId && settings.library_id !== expectedLibraryId) throw new Error("Bibliothek gewechselt.");
-        if (readRevision === revision.current) adoptPersistedSettings(settings);
-        else if (settings.library_id && (!libraryId.current || libraryId.current === settings.library_id)
-            && loadedThemeLibraryId.current !== settings.library_id) {
-          hydrateAppearance(settings, unhydratedEdits.current);
-        }
-      }).catch(() => {
-        // A transient read failure must not mark a restored library as loaded.
-        if (retry && expectedLibraryId && !cancelled && pendingRead.current === request
-            && revision.current === readRevision) {
-          retryTimer = setTimeout(() => reload(expectedLibraryId, false), 800);
-        }
-      }).finally(() => {
-        if (pendingRead.current === request) pendingRead.current = undefined;
-      });
+      const request = fetchSettings()
+        .then((settings) => {
+          if (cancelled || pendingRead.current !== request) return;
+          if (expectedLibraryId && settings.library_id !== expectedLibraryId)
+            throw new Error("Bibliothek gewechselt.");
+          if (readRevision === revision.current) adoptPersistedSettings(settings);
+          else if (
+            settings.library_id &&
+            (!libraryId.current || libraryId.current === settings.library_id) &&
+            loadedThemeLibraryId.current !== settings.library_id
+          ) {
+            hydrateAppearance(settings, unhydratedEdits.current);
+          }
+        })
+        .catch(() => {
+          // A transient read failure must not mark a restored library as loaded.
+          if (
+            retry &&
+            expectedLibraryId &&
+            !cancelled &&
+            pendingRead.current === request &&
+            revision.current === readRevision
+          ) {
+            retryTimer = setTimeout(() => reload(expectedLibraryId, false), 800);
+          }
+        })
+        .finally(() => {
+          if (pendingRead.current === request) pendingRead.current = undefined;
+        });
       readingLibraryId = expectedLibraryId;
       pendingRead.current = request;
     };
     reload();
-    const unsubscribe = subscribeToTopic<{ reason?: string; library_id?: string }>("clusters", (update) => {
-      if (update.library_id && update.library_id === libraryId.current
-          && (update.reason === "database_import" || update.reason === "library_identity")) {
+    const unsubscribe = subscribeToTopic<{ reason?: string; library_id?: string }>(
+      "clusters",
+      (update) => {
+        if (
+          update.library_id &&
+          update.library_id === libraryId.current &&
+          (update.reason === "database_import" || update.reason === "library_identity")
+        ) {
+          reload(update.library_id);
+          return;
+        }
+        if (update.reason !== "database_import") return;
+        revision.current += 1;
+        libraryId.current = update.library_id;
+        editedLibraryId.current = undefined;
+        unhydratedEdits.current = {};
         reload(update.library_id);
-        return;
-      }
-      if (update.reason !== "database_import") return;
-      revision.current += 1;
-      libraryId.current = update.library_id;
-      editedLibraryId.current = undefined;
-      unhydratedEdits.current = {};
-      reload(update.library_id);
-    });
+      },
+    );
     return () => {
       cancelled = true;
       clearTimeout(retryTimer);
@@ -126,7 +165,8 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
     const previousRead = pendingRead.current;
     setSaveFailed(false);
     pendingWrites.current = pendingWrites.current.then(async () => {
-      if (!expectedLibraryId || loadedThemeLibraryId.current !== expectedLibraryId) await previousRead;
+      if (!expectedLibraryId || loadedThemeLibraryId.current !== expectedLibraryId)
+        await previousRead;
       if (nextRevision !== revision.current) return;
       try {
         let verifiedId = expectedLibraryId ?? libraryId.current;
@@ -148,21 +188,29 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
     });
   }, [hydrateAppearance]);
 
-  const changeAppearance = useCallback((change: Partial<Appearance>) => {
-    if (!libraryId.current || loadedThemeLibraryId.current !== libraryId.current) {
-      unhydratedEdits.current = { ...unhydratedEdits.current, ...change };
-    }
-    applyAppearance({ ...currentAppearance.current, ...change });
-    saveAppearance();
-  }, [applyAppearance, saveAppearance]);
+  const changeAppearance = useCallback(
+    (change: Partial<Appearance>) => {
+      if (!libraryId.current || loadedThemeLibraryId.current !== libraryId.current) {
+        unhydratedEdits.current = { ...unhydratedEdits.current, ...change };
+      }
+      applyAppearance({ ...currentAppearance.current, ...change });
+      saveAppearance();
+    },
+    [applyAppearance, saveAppearance],
+  );
   const setMode = useCallback((mode: ThemeMode) => changeAppearance({ mode }), [changeAppearance]);
-  const setAccent = useCallback((accent: string | null) => {
-    if (accent === null || readAccent(accent)) changeAppearance({ accent: readAccent(accent) });
-  }, [changeAppearance]);
+  const setAccent = useCallback(
+    (accent: string | null) => {
+      if (accent === null || readAccent(accent)) changeAppearance({ accent: readAccent(accent) });
+    },
+    [changeAppearance],
+  );
   const retrySave = saveAppearance;
 
   return (
-    <ThemeContext.Provider value={{ ...appearance, setMode, setAccent, saveFailed, retrySave, adoptPersistedSettings }}>
+    <ThemeContext.Provider
+      value={{ ...appearance, setMode, setAccent, saveFailed, retrySave, adoptPersistedSettings }}
+    >
       {children}
     </ThemeContext.Provider>
   );

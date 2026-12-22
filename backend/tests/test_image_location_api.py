@@ -12,9 +12,7 @@ class ImageLocationApiTest(unittest.TestCase):
     @patch("backend.app.open_file_location")
     @patch("backend.app.get_available_image_path", return_value="/photos/image.jpg")
     @patch("backend.app.normalize_import_folder_path", return_value="/photos/image.jpg")
-    def test_preferred_location_is_validated_then_revealed(
-        self, normalize, available_path, open_location
-    ):
+    def test_preferred_location_is_validated_then_revealed(self, normalize, available_path, open_location):
         result = app.open_image_location(
             42,
             {"image_path": r"D:\Photos\image.jpg"},
@@ -67,9 +65,13 @@ class AvailableImagePathTest(unittest.TestCase):
             [(42, "/missing/selected.jpg"), (42, "/available/other.jpg")],
         )
 
-        with patch("backend.services.storage.get_conn", return_value=connection), patch(
-            "backend.services.storage.open_registered_photo", side_effect=FileNotFoundError,
-        ) as open_source:
+        with (
+            patch("backend.services.storage.get_conn", return_value=connection),
+            patch(
+                "backend.services.storage.open_registered_photo",
+                side_effect=FileNotFoundError,
+            ) as open_source,
+        ):
             result = storage.get_available_image_path(
                 42,
                 "/missing/selected.jpg",

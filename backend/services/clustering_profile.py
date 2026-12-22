@@ -45,7 +45,8 @@ def _inferred_source(settings: dict[str, str]) -> str:
         threshold = min(1.0, max(0.0, float(settings["cluster_distance_threshold"])))
         manual = all(
             abs(float(settings[key]) - value) <= 1e-9
-            for key, value in _legacy_settings_profile(threshold).items() if key in settings
+            for key, value in _legacy_settings_profile(threshold).items()
+            if key in settings
         )
     except (TypeError, ValueError):
         return AUTOMATIC_PROFILE
@@ -60,9 +61,8 @@ def clustering_profile_is_manual(conn=None) -> bool:
     """
     with closing(get_conn()) if conn is None else nullcontext(conn) as connection:
         settings = {
-            row[0]: row[1] for row in connection.execute(
-                "SELECT key, value FROM app_settings WHERE key LIKE 'cluster%'"
-            ).fetchall()
+            row[0]: row[1]
+            for row in connection.execute("SELECT key, value FROM app_settings WHERE key LIKE 'cluster%'").fetchall()
         }
     source = settings.get(CLUSTERING_PROFILE_SOURCE_SETTING) or _inferred_source(settings)
     return source == MANUAL_PROFILE
@@ -107,9 +107,7 @@ def auto_tune_cluster_distance_threshold(*, keep_manual_profile: bool = False) -
     ).fetchall()
     conn.close()
 
-    by_person_cluster: dict[int, dict[int, list[np.ndarray]]] = defaultdict(
-        lambda: defaultdict(list)
-    )
+    by_person_cluster: dict[int, dict[int, list[np.ndarray]]] = defaultdict(lambda: defaultdict(list))
     for row in rows:
         embedding = np.frombuffer(row["embedding"], dtype=np.float32)
         if embedding.size != 512:
@@ -118,9 +116,7 @@ def auto_tune_cluster_distance_threshold(*, keep_manual_profile: bool = False) -
                 embedding.size,
             )
             continue
-        cluster_embeddings = by_person_cluster[int(row["person_id"])][
-            int(row["cluster_id"])
-        ]
+        cluster_embeddings = by_person_cluster[int(row["person_id"])][int(row["cluster_id"])]
         if len(cluster_embeddings) < 100:
             cluster_embeddings.append(embedding)
 
@@ -156,9 +152,7 @@ def auto_tune_cluster_distance_threshold(*, keep_manual_profile: bool = False) -
             break
 
     if not sampled_embeddings:
-        raise ValueError(
-            "No person-assigned faces with embeddings are available for auto-tuning."
-        )
+        raise ValueError("No person-assigned faces with embeddings are available for auto-tuning.")
 
     result = tune_distance_threshold(
         np.vstack(sampled_embeddings),
@@ -167,9 +161,7 @@ def auto_tune_cluster_distance_threshold(*, keep_manual_profile: bool = False) -
     )
     tuned_threshold = float(result["threshold"])
     normalized_samples = np.vstack(sampled_embeddings).astype(np.float32)
-    normalized_samples /= (
-        np.linalg.norm(normalized_samples, axis=1, keepdims=True) + 1e-12
-    )
+    normalized_samples /= np.linalg.norm(normalized_samples, axis=1, keepdims=True) + 1e-12
     sampled_people = np.asarray(sampled_person_ids, dtype=np.int64)
     sampled_clusters = np.asarray(sampled_cluster_ids, dtype=np.int64)
 
@@ -180,9 +172,7 @@ def auto_tune_cluster_distance_threshold(*, keep_manual_profile: bool = False) -
             continue
         centroid = np.mean(members, axis=0)
         centroid /= np.linalg.norm(centroid) + 1e-12
-        robust_cluster_radii.append(
-            float(np.quantile(1.0 - members @ centroid, 0.95))
-        )
+        robust_cluster_radii.append(float(np.quantile(1.0 - members @ centroid, 0.95)))
     cohesion_threshold = tuned_threshold
     if robust_cluster_radii:
         observed_cohesion = float(np.quantile(robust_cluster_radii, 0.75))
@@ -258,9 +248,7 @@ def auto_tune_cluster_distance_threshold(*, keep_manual_profile: bool = False) -
     if positive_distances and negative_distances:
         positive_coverage = float(np.quantile(positive_distances, 0.75))
         negative_safety = float(np.quantile(negative_distances, 0.01))
-        ambiguity_margin = float(
-            np.clip(np.quantile(observed_margins, 0.10) * 0.50, 0.055, 0.18)
-        )
+        ambiguity_margin = float(np.clip(np.quantile(observed_margins, 0.10) * 0.50, 0.055, 0.18))
         anchor_threshold = float(
             np.clip(
                 min(negative_safety - ambiguity_margin, tuned_threshold * 0.80),
@@ -276,9 +264,7 @@ def auto_tune_cluster_distance_threshold(*, keep_manual_profile: bool = False) -
             "person_anchor_threshold": anchor_threshold,
             "ambiguity_margin": ambiguity_margin,
             "cluster_support_ratio": 0.80,
-            "outlier_threshold": float(
-                min(1.0, max(tuned_threshold, cohesion_threshold * 1.12))
-            ),
+            "outlier_threshold": float(min(1.0, max(tuned_threshold, cohesion_threshold * 1.12))),
         },
         source=AUTOMATIC_PROFILE,
     )

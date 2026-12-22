@@ -24,8 +24,15 @@ class JourneyInferenceTest(unittest.TestCase):
         timestamp = datetime(2026, 1, 2, 12) + timedelta(minutes=minute)
         if longitude is not None and latitude is None:
             latitude = 0
-        return (image_id, str(image_id), latitude, longitude, timestamp.isoformat() if wall else None,
-                timestamp.replace(tzinfo=timezone.utc).isoformat() if verified_clock else None, source)
+        return (
+            image_id,
+            str(image_id),
+            latitude,
+            longitude,
+            timestamp.isoformat() if wall else None,
+            timestamp.replace(tzinfo=timezone.utc).isoformat() if verified_clock else None,
+            source,
+        )
 
     def replace_photos(self, photos):
         with closing(schema.get_conn()) as connection, connection:
@@ -47,9 +54,14 @@ class JourneyInferenceTest(unittest.TestCase):
 
         self.replace_photos([next_stop, after, candidate, before])
         result = list_journey(day, day)
-        self.assertEqual(result["stops"][0], {
-            **baseline["stops"][0], "image_ids": [9, 1, 4], "inferred_image_ids": [1],
-        })
+        self.assertEqual(
+            result["stops"][0],
+            {
+                **baseline["stops"][0],
+                "image_ids": [9, 1, 4],
+                "inferred_image_ids": [1],
+            },
+        )
         self.assertEqual(result["stops"][1], baseline["stops"][1])
         self.assertEqual(result["connections"], baseline["connections"])
         self.assertEqual(result["inferred_location_count"], 1)
@@ -105,7 +117,8 @@ class JourneyInferenceTest(unittest.TestCase):
         album_id = "a" * 32
         with closing(schema.get_conn()) as connection, connection:
             connection.execute(
-                "INSERT INTO album (id, name, created_at, updated_at) VALUES (?, '', '', '')", (album_id,),
+                "INSERT INTO album (id, name, created_at, updated_at) VALUES (?, '', '', '')",
+                (album_id,),
             )
             connection.executemany(
                 "INSERT INTO album_photo (album_id, image_id, position) VALUES (?, ?, ?)",
@@ -115,14 +128,23 @@ class JourneyInferenceTest(unittest.TestCase):
         self.assertEqual(list_journey(None, None)["inferred_location_count"], 1)
 
     def test_hidden_album_detour_vetoes_inferred_membership(self):
-        self.replace_photos([
-            self.photo(1, 0, 0), self.photo(2, 4, None), self.photo(3, 12, 0.0003), self.photo(4, 6, 0.15),
-        ])
+        self.replace_photos(
+            [
+                self.photo(1, 0, 0),
+                self.photo(2, 4, None),
+                self.photo(3, 12, 0.0003),
+                self.photo(4, 6, 0.15),
+            ]
+        )
         album_id = "b" * 32
         with closing(schema.get_conn()) as connection, connection:
-            connection.execute("INSERT INTO album (id, name, created_at, updated_at) VALUES (?, '', '', '')", (album_id,))
-            connection.executemany("INSERT INTO album_photo (album_id,image_id,position) VALUES (?,?,?)",
-                                   [(album_id, image_id, image_id) for image_id in (1, 2, 3)])
+            connection.execute(
+                "INSERT INTO album (id, name, created_at, updated_at) VALUES (?, '', '', '')", (album_id,)
+            )
+            connection.executemany(
+                "INSERT INTO album_photo (album_id,image_id,position) VALUES (?,?,?)",
+                [(album_id, image_id, image_id) for image_id in (1, 2, 3)],
+            )
         result = list_journey(None, None, album_id=album_id)
         self.assertEqual([stop["image_ids"] for stop in result["stops"]], [[1, 3]])
         self.assertEqual(result["inferred_location_count"], 0)

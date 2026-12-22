@@ -58,14 +58,21 @@ class JobAnnouncementsTest(unittest.TestCase):
 
     def binding(self, **fields):
         return ImportShare(
-            str(self.photos), str(self.share), self.manifest, uuid4().hex, uuid4().hex, **fields,
+            str(self.photos),
+            str(self.share),
+            self.manifest,
+            uuid4().hex,
+            uuid4().hex,
+            **fields,
         )
 
     @staticmethod
     def coordinator(binding, *, on_reused=None):
         with patch("backend.services.shared_sync_import.SharedSyncLane", side_effect=_InlineWorker):
             return SharedImportAnalysis(
-                lambda _path: binding, available_shares=lambda: (binding,), on_reused=on_reused,
+                lambda _path: binding,
+                available_shares=lambda: (binding,),
+                on_reused=on_reused,
             )
 
     def test_exclusions_are_enforced_before_loading_model_or_claiming(self):
@@ -88,7 +95,9 @@ class JobAnnouncementsTest(unittest.TestCase):
         current = [binding]
         dispatch = Mock(return_value={"status": "verified"})
         helper = SharedImportAnalysis(
-            lambda _path: current[0], available_shares=lambda: tuple(filter(None, current)), dispatch=dispatch,
+            lambda _path: current[0],
+            available_shares=lambda: tuple(filter(None, current)),
+            dispatch=dispatch,
         )
         lane = Mock()
         payload = {"action": "stage_source"}
@@ -133,7 +142,9 @@ class JobAnnouncementsTest(unittest.TestCase):
         def import_folder():
             try:
                 ImportProcessor(resources, shared_analysis=announcing).process(
-                    str(self.photos), lambda _changes: None, Event(),
+                    str(self.photos),
+                    lambda _changes: None,
+                    Event(),
                 )
             except Exception as exc:
                 failures.append(exc)
@@ -145,7 +156,9 @@ class JobAnnouncementsTest(unittest.TestCase):
             try:
                 self.assertTrue(started.wait(4))
                 self.assertEqual(len(queue.list_job_announcements(self.transport)["announcements"]), 3)
-                with patch.object(ImportProcessor, "process", side_effect=AssertionError("assistant invoked an import")):
+                with patch.object(
+                    ImportProcessor, "process", side_effect=AssertionError("assistant invoked an import")
+                ):
                     progress = assisting.assist(assistant, peer_model)
                 self.assertEqual(progress, {"inspected": 3, "completed": 2, "pending": 1, "more": False})
                 self.assertEqual(peer_model.detect_and_embed.call_count, 2)

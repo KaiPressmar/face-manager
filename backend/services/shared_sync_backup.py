@@ -18,10 +18,23 @@ _PRODUCER = re.compile(r"[0-9a-f]{32}")
 _BACKUP_TIMEOUT_SECONDS = 30.0
 _MOUNT_INFO = Path("/proc/self/mountinfo")
 _MOUNT_ESCAPE = re.compile(r"\\([0-7]{3})")
-_REMOTE_FILESYSTEMS = frozenset({
-    "afs", "ceph", "cifs", "davfs", "fuse.davfs", "fuse.glusterfs", "fuse.rclone", "fuse.sshfs",
-    "glusterfs", "nfs", "nfs4", "smb3", "smbfs",
-})
+_REMOTE_FILESYSTEMS = frozenset(
+    {
+        "afs",
+        "ceph",
+        "cifs",
+        "davfs",
+        "fuse.davfs",
+        "fuse.glusterfs",
+        "fuse.rclone",
+        "fuse.sshfs",
+        "glusterfs",
+        "nfs",
+        "nfs4",
+        "smb3",
+        "smbfs",
+    }
+)
 
 
 def _require_local_path(path: Path) -> None:
@@ -87,9 +100,12 @@ def _validate_snapshot(path: Path, deadline: float) -> None:
             raise sqlite3.DatabaseError("The initial share backup must be usable without sidecars")
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True, timeout=0.2)) as backup:
         backup.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1_000)
-        tables = {row[0] for row in backup.execute(
-            "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('image', 'face', 'cluster', 'person')"
-        )}
+        tables = {
+            row[0]
+            for row in backup.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('image', 'face', 'cluster', 'person')"
+            )
+        }
         if not _CORE_TABLES.issubset(tables) or backup.execute("PRAGMA quick_check(1)").fetchone() != ("ok",):
             raise sqlite3.DatabaseError("The initial share backup is not a valid library")
     if time.monotonic() >= deadline:
@@ -106,7 +122,11 @@ def _sync_directory(path: Path) -> None:
 
 
 def ensure_initial_share_backup(
-    connection: sqlite3.Connection, backup_directory: Path, *, library_scope: str, producer_id: str,
+    connection: sqlite3.Connection,
+    backup_directory: Path,
+    *,
+    library_scope: str,
+    producer_id: str,
 ) -> Path | None:
     """Publish one validated SQLite backup without replacing an earlier snapshot.
 

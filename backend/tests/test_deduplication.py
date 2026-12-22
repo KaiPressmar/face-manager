@@ -81,23 +81,18 @@ class DeduplicationMigrationTest(unittest.TestCase):
             conn.commit()
             conn.close()
 
-            with patch.object(schema, "DB_PATH", str(db_path)), patch(
-                "backend.services.storage.get_conn", schema.get_conn
+            with (
+                patch.object(schema, "DB_PATH", str(db_path)),
+                patch("backend.services.storage.get_conn", schema.get_conn),
             ):
                 schema.init_db()
                 conn = schema.get_conn()
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM image").fetchone()[0], 1)
                 self.assertEqual(
-                    conn.execute("SELECT COUNT(*) FROM image").fetchone()[0], 1
-                )
-                self.assertEqual(
-                    conn.execute(
-                        "SELECT COUNT(*) FROM image_location"
-                    ).fetchone()[0],
+                    conn.execute("SELECT COUNT(*) FROM image_location").fetchone()[0],
                     2,
                 )
-                self.assertEqual(
-                    conn.execute("SELECT COUNT(*) FROM face").fetchone()[0], 1
-                )
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM face").fetchone()[0], 1)
                 image_id = conn.execute("SELECT id FROM image").fetchone()[0]
                 conn.close()
 
@@ -115,10 +110,7 @@ class DeduplicationMigrationTest(unittest.TestCase):
                         yield node
                         yield from flatten(node["children"])
 
-                counts = {
-                    node["path"]: node["image_count"]
-                    for node in flatten(tree["roots"])
-                }
+                counts = {node["path"]: node["image_count"] for node in flatten(tree["roots"])}
                 self.assertEqual(counts[str(first_dir)], 1)
                 self.assertEqual(counts[str(second_dir)], 1)
                 self.assertEqual(counts[str(root)], 1)
@@ -164,16 +156,17 @@ class DeduplicationMigrationTest(unittest.TestCase):
                     "SELECT id, latitude, longitude, captured_at, metadata_scanned_at FROM image"
                 ).fetchall()
                 self.assertEqual([tuple(row) for row in images], [(1, 52, 13, "2024-01-01T10:00:00", "done")])
-                merged = conn.execute(
-                    "SELECT id, image_id, cluster_id, review_status FROM face ORDER BY id"
-                ).fetchall()
+                merged = conn.execute("SELECT id, image_id, cluster_id, review_status FROM face ORDER BY id").fetchall()
                 conn.close()
-                self.assertEqual([tuple(row) for row in merged], [
-                    (1, 1, 1, "active"),
-                    (2, 1, 1, "active"),
-                    (4, 1, 2, "active"),
-                    (5, 1, None, "unknown_person"),
-                ])
+                self.assertEqual(
+                    [tuple(row) for row in merged],
+                    [
+                        (1, 1, 1, "active"),
+                        (2, 1, 1, "active"),
+                        (4, 1, 2, "active"),
+                        (5, 1, None, "unknown_person"),
+                    ],
+                )
 
     def test_list_images_page_supports_filters_and_pagination(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -290,8 +283,9 @@ class DeduplicationMigrationTest(unittest.TestCase):
             conn.commit()
             conn.close()
 
-            with patch.object(schema, "DB_PATH", str(db_path)), patch(
-                "backend.services.storage.get_conn", schema.get_conn
+            with (
+                patch.object(schema, "DB_PATH", str(db_path)),
+                patch("backend.services.storage.get_conn", schema.get_conn),
             ):
                 schema.init_db(scan_sources=False)
                 rows, total = list_images_page(
@@ -310,8 +304,13 @@ class DeduplicationMigrationTest(unittest.TestCase):
                 self.assertEqual(persons, ["Anna", "Unbekannt"])
 
     def test_image_page_counts_each_located_photo_once_and_uses_preferred_matching_path(self):
-        with tempfile.TemporaryDirectory() as temp_dir, patch.object(
-            schema, "DB_PATH", str(Path(temp_dir) / "library.sqlite"),
+        with (
+            tempfile.TemporaryDirectory() as temp_dir,
+            patch.object(
+                schema,
+                "DB_PATH",
+                str(Path(temp_dir) / "library.sqlite"),
+            ),
         ):
             root = Path(temp_dir)
             folder = root / "photos"
@@ -324,18 +323,25 @@ class DeduplicationMigrationTest(unittest.TestCase):
             with closing(schema.get_conn()) as conn, conn:
                 conn.executemany(
                     "INSERT INTO image(id, path, directory, filename) VALUES (?, ?, ?, ?)",
-                    [(i, str(path), str(path.parent), path.name) for i, path in enumerate(
-                        [outside, without_faces, without_location], start=1,
-                    )],
+                    [
+                        (i, str(path), str(path.parent), path.name)
+                        for i, path in enumerate(
+                            [outside, without_faces, without_location],
+                            start=1,
+                        )
+                    ],
                 )
                 conn.executemany(
                     "INSERT INTO image_location(image_id, path, directory, filename, created_at) VALUES (?, ?, ?, ?, ?)",
-                    [(i, str(path), str(path.parent), path.name, date) for i, path, date in [
-                        (1, outside, "2026-01-01"),
-                        (1, preferred, "2026-06-01"),
-                        (1, later_alias, "2026-07-01"),
-                        (2, without_faces, None),
-                    ]],
+                    [
+                        (i, str(path), str(path.parent), path.name, date)
+                        for i, path, date in [
+                            (1, outside, "2026-01-01"),
+                            (1, preferred, "2026-06-01"),
+                            (1, later_alias, "2026-07-01"),
+                            (2, without_faces, None),
+                        ]
+                    ],
                 )
                 conn.execute("INSERT INTO person(id, name) VALUES (1, 'Anna')")
                 conn.execute("INSERT INTO cluster(id, person_id) VALUES (1, 1)")
@@ -345,10 +351,13 @@ class DeduplicationMigrationTest(unittest.TestCase):
             rows, total = list_images_page(**filters)
             self.assertEqual(total, 2)
             self.assertEqual(len(rows), 2)
-            self.assertEqual([(row["image_path"], row["location_count"], row["created_at"]) for row in rows], [
-                (str(preferred), 3, "2026-06-01"),
-                (str(preferred), 3, "2026-06-01"),
-            ])
+            self.assertEqual(
+                [(row["image_path"], row["location_count"], row["created_at"]) for row in rows],
+                [
+                    (str(preferred), 3, "2026-06-01"),
+                    (str(preferred), 3, "2026-06-01"),
+                ],
+            )
             rows, total = list_images_page(**filters, offset=1)
             self.assertEqual(total, 2)
             self.assertEqual([(row["image_path"], row["face_id"]) for row in rows], [(str(without_faces), None)])
@@ -459,18 +468,15 @@ class DeduplicationMigrationTest(unittest.TestCase):
             conn.commit()
             conn.close()
 
-            with patch.object(schema, "DB_PATH", str(db_path)), patch(
-                "backend.services.storage.get_conn", schema.get_conn
+            with (
+                patch.object(schema, "DB_PATH", str(db_path)),
+                patch("backend.services.storage.get_conn", schema.get_conn),
             ):
                 schema.init_db()
 
                 conn = schema.get_conn()
-                person_rows = conn.execute(
-                    "SELECT id, name FROM person ORDER BY id"
-                ).fetchall()
-                cluster_rows = conn.execute(
-                    "SELECT id, person_id FROM cluster ORDER BY id"
-                ).fetchall()
+                person_rows = conn.execute("SELECT id, name FROM person ORDER BY id").fetchall()
+                cluster_rows = conn.execute("SELECT id, person_id FROM cluster ORDER BY id").fetchall()
                 conn.close()
 
                 self.assertEqual(
@@ -586,8 +592,9 @@ class DeduplicationMigrationTest(unittest.TestCase):
             conn.commit()
             conn.close()
 
-            with patch.object(schema, "DB_PATH", str(db_path)), patch(
-                "backend.services.storage.get_conn", schema.get_conn
+            with (
+                patch.object(schema, "DB_PATH", str(db_path)),
+                patch("backend.services.storage.get_conn", schema.get_conn),
             ):
                 schema.init_db(scan_sources=False)
                 rows, total = list_images_page(
@@ -685,8 +692,9 @@ class DeduplicationMigrationTest(unittest.TestCase):
             conn.commit()
             conn.close()
 
-            with patch.object(schema, "DB_PATH", str(db_path)), patch(
-                "backend.services.storage.get_conn", schema.get_conn
+            with (
+                patch.object(schema, "DB_PATH", str(db_path)),
+                patch("backend.services.storage.get_conn", schema.get_conn),
             ):
                 schema.init_db(scan_sources=False)
                 rows, total = list_images_page(

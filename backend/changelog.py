@@ -43,9 +43,7 @@ def parse_changelog(text: str) -> dict[str, Any]:
         category_match = CATEGORY_HEADING_PATTERN.fullmatch(line)
         if category_match:
             if current_release is None:
-                raise ChangelogError(
-                    f"Category before first release heading on line {line_number}."
-                )
+                raise ChangelogError(f"Category before first release heading on line {line_number}.")
             current_section = {
                 "title": category_match.group("title").strip(),
                 "items": [],
@@ -61,18 +59,14 @@ def parse_changelog(text: str) -> dict[str, Any]:
             continue
         if line.startswith("- "):
             if current_section is None:
-                raise ChangelogError(
-                    f"Changelog item without category on line {line_number}."
-                )
+                raise ChangelogError(f"Changelog item without category on line {line_number}.")
             item = line[2:].strip()
             if not item:
                 raise ChangelogError(f"Empty changelog item on line {line_number}.")
             current_section["items"].append(item)
             continue
 
-        raise ChangelogError(
-            f"Unsupported changelog content on line {line_number}: {line!r}"
-        )
+        raise ChangelogError(f"Unsupported changelog content on line {line_number}: {line!r}")
 
     return {"preamble": preamble, "releases": releases}
 
@@ -108,25 +102,16 @@ def validate_changelog(
             try:
                 date.fromisoformat(release["date"])
             except ValueError as exc:
-                raise ChangelogError(
-                    f"Released version {version} has an invalid date."
-                ) from exc
+                raise ChangelogError(f"Released version {version} has an invalid date.") from exc
 
         section_titles = [section["title"] for section in release["sections"]]
         if len(section_titles) != len(set(section_titles)):
             raise ChangelogError(f"Version {version} contains duplicate categories.")
-        unknown_categories = [
-            title for title in section_titles if title not in CHANGELOG_CATEGORIES
-        ]
+        unknown_categories = [title for title in section_titles if title not in CHANGELOG_CATEGORIES]
         if unknown_categories:
-            raise ChangelogError(
-                f"Version {version} contains unsupported categories: "
-                f"{', '.join(unknown_categories)}."
-            )
+            raise ChangelogError(f"Version {version} contains unsupported categories: {', '.join(unknown_categories)}.")
 
-    unreleased_items = sum(
-        len(section["items"]) for section in releases[0]["sections"]
-    )
+    unreleased_items = sum(len(section["items"]) for section in releases[0]["sections"])
     if require_unreleased and unreleased_items == 0:
         raise ChangelogError("[Unreleased] must contain at least one user-facing item.")
 
@@ -134,9 +119,7 @@ def validate_changelog(
         if not SEMVER_PATTERN.fullmatch(next_version):
             raise ChangelogError(f"Invalid next version: {next_version}.")
         if next_version in seen_versions:
-            raise ChangelogError(
-                f"Version {next_version} already exists in the changelog."
-            )
+            raise ChangelogError(f"Version {next_version} already exists in the changelog.")
 
 
 def load_changelog(path: Path) -> dict[str, Any]:
@@ -214,9 +197,7 @@ def render_document(document: dict[str, Any]) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
-def finalize_unreleased(
-    document: dict[str, Any], version: str, release_date: str
-) -> dict[str, Any]:
+def finalize_unreleased(document: dict[str, Any], version: str, release_date: str) -> dict[str, Any]:
     validate_changelog(
         document,
         require_unreleased=True,
@@ -225,9 +206,7 @@ def finalize_unreleased(
     try:
         date.fromisoformat(release_date)
     except ValueError as exc:
-        raise ChangelogError(
-            f"Release date must use the ISO format YYYY-MM-DD: {release_date}."
-        ) from exc
+        raise ChangelogError(f"Release date must use the ISO format YYYY-MM-DD: {release_date}.") from exc
     unreleased = document["releases"][0]
     released_sections = [
         {
@@ -240,9 +219,7 @@ def finalize_unreleased(
     next_unreleased = {
         "version": "Unreleased",
         "date": None,
-        "sections": [
-            {"title": title, "items": []} for title in CHANGELOG_CATEGORIES
-        ],
+        "sections": [{"title": title, "items": []} for title in CHANGELOG_CATEGORIES],
     }
     released = {
         "version": version,

@@ -23,8 +23,18 @@ export interface ApiResourceOptions<T, Topic extends string> {
  * its predecessor, so a response that arrives after a newer load started (or
  * after `stop`) never reaches the state.
  */
-export function createApiResource<T, Topic extends string = string>(options: ApiResourceOptions<T, Topic>) {
-  const { loader, topics = [], subscribe, shouldReload, debounceMs = 0, fallbackError = "Daten konnten nicht geladen werden.", onChange } = options;
+export function createApiResource<T, Topic extends string = string>(
+  options: ApiResourceOptions<T, Topic>,
+) {
+  const {
+    loader,
+    topics = [],
+    subscribe,
+    shouldReload,
+    debounceMs = 0,
+    fallbackError = "Daten konnten nicht geladen werden.",
+    onChange,
+  } = options;
   let state: ApiResourceState<T> = { data: undefined, error: "", loading: true };
   let controller: AbortController | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -43,10 +53,15 @@ export function createApiResource<T, Topic extends string = string>(options: Api
     controller = current;
     update({ loading: true, error: "" });
     loader(current.signal).then(
-      (data) => { if (!current.signal.aborted) update({ data, loading: false }); },
+      (data) => {
+        if (!current.signal.aborted) update({ data, loading: false });
+      },
       (failure) => {
         if (current.signal.aborted) return;
-        update({ error: failure instanceof Error ? failure.message : fallbackError, loading: false });
+        update({
+          error: failure instanceof Error ? failure.message : fallbackError,
+          loading: false,
+        });
       },
     );
   };
@@ -63,7 +78,10 @@ export function createApiResource<T, Topic extends string = string>(options: Api
     const reaction = shouldReload ? shouldReload(topic, payload) : true;
     if (!reaction) return;
     if (reaction === "reset") pendingReset = true;
-    if (debounceMs <= 0) { flush(); return; }
+    if (debounceMs <= 0) {
+      flush();
+      return;
+    }
     if (timer === undefined) timer = setTimeout(flush, debounceMs);
   };
 
@@ -71,10 +89,14 @@ export function createApiResource<T, Topic extends string = string>(options: Api
     start(initial?: ApiResourceState<T>) {
       stopped = false;
       if (initial) state = { ...initial, loading: true };
-      if (subscribe) for (const topic of topics) unsubscribers.push(subscribe(topic, (payload) => onTopic(topic, payload)));
+      if (subscribe)
+        for (const topic of topics)
+          unsubscribers.push(subscribe(topic, (payload) => onTopic(topic, payload)));
       load();
     },
-    reload: () => { if (!stopped) load(); },
+    reload: () => {
+      if (!stopped) load();
+    },
     stop() {
       stopped = true;
       controller?.abort();

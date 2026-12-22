@@ -25,7 +25,8 @@ class PhotoDataBackfillTest(unittest.TestCase):
         self.generation = 1
         self.notifications = []
         self.worker = repair.PhotoDataBackfill(
-            generation=self._generation, write_lock=threading.RLock(),
+            generation=self._generation,
+            write_lock=threading.RLock(),
             on_change=self.notifications.append,
         )
 
@@ -45,19 +46,25 @@ class PhotoDataBackfillTest(unittest.TestCase):
     def _seed(self, image_id, path, *, anchor=False, digest=None, ready=True):
         identity = file_identity(path.stat()) if anchor else (None,) * 5
         with closing(schema.get_conn()) as conn, conn:
-            conn.execute("""
+            conn.execute(
+                """
                 INSERT INTO image(id, path, directory, filename, content_hash, processed_at, captured_at, latitude)
                 VALUES (?, ?, ?, ?, ?, ?, '2019-03-16T00:00:00', 42.0)
-            """, (image_id, str(path), str(self.root), path.name, digest, "imported" if ready else None))
+            """,
+                (image_id, str(path), str(self.root), path.name, digest, "imported" if ready else None),
+            )
             return self._location(conn, image_id, path, identity=identity)
 
     def _location(self, conn, image_id, path, *, identity=(None,) * 5, digest=None):
         device, inode, size, modified, ctime = identity
-        return conn.execute("""
+        return conn.execute(
+            """
             INSERT INTO image_location(image_id, path, directory, filename, content_hash,
                                        file_device, file_inode, file_size, modified_at_ns, file_changed_at_ns)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (image_id, str(path), str(self.root), path.name, digest, device, inode, size, modified, ctime)).lastrowid
+        """,
+            (image_id, str(path), str(self.root), path.name, digest, device, inode, size, modified, ctime),
+        ).lastrowid
 
     def _process(self, row):
         data, outcome = repair._photo_data(row, threading.Event())
@@ -82,13 +89,18 @@ class PhotoDataBackfillTest(unittest.TestCase):
         self.assertEqual(self._process(self._row(loc_id)), "verified")
         self.assertEqual(self.worker._pending(0), [])
         with closing(schema.get_conn()) as conn:
-            self.assertEqual(tuple(conn.execute("""
+            self.assertEqual(
+                tuple(
+                    conn.execute("""
                 SELECT content_hash, raw_width, raw_height, exif_orientation,
                        latitude, captured_at, processed_at FROM image WHERE id = 8
-            """).fetchone()), (hashlib.sha256(source.read_bytes()).hexdigest(), 95, 50, 6, 42,
-                                "2019-03-16T00:00:00", "imported"))
-            self.assertEqual(tuple(conn.execute("SELECT id, image_id, cluster_id, is_manual FROM face").fetchone()),
-                             (12, 8, 4, 1))
+            """).fetchone()
+                ),
+                (hashlib.sha256(source.read_bytes()).hexdigest(), 95, 50, 6, 42, "2019-03-16T00:00:00", "imported"),
+            )
+            self.assertEqual(
+                tuple(conn.execute("SELECT id, image_id, cluster_id, is_manual FROM face").fetchone()), (12, 8, 4, 1)
+            )
             self.assertEqual(conn.execute("SELECT image_id FROM album_photo").fetchone()[0], 8)
             self.assertTrue(conn.execute("SELECT created_at FROM image_location").fetchone()[0])
             self.assertTrue(conn.execute("SELECT visual_hash FROM image").fetchone()[0])
@@ -104,10 +116,14 @@ class PhotoDataBackfillTest(unittest.TestCase):
             alias_id = self._location(conn, 1, alias, digest=alias_digest)
         self.assertEqual(self._process(self._row(alias_id)), "verified")
         with closing(schema.get_conn()) as conn:
-            self.assertEqual(tuple(conn.execute("SELECT content_hash, raw_width, visual_hash FROM image").fetchone()),
-                             (original_digest, None, None))
-            self.assertEqual(conn.execute("SELECT content_hash FROM image_location WHERE id = ?", (alias_id,)).fetchone()[0],
-                             alias_digest)
+            self.assertEqual(
+                tuple(conn.execute("SELECT content_hash, raw_width, visual_hash FROM image").fetchone()),
+                (original_digest, None, None),
+            )
+            self.assertEqual(
+                conn.execute("SELECT content_hash FROM image_location WHERE id = ?", (alias_id,)).fetchone()[0],
+                alias_digest,
+            )
         self.assertEqual(self._process(self._row(primary_id)), "verified")
         with closing(schema.get_conn()) as conn:
             self.assertEqual(conn.execute("SELECT exif_orientation FROM image").fetchone()[0], 6)
@@ -129,8 +145,10 @@ class PhotoDataBackfillTest(unittest.TestCase):
         self.assertEqual(self._process(self._row(replaced_id)), "changed")
         self.assertEqual([row["image_id"] for row in self.worker._pending(0)], [1])
         with closing(schema.get_conn()) as conn:
-            self.assertEqual([tuple(row) for row in conn.execute("SELECT id, content_hash FROM image WHERE id>1")],
-                             [(2, None), (3, None), (4, None), (5, None)])
+            self.assertEqual(
+                [tuple(row) for row in conn.execute("SELECT id, content_hash FROM image WHERE id>1")],
+                [(2, None), (3, None), (4, None), (5, None)],
+            )
 
     def test_unavailable_retry_and_generation_or_row_change_reject_stale_publication(self):
         source = self._photo("offline.jpg")

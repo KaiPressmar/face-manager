@@ -1,6 +1,7 @@
 import type { AppPage } from "../../utils/navigation";
 
-export type HelpTopic = "photos" | "people" | "map" | "journeys" | "photobook" | "files" | "settings" | "activities";
+export type HelpTopic =
+  "photos" | "people" | "map" | "journeys" | "photobook" | "files" | "settings" | "activities";
 export type HelpDestination = "import" | "review" | "map" | "activities";
 export type HelpAdvance = "suggestions" | "unnamed" | "journey" | "choose-trip" | "maintenance";
 export interface HelpMapAction {
@@ -90,20 +91,23 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       {
         title: "Aufnahmezeitraum eingrenzen",
         text: "Öffne „Filter und Sortierung“ und wähle unter „Zeitraum“ ein Start- und Enddatum. Du kannst auch nur eine Grenze setzen, um Fotos ab oder bis zu einem bestimmten Datum zu sehen. Unter „Nur Monat anzeigen (nach Aufnahmedatum)“ wählst du Monat und Jahr und zeigst mit „Nur diesen Monat anzeigen“ nur diesen Monat an. Die „Zeitleiste“ springt dagegen zu einem Monat des Dateidatums, nach dem die Fotoliste sortiert ist; es kann vom Aufnahmedatum abweichen.",
-        emptyLibraryNote: "Sobald deine Bibliothek Fotos enthält, findest du den Zeitraum bei den Filtern.",
+        emptyLibraryNote:
+          "Sobald deine Bibliothek Fotos enthält, findest du den Zeitraum bei den Filtern.",
         anchors: ["photo-dates", "photo-filters"],
       },
       {
         title: "Fotos suchen",
         text: "Gib einen Teil des Dateinamens oder des Ordnerpfads in das Suchfeld „Dateiname oder Ordner“ ein. Über „Suchen“ wendest du die Eingabe sofort an. Die Suche lässt sich mit Filtern für Personen, Alben und Aufnahmezeiträume kombinieren. Unter „Gespeicherte Filter“ kannst du häufige Suchen benennen und wieder öffnen.",
-        emptyLibraryNote: "Sobald deine Bibliothek Fotos enthält, findest du das Suchfeld über dem Fotoraster.",
+        emptyLibraryNote:
+          "Sobald deine Bibliothek Fotos enthält, findest du das Suchfeld über dem Fotoraster.",
         anchors: ["photo-search"],
       },
       {
         title: "Favoriten markieren",
         text: "Markiere Lieblingsfotos mit dem Herz am Foto oder in der Galerie mit „Favorit“. Mit „Favoriten“ neben „Alben“ zeigst du nur deine Favoriten an und kannst sie mit Suche und Filtern kombinieren.",
         note: "In der Galerie setzt oder entfernst du das Herz mit der Taste F. Auch auf der Karte und im Personenprofil kannst du dich auf Favoriten beschränken.",
-        emptyLibraryNote: "Sobald deine Bibliothek Fotos enthält, findest du den Favoritenfilter neben den Alben.",
+        emptyLibraryNote:
+          "Sobald deine Bibliothek Fotos enthält, findest du den Favoritenfilter neben den Alben.",
         anchors: ["photo-favorites", "photo-search"],
       },
       {

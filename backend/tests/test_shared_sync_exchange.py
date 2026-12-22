@@ -66,11 +66,20 @@ class SharedExchangeTest(unittest.TestCase):
         photo_path.write_bytes(b"The same test photo on both devices")
         photo_hash = hashlib.sha256(photo_path.read_bytes()).hexdigest()
         local_face = FaceEvidence(
-            str(uuid.uuid4()), photo_hash, (0.10, 0.20, 0.40, 0.60),
-            Assignment("person", str(uuid.uuid4()), "Anna", provenance="legacy"), True, True,
+            str(uuid.uuid4()),
+            photo_hash,
+            (0.10, 0.20, 0.40, 0.60),
+            Assignment("person", str(uuid.uuid4()), "Anna", provenance="legacy"),
+            True,
+            True,
         )
         shared_face = FaceEvidence(
-            str(uuid.uuid4()), photo_hash, (0.10, 0.20, 0.39, 0.59), None, True, True,
+            str(uuid.uuid4()),
+            photo_hash,
+            (0.10, 0.20, 0.39, 0.59),
+            None,
+            True,
+            True,
         )
         local = SnapshotPhoto(400, photo_hash, ("family.jpg",), (local_face,), 1280, 900, 1)
         fresh = SnapshotPhoto(3, photo_hash, ("family.jpg",), (shared_face,), 1280, 900, 1)
@@ -89,10 +98,17 @@ class SharedExchangeTest(unittest.TestCase):
         self.assertEqual(self.journal.checkpoint("share")["cursor"], {producer: 1})
 
         request_path = self.root / "request.json"
-        request_path.write_text(encode({
-            "action": "verify_source", "source_root": str(self.root),
-            "relative_path": "family.jpg", "expected_hash": photo_hash,
-        }), encoding="utf-8")
+        request_path.write_text(
+            encode(
+                {
+                    "action": "verify_source",
+                    "source_root": str(self.root),
+                    "relative_path": "family.jpg",
+                    "expected_hash": photo_hash,
+                }
+            ),
+            encoding="utf-8",
+        )
         process = SharedSyncProcess(publish_capable=False)
         self.addCleanup(process.stop)
         self.assertTrue(process.start([str(request_path)]))
@@ -111,13 +127,19 @@ class SharedExchangeTest(unittest.TestCase):
         self.assertEqual(plan.carry_over[0].decision_source, "local")
         self.assertFalse(plan.conflicts)
         with self.assertRaises(ValueError):
-            compare_verified_photo(local, {**persisted, "relative_paths": ["other/family.jpg"]}, verified_hash=photo_hash)
+            compare_verified_photo(
+                local, {**persisted, "relative_paths": ["other/family.jpg"]}, verified_hash=photo_hash
+            )
 
         photo_path.write_bytes(b"Different data with the same filename")
-        verification = run_request({
-            "action": "verify_source", "source_root": str(self.root),
-            "relative_path": "family.jpg", "expected_hash": photo_hash,
-        })
+        verification = run_request(
+            {
+                "action": "verify_source",
+                "source_root": str(self.root),
+                "relative_path": "family.jpg",
+                "expected_hash": photo_hash,
+            }
+        )
         self.assertEqual(verification, {"status": "source_changed"})
 
     def test_acknowledgement_never_replaces_pending_content(self):
@@ -128,8 +150,12 @@ class SharedExchangeTest(unittest.TestCase):
         checkpoint = ExchangeJournal(self.journal.path).checkpoint("share")
         producer = checkpoint["producer_id"]
         wrong_ack = {
-            "producer_id": producer, "batch_no": 1, "first_sequence": 1, "last_sequence": 1,
-            "previous_digest": None, "events": [{"operation": "different"}],
+            "producer_id": producer,
+            "batch_no": 1,
+            "first_sequence": 1,
+            "last_sequence": 1,
+            "previous_digest": None,
+            "events": [{"operation": "different"}],
         }
         with self.assertRaises(SharedStateChanged):
             self.journal.accept("share", producer, wrong_ack, digest(wrong_ack))
@@ -179,12 +205,16 @@ class SharedExchangeTest(unittest.TestCase):
         with patch.object(preview, "_local_revisions_match", return_value=False):
             self.journal.stage("scope", [{"private": "synthetic test"}], local_rows=((4, 5),))
             checkpoint = self.journal.checkpoint("scope")
-            self.assertEqual(preview._prepare_publication(self.journal, "scope", "outbox", {}, checkpoint, 0), "discarded")
+            self.assertEqual(
+                preview._prepare_publication(self.journal, "scope", "outbox", {}, checkpoint, 0), "discarded"
+            )
             self.assertIsNone(self.journal.checkpoint("scope")["outgoing"])
             self.journal.stage("scope", [{"private": "synthetic test"}], local_rows=((4, 5),))
             self.journal.mark_attempted("scope", 1)
             checkpoint = self.journal.checkpoint("scope")
-            self.assertEqual(preview._prepare_publication(self.journal, "scope", "outbox", {}, checkpoint, 0), "reconcile")
+            self.assertEqual(
+                preview._prepare_publication(self.journal, "scope", "outbox", {}, checkpoint, 0), "reconcile"
+            )
             self.assertIsNotNone(self.journal.checkpoint("scope")["outgoing"])
 
     def test_worker_rechecks_local_scope_revision_and_can_retire_missing_attempt(self):
@@ -200,9 +230,17 @@ class SharedExchangeTest(unittest.TestCase):
         self.journal.mark_attempted("scope", 1)
         request = self.journal.checkpoint("scope")
         args = {"action": "exchange", "sync_root": str(self.root), **request}
-        result = run_request({**args, "allow_writes": True, "local_verification": {
-            "path": str(database), "scope": "outbox", "rows": [[2, 8]],
-        }})
+        result = run_request(
+            {
+                **args,
+                "allow_writes": True,
+                "local_verification": {
+                    "path": str(database),
+                    "scope": "outbox",
+                    "rows": [[2, 8]],
+                },
+            }
+        )
         self.assertEqual(result["status"], "stale")
         self.assertEqual(run_request({**args, "reconcile_only": True})["status"], "unpublished")
         self.journal.abandon_attempted("scope", 1)
@@ -237,10 +275,15 @@ class SharedExchangeTest(unittest.TestCase):
                     conn.execute("UPDATE shared_sync_dirty_image SET revision = 9")
 
         with patch.object(shared_sync_transport._Directory, "stage_slot", modify_local_revision_after_staging):
-            result = run_request({
-                "action": "exchange", "sync_root": str(self.root), "allow_writes": True, **checkpoint,
-                "local_verification": {"path": str(database), "scope": "outbox", "rows": [[2, 8]]},
-            })
+            result = run_request(
+                {
+                    "action": "exchange",
+                    "sync_root": str(self.root),
+                    "allow_writes": True,
+                    **checkpoint,
+                    "local_verification": {"path": str(database), "scope": "outbox", "rows": [[2, 8]]},
+                }
+            )
         self.assertEqual(result["status"], "stale")
         self.assertIsNone(transport.get_event_batch(checkpoint["producer_id"], 1))
 
@@ -256,14 +299,20 @@ class SharedExchangeTest(unittest.TestCase):
         self.assertEqual(alternate["cursor"], {})
         self.assertEqual(alternate["witnesses"], self.journal.checkpoint("first-path")["witnesses"])
         (self.root / ".fm" / "events").rename(self.root / "previous-events")
-        self.assertEqual(run_request({"action": "exchange", "sync_root": str(self.root), **alternate})["status"], "share_changed")
+        self.assertEqual(
+            run_request({"action": "exchange", "sync_root": str(self.root), **alternate})["status"], "share_changed"
+        )
 
     def test_old_witness_cannot_reinitialize_missing_share(self):
         with self.assertRaises(FileNotFoundError):
-            run_request({
-                "action": "probe", "sync_root": str(self.root), "allow_writes": True,
-                "known_manifest": {"version": 1, "scope": uuid.uuid4().hex, "generation": uuid.uuid4().hex},
-            })
+            run_request(
+                {
+                    "action": "probe",
+                    "sync_root": str(self.root),
+                    "allow_writes": True,
+                    "known_manifest": {"version": 1, "scope": uuid.uuid4().hex, "generation": uuid.uuid4().hex},
+                }
+            )
         self.assertFalse((self.root / ".fm").exists())
 
     def test_read_only_preview_recovers_after_restore_and_does_not_change_assignments(self):
@@ -296,8 +345,12 @@ class SharedExchangeTest(unittest.TestCase):
                     (b"legacy",),
                 )
             different = FaceEvidence(
-                str(uuid.uuid4()), photo_hash, (0.20, 0.20, 0.60, 0.60),
-                Assignment("person", str(uuid.uuid4()), "Bea", provenance="confirmed"), True, True,
+                str(uuid.uuid4()),
+                photo_hash,
+                (0.20, 0.20, 0.60, 0.60),
+                Assignment("person", str(uuid.uuid4()), "Bea", provenance="confirmed"),
+                True,
+                True,
             )
             remote = photo_event(SnapshotPhoto(15, photo_hash, (photo.name,), (different,), 100, 100, 1), "PC1")
             transport = self.transport()
@@ -309,7 +362,7 @@ class SharedExchangeTest(unittest.TestCase):
             try:
                 ready = self._wait_for_conflict(preview)
                 self.assertEqual(ready["status"], "read_only")
-                case, = ready["conflicts"]
+                (case,) = ready["conflicts"]
                 self.assertEqual(case["local"]["person_name"], "Anna")
                 self.assertEqual(case["shared"]["person_name"], "Bea")
                 self.assertFalse(case["can_resolve"])
@@ -355,8 +408,12 @@ class SharedExchangeTest(unittest.TestCase):
 
             def with_name(name):
                 evidence = FaceEvidence(
-                    face_id, photo_hash, (0.20, 0.20, 0.60, 0.60),
-                    Assignment("person", remote_key, name, provenance="confirmed"), True, True,
+                    face_id,
+                    photo_hash,
+                    (0.20, 0.20, 0.60, 0.60),
+                    Assignment("person", remote_key, name, provenance="confirmed"),
+                    True,
+                    True,
                 )
                 return photo_event(SnapshotPhoto(15, photo_hash, (photo.name,), (evidence,), 100, 100, 1), "PC1")
 
@@ -367,7 +424,9 @@ class SharedExchangeTest(unittest.TestCase):
             transport.append_events(remote_producer, 1, 1, [with_name("Earlier")])
             transport.append_events(remote_producer, 2, 2, [with_name("Current")])
             preview = SharedLibraryPreview()
-            config = preview.configure({"source_path": str(self.root), "sync_path": str(self.root), "write_enabled": True})
+            config = preview.configure(
+                {"source_path": str(self.root), "sync_path": str(self.root), "write_enabled": True}
+            )
             scope = preview._scope(config)
             journal = ExchangeJournal(data_directory / "shared-library-witness.sqlite")
             preview.start()
@@ -375,16 +434,19 @@ class SharedExchangeTest(unittest.TestCase):
                 for _ in range(250):
                     producer = next((item for item in transport.list_producers() if item != remote_producer), None)
                     batch = transport.get_event_batch(producer, 1) if producer else None
-                    if (batch is not None and preview.snapshot().get("imported_decisions") == 1
-                            and journal.checkpoint(scope)["outgoing"] is None
-                            and journal.acknowledged_local_rows(scope) is None):
+                    if (
+                        batch is not None
+                        and preview.snapshot().get("imported_decisions") == 1
+                        and journal.checkpoint(scope)["outgoing"] is None
+                        and journal.acknowledged_local_rows(scope) is None
+                    ):
                         break
                     time.sleep(0.025)
                 else:
                     self.fail(f"No writable exchange completed: {preview.snapshot()}")
                 self.assertEqual(preview.snapshot()["status"], "online")
                 self.assertEqual(preview.snapshot()["conflict_count"], 0)
-                event, = batch["events"]
+                (event,) = batch["events"]
                 self.assertEqual(event["relative_paths"], [photo.name])
                 self.assertEqual(event["faces"][0]["decision"]["person_key"], remote_key)
                 self.assertEqual(event["faces"][0]["decision"]["person_name"], "Current")

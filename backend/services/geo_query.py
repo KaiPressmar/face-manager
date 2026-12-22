@@ -32,8 +32,9 @@ def validate_photo_selection(selection: GeoPhotoSelection) -> None:
     """Validate optional bounds and inclusive EXIF date endpoints."""
     if selection.bounds is not None:
         bounds = selection.bounds
-        if not (-180 <= bounds.west <= 180 and -180 <= bounds.east <= 180 and
-                -90 <= bounds.south <= bounds.north <= 90):
+        if not (
+            -180 <= bounds.west <= 180 and -180 <= bounds.east <= 180 and -90 <= bounds.south <= bounds.north <= 90
+        ):
             raise ValueError("Ungültiger Kartenausschnitt.")
     if selection.from_date and selection.to_date and selection.from_date > selection.to_date:
         raise ValueError("Das Enddatum muss am oder nach dem Startdatum liegen.")
@@ -42,14 +43,21 @@ def validate_photo_selection(selection: GeoPhotoSelection) -> None:
 
 
 def photo_selection_sql(
-    selection: GeoPhotoSelection, *, require_coordinates: bool = False, alias: str = "i", include_hidden: bool = False,
+    selection: GeoPhotoSelection,
+    *,
+    require_coordinates: bool = False,
+    alias: str = "i",
+    include_hidden: bool = False,
 ):
     """Build an SQL expression for photos with the given table alias."""
     clauses = [] if include_hidden else [visible_photo_sql(f"{alias}.id")]
     params = []
     if selection.bounds is not None:
         west, east, south, north = (
-            selection.bounds.west, selection.bounds.east, selection.bounds.south, selection.bounds.north,
+            selection.bounds.west,
+            selection.bounds.east,
+            selection.bounds.south,
+            selection.bounds.north,
         )
         clauses.extend((f"{alias}.latitude BETWEEN ? AND ?", f"{alias}.longitude IS NOT NULL"))
         params.extend((south, north))

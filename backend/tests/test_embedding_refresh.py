@@ -18,8 +18,14 @@ OLD_SPACE = "det-old+rec-old+v1"
 NEW_SPACE = "det-new+rec-new+test"
 COLORS = ((255, 0, 0), (0, 255, 0), (0, 0, 255))
 DECISION_TABLES = (
-    "person", "cluster", "face_person_rejection", "face_pair_separation", "face_pair_confirmation",
-    "face_assignment_metadata", "assignment_review_dismissal", "cluster_person_suggestion",
+    "person",
+    "cluster",
+    "face_person_rejection",
+    "face_pair_separation",
+    "face_pair_confirmation",
+    "face_assignment_metadata",
+    "assignment_review_dismissal",
+    "cluster_person_suggestion",
 )
 
 
@@ -82,8 +88,13 @@ class EmbeddingRefreshTest(unittest.TestCase):
 
     def _worker(self, **options):
         worker = EmbeddingRefresh(
-            get_model=lambda: self.model, generation=lambda expected=None: 1, write_lock=threading.RLock(),
-            work_slot=self._slot, activities=self.activities, on_batch=self.batches.append, **options,
+            get_model=lambda: self.model,
+            generation=lambda expected=None: 1,
+            write_lock=threading.RLock(),
+            work_slot=self._slot,
+            activities=self.activities,
+            on_batch=self.batches.append,
+            **options,
         )
         self.addCleanup(worker.stop)
         return worker
@@ -124,15 +135,19 @@ class EmbeddingRefreshTest(unittest.TestCase):
                 """INSERT INTO face(id, image_id, bbox_x, bbox_y, bbox_w, bbox_h, cluster_id, embedding,
                                     embedding_space, is_manual, comparison_quality)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'kept')""",
-                [(face_id, image_id, *box, cluster, blob, space, manual)
-                 for face_id, box, cluster, blob, space, manual in faces],
+                [
+                    (face_id, image_id, *box, cluster, blob, space, manual)
+                    for face_id, box, cluster, blob, space, manual in faces
+                ],
             )
             conn.execute("INSERT INTO face_person_rejection(face_id, person_id) VALUES (13, 1)")
             conn.execute("INSERT INTO face_pair_separation(first_face_id, second_face_id) VALUES (11, 12)")
             conn.execute(
                 "INSERT INTO face_pair_confirmation(fingerprint, first_face_id, second_face_id) VALUES ('pair', 11, 15)",
             )
-            conn.execute("INSERT INTO face_assignment_metadata(face_id, provenance, trusted_person_id) VALUES (11, 'manual', 1)")
+            conn.execute(
+                "INSERT INTO face_assignment_metadata(face_id, provenance, trusted_person_id) VALUES (11, 'manual', 1)"
+            )
             conn.execute("INSERT INTO assignment_review_dismissal(fingerprint) VALUES ('dismissed')")
             conn.execute(
                 """INSERT INTO cluster_person_suggestion(cluster_id, person_id, confidence, best_distance,
@@ -143,16 +158,24 @@ class EmbeddingRefreshTest(unittest.TestCase):
     def _decisions(self):
         with closing(schema.get_conn()) as conn:
             tables = {table: sorted(map(tuple, conn.execute(f"SELECT * FROM {table}"))) for table in DECISION_TABLES}
-            tables["face"] = sorted(map(tuple, conn.execute(
-                "SELECT id, image_id, bbox_x, bbox_y, bbox_w, bbox_h, cluster_id, review_status, is_manual FROM face",
-            )))
+            tables["face"] = sorted(
+                map(
+                    tuple,
+                    conn.execute(
+                        "SELECT id, image_id, bbox_x, bbox_y, bbox_w, bbox_h, cluster_id, review_status, is_manual FROM face",
+                    ),
+                )
+            )
         return tables
 
     def _faces(self):
         with closing(schema.get_conn()) as conn:
-            return {row[0]: tuple(row)[1:] for row in conn.execute(
-                "SELECT id, embedding, embedding_space, comparison_quality FROM face ORDER BY id",
-            )}
+            return {
+                row[0]: tuple(row)[1:]
+                for row in conn.execute(
+                    "SELECT id, embedding, embedding_space, comparison_quality FROM face ORDER BY id",
+                )
+            }
 
     def _pending(self):
         with closing(schema.get_conn()) as conn:
@@ -163,7 +186,7 @@ class EmbeddingRefreshTest(unittest.TestCase):
         while time.monotonic() < deadline:
             if condition():
                 return True
-            time.sleep(.02)
+            time.sleep(0.02)
         return condition()
 
     def test_foreign_vectors_are_replaced_without_touching_decisions(self):
@@ -188,7 +211,9 @@ class EmbeddingRefreshTest(unittest.TestCase):
         self.assertEqual(self._decisions(), before_decisions)
         self.assertEqual(self.batches, [[1]])
         final = self.activities.updates[-1]
-        self.assertEqual((final.kind, final.status, final.processed, final.total), (EMBEDDING_REFRESH_ACTIVITY, "completed", 3, 3))
+        self.assertEqual(
+            (final.kind, final.status, final.processed, final.total), (EMBEDDING_REFRESH_ACTIVITY, "completed", 3, 3)
+        )
 
     def test_unavailable_photo_waits_without_spinning_and_resumes_on_wake(self):
         path, digest = self._photo()
@@ -207,7 +232,7 @@ class EmbeddingRefreshTest(unittest.TestCase):
             worker = self._worker(on_unavailable=unavailable.append, retry_seconds=3600)
             worker.start()
             self.assertTrue(self._wait_until(lambda: unavailable))
-            time.sleep(.5)
+            time.sleep(0.5)
             self.assertLessEqual(len(queries), 3)
             self.assertEqual(self._pending(), 3)
             self.assertEqual(self.model.calls, 0)
@@ -222,7 +247,7 @@ class EmbeddingRefreshTest(unittest.TestCase):
         self._seed(path, "0" * 64)
         worker = self._worker(retry_seconds=3600)
         worker.start()
-        time.sleep(.5)
+        time.sleep(0.5)
         self.assertEqual(self.model.calls, 0)
         self.assertEqual(self._pending(), 3)
 
@@ -231,7 +256,7 @@ class EmbeddingRefreshTest(unittest.TestCase):
         self.importing = True
         worker = self._worker()
         worker.start()
-        time.sleep(.4)
+        time.sleep(0.4)
         self.assertEqual((self.model.calls, self._pending()), (0, 3))
         self.importing = False
         self.assertTrue(self._wait_until(lambda: self._pending() == 0))
@@ -239,12 +264,14 @@ class EmbeddingRefreshTest(unittest.TestCase):
     def test_model_is_not_loaded_without_foreign_faces(self):
         loads = []
         worker = EmbeddingRefresh(
-            get_model=lambda: loads.append(1), generation=lambda expected=None: 1, write_lock=threading.RLock(),
+            get_model=lambda: loads.append(1),
+            generation=lambda expected=None: 1,
+            write_lock=threading.RLock(),
         )
         self.addCleanup(worker.stop)
         with patch("backend.models.face_model.get_active_embedding_space", return_value=NEW_SPACE):
             worker.start()
-            time.sleep(.3)
+            time.sleep(0.3)
         self.assertEqual(loads, [])
         self.assertTrue(worker.running)
 
@@ -255,12 +282,14 @@ class EmbeddingRefreshTest(unittest.TestCase):
             conn.execute("UPDATE face SET embedding_space = NULL WHERE embedding IS NOT NULL")
         loads = []
         worker = EmbeddingRefresh(
-            get_model=lambda: loads.append(1), generation=lambda expected=None: 1, write_lock=threading.RLock(),
+            get_model=lambda: loads.append(1),
+            generation=lambda expected=None: 1,
+            write_lock=threading.RLock(),
         )
         self.addCleanup(worker.stop)
         with patch("backend.models.face_model.get_active_embedding_space", return_value=NEW_SPACE):
             worker.start()
-            time.sleep(.3)
+            time.sleep(0.3)
         self.assertEqual(loads, [])
 
     def test_matching_is_one_to_one_and_greedy_by_overlap(self):

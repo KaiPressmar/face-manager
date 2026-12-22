@@ -1,6 +1,5 @@
 """Pinned face model weights and the recorded embedding space."""
 
-import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
@@ -13,9 +12,13 @@ from backend.db import schema
 from backend.db.migrations import LEGACY_EMBEDDING_SPACE
 from backend.models import face_model
 from backend.models.embedding_space import (
-    CANONICAL_EMBEDDING_SPACE, PINNED_WEIGHT_SHA256, PREPROCESSING_VERSION, embedding_space_for,
+    CANONICAL_EMBEDDING_SPACE,
+    PINNED_WEIGHT_SHA256,
+    PREPROCESSING_VERSION,
+    embedding_space_for,
 )
 from backend.services.pipeline import ImportProcessor
+
 
 class EmbeddingSpaceConstantTest(unittest.TestCase):
     def test_canonical_space_is_derived_from_pins_and_preprocessing(self):
@@ -29,10 +32,13 @@ class EmbeddingSpaceConstantTest(unittest.TestCase):
             embedding_space_for(PINNED_WEIGHT_SHA256["detection"], PINNED_WEIGHT_SHA256["recognition"]),
         )
         self.assertEqual(face_model._SHARED_PREPROCESSING_VERSION, PREPROCESSING_VERSION)
-        self.assertEqual(PINNED_WEIGHT_SHA256, {
-            "detection": "5838f7fe053675b1c7a08b633df49e7af5495cee0493c7dcf6697200b85b5b91",
-            "recognition": "4c06341c33c2ca1f86781dab0e829f88ad5b64be9fba56e56bc9ebdefc619e43",
-        })
+        self.assertEqual(
+            PINNED_WEIGHT_SHA256,
+            {
+                "detection": "5838f7fe053675b1c7a08b633df49e7af5495cee0493c7dcf6697200b85b5b91",
+                "recognition": "4c06341c33c2ca1f86781dab0e829f88ad5b64be9fba56e56bc9ebdefc619e43",
+            },
+        )
 
 
 class StoredEmbeddingSpaceTest(unittest.TestCase):
@@ -89,9 +95,13 @@ class StoredEmbeddingSpaceTest(unittest.TestCase):
             self.assertLogs("face_manager.api", "WARNING"),
         ):
             details = app._embedding_space_details()
-        self.assertEqual(details, {
-            "embedding_space": CANONICAL_EMBEDDING_SPACE, "embedding_space_mismatch_count": 1,
-        })
+        self.assertEqual(
+            details,
+            {
+                "embedding_space": CANONICAL_EMBEDDING_SPACE,
+                "embedding_space_mismatch_count": 1,
+            },
+        )
 
     def test_merged_duplicate_keeps_the_space_of_its_embedding(self):
         with closing(schema.get_conn()) as conn, conn:

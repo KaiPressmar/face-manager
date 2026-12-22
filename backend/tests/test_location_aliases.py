@@ -40,15 +40,11 @@ class CanonicalPathTest(AliasLibraryCase):
     def test_alias_folder_resolves_to_the_real_folder_but_files_keep_their_name(self):
         photo = self.real / "a.jpg"
         photo.touch()
-        self.assertEqual(
-            location_aliases.canonical_location_path(str(self.alias_of(photo))), str(photo)
-        )
+        self.assertEqual(location_aliases.canonical_location_path(str(self.alias_of(photo))), str(photo))
         link = self.real / "link.jpg"
         link.symlink_to(photo)
         self.assertEqual(location_aliases.canonical_location_path(str(link)), str(link))
-        self.assertEqual(
-            location_aliases.canonical_source_path(str(self.alias_of(self.real))), str(self.real)
-        )
+        self.assertEqual(location_aliases.canonical_source_path(str(self.alias_of(self.real))), str(self.real))
 
     def test_scanned_alias_paths_are_rebased_below_the_real_folder(self):
         (self.real / "sub").mkdir()
@@ -106,17 +102,20 @@ class AliasRenameTest(AliasLibraryCase):
         self.assertEqual(ignored, {ids["alias"], copy_ids["alias"]})
         candidates, total = filename_rename.list_filename_rename_candidates(limit=None)
         paths = sorted(item["path"] for item in candidates)
-        self.assertEqual(paths, sorted([
-            str(self.real / "both.jpg"),
-            str(self.alias_of(self.real / "alias-only.jpg")),
-            str(self.real / "twice.jpg"),
-            str(copy),
-        ]))
+        self.assertEqual(
+            paths,
+            sorted(
+                [
+                    str(self.real / "both.jpg"),
+                    str(self.alias_of(self.real / "alias-only.jpg")),
+                    str(self.real / "twice.jpg"),
+                    str(copy),
+                ]
+            ),
+        )
         self.assertEqual(total, 4)
         self.assertEqual(filename_rename.count_filename_rename_candidates(), 4)
-        self.assertEqual(
-            len({item["image_id"] for item in candidates if item["image_id"] == image_id}), 1
-        )
+        self.assertEqual(len({item["image_id"] for item in candidates if item["image_id"] == image_id}), 1)
 
     def test_two_aliases_of_one_file_keep_the_lowest_location_id(self):
         second_alias = self.root / "var" / "second"
@@ -163,8 +162,10 @@ class RenamePagingTest(AliasLibraryCase):
 
         storage.app_cache.clear()
         # A small scan batch makes a scan that grows with the offset visible.
-        with patch.object(filename_rename, "_fetch_filename_rename_candidate_rows", counting), \
-                patch.object(filename_rename, "MAX_IMAGE_PAGE_SIZE", 10):
+        with (
+            patch.object(filename_rename, "_fetch_filename_rename_candidate_rows", counting),
+            patch.object(filename_rename, "MAX_IMAGE_PAGE_SIZE", 10),
+        ):
             items, total = filename_rename.list_filename_rename_candidates(**page)
         return sum(read), items, total
 
@@ -237,7 +238,8 @@ class ImportSourceValidationTest(AliasLibraryCase):
         photo = self.root / "photo.jpg"
         photo.touch()
         response = self.client.post(
-            "/api/import-sources", json={"library_id": "library", "folder_path": str(photo)},
+            "/api/import-sources",
+            json={"library_id": "library", "folder_path": str(photo)},
         )
         self.assertEqual(response.status_code, 422)
 

@@ -24,11 +24,17 @@ export interface AutoReviewState {
  * later under the pointer. The Pro Person answer is waited for only within its time budget.
  */
 export function chooseAutoReviewView(state: AutoReviewState): "suggestions" | "open" | null {
-  if (state.suggestionsLoading || state.suggestionsPending || state.listLoading
-    || (!state.listReady && !state.listError)) return null;
+  if (
+    state.suggestionsLoading ||
+    state.suggestionsPending ||
+    state.listLoading ||
+    (!state.listReady && !state.listError)
+  )
+    return null;
   if (state.batchWaiting && !state.batchBudgetOver && state.suggestionCount === 0) return null;
   // Keep a failed source's retry visible unless the other source has known work.
-  if (state.suggestionsError) return !state.listError && state.openCount > 0 ? "open" : "suggestions";
+  if (state.suggestionsError)
+    return !state.listError && state.openCount > 0 ? "open" : "suggestions";
   if (state.listError) return state.suggestionCount > 0 ? "suggestions" : "open";
   return state.suggestionCount > 0 || state.openCount === 0 ? "suggestions" : "open";
 }

@@ -45,7 +45,9 @@ class ArchiveRepairTest(unittest.TestCase):
     def faces(self, source=None):
         connector = sqlite3.connect(source) if source else schema.get_conn()
         with closing(connector) as connection:
-            return [tuple(row) for row in connection.execute("SELECT id, cluster_id, review_status FROM face ORDER BY id")]
+            return [
+                tuple(row) for row in connection.execute("SELECT id, cluster_id, review_status FROM face ORDER BY id")
+            ]
 
     def snapshot(self, name, *, folder="update-backups"):
         path = self.directory / folder / name
@@ -56,8 +58,10 @@ class ArchiveRepairTest(unittest.TestCase):
         return path
 
     def test_startup_detaches_only_explicit_archives_and_keeps_recovery_copy(self):
-        self.change("UPDATE face SET review_status = 'unknown_person' WHERE id = 1; "
-                    "UPDATE face SET review_status = 'not_face' WHERE id = 3;")
+        self.change(
+            "UPDATE face SET review_status = 'unknown_person' WHERE id = 1; "
+            "UPDATE face SET review_status = 'not_face' WHERE id = 3;"
+        )
         # A failed backup must not silently repair anything.
         with patch("backend.services.archive_repair._save_recovery_copy", side_effect=OSError("full")):
             with self.assertLogs("face_manager.archive_repair", "WARNING"):
@@ -72,15 +76,19 @@ class ArchiveRepairTest(unittest.TestCase):
         self.assertEqual(self.faces(snapshots[0]), [(1, 1, "unknown_person"), (2, 1, "active"), (3, 2, "not_face")])
 
     def test_preview_confirmation_undo_and_stale_selection(self):
-        self.change("UPDATE face SET review_status = 'unknown_person', cluster_id = NULL WHERE id = 1; "
-                    "UPDATE face SET review_status = 'not_face', cluster_id = NULL WHERE id = 3;")
+        self.change(
+            "UPDATE face SET review_status = 'unknown_person', cluster_id = NULL WHERE id = 1; "
+            "UPDATE face SET review_status = 'not_face', cluster_id = NULL WHERE id = 3;"
+        )
         self.snapshot("database-0.17.0-pre.sqlite")
         self.change("UPDATE face SET review_status = 'active', cluster_id = 1 WHERE id IN (1, 3);")
         preview = preview_archive_repair()
         self.assertEqual(preview["checked_backups"], 1)
         self.assertEqual(preview["skipped_conflicts"], 0)
-        self.assertEqual([(row["face_id"], row["restore_status"]) for row in preview["candidates"]],
-                         [(1, "unknown_person"), (3, "not_face")])
+        self.assertEqual(
+            [(row["face_id"], row["restore_status"]) for row in preview["candidates"]],
+            [(1, "unknown_person"), (3, "not_face")],
+        )
         self.assertEqual(self.faces(), [(1, 1, "active"), (2, 1, "active"), (3, 1, "active")])
         old_token = preview["candidates"][0]["token"]
         self.change("UPDATE face SET bbox_x = 16 WHERE id = 1;")
@@ -101,12 +109,16 @@ class ArchiveRepairTest(unittest.TestCase):
         legacy = self.snapshot("old-manual.sqlite", folder="repair-snapshots")
         with closing(sqlite3.connect(legacy)) as backup, backup:
             backup.execute("DELETE FROM app_settings WHERE key = 'archive_repair_library_lineage'")
-        self.change("UPDATE face SET review_status = 'active', cluster_id = 1 WHERE id = 1; "
-                    "UPDATE face SET review_status = 'active', cluster_id = 2 WHERE id = 3;")
+        self.change(
+            "UPDATE face SET review_status = 'active', cluster_id = 1 WHERE id = 1; "
+            "UPDATE face SET review_status = 'active', cluster_id = 2 WHERE id = 3;"
+        )
         self.assertEqual(len(preview_archive_repair()["candidates"]), 2)
 
-        self.change("INSERT INTO face(id, image_id, cluster_id, bbox_x, bbox_y, bbox_w, bbox_h) "
-                    "VALUES (4, 1, 1, 16, 30, 80, 80);")
+        self.change(
+            "INSERT INTO face(id, image_id, cluster_id, bbox_x, bbox_y, bbox_w, bbox_h) "
+            "VALUES (4, 1, 1, 16, 30, 80, 80);"
+        )
         self.snapshot("database-before-restore-conflicting.sqlite", folder="restore-backups")
         result = preview_archive_repair()
         self.assertEqual(result["checked_backups"], 2)
@@ -137,8 +149,10 @@ class ArchiveRepairTest(unittest.TestCase):
             )
         self.change("UPDATE image SET exif_orientation = 3 WHERE id = 1;")
         self.snapshot("database-pre-share-before.sqlite", folder="shared-library-backups")
-        self.change("UPDATE face SET review_status = 'active', cluster_id = 1 WHERE id = 1; "
-                    "UPDATE image SET exif_orientation = 1 WHERE id = 1;")
+        self.change(
+            "UPDATE face SET review_status = 'active', cluster_id = 1 WHERE id = 1; "
+            "UPDATE image SET exif_orientation = 1 WHERE id = 1;"
+        )
         result = preview_archive_repair()
         self.assertEqual(result["checked_backups"], 1)
         self.assertEqual(result["candidates"], [])
@@ -147,8 +161,10 @@ class ArchiveRepairTest(unittest.TestCase):
     def test_registers_an_exported_backup_without_replacing_current_library(self):
         self.change("UPDATE face SET review_status = 'unknown_person', cluster_id = NULL WHERE id = 1;")
         manual = self.snapshot("my-export.sqlite", folder="outside-managed-snapshots")
-        self.change("UPDATE face SET review_status = 'active', cluster_id = 1 WHERE id = 1; "
-                    "UPDATE image SET filename = 'new name.jpg' WHERE id = 1;")
+        self.change(
+            "UPDATE face SET review_status = 'active', cluster_id = 1 WHERE id = 1; "
+            "UPDATE image SET filename = 'new name.jpg' WHERE id = 1;"
+        )
         payload = manual.read_bytes()
         self.assertEqual(preview_archive_repair()["checked_backups"], 0)
         registered = register_archive_repair_snapshot(payload)
@@ -186,14 +202,29 @@ class ArchiveRepairTest(unittest.TestCase):
         scoped = preview_archive_repair(person_id=1, face_id=1, limit=1)
         self.assertEqual(scoped["scope"], {"person_id": 1, "face_id": 1})
         self.assertEqual(scoped["candidate_count"], 1)
-        self.assertEqual(scoped["candidates"][0] | {"token": None, "source_date": None}, {
-            "face_id": 1, "image_id": 1, "person_id": 1, "cluster_id": 1, "review_status": "active",
-            "person_name": "Andrea", "photo_filename": "photo.jpg", "restore_status": "unknown_person",
-            "source_name": "database-older.sqlite", "token": None, "source_date": None, "dismissed": False,
-            "assignment_origin": "unknown", "is_trusted": False,
-        })
-        self.change("INSERT INTO face(id, image_id, cluster_id, bbox_x, bbox_y, bbox_w, bbox_h) "
-                    "VALUES (4, 1, 2, 16, 30, 80, 80);")
+        self.assertEqual(
+            scoped["candidates"][0] | {"token": None, "source_date": None},
+            {
+                "face_id": 1,
+                "image_id": 1,
+                "person_id": 1,
+                "cluster_id": 1,
+                "review_status": "active",
+                "person_name": "Andrea",
+                "photo_filename": "photo.jpg",
+                "restore_status": "unknown_person",
+                "source_name": "database-older.sqlite",
+                "token": None,
+                "source_date": None,
+                "dismissed": False,
+                "assignment_origin": "unknown",
+                "is_trusted": False,
+            },
+        )
+        self.change(
+            "INSERT INTO face(id, image_id, cluster_id, bbox_x, bbox_y, bbox_w, bbox_h) "
+            "VALUES (4, 1, 2, 16, 30, 80, 80);"
+        )
         scoped = preview_archive_repair(person_id=1, face_id=1)
         self.assertEqual(scoped["candidates"], [])
         self.assertEqual(scoped["skipped_conflicts"], 1)
@@ -207,7 +238,9 @@ class ArchiveRepairTest(unittest.TestCase):
             SELECT id, id, 'unknown_person', 20, 20, 80, 80 FROM image WHERE id >= 4;
         """)
         self.snapshot("database-older.sqlite")
-        self.change("UPDATE face SET review_status = 'active', cluster_id = CASE WHEN id = 208 THEN 1 ELSE 2 END WHERE id >= 4;")
+        self.change(
+            "UPDATE face SET review_status = 'active', cluster_id = CASE WHEN id = 208 THEN 1 ELSE 2 END WHERE id >= 4;"
+        )
         limited = preview_archive_repair()
         self.assertEqual((len(limited["candidates"]), limited["candidate_count"]), (200, 205))
         self.assertTrue(limited["truncated"])
@@ -242,8 +275,10 @@ class ArchiveRepairTest(unittest.TestCase):
         with self.assertRaises(LookupError):
             apply_archive_repair([token])
         schema.init_db(scan_sources=False)
-        self.change("INSERT INTO cluster(id, label, person_id) VALUES (8, 'New grouping', 1); "
-                    "UPDATE face SET cluster_id = 8 WHERE id = 1;")
+        self.change(
+            "INSERT INTO cluster(id, label, person_id) VALUES (8, 'New grouping', 1); "
+            "UPDATE face SET cluster_id = 8 WHERE id = 1;"
+        )
         hidden = preview_archive_repair(person_id=1, face_id=1, limit=5)
         self.assertEqual((hidden["candidate_count"], hidden["dismissed_count"]), (0, 1))
         dismissed = preview_archive_repair(person_id=1, face_id=1, limit=5, include_dismissed=True)
@@ -265,7 +300,11 @@ class ArchiveRepairTest(unittest.TestCase):
         self.assertEqual((result["available_backups"], result["checked_backups"], result["skipped_backups"]), (3, 1, 2))
         self.assertEqual(
             {source["name"]: source["state"] for source in result["backup_sources"]},
-            {"database-older.sqlite": "checked", "database-other.sqlite": "foreign", "database-unreadable.sqlite": "unavailable"},
+            {
+                "database-older.sqlite": "checked",
+                "database-other.sqlite": "foreign",
+                "database-unreadable.sqlite": "unavailable",
+            },
         )
         self.assertEqual(result["candidates"][0]["source_name"], "database-older.sqlite")
         self.assertEqual(result["candidates"][0]["restore_status"], "unknown_person")
@@ -273,19 +312,23 @@ class ArchiveRepairTest(unittest.TestCase):
     def assignment_metadata(self, face_id=1):
         with closing(schema.get_conn()) as connection:
             assignment = connection.execute(
-                "SELECT provenance, trusted_person_id FROM face_assignment_metadata WHERE face_id = ?", (face_id,),
+                "SELECT provenance, trusted_person_id FROM face_assignment_metadata WHERE face_id = ?",
+                (face_id,),
             ).fetchone()
             rejected = connection.execute(
-                "SELECT person_id FROM face_person_rejection WHERE face_id = ? ORDER BY person_id", (face_id,),
+                "SELECT person_id FROM face_person_rejection WHERE face_id = ? ORDER BY person_id",
+                (face_id,),
             )
             return tuple(assignment) if assignment is not None else None, [row[0] for row in rejected]
 
     def test_confirmed_archive_undo_restores_provenance_trust_and_existing_rejection(self):
         self.change("UPDATE face SET review_status = 'unknown_person', cluster_id = NULL WHERE id = 1;")
         self.snapshot("database-older.sqlite")
-        self.change("UPDATE face SET review_status = 'active', cluster_id = 1 WHERE id = 1; "
-                    "INSERT INTO face_assignment_metadata VALUES (1, 'accepted', 1); "
-                    "INSERT INTO face_person_rejection VALUES (1, 2);")
+        self.change(
+            "UPDATE face SET review_status = 'active', cluster_id = 1 WHERE id = 1; "
+            "INSERT INTO face_assignment_metadata VALUES (1, 'accepted', 1); "
+            "INSERT INTO face_person_rejection VALUES (1, 2);"
+        )
         candidate = preview_archive_repair(person_id=1)["candidates"][0]
         self.assertEqual(candidate["assignment_origin"], "confirmed")
         self.assertTrue(candidate["is_trusted"])
@@ -302,8 +345,10 @@ class ArchiveRepairTest(unittest.TestCase):
         self.change("UPDATE face SET review_status = 'active', cluster_id = 1 WHERE id = 1;")
         candidate = preview_archive_repair()["candidates"][0]
         batch = apply_archive_repair([candidate["token"]])
-        self.change("INSERT INTO face_person_rejection VALUES (1, 2); "
-                    "DELETE FROM face_person_rejection WHERE face_id = 1 AND person_id = 2;")
+        self.change(
+            "INSERT INTO face_person_rejection VALUES (1, 2); "
+            "DELETE FROM face_person_rejection WHERE face_id = 1 AND person_id = 2;"
+        )
         self.assertEqual(self.assignment_metadata(), (None, []))
         with self.assertRaises(LookupError):
             undo_archive_repair(batch["batch_id"])
@@ -312,13 +357,16 @@ class ArchiveRepairTest(unittest.TestCase):
     def test_legacy_archive_batch_still_undoes_without_erasing_rejection(self):
         self.change("UPDATE face SET review_status = 'unknown_person', cluster_id = NULL WHERE id = 1;")
         self.snapshot("database-older.sqlite")
-        self.change("UPDATE face SET review_status = 'active', cluster_id = 1 WHERE id = 1; "
-                    "INSERT INTO face_person_rejection VALUES (1, 2);")
+        self.change(
+            "UPDATE face SET review_status = 'active', cluster_id = 1 WHERE id = 1; "
+            "INSERT INTO face_person_rejection VALUES (1, 2);"
+        )
         token = preview_archive_repair()["candidates"][0]["token"]
         batch = apply_archive_repair([token])
         with closing(schema.get_conn()) as connection, connection:
             journal = connection.execute(
-                "SELECT faces_before FROM archive_repair_batch WHERE id = ?", (batch["batch_id"],),
+                "SELECT faces_before FROM archive_repair_batch WHERE id = ?",
+                (batch["batch_id"],),
             ).fetchone()[0]
             connection.execute(
                 "UPDATE archive_repair_batch SET faces_before = ? WHERE id = ?",
@@ -331,8 +379,10 @@ class ArchiveRepairTest(unittest.TestCase):
     def test_history_head_only_appears_in_a_scope_containing_its_whole_batch(self):
         self.change("UPDATE face SET review_status = 'unknown_person', cluster_id = NULL WHERE id IN (1, 3);")
         self.snapshot("database-older.sqlite")
-        self.change("UPDATE face SET review_status = 'active', cluster_id = 1 WHERE id = 1; "
-                    "UPDATE face SET review_status = 'active', cluster_id = 2 WHERE id = 3;")
+        self.change(
+            "UPDATE face SET review_status = 'active', cluster_id = 1 WHERE id = 1; "
+            "UPDATE face SET review_status = 'active', cluster_id = 2 WHERE id = 3;"
+        )
         candidates = preview_archive_repair()["candidates"]
         first = apply_archive_repair([candidates[0]["token"]])
         self.assertEqual(preview_archive_repair(person_id=1)["latest_batch"], first)
@@ -350,8 +400,10 @@ class ArchiveRepairTest(unittest.TestCase):
         self.snapshot("database-old.sqlite")
         self.change("UPDATE face SET review_status = 'not_face' WHERE id IN (2, 3);")
         self.snapshot("database-disagreeing.sqlite")
-        self.change("UPDATE face SET review_status = 'active', cluster_id = CASE WHEN id = 3 THEN 2 ELSE 1 END; "
-                    "INSERT INTO face_assignment_metadata VALUES (2, 'manual', 1);")
+        self.change(
+            "UPDATE face SET review_status = 'active', cluster_id = CASE WHEN id = 3 THEN 2 ELSE 1 END; "
+            "INSERT INTO face_assignment_metadata VALUES (2, 'manual', 1);"
+        )
         legacy = preview_archive_repair(person_id=1, limit=1)
         self.assertNotIn("conflicts", legacy)
         self.assertEqual(legacy["skipped_conflicts"], 1)

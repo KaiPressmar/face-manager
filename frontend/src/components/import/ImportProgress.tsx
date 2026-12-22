@@ -56,10 +56,7 @@ function stationProgressPercent(station: ImportStation) {
   if (station.progress_total <= 0) {
     return station.state === "done" ? 100 : 0;
   }
-  return Math.min(
-    100,
-    (station.progress_current / station.progress_total) * 100,
-  );
+  return Math.min(100, (station.progress_current / station.progress_total) * 100);
 }
 
 function formatDuration(seconds: number | null) {
@@ -69,9 +66,7 @@ function formatDuration(seconds: number | null) {
   const minutes = Math.floor(rounded / 60);
   const remainingSeconds = rounded % 60;
   if (minutes < 60) {
-    return remainingSeconds > 0
-      ? `${minutes} Min. ${remainingSeconds} Sek.`
-      : `${minutes} Min.`;
+    return remainingSeconds > 0 ? `${minutes} Min. ${remainingSeconds} Sek.` : `${minutes} Min.`;
   }
   const hours = Math.floor(minutes / 60);
   const remainingMinutes = minutes % 60;
@@ -106,9 +101,7 @@ function stationEtaLabel(station: ImportStation) {
   return formatted;
 }
 
-const ImportStationRail: React.FC<{ stations: ImportStation[] }> = ({
-  stations,
-}) => {
+const ImportStationRail: React.FC<{ stations: ImportStation[] }> = ({ stations }) => {
   if (stations.length === 0) return null;
 
   return (
@@ -136,9 +129,7 @@ const ImportStationRail: React.FC<{ stations: ImportStation[] }> = ({
               {station.progress_current}
               {station.progress_total > 0 ? ` / ${station.progress_total}` : ""}
             </span>
-            {station.detail && (
-              <span title={station.detail}>{station.detail}</span>
-            )}
+            {station.detail && <span title={station.detail}>{station.detail}</span>}
           </div>
         </article>
       ))}
@@ -152,9 +143,11 @@ const ImportJobCard: React.FC<{
   collapsed: boolean;
   onToggleCollapse: () => void;
 }> = ({ job, onAction, collapsed, onToggleCollapse }) => {
-  const isActive = job.status === "running" || job.status === "paused" || job.status === "cancelling";
+  const isActive =
+    job.status === "running" || job.status === "paused" || job.status === "cancelling";
   const waitingForSource = job.status === "waiting_for_source";
-  const isTerminal = job.status === "completed" || job.status === "failed" || job.status === "cancelled";
+  const isTerminal =
+    job.status === "completed" || job.status === "failed" || job.status === "cancelled";
   const skipped = importSkippedImages(job);
   const stageLabel = job.stage ? stageLabels[job.stage] : null;
   const eta = formatEtaDuration(job.eta_seconds);
@@ -162,9 +155,7 @@ const ImportJobCard: React.FC<{
   const stations = job.stations ?? [];
   const activeStation = stations.find((station) => station.state === "active");
   const activeStations = stations.filter((station) => station.state === "active");
-  const stationEta = activeStation
-    ? formatEtaDuration(activeStation.eta_seconds)
-    : null;
+  const stationEta = activeStation ? formatEtaDuration(activeStation.eta_seconds) : null;
   const parallelTasksLabel =
     activeStations.length > 1
       ? `Parallel aktiv: ${activeStations.map((station) => station.label).join(" + ")}`
@@ -172,7 +163,7 @@ const ImportJobCard: React.FC<{
   const collapsedSummary =
     activeStations.length > 0
       ? `Aktiv: ${activeStations.map((station) => station.label).join(" + ")}`
-      : stageLabel ?? statusLabels[job.status];
+      : (stageLabel ?? statusLabels[job.status]);
 
   return (
     <article className={`import-job import-job--${job.status}`}>
@@ -181,9 +172,7 @@ const ImportJobCard: React.FC<{
         <div className="import-job__header-controls">
           <span>
             {statusLabels[job.status]}
-            {job.queue_position && job.status === "queued"
-              ? ` · #${job.queue_position}`
-              : ""}
+            {job.queue_position && job.status === "queued" ? ` · #${job.queue_position}` : ""}
           </span>
           <button
             type="button"
@@ -213,26 +202,22 @@ const ImportJobCard: React.FC<{
               <div className="import-job__meta">
                 Position {job.queue_position} in der Warteschlange
               </div>
-              {eta && (
-                <div className="import-job__timing">
-                  Voraussichtlich fertig in {eta}
-                </div>
-              )}
+              {eta && <div className="import-job__timing">Voraussichtlich fertig in {eta}</div>}
             </>
           )}
 
-          {waitingForSource && <p className="import-job__meta">Der Import wird fortgesetzt, sobald der Ordner wieder erreichbar ist.</p>}
+          {waitingForSource && (
+            <p className="import-job__meta">
+              Der Import wird fortgesetzt, sobald der Ordner wieder erreichbar ist.
+            </p>
+          )}
           {!waitingForSource && stations.length > 0 && <ImportStationRail stations={stations} />}
 
           {isActive && (
             <>
               <div className="import-job__stage">
                 <span>{stageLabel ?? "Bilder werden vorbereitet"}</span>
-                {stationEta ? (
-                  <b>{stationEta}</b>
-                ) : (
-                  <b>{Math.round(progressPercent(job))}%</b>
-                )}
+                {stationEta ? <b>{stationEta}</b> : <b>{Math.round(progressPercent(job))}%</b>}
               </div>
               {parallelTasksLabel && (
                 <div className="import-job__meta import-job__meta--parallel">
@@ -243,9 +228,7 @@ const ImportJobCard: React.FC<{
                 <div style={{ width: `${progressPercent(job)}%` }} />
               </div>
               {job.stage === "scanning" && (
-                <div className="import-job__meta">
-                  {job.stage_current} Bilder gefunden
-                </div>
+                <div className="import-job__meta">{job.stage_current} Bilder gefunden</div>
               )}
               {job.stage === "hashing" && (
                 <div className="import-job__meta">
@@ -281,9 +264,7 @@ const ImportJobCard: React.FC<{
         </>
       )}
 
-      {skipped && (
-        <div className="import-job__meta">{skipped}</div>
-      )}
+      {skipped && <div className="import-job__meta">{skipped}</div>}
 
       {job.last_error && (
         <div className="import-job__error" title={job.last_error}>
@@ -348,18 +329,13 @@ const ImportProgress = () => {
   const [historyEntry, setHistoryEntry] = useState<ImportJob | null>(null);
   const [historyNotice, setHistoryNotice] = useState("");
   const headingRef = useRef<HTMLSpanElement>(null);
-  const [collapsedByJob, setCollapsedByJob] = useState<Record<string, boolean>>(
-    {},
-  );
+  const [collapsedByJob, setCollapsedByJob] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
-    const unsubscribeQueue = subscribeToTopic<ImportQueueState>(
-      "imports",
-      (next) => {
-        setQueue(next);
-        setError(null);
-      },
-    );
+    const unsubscribeQueue = subscribeToTopic<ImportQueueState>("imports", (next) => {
+      setQueue(next);
+      setError(null);
+    });
     const unsubscribeStatus = subscribeToConnectionStatus((status) => {
       setError(status === "closed" ? "Status der Bildimporte nicht erreichbar" : null);
     });
@@ -374,8 +350,7 @@ const ImportProgress = () => {
     return [...queue.jobs].sort((left, right) => {
       const priority = { running: 0, cancelling: 0, queued: 1 };
       const leftPriority = priority[left.status as keyof typeof priority] ?? 2;
-      const rightPriority =
-        priority[right.status as keyof typeof priority] ?? 2;
+      const rightPriority = priority[right.status as keyof typeof priority] ?? 2;
       if (leftPriority !== rightPriority) return leftPriority - rightPriority;
       if (left.status === "queued" && right.status === "queued") {
         return (left.queue_position ?? 0) - (right.queue_position ?? 0);
@@ -384,10 +359,7 @@ const ImportProgress = () => {
     });
   }, [queue]);
 
-  const handleAction = async (
-    job: ImportJob,
-    action: "pause" | "resume" | "cancel" | "delete",
-  ) => {
+  const handleAction = async (job: ImportJob, action: "pause" | "resume" | "cancel" | "delete") => {
     if (action === "delete") {
       setHistoryEntry(job);
       setHistoryNotice("");
@@ -423,13 +395,15 @@ const ImportProgress = () => {
     });
   };
 
-  const runningCount = queue?.running_count ?? (queue?.active_job_ids?.length ?? 0);
+  const runningCount = queue?.running_count ?? queue?.active_job_ids?.length ?? 0;
   const slotCount = queue?.max_concurrent_jobs ?? runningCount;
 
   return (
     <section className="import-queue">
       <div className="import-queue__title">
-        <span ref={headingRef} tabIndex={-1}>Bilder hinzufügen</span>
+        <span ref={headingRef} tabIndex={-1}>
+          Bilder hinzufügen
+        </span>
         <div>
           {queue?.overall_eta_seconds != null && (
             <span>Gesamt: ca. {formatEtaDuration(queue.overall_eta_seconds)}</span>
@@ -442,7 +416,9 @@ const ImportProgress = () => {
           <span>Aktiv: {runningCount}</span>
           <span>Gleichzeitig möglich: {slotCount}</span>
           <span>Wartend: {queue.queued_count}</span>
-          {!!queue.waiting_for_source_count && <span>Ordner nicht erreichbar: {queue.waiting_for_source_count}</span>}
+          {!!queue.waiting_for_source_count && (
+            <span>Ordner nicht erreichbar: {queue.waiting_for_source_count}</span>
+          )}
           <span>Aufgaben insgesamt: {queue.jobs.length}</span>
         </div>
       )}
@@ -459,20 +435,22 @@ const ImportProgress = () => {
           />
         ))}
       </div>
-      {historyEntry && <ConfirmActionDialog
-        title="Import aus der Historie löschen?"
-        confirmLabel="Eintrag löschen"
-        onClose={() => setHistoryEntry(null)}
-        onConfirm={async () => {
-          await deleteImportHistoryEntry(historyEntry.id);
-          setHistoryNotice("Der Import wurde aus der Historie gelöscht.");
-          requestAnimationFrame(() => headingRef.current?.focus({ preventScroll: true }));
-        }}
-        returnFocusRef={headingRef}
-        errorMessage="Der Import konnte nicht aus der Historie gelöscht werden."
-      >
-        Der Verlaufseintrag für „{folderName(historyEntry.folder_path)}“ wird dauerhaft gelöscht.
-      </ConfirmActionDialog>}
+      {historyEntry && (
+        <ConfirmActionDialog
+          title="Import aus der Historie löschen?"
+          confirmLabel="Eintrag löschen"
+          onClose={() => setHistoryEntry(null)}
+          onConfirm={async () => {
+            await deleteImportHistoryEntry(historyEntry.id);
+            setHistoryNotice("Der Import wurde aus der Historie gelöscht.");
+            requestAnimationFrame(() => headingRef.current?.focus({ preventScroll: true }));
+          }}
+          returnFocusRef={headingRef}
+          errorMessage="Der Import konnte nicht aus der Historie gelöscht werden."
+        >
+          Der Verlaufseintrag für „{folderName(historyEntry.folder_path)}“ wird dauerhaft gelöscht.
+        </ConfirmActionDialog>
+      )}
     </section>
   );
 };

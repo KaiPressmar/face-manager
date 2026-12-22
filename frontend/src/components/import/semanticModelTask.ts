@@ -3,7 +3,9 @@ import type { useSemanticModelActivity } from "../visual-search/useSemanticSearc
 import { semanticModelProgress } from "../visual-search/semanticModelProgress";
 import type { BackgroundTaskView } from "./activityTaskView";
 
-export function semanticModelTask(activity: ReturnType<typeof useSemanticModelActivity>): BackgroundTaskView | null {
+export function semanticModelTask(
+  activity: ReturnType<typeof useSemanticModelActivity>,
+): BackgroundTaskView | null {
   if (!activity) return null;
   const running = activity.state === "running";
   const progress = running ? semanticModelProgress(activity) : undefined;
@@ -16,7 +18,11 @@ export function semanticModelTask(activity: ReturnType<typeof useSemanticModelAc
     title: "Suchmodell für Inhaltssuche",
     status: running ? "In Arbeit" : failed ? "Nicht abgeschlossen" : "Installiert",
     animateUnknownProgress: true,
-    summary: progress?.text ?? (failed ? "Du kannst die Installation in den Einstellungen erneut starten." : "Das Suchmodell ist installiert."),
+    summary:
+      progress?.text ??
+      (failed
+        ? "Du kannst die Installation in den Einstellungen erneut starten."
+        : "Das Suchmodell ist installiert."),
     error: failed ? activity.error : undefined,
     tone: running ? "active" : failed ? "failed" : "completed",
     progress: progress?.percent ?? null,

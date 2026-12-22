@@ -32,14 +32,10 @@ class OpenFileLocationTest(unittest.TestCase):
             ),
         )
         reveal_command = run.call_args_list[1].args[0]
-        self.assertEqual(reveal_command[:4], [
-            "powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand"
-        ])
+        self.assertEqual(reveal_command[:4], ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand"])
         decoded_script = base64.b64decode(reveal_command[4]).decode("utf-16-le")
         self.assertNotIn(windows_path, decoded_script)
-        path_payload = base64.b64encode(windows_path.encode("utf-8")).decode(
-            "ascii"
-        )
+        path_payload = base64.b64encode(windows_path.encode("utf-8")).decode("ascii")
         self.assertIn(path_payload, decoded_script)
         self.assertEqual(
             run.call_args_list[1].kwargs,
@@ -58,28 +54,18 @@ class OpenFileLocationTest(unittest.TestCase):
     @patch("backend.services.desktop._reveal_with_windows_shell")
     @patch("backend.services.desktop.sys.platform", "win32")
     @patch("backend.services.desktop._is_wsl", return_value=False)
-    def test_windows_reveals_file_with_spaces_and_special_characters(
-        self, _is_wsl, reveal
-    ):
-        desktop.open_file_location(
-            r"C:\Users\Test\My Photos & 100%\März_[1] # Urlaub.jpg"
-        )
+    def test_windows_reveals_file_with_spaces_and_special_characters(self, _is_wsl, reveal):
+        desktop.open_file_location(r"C:\Users\Test\My Photos & 100%\März_[1] # Urlaub.jpg")
 
-        reveal.assert_called_once_with(
-            r"C:\Users\Test\My Photos & 100%\März_[1] # Urlaub.jpg"
-        )
+        reveal.assert_called_once_with(r"C:\Users\Test\My Photos & 100%\März_[1] # Urlaub.jpg")
 
     @patch("backend.services.desktop._reveal_with_windows_shell")
     @patch("backend.services.desktop.sys.platform", "win32")
     @patch("backend.services.desktop._is_wsl", return_value=False)
     def test_windows_preserves_unc_path(self, _is_wsl, reveal):
-        desktop.open_file_location(
-            r"\\server name\Family Photos\Sommer & Meer\Bild 01.jpg"
-        )
+        desktop.open_file_location(r"\\server name\Family Photos\Sommer & Meer\Bild 01.jpg")
 
-        reveal.assert_called_once_with(
-            r"\\server name\Family Photos\Sommer & Meer\Bild 01.jpg"
-        )
+        reveal.assert_called_once_with(r"\\server name\Family Photos\Sommer & Meer\Bild 01.jpg")
 
     @patch("backend.services.desktop.subprocess.Popen")
     @patch("backend.services.desktop.sys.platform", "darwin")
@@ -87,9 +73,7 @@ class OpenFileLocationTest(unittest.TestCase):
     def test_macos_reveals_exact_file(self, _is_wsl, popen):
         desktop.open_file_location("/Users/test/My Photos/image.jpg")
 
-        popen.assert_called_once_with(
-            ["open", "-R", "/Users/test/My Photos/image.jpg"]
-        )
+        popen.assert_called_once_with(["open", "-R", "/Users/test/My Photos/image.jpg"])
 
     @patch("backend.services.desktop.subprocess.run")
     @patch("backend.services.desktop._is_wsl", return_value=True)
@@ -138,17 +122,13 @@ class OpenPathFolderTest(unittest.TestCase):
 class ImportFolderPathTest(unittest.TestCase):
     @patch("backend.services.desktop.sys.platform", "win32")
     def test_windows_host_keeps_windows_path(self):
-        normalized = desktop.normalize_import_folder_path(
-            r"D:\Photos\Library\2025"
-        )
+        normalized = desktop.normalize_import_folder_path(r"D:\Photos\Library\2025")
 
         self.assertEqual(normalized, r"D:\Photos\Library\2025")
 
     @patch("backend.services.desktop.sys.platform", "linux")
     def test_linux_host_translates_windows_drive_path(self):
-        normalized = desktop.normalize_import_folder_path(
-            r"D:\Photos\Library\2025"
-        )
+        normalized = desktop.normalize_import_folder_path(r"D:\Photos\Library\2025")
 
         self.assertEqual(normalized, "/mnt/d/Photos/Library/2025")
 

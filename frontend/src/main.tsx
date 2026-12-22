@@ -39,5 +39,5 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
         </SemanticSearchStatusProvider>
       </UiPreferencesProvider>
     </ThemeProvider>
-  </React.StrictMode>
+  </React.StrictMode>,
 );

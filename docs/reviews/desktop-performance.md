@@ -14,12 +14,12 @@ Mit `DESKTOP_BENCHMARK_LARGE=1` verwendet der Lauf zusätzlich den großen synth
 
 Der erste Aufruf läuft mit einem neuen Browserprofil und leeren Vorschau-Caches der Testbibliothek. Die Startmessung beginnt beim Aufruf der URL nach dem Start des Backends. Nach einem Aufwärmdurchlauf misst das Skript 20 Wiederholungen. `DESKTOP_BENCHMARK_SAMPLES` ändert die Zahl für Vergleichsläufe. Die Zeiten beinhalten Playwright und zwei Animationsframes nach dem beobachteten Ergebnis. Sie sind ein reproduzierbarer Näherungswert für die sichtbare Reaktion.
 
-| Messpunkt | Ende der Messung |
-| --- | --- |
-| Erste Vorschau | Die Fotobibliothek zeigt das erste dekodierte Vorschaubild |
-| Scrollen | Ein Mausradschritt hat die Bibliothek um mehr als 300 Pixel bewegt |
-| Dateinamensuche | Nach Eingabe und Enter ist das erwartete Foto der einzige Treffer |
-| Foto öffnen | Das mit Enter geöffnete Original ist in der Galerie dekodiert |
+| Messpunkt       | Ende der Messung                                                   |
+| --------------- | ------------------------------------------------------------------ |
+| Erste Vorschau  | Die Fotobibliothek zeigt das erste dekodierte Vorschaubild         |
+| Scrollen        | Ein Mausradschritt hat die Bibliothek um mehr als 300 Pixel bewegt |
+| Dateinamensuche | Nach Eingabe und Enter ist das erwartete Foto der einzige Treffer  |
+| Foto öffnen     | Das mit Enter geöffnete Original ist in der Galerie dekodiert      |
 
 Für einen Vergleich pro Stand mehrere vollständige Läufe auf demselben Rechner ausführen und die Verteilung der Laufwerte mit der JSON-Datei dokumentieren. Für einen archivierten Quellstand ohne Git-Metadaten `DESKTOP_BENCHMARK_REVISION` setzen. Der Standardlauf verwendet 85 Fotos. Beide Testbibliotheken verwenden lokale synthetische JPEGs. Die Scrollmessung erfasst eine einzelne Reaktion, die Bildrate beim kontinuierlichen Scrollen braucht eine eigene Aufzeichnung.
 
@@ -27,11 +27,11 @@ Für einen Vergleich pro Stand mehrere vollständige Läufe auf demselben Rechne
 
 Cloud-Linux x64, AMD EPYC 9V74, vier dem Prozess verfügbare logische CPUs, Chromium 156.0.8078.79 ohne sichtbares Fenster, 1280 × 800. Gemessen wurden der unveränderte Quellstand `f6dc966` aus einem Git-Archiv und der abschließende Stand der Desktop-Überarbeitung am 8. Dezember 2026. Der Vergleich lief nacheinander nach Ende der Paketbauten. Pro Quellstand gab es einen ersten Aufruf und 20 warme Wiederholungen.
 
-| Messpunkt | Vorher p50 / p95 | Überarbeiteter Stand p50 / p95 |
-| --- | ---: | ---: |
-| Scrollen | 82,8 / 100,0 ms | 99,4 / 100,6 ms |
-| Dateinamensuche | 66,3 / 128,3 ms | 66,7 / 122,4 ms |
-| Foto öffnen | 69,5 / 131,6 ms | 50,2 / 85,9 ms |
+| Messpunkt       | Vorher p50 / p95 | Überarbeiteter Stand p50 / p95 |
+| --------------- | ---------------: | -----------------------------: |
+| Scrollen        |  82,8 / 100,0 ms |                99,4 / 100,6 ms |
+| Dateinamensuche |  66,3 / 128,3 ms |                66,7 / 122,4 ms |
+| Foto öffnen     |  69,5 / 131,6 ms |                 50,2 / 85,9 ms |
 
 Die erste Vorschau erschien nach 473,3 ms beziehungsweise 503,7 ms. Die Streuung zwischen vollständigen Läufen auf einem Referenzrechner und das Ergebnis der installierten WebViews stehen noch aus.
 

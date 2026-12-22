@@ -1,5 +1,16 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { getVerifiedWorkspaceLibraryId, subscribeToVerifiedLibraryIdentity } from "../../utils/events";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import {
+  getVerifiedWorkspaceLibraryId,
+  subscribeToVerifiedLibraryIdentity,
+} from "../../utils/events";
 import { fetchVisualSearchStatus, type VisualSearchStatus } from "./visualSearchApi";
 
 function useVisualIndex() {
@@ -18,14 +29,18 @@ function useVisualIndex() {
     return () => setObservers((count) => count - 1);
   }, []);
 
-  useEffect(() => subscribeToVerifiedLibraryIdentity((verified) => {
-    if (verified === identity.current) return;
-    identity.current = verified;
-    request.current?.abort();
-    setStatus(undefined);
-    setError("");
-    refresh();
-  }), [refresh]);
+  useEffect(
+    () =>
+      subscribeToVerifiedLibraryIdentity((verified) => {
+        if (verified === identity.current) return;
+        identity.current = verified;
+        request.current?.abort();
+        setStatus(undefined);
+        setError("");
+        refresh();
+      }),
+    [refresh],
+  );
 
   useEffect(() => {
     if (!observed) {
@@ -50,11 +65,17 @@ function useVisualIndex() {
         }
       } catch (failure) {
         if (controller.signal.aborted) return;
-        setError(failure instanceof Error ? failure.message : "Der Stand der Bildähnlichkeit konnte nicht geladen werden.");
+        setError(
+          failure instanceof Error
+            ? failure.message
+            : "Der Stand der Bildähnlichkeit konnte nicht geladen werden.",
+        );
         timer = window.setTimeout(() => void read(), 5000);
       }
     }
-    const resume = () => { if (!document.hidden) refresh(); };
+    const resume = () => {
+      if (!document.hidden) refresh();
+    };
     document.addEventListener("visibilitychange", resume);
     window.addEventListener("online", refresh);
     void read();
@@ -98,7 +119,7 @@ export function VisualIndexStatusProvider({ children }: { children: ReactNode })
 export function useVisualIndexStatus(active = true) {
   const value = useContext(VisualIndexContext);
   const observe = value?.observe;
-  useEffect(() => active ? observe?.() : undefined, [active, observe]);
+  useEffect(() => (active ? observe?.() : undefined), [active, observe]);
   if (!value) throw new Error("VisualIndexStatusProvider is required");
   return value;
 }

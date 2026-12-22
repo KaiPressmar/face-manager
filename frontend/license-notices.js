@@ -5,7 +5,8 @@ import { dirname, join } from "node:path";
 const projectLicense = new URL("../LICENSE", import.meta.url);
 const qrCodeLicense = {
   file: new URL("./licenses/qrcode-generator-2.0.4.LICENSE", import.meta.url),
-  source: "https://github.com/kazuhikoarase/qrcode-generator/blob/83b7e8fe3fddd3b0368dbafd6ce56995bd25e3c8/LICENSE",
+  source:
+    "https://github.com/kazuhikoarase/qrcode-generator/blob/83b7e8fe3fddd3b0368dbafd6ce56995bd25e3c8/LICENSE",
 };
 const noticeName = /^(licen[cs]e|copying|notice)(\..+)?$/i;
 const require = createRequire(import.meta.url);
@@ -32,7 +33,9 @@ function packageNotice(root) {
     .sort();
   const label = `${name} ${version}`;
 
-  const notices = files.map((file) => `${file}\n\n${readFileSync(join(root, file), "utf8").trim()}`);
+  const notices = files.map(
+    (file) => `${file}\n\n${readFileSync(join(root, file), "utf8").trim()}`,
+  );
   const hasLicense = files.some((file) => /^(licen[cs]e|copying)/i.test(file));
   if (!hasLicense && name === "qrcode-generator" && version === "2.0.4") {
     // This npm publication identifies the MIT license in its source header but omits the text.

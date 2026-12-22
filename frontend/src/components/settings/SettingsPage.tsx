@@ -89,14 +89,32 @@ const SAMPLE_PEOPLE = [
   { name: "Tom Schmidt", first: "Tom", nickname: null },
 ];
 const NAME_FORM_OPTIONS: { value: FilenamePersonNameForm; label: string; description: string }[] = [
-  { value: "full", label: "Vollständiger Name", description: "Der vollständige Name, wie er unter „Person verwalten“ steht. So benennt Face Manager bisher." },
-  { value: "first", label: "Vorname", description: "Nur der Rufname, also der erste Vorname ohne Zweitnamen." },
-  { value: "nickname", label: "Spitzname, sonst Vorname", description: "Der Spitzname, wenn die Person einen hat." },
+  {
+    value: "full",
+    label: "Vollständiger Name",
+    description:
+      "Der vollständige Name, wie er unter „Person verwalten“ steht. So benennt Face Manager bisher.",
+  },
+  {
+    value: "first",
+    label: "Vorname",
+    description: "Nur der Rufname, also der erste Vorname ohne Zweitnamen.",
+  },
+  {
+    value: "nickname",
+    label: "Spitzname, sonst Vorname",
+    description: "Der Spitzname, wenn die Person einen hat.",
+  },
 ];
 
 function sampleNames(form: FilenamePersonNameForm): string[] {
-  return SAMPLE_PEOPLE.map((person) => form === "first" ? person.first
-    : form === "nickname" ? person.nickname ?? person.first : person.name);
+  return SAMPLE_PEOPLE.map((person) =>
+    form === "first"
+      ? person.first
+      : form === "nickname"
+        ? (person.nickname ?? person.first)
+        : person.name,
+  );
 }
 const LOG_LEVEL_OPTIONS = [
   {
@@ -130,13 +148,21 @@ function saveDatabaseBlob(blob: Blob, name: string) {
   URL.revokeObjectURL(url);
 }
 
-type NativeBackupResult = { status: "saved"; path: string } | { status: "cancelled" }
+type NativeBackupResult =
+  | { status: "saved"; path: string }
+  | { status: "cancelled" }
   | { status: "error"; message: string };
 
 function nativeBackup() {
-  return (window as Window & { pywebview?: { api?: {
-    save_library_backup(previous: boolean): Promise<NativeBackupResult>;
-  } } }).pywebview?.api;
+  return (
+    window as Window & {
+      pywebview?: {
+        api?: {
+          save_library_backup(previous: boolean): Promise<NativeBackupResult>;
+        };
+      };
+    }
+  ).pywebview?.api;
 }
 
 function buildSuffixFormatPreview(
@@ -145,10 +171,7 @@ function buildSuffixFormatPreview(
   form: FilenamePersonNameForm,
 ) {
   const extensionIndex = SAMPLE_BASENAME.lastIndexOf(".");
-  const stem =
-    extensionIndex >= 0
-      ? SAMPLE_BASENAME.slice(0, extensionIndex)
-      : SAMPLE_BASENAME;
+  const stem = extensionIndex >= 0 ? SAMPLE_BASENAME.slice(0, extensionIndex) : SAMPLE_BASENAME;
   const extension = extensionIndex >= 0 ? SAMPLE_BASENAME.slice(extensionIndex) : "";
   const joinedNames = sampleNames(form).join(joiner);
   const nextStem = `${stem}${blockSeparator}${joinedNames}`.trim();
@@ -156,6 +179,7 @@ function buildSuffixFormatPreview(
 }
 
 function hasInvalidFilenameCharacters(value: string) {
+  // eslint-disable-next-line no-control-regex -- File names must not contain ASCII control characters.
   return /[<>:"/\\|?*\u0000-\u001f]/.test(value);
 }
 
@@ -185,9 +209,13 @@ const MAINTENANCE_DESTINATIONS = [
 
 type FeedbackArea = "erkennung" | "updates" | "protokoll";
 type StrictnessSave = { value: number; revision: number; libraryId?: string };
-type BackupStatus = { status: "loading" | "error" } | { status: "loaded"; generatedAt: string | null };
+type BackupStatus =
+  { status: "loading" | "error" } | { status: "loaded"; generatedAt: string | null };
 
-const maintenanceDate = new Intl.DateTimeFormat("de-DE", { dateStyle: "medium", timeStyle: "short" });
+const maintenanceDate = new Intl.DateTimeFormat("de-DE", {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
 
 function formatMaintenanceDate(value: string) {
   const date = new Date(value);
@@ -195,7 +223,9 @@ function formatMaintenanceDate(value: string) {
 }
 
 const ImagePathCleanupCard = React.memo(function ImagePathCleanupCard({
-  active, pathCleanup, setPathCleanup,
+  active,
+  pathCleanup,
+  setPathCleanup,
 }: {
   active: boolean;
   pathCleanup: ReviewedImagePathCleanupStatus | null;
@@ -242,8 +272,12 @@ const ImagePathCleanupCard = React.memo(function ImagePathCleanupCard({
     setStarting(true);
     setError(null);
     try {
-      const request = operation === "check" ? startImagePathCleanup(false) : operation === "review" ?
-        reviewImagePathCleanup() : applyImagePathCleanup(operation.token);
+      const request =
+        operation === "check"
+          ? startImagePathCleanup(false)
+          : operation === "review"
+            ? reviewImagePathCleanup()
+            : applyImagePathCleanup(operation.token);
       const next = await request;
       if (operation === "review" && (next.reason !== "manual_review" || next.scope)) {
         setError("Es läuft bereits eine andere Prüfung. Versuche es danach erneut.");
@@ -252,7 +286,11 @@ const ImagePathCleanupCard = React.memo(function ImagePathCleanupCard({
       setStatusUnavailable(false);
       setRevision((current) => current + 1);
     } catch (cleanupError) {
-      setError(cleanupError instanceof Error ? cleanupError.message : "Die Pfadprüfung konnte nicht gestartet werden.");
+      setError(
+        cleanupError instanceof Error
+          ? cleanupError.message
+          : "Die Pfadprüfung konnte nicht gestartet werden.",
+      );
     } finally {
       setStarting(false);
     }
@@ -273,41 +311,76 @@ const ImagePathCleanupCard = React.memo(function ImagePathCleanupCard({
       }
       break;
     case "failed":
-      summary = pathCleanup.reason === "manual" || pathCleanup.reason === "manual_review"
-        ? "Die Bereinigung konnte nicht abgeschlossen werden. Prüfe die Auswirkungen erneut."
-        : "Die letzte Pfadprüfung konnte nicht abgeschlossen werden.";
+      summary =
+        pathCleanup.reason === "manual" || pathCleanup.reason === "manual_review"
+          ? "Die Bereinigung konnte nicht abgeschlossen werden. Prüfe die Auswirkungen erneut."
+          : "Die letzte Pfadprüfung konnte nicht abgeschlossen werden.";
       break;
     case "idle":
       summary = "Noch keine Pfadprüfung in dieser Sitzung ausgeführt.";
       break;
   }
   if (pathCleanup?.scope) {
-    summary = running ? "In der Ordnerverwaltung läuft eine Speicherortprüfung."
+    summary = running
+      ? "In der Ordnerverwaltung läuft eine Speicherortprüfung."
       : "Die letzte Prüfung betraf nur einen Bilderordner.";
   }
 
   return (
     <section className="settings-card">
       <h4 className="settings-card__title">Bildspeicherorte prüfen</h4>
-      <p className="settings-card__copy">Prüfe, ob deine Originalfotos erreichbar sind. Verbinde dafür auch externe Laufwerke und gemeinsame Ordner.</p>
-      <div className="settings-maintenance-status" aria-live="polite">{summary}</div>
+      <p className="settings-card__copy">
+        Prüfe, ob deine Originalfotos erreichbar sind. Verbinde dafür auch externe Laufwerke und
+        gemeinsame Ordner.
+      </p>
+      <div className="settings-maintenance-status" aria-live="polite">
+        {summary}
+      </div>
       <div className="settings-actions">
-        <button className="secondary-button" type="button" onClick={() => void start("check")} disabled={running}>
+        <button
+          className="secondary-button"
+          type="button"
+          onClick={() => void start("check")}
+          disabled={running}
+        >
           {running ? "Pfadprüfung läuft…" : "Speicherorte prüfen"}
         </button>
-        {Boolean(pathCleanup?.last_check?.unavailable_paths || (!pathCleanup?.scope && pathCleanup?.unavailable_paths)) && (
-          <button className="secondary-button" type="button" onClick={() => void start("review")} disabled={running}>
+        {Boolean(
+          pathCleanup?.last_check?.unavailable_paths ||
+          (!pathCleanup?.scope && pathCleanup?.unavailable_paths),
+        ) && (
+          <button
+            className="secondary-button"
+            type="button"
+            onClick={() => void start("review")}
+            disabled={running}
+          >
             Bereinigung prüfen
           </button>
         )}
       </div>
-      {error && <p className="settings-feedback settings-feedback--error" role="alert">{error}</p>}
-      {statusUnavailable && !error && <p className="settings-feedback settings-feedback--error" role="alert">
-        Der Stand der Pfadprüfung konnte nicht geladen werden.
-      </p>}
-      {active && confirmRemoval && <ImagePathCleanupPreviewDialog busy={running} review={review}
-        error={error || (pathCleanup?.status === "failed" ? "Die Vorschau konnte nicht erstellt werden." : null)}
-        onClose={() => setConfirmRemoval(false)} onConfirm={(token) => void start({ token })} />}
+      {error && (
+        <p className="settings-feedback settings-feedback--error" role="alert">
+          {error}
+        </p>
+      )}
+      {statusUnavailable && !error && (
+        <p className="settings-feedback settings-feedback--error" role="alert">
+          Der Stand der Pfadprüfung konnte nicht geladen werden.
+        </p>
+      )}
+      {active && confirmRemoval && (
+        <ImagePathCleanupPreviewDialog
+          busy={running}
+          review={review}
+          error={
+            error ||
+            (pathCleanup?.status === "failed" ? "Die Vorschau konnte nicht erstellt werden." : null)
+          }
+          onClose={() => setConfirmRemoval(false)}
+          onConfirm={(token) => void start({ token })}
+        />
+      )}
     </section>
   );
 });
@@ -318,8 +391,13 @@ const SettingsPage: React.FC<{
   sharedLibrary: SharedLibraryController;
   onNavigateSection: (section: SettingsSection) => void;
 }> = ({ active, activeSection, sharedLibrary, onNavigateSection }) => {
-  const { mode: themeMode, setMode: setThemeMode, saveFailed: themeSaveFailed, retrySave: retryThemeSave,
-    adoptPersistedSettings } = useTheme();
+  const {
+    mode: themeMode,
+    setMode: setThemeMode,
+    saveFailed: themeSaveFailed,
+    retrySave: retryThemeSave,
+    adoptPersistedSettings,
+  } = useTheme();
   const { retry: retryPreferences } = useUiPreferences();
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const settingsEpoch = useRef(0);
@@ -331,8 +409,7 @@ const SettingsPage: React.FC<{
   const [cachePolicyRevision, setCachePolicyRevision] = useState(0);
   const [cachePolicySaving, setCachePolicySaving] = useState(false);
   const [strictnessInput, setStrictnessInput] = useState("0.50");
-  const [filenameBlockSeparatorInput, setFilenameBlockSeparatorInput] =
-    useState(" ");
+  const [filenameBlockSeparatorInput, setFilenameBlockSeparatorInput] = useState(" ");
   const [personJoinerInput, setPersonJoinerInput] = useState(", ");
   const [nameFormInput, setNameFormInput] = useState<FilenamePersonNameForm>("full");
   const [fileLogLevelInput, setFileLogLevelInput] =
@@ -340,29 +417,47 @@ const SettingsPage: React.FC<{
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [isSavingClustering, setIsSavingClustering] = useState(false);
-  const [clusteringSaveState, setClusteringSaveState] =
-    useState<"saved" | "pending" | "error">("saved");
+  const [clusteringSaveState, setClusteringSaveState] = useState<"saved" | "pending" | "error">(
+    "saved",
+  );
   const [isAutoTuning, setIsAutoTuning] = useState(false);
   const [isReclustering, setIsReclustering] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
   const [isInspectingBackup, setIsInspectingBackup] = useState(false);
   const [pendingRestore, setPendingRestore] = useState<{
-    file: File; preview: RestorePreview; activity: ReturnType<typeof beginOperationActivity>;
+    file: File;
+    preview: RestorePreview;
+    activity: ReturnType<typeof beginOperationActivity>;
   } | null>(null);
   const [restoreBackupAvailable, setRestoreBackupAvailable] = useState(false);
   const [backupStatus, setBackupStatus] = useState<BackupStatus>({ status: "loading" });
   const [backupStatusRevision, setBackupStatusRevision] = useState(0);
-  const [backupFeedback, setBackupFeedback] = useState<{ text: string; error?: boolean; path?: string; activityId?: string } | null>(null);
+  const [backupFeedback, setBackupFeedback] = useState<{
+    text: string;
+    error?: boolean;
+    path?: string;
+    activityId?: string;
+  } | null>(null);
   const [pathCleanup, setPathCleanup] = useState<ReviewedImagePathCleanupStatus | null>(null);
   const backupInFlight = useRef(false);
-  const backupActionDisabled = isExporting || isImporting || isInspectingBackup
-    || isSaving || isSavingClustering || isAutoTuning || cachePolicySaving
-    || pendingRestore !== null;
+  const backupActionDisabled =
+    isExporting ||
+    isImporting ||
+    isInspectingBackup ||
+    isSaving ||
+    isSavingClustering ||
+    isAutoTuning ||
+    cachePolicySaving ||
+    pendingRestore !== null;
   const [isCheckingUpdates, setIsCheckingUpdates] = useState(false);
   const lastUbuntuUpdate = useUbuntuUpdateOutcome(active);
-  const [feedback, setFeedback] = useState<Partial<Record<FeedbackArea, { text: string; error: boolean }>>>({});
-  const [filenameFeedback, setFilenameFeedback] = useState<{ text: string; error: boolean } | null>(null);
+  const [feedback, setFeedback] = useState<
+    Partial<Record<FeedbackArea, { text: string; error: boolean }>>
+  >({});
+  const [filenameFeedback, setFilenameFeedback] = useState<{ text: string; error: boolean } | null>(
+    null,
+  );
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const focusSection = useRef<SettingsSection>();
   const strictnessSaveTimerRef = useRef<number | null>(null);
@@ -377,44 +472,56 @@ const SettingsPage: React.FC<{
   );
   const [sampleFirst, sampleSecond] = sampleNames(nameFormInput);
   const missingBlockSeparator = filenameBlockSeparatorInput.length === 0;
-  const invalidBlockSeparator = missingBlockSeparator || hasInvalidFilenameCharacters(filenameBlockSeparatorInput);
+  const invalidBlockSeparator =
+    missingBlockSeparator || hasInvalidFilenameCharacters(filenameBlockSeparatorInput);
   const invalidPersonJoiner = hasInvalidFilenameCharacters(personJoinerInput);
-  const filenameFormatChanged = settings !== null && (
-    filenameBlockSeparatorInput !== settings.filename_person_block_separator ||
-    personJoinerInput !== settings.filename_person_joiner ||
-    nameFormInput !== (settings.filename_person_name_form ?? "full")
-  );
-  const canSaveFilenameFormat = filenameFormatChanged && !invalidBlockSeparator && !invalidPersonJoiner && !isSaving;
-  const [settingsLoadError, setSettingsLoadError] = useState<{ text: string; recoveryRequired: boolean } | null>(null);
+  const filenameFormatChanged =
+    settings !== null &&
+    (filenameBlockSeparatorInput !== settings.filename_person_block_separator ||
+      personJoinerInput !== settings.filename_person_joiner ||
+      nameFormInput !== (settings.filename_person_name_form ?? "full"));
+  const canSaveFilenameFormat =
+    filenameFormatChanged && !invalidBlockSeparator && !invalidPersonJoiner && !isSaving;
+  const [settingsLoadError, setSettingsLoadError] = useState<{
+    text: string;
+    recoveryRequired: boolean;
+  } | null>(null);
   const [settingsLoadAttempt, setSettingsLoadAttempt] = useState(0);
   const settingsPageRef = useRef<HTMLDivElement>(null);
   const [confirmRecluster, setConfirmRecluster] = useState(false);
   const reclusterButtonRef = useRef<HTMLButtonElement>(null);
-  const [selectedSection, setSelectedSection] = useState<SettingsSection>(activeSection ?? "darstellung");
-  const sharedMaintenanceAvailable = sharedLibrary.resource?.available !== false
-    && Boolean(sharedLibrary.resource || sharedLibrary.readError);
+  const [selectedSection, setSelectedSection] = useState<SettingsSection>(
+    activeSection ?? "darstellung",
+  );
+  const sharedMaintenanceAvailable =
+    sharedLibrary.resource?.available !== false &&
+    Boolean(sharedLibrary.resource || sharedLibrary.readError);
   const logLevelChanged = settings !== null && fileLogLevelInput !== settings.file_log_level;
 
-  const applyLoadedSettings = useCallback((data: AppSettings) => {
-    if (recoveredLibraryPending.current) {
-      recoveredLibraryPending.current = false;
-      publishWorkspaceLibraryId(data.library_id);
-      retryPreferences();
-    }
-    settingsLibraryId.current = data.library_id;
-    setSettings(data);
-    setStrictnessInput(data.clustering_strictness.toFixed(2));
-    setFilenameBlockSeparatorInput(data.filename_person_block_separator);
-    setPersonJoinerInput(data.filename_person_joiner);
-    setNameFormInput(data.filename_person_name_form ?? "full");
-    setFileLogLevelInput(data.file_log_level);
-  }, [retryPreferences]);
+  const applyLoadedSettings = useCallback(
+    (data: AppSettings) => {
+      if (recoveredLibraryPending.current) {
+        recoveredLibraryPending.current = false;
+        publishWorkspaceLibraryId(data.library_id);
+        retryPreferences();
+      }
+      settingsLibraryId.current = data.library_id;
+      setSettings(data);
+      setStrictnessInput(data.clustering_strictness.toFixed(2));
+      setFilenameBlockSeparatorInput(data.filename_person_block_separator);
+      setPersonJoinerInput(data.filename_person_joiner);
+      setNameFormInput(data.filename_person_name_form ?? "full");
+      setFileLogLevelInput(data.file_log_level);
+    },
+    [retryPreferences],
+  );
 
   const invalidateSettingsDrafts = useCallback(() => {
     settingsEpoch.current += 1;
     setPathCleanup(null);
     strictnessRevisionRef.current += 1;
-    if (strictnessSaveTimerRef.current !== null) window.clearTimeout(strictnessSaveTimerRef.current);
+    if (strictnessSaveTimerRef.current !== null)
+      window.clearTimeout(strictnessSaveTimerRef.current);
     strictnessSaveTimerRef.current = null;
     pendingStrictnessRef.current = null;
     queuedStrictnessRef.current = null;
@@ -443,27 +550,45 @@ const SettingsPage: React.FC<{
 
   const sectionFeedback = (area: FeedbackArea) => {
     const result = feedback[area];
-    return result && <p className={result.error ? "settings-feedback settings-feedback--error" : "settings-feedback"}
-      role={result.error ? "alert" : "status"}>{result.text}</p>;
+    return (
+      result && (
+        <p
+          className={
+            result.error ? "settings-feedback settings-feedback--error" : "settings-feedback"
+          }
+          role={result.error ? "alert" : "status"}
+        >
+          {result.text}
+        </p>
+      )
+    );
   };
 
   useEffect(() => {
     let active = true;
-    void hasRestoreBackup().then((available) => {
-      if (active) setRestoreBackupAvailable(available);
-    }).catch(() => {});
-    return () => { active = false; };
+    void hasRestoreBackup()
+      .then((available) => {
+        if (active) setRestoreBackupAvailable(available);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
     if (!active) return;
     let cancelled = false;
-    void fetchLibraryExportStatus().then(({ generated_at }) => {
-      if (!cancelled) setBackupStatus({ status: "loaded", generatedAt: generated_at });
-    }).catch(() => {
-      if (!cancelled) setBackupStatus({ status: "error" });
-    });
-    return () => { cancelled = true; };
+    void fetchLibraryExportStatus()
+      .then(({ generated_at }) => {
+        if (!cancelled) setBackupStatus({ status: "loaded", generatedAt: generated_at });
+      })
+      .catch(() => {
+        if (!cancelled) setBackupStatus({ status: "error" });
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [active, backupStatusRevision]);
 
   useEffect(() => {
@@ -475,7 +600,10 @@ const SettingsPage: React.FC<{
     fetchSettings()
       .then((data) => {
         if (cancelled || epoch !== settingsEpoch.current) return;
-        if (expectedSettingsLibraryId.current && data.library_id !== expectedSettingsLibraryId.current) {
+        if (
+          expectedSettingsLibraryId.current &&
+          data.library_id !== expectedSettingsLibraryId.current
+        ) {
           throw new Error("Die Bibliothek wurde erneut gewechselt. Lade die Einstellungen neu.");
         }
         applyLoadedSettings(data);
@@ -487,7 +615,10 @@ const SettingsPage: React.FC<{
       .catch((loadError) => {
         if (cancelled || epoch !== settingsEpoch.current) return;
         setSettingsLoadError({
-          text: loadError instanceof Error ? loadError.message : "Die Einstellungen konnten nicht geladen werden.",
+          text:
+            loadError instanceof Error
+              ? loadError.message
+              : "Die Einstellungen konnten nicht geladen werden.",
           recoveryRequired: loadError instanceof LibraryRecoveryRequired,
         });
       })
@@ -503,17 +634,27 @@ const SettingsPage: React.FC<{
     };
   }, [settingsLoadAttempt, applyLoadedSettings, adoptPersistedSettings]);
 
-  useEffect(() => subscribeToTopic<{ reason?: string; library_id?: string }>("clusters", (update) => {
-    if (update.reason !== "database_import" || localRestoreInFlight.current
-      || (update.library_id && update.library_id === settingsLibraryId.current)) return;
-    expectedSettingsLibraryId.current = update.library_id;
-    hydrateThemeOnLoad.current = true;
-    invalidateSettingsDrafts();
-    setPendingRestore(null);
-    setBackupFeedback(null);
-    setSettingsLoadAttempt((attempt) => attempt + 1);
-    void hasRestoreBackup().then(setRestoreBackupAvailable).catch(() => {});
-  }), [invalidateSettingsDrafts]);
+  useEffect(
+    () =>
+      subscribeToTopic<{ reason?: string; library_id?: string }>("clusters", (update) => {
+        if (
+          update.reason !== "database_import" ||
+          localRestoreInFlight.current ||
+          (update.library_id && update.library_id === settingsLibraryId.current)
+        )
+          return;
+        expectedSettingsLibraryId.current = update.library_id;
+        hydrateThemeOnLoad.current = true;
+        invalidateSettingsDrafts();
+        setPendingRestore(null);
+        setBackupFeedback(null);
+        setSettingsLoadAttempt((attempt) => attempt + 1);
+        void hasRestoreBackup()
+          .then(setRestoreBackupAvailable)
+          .catch(() => {});
+      }),
+    [invalidateSettingsDrafts],
+  );
 
   useEffect(() => {
     if (isLoading) return;
@@ -522,10 +663,17 @@ const SettingsPage: React.FC<{
       const target = document.getElementById(targetId);
       if (!target || target.closest("[inert]")) return;
       target.scrollIntoView({ block: "start" });
-      if (activeSection && (focusSection.current === activeSection
-        || ["speicherorte", "inhaltssuche", "modelle", "sicherung", "archivkorrektur"].includes(activeSection))) {
+      if (
+        activeSection &&
+        (focusSection.current === activeSection ||
+          ["speicherorte", "inhaltssuche", "modelle", "sicherung", "archivkorrektur"].includes(
+            activeSection,
+          ))
+      ) {
         focusSection.current = undefined;
-        (target.matches("h3") ? target : target.querySelector<HTMLElement>("h2"))?.focus({ preventScroll: true });
+        (target.matches("h3") ? target : target.querySelector<HTMLElement>("h2"))?.focus({
+          preventScroll: true,
+        });
       }
     });
     return () => window.cancelAnimationFrame(animationFrame);
@@ -548,7 +696,8 @@ const SettingsPage: React.FC<{
         // A section scrolled into view rests below the sticky switcher (its scroll margin), so that
         // resting place counts as "reached" even when it lies further down than the default band.
         const margin = Number.parseFloat(getComputedStyle(element).scrollMarginTop) || 0;
-        const threshold = scrollerTop + Math.max(Math.min(96, scroller.clientHeight / 4), margin + 8);
+        const threshold =
+          scrollerTop + Math.max(Math.min(96, scroller.clientHeight / 4), margin + 8);
         if (element.getBoundingClientRect().top > threshold) break;
         visible = section;
       }
@@ -558,7 +707,9 @@ const SettingsPage: React.FC<{
       }
       setSelectedSection(visible);
     };
-    const measure = () => { frame ??= window.requestAnimationFrame(update); };
+    const measure = () => {
+      frame ??= window.requestAnimationFrame(update);
+    };
     const resize = new ResizeObserver(measure);
     resize.observe(page);
     resize.observe(scroller);
@@ -581,9 +732,12 @@ const SettingsPage: React.FC<{
     setIsSavingClustering(true);
     setClusteringSaveState("pending");
     try {
-      const next = await updateSettings({
-        clustering_strictness: value,
-      }, libraryId);
+      const next = await updateSettings(
+        {
+          clustering_strictness: value,
+        },
+        libraryId,
+      );
       if (strictnessRevisionRef.current === revision) {
         setSettings(next);
         setClusteringSaveState("saved");
@@ -591,7 +745,8 @@ const SettingsPage: React.FC<{
     } catch (saveError) {
       if (strictnessRevisionRef.current === revision) {
         setClusteringSaveState("error");
-        report("erkennung",
+        report(
+          "erkennung",
           saveError instanceof Error
             ? saveError.message
             : "Die Einstellung für die Gruppierung konnte nicht gespeichert werden.",
@@ -681,13 +836,15 @@ const SettingsPage: React.FC<{
           : current,
       );
       setClusteringSaveState("saved");
-      report("erkennung",
+      report(
+        "erkennung",
         `Die passende Einstellung wurde aus ${result.person_count} bestätigten Personen ermittelt und gespeichert. ` +
           "Mit „Gesichtsgruppen jetzt neu ordnen“ wendest du sie auch auf vorhandene Gesichter an.",
       );
     } catch (tuneError) {
       if (epoch !== settingsEpoch.current) return;
-      report("erkennung",
+      report(
+        "erkennung",
         tuneError instanceof Error
           ? tuneError.message
           : "Die Einstellung für die Gruppierung konnte nicht automatisch optimiert werden.",
@@ -703,7 +860,8 @@ const SettingsPage: React.FC<{
     report("erkennung");
     try {
       const { scheduled, status } = await reclusterAllFaces();
-      report("erkennung",
+      report(
+        "erkennung",
         !scheduled
           ? "Es sind keine Gesichter vorhanden, die neu geordnet werden könnten."
           : status === "queued"
@@ -711,7 +869,8 @@ const SettingsPage: React.FC<{
             : "Die Gesichtsgruppen werden jetzt neu geordnet.",
       );
     } catch (reclusterError) {
-      report("erkennung",
+      report(
+        "erkennung",
         reclusterError instanceof Error
           ? reclusterError.message
           : "Die Gesichtsgruppen konnten nicht neu geordnet werden.",
@@ -728,23 +887,30 @@ const SettingsPage: React.FC<{
     setIsSaving(true);
     setFilenameFeedback(null);
     try {
-      const next = await updateSettings({
-        filename_person_block_separator: filenameBlockSeparatorInput,
-        filename_person_joiner: personJoinerInput,
-        filename_person_name_form: nameFormInput,
-      }, settingsLibraryId.current);
+      const next = await updateSettings(
+        {
+          filename_person_block_separator: filenameBlockSeparatorInput,
+          filename_person_joiner: personJoinerInput,
+          filename_person_name_form: nameFormInput,
+        },
+        settingsLibraryId.current,
+      );
       if (epoch !== settingsEpoch.current) return;
       setSettings(next);
       setFilenameBlockSeparatorInput(next.filename_person_block_separator);
       setPersonJoinerInput(next.filename_person_joiner);
       setNameFormInput(next.filename_person_name_form ?? "full");
-      setFilenameFeedback({ text: "Einstellungen für Personennamen im Dateinamen gespeichert.", error: false });
+      setFilenameFeedback({
+        text: "Einstellungen für Personennamen im Dateinamen gespeichert.",
+        error: false,
+      });
     } catch (saveError) {
       if (epoch !== settingsEpoch.current) return;
       setFilenameFeedback({
-        text: saveError instanceof Error
-          ? saveError.message
-          : "Die Dateinamen-Einstellungen konnten nicht gespeichert werden.",
+        text:
+          saveError instanceof Error
+            ? saveError.message
+            : "Die Dateinamen-Einstellungen konnten nicht gespeichert werden.",
         error: true,
       });
     } finally {
@@ -758,16 +924,20 @@ const SettingsPage: React.FC<{
     setIsSaving(true);
     report("protokoll");
     try {
-      const next = await updateSettings({
-        file_log_level: fileLogLevelInput,
-      }, settingsLibraryId.current);
+      const next = await updateSettings(
+        {
+          file_log_level: fileLogLevelInput,
+        },
+        settingsLibraryId.current,
+      );
       if (epoch !== settingsEpoch.current) return;
       setSettings(next);
       setFileLogLevelInput(next.file_log_level);
       report("protokoll", "Detailgrad des Fehlerprotokolls gespeichert.");
     } catch (saveError) {
       if (epoch !== settingsEpoch.current) return;
-      report("protokoll",
+      report(
+        "protokoll",
         saveError instanceof Error
           ? saveError.message
           : "Der Detailgrad des Fehlerprotokolls konnte nicht gespeichert werden.",
@@ -784,20 +954,30 @@ const SettingsPage: React.FC<{
     setIsSaving(true);
     report("updates");
     try {
-      const next = await updateSettings({ automatic_update_checks: enabled }, settingsLibraryId.current);
+      const next = await updateSettings(
+        { automatic_update_checks: enabled },
+        settingsLibraryId.current,
+      );
       if (epoch !== settingsEpoch.current) return;
       setSettings(next);
       window.dispatchEvent(
         new CustomEvent("face-manager:update-check-setting", { detail: enabled }),
       );
-      report("updates",
+      report(
+        "updates",
         enabled
           ? "Die stündliche Update-Prüfung ist aktiviert."
           : "Die automatische Update-Prüfung ist deaktiviert.",
       );
     } catch (saveError) {
       if (epoch !== settingsEpoch.current) return;
-      report("updates", saveError instanceof Error ? saveError.message : "Update-Einstellung konnte nicht gespeichert werden.", true);
+      report(
+        "updates",
+        saveError instanceof Error
+          ? saveError.message
+          : "Update-Einstellung konnte nicht gespeichert werden.",
+        true,
+      );
     } finally {
       if (epoch === settingsEpoch.current) setIsSaving(false);
     }
@@ -809,17 +989,20 @@ const SettingsPage: React.FC<{
     try {
       const update = await checkForUpdates(true);
       if (update.update_available) {
-        window.dispatchEvent(
-          new CustomEvent("face-manager:update-available", { detail: update }),
-        );
+        window.dispatchEvent(new CustomEvent("face-manager:update-available", { detail: update }));
       }
-      report("updates",
+      report(
+        "updates",
         update.update_available
           ? `Face Manager ${update.latest_version} ist verfügbar. Der Hinweis erscheint oben in der Anwendung.`
           : `Face Manager ${update.current_version} ist aktuell.`,
       );
     } catch (checkError) {
-      report("updates", checkError instanceof Error ? checkError.message : "Update-Prüfung fehlgeschlagen.", true);
+      report(
+        "updates",
+        checkError instanceof Error ? checkError.message : "Update-Prüfung fehlgeschlagen.",
+        true,
+      );
     } finally {
       setIsCheckingUpdates(false);
     }
@@ -830,14 +1013,19 @@ const SettingsPage: React.FC<{
     backupInFlight.current = true;
     setIsExporting(true);
     const desktop = nativeBackup();
-    const preparation = previous ? "Die vorherige Bibliothek wird zum Download vorbereitet …" : "Eine Kopie der Bibliothek wird erstellt …";
+    const preparation = previous
+      ? "Die vorherige Bibliothek wird zum Download vorbereitet …"
+      : "Eine Kopie der Bibliothek wird erstellt …";
     const activity = beginOperationActivity({
       title: previous ? "Vorherige Bibliothek exportieren" : "Bibliothek sichern",
       summary: desktop?.save_library_backup ? undefined : preparation,
-      target: { page: "settings", settingsSection: "sicherung" }, linkLabel: "Sicherung ansehen",
+      target: { page: "settings", settingsSection: "sicherung" },
+      linkLabel: "Sicherung ansehen",
     });
     setBackupFeedback({
-      text: desktop?.save_library_backup ? "Speicherort im Desktopdialog auswählen. Danach wird die Sicherung gespeichert." : preparation,
+      text: desktop?.save_library_backup
+        ? "Speicherort im Desktopdialog auswählen. Danach wird die Sicherung gespeichert."
+        : preparation,
       activityId: desktop?.save_library_backup ? undefined : activity.id,
     });
     try {
@@ -851,15 +1039,25 @@ const SettingsPage: React.FC<{
         }
         const subject = previous ? "Die vorherige Bibliothek" : "Die Sicherung";
         activity.complete(`${subject} wurde gespeichert.`);
-        setBackupFeedback({ text: `${subject} wurde gespeichert unter „${result.path}“.`, path: result.path, activityId: activity.id });
+        setBackupFeedback({
+          text: `${subject} wurde gespeichert unter „${result.path}“.`,
+          path: result.path,
+          activityId: activity.id,
+        });
       } else if (previous) {
         saveDatabaseBlob(await downloadRestoreBackup(), "face-manager-vorherige-bibliothek.sqlite");
         activity.complete("Der Download der vorherigen Bibliothek wurde gestartet.");
-        setBackupFeedback({ text: "Der Download der vorherigen Bibliothek wurde gestartet.", activityId: activity.id });
+        setBackupFeedback({
+          text: "Der Download der vorherigen Bibliothek wurde gestartet.",
+          activityId: activity.id,
+        });
       } else {
         saveDatabaseBlob(await exportDatabase(), "face-manager-database.sqlite");
         activity.complete("Der Download der Sicherung wurde gestartet.");
-        setBackupFeedback({ text: "Der Sicherungsexport wurde erstellt. Der Download wurde gestartet.", activityId: activity.id });
+        setBackupFeedback({
+          text: "Der Sicherungsexport wurde erstellt. Der Download wurde gestartet.",
+          activityId: activity.id,
+        });
       }
       if (!previous) setBackupStatusRevision((revision) => revision + 1);
     } catch (exportError) {
@@ -867,10 +1065,12 @@ const SettingsPage: React.FC<{
       setBackupFeedback({
         error: true,
         activityId: activity.id,
-        text: exportError instanceof Error
-          ? exportError.message
-          : previous ? "Die vorherige Bibliothek konnte nicht heruntergeladen werden."
-            : "Die Sicherung konnte nicht erstellt werden.",
+        text:
+          exportError instanceof Error
+            ? exportError.message
+            : previous
+              ? "Die vorherige Bibliothek konnte nicht heruntergeladen werden."
+              : "Die Sicherung konnte nicht erstellt werden.",
       });
     } finally {
       backupInFlight.current = false;
@@ -882,9 +1082,7 @@ const SettingsPage: React.FC<{
     if (!backupInFlight.current) fileInputRef.current?.click();
   };
 
-  const handleImportChange = async (
-    event: React.ChangeEvent<HTMLInputElement>,
-  ) => {
+  const handleImportChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file || backupInFlight.current) return;
@@ -893,17 +1091,24 @@ const SettingsPage: React.FC<{
     backupInFlight.current = true;
     setIsInspectingBackup(true);
     const activity = beginOperationActivity({
-      title: "Sicherung prüfen", summary: "Die ausgewählte Sicherung wird geprüft …",
-      target: { page: "settings", settingsSection: "sicherung" }, linkLabel: "Sicherung ansehen",
+      title: "Sicherung prüfen",
+      summary: "Die ausgewählte Sicherung wird geprüft …",
+      target: { page: "settings", settingsSection: "sicherung" },
+      linkLabel: "Sicherung ansehen",
     });
-    setBackupFeedback({ text: "Die ausgewählte Sicherung wird geprüft …", activityId: activity.id });
+    setBackupFeedback({
+      text: "Die ausgewählte Sicherung wird geprüft …",
+      activityId: activity.id,
+    });
     try {
       const preview = await previewDatabaseRestore(file);
       if (epoch !== settingsEpoch.current) {
         activity.dismiss();
         return;
       }
-      activity.attention("Die Sicherung ist geprüft. Die Wiederherstellung muss noch bestätigt werden.");
+      activity.attention(
+        "Die Sicherung ist geprüft. Die Wiederherstellung muss noch bestätigt werden.",
+      );
       setPendingRestore({ file, preview, activity });
       setBackupFeedback(null);
     } catch (previewError) {
@@ -915,7 +1120,10 @@ const SettingsPage: React.FC<{
       setBackupFeedback({
         error: true,
         activityId: activity.id,
-        text: previewError instanceof Error ? previewError.message : "Die Sicherung konnte nicht geprüft werden.",
+        text:
+          previewError instanceof Error
+            ? previewError.message
+            : "Die Sicherung konnte nicht geprüft werden.",
       });
     } finally {
       backupInFlight.current = false;
@@ -932,8 +1140,10 @@ const SettingsPage: React.FC<{
     setPendingRestore(null);
     setIsImporting(true);
     const activity = beginOperationActivity({
-      title: "Bibliothek wiederherstellen", summary: "Die Bibliothek wird wiederhergestellt …",
-      target: { page: "settings", settingsSection: "sicherung" }, linkLabel: "Wiederherstellung ansehen",
+      title: "Bibliothek wiederherstellen",
+      summary: "Die Bibliothek wird wiederhergestellt …",
+      target: { page: "settings", settingsSection: "sicherung" },
+      linkLabel: "Wiederherstellung ansehen",
     });
     setBackupFeedback({ text: "Die Bibliothek wird wiederhergestellt …", activityId: activity.id });
     try {
@@ -941,11 +1151,17 @@ const SettingsPage: React.FC<{
       activity.complete("Die Sicherung wurde wiederhergestellt.");
       recoveredLibraryPending.current = Boolean(settingsLoadError?.recoveryRequired);
       const renameCount = result.rename_quarantined_count ?? 0;
-      const restoredFeedback = renameCount > 0
-        ? `Die Sicherung wurde wiederhergestellt. Unter Dateinamen findest du ${countWithLabel(renameCount, "offene Umbenennung", "offene Umbenennungen")} zur manuellen Prüfung.`
-        : "Die Sicherung wurde wiederhergestellt.";
-      setBackupFeedback({ text: "Die Sicherung ist wiederhergestellt. Die Bibliothek wird neu geöffnet …", activityId: activity.id });
-      void hasRestoreBackup().then(setRestoreBackupAvailable).catch(() => {});
+      const restoredFeedback =
+        renameCount > 0
+          ? `Die Sicherung wurde wiederhergestellt. Unter Dateinamen findest du ${countWithLabel(renameCount, "offene Umbenennung", "offene Umbenennungen")} zur manuellen Prüfung.`
+          : "Die Sicherung wurde wiederhergestellt.";
+      setBackupFeedback({
+        text: "Die Sicherung ist wiederhergestellt. Die Bibliothek wird neu geöffnet …",
+        activityId: activity.id,
+      });
+      void hasRestoreBackup()
+        .then(setRestoreBackupAvailable)
+        .catch(() => {});
       invalidateSettingsDrafts();
       expectedSettingsLibraryId.current = undefined;
       try {
@@ -956,14 +1172,17 @@ const SettingsPage: React.FC<{
         setCachePolicyRevision((value) => value + 1);
         setBackupFeedback({ text: restoredFeedback, activityId: activity.id });
       } catch {
-        setBackupFeedback({ text: `${restoredFeedback} Die Bibliothek konnte noch nicht neu geöffnet werden.` });
+        setBackupFeedback({
+          text: `${restoredFeedback} Die Bibliothek konnte noch nicht neu geöffnet werden.`,
+        });
         hydrateThemeOnLoad.current = true;
         setSettingsLoadAttempt((attempt) => attempt + 1);
       }
     } catch (importError) {
       // A broken connection can lose the response after the library has already changed.
       const unknown = importError instanceof TypeError || importError instanceof SyntaxError;
-      const explanation = "Die Verbindung wurde unterbrochen. Der Ausgang ist noch unklar. Prüfe den Bibliotheksstand, bevor du die Wiederherstellung erneut startest.";
+      const explanation =
+        "Die Verbindung wurde unterbrochen. Der Ausgang ist noch unklar. Prüfe den Bibliotheksstand, bevor du die Wiederherstellung erneut startest.";
       if (unknown) {
         activity.attention(explanation);
         setSettingsLoadAttempt((attempt) => attempt + 1);
@@ -973,9 +1192,11 @@ const SettingsPage: React.FC<{
       setBackupFeedback({
         error: true,
         activityId: activity.id,
-        text: unknown ? explanation : importError instanceof Error
-          ? importError.message
-          : "Die Sicherung konnte nicht wiederhergestellt werden.",
+        text: unknown
+          ? explanation
+          : importError instanceof Error
+            ? importError.message
+            : "Die Sicherung konnte nicht wiederhergestellt werden.",
       });
     } finally {
       localRestoreInFlight.current = false;
@@ -984,16 +1205,33 @@ const SettingsPage: React.FC<{
     }
   };
 
-  const restoreButton = <button className="secondary-button" type="button" onClick={handleImportClick}
-    disabled={backupActionDisabled}>
-    {isImporting ? "Wird wiederhergestellt…" : "Sicherung wiederherstellen"}
-  </button>;
-  const restoreInput = <input ref={fileInputRef} type="file" accept=".sqlite,.db,application/octet-stream"
-    hidden onChange={handleImportChange} />;
+  const restoreButton = (
+    <button
+      className="secondary-button"
+      type="button"
+      onClick={handleImportClick}
+      disabled={backupActionDisabled}
+    >
+      {isImporting ? "Wird wiederhergestellt…" : "Sicherung wiederherstellen"}
+    </button>
+  );
+  const restoreInput = (
+    <input
+      ref={fileInputRef}
+      type="file"
+      accept=".sqlite,.db,application/octet-stream"
+      hidden
+      onChange={handleImportChange}
+    />
+  );
   const restoreFeedback = backupFeedback && (
     <>
-      <p className={backupFeedback.error ? "settings-feedback settings-feedback--error" : "settings-feedback"}
-        role={backupFeedback.error ? "alert" : "status"}>
+      <p
+        className={
+          backupFeedback.error ? "settings-feedback settings-feedback--error" : "settings-feedback"
+        }
+        role={backupFeedback.error ? "alert" : "status"}
+      >
         {backupFeedback.text}
       </p>
       <OpenPathFolder path={backupFeedback.path} isFile label="Sicherungsordner öffnen" />
@@ -1010,16 +1248,25 @@ const SettingsPage: React.FC<{
       </div>
 
       {isLoading ? (
-        <div className="settings-card" role="status">Lade Einstellungen…</div>
+        <div className="settings-card" role="status">
+          Lade Einstellungen…
+        </div>
       ) : settingsLoadError ? (
         <div className="settings-card">
           <p role="alert">{settingsLoadError.text}</p>
-          {settingsLoadError.recoveryRequired && <p className="settings-card__copy">
-            Wähle eine intakte Bibliothekssicherung und prüfe die Vorschau, um die Bibliothek wieder zu öffnen.
-          </p>}
+          {settingsLoadError.recoveryRequired && (
+            <p className="settings-card__copy">
+              Wähle eine intakte Bibliothekssicherung und prüfe die Vorschau, um die Bibliothek
+              wieder zu öffnen.
+            </p>
+          )}
           <div className="settings-actions">
             {settingsLoadError.recoveryRequired && restoreButton}
-            <button className="primary-button" type="button" onClick={() => setSettingsLoadAttempt((value) => value + 1)}>
+            <button
+              className="primary-button"
+              type="button"
+              onClick={() => setSettingsLoadAttempt((value) => value + 1)}
+            >
               Erneut versuchen
             </button>
           </div>
@@ -1030,13 +1277,21 @@ const SettingsPage: React.FC<{
         <div className="settings-layout">
           <label className="settings-compact-navigation">
             <span>Einstellungsbereich</span>
-            <select className="app-select settings-select-input" data-help-anchor="maintenance" value={selectedSection}
+            <select
+              className="app-select settings-select-input"
+              data-help-anchor="maintenance"
+              value={selectedSection}
               onChange={(event) => {
-                const item = SETTINGS_NAV_ITEMS.find(({ section }) => section === event.target.value);
+                const item = SETTINGS_NAV_ITEMS.find(
+                  ({ section }) => section === event.target.value,
+                );
                 if (item) goToSection(item.section, false);
-              }}>
+              }}
+            >
               {SETTINGS_NAV_ITEMS.map(({ section, label, advanced }) => (
-                <option key={section} value={section}>{advanced ? `${label} (${ADVANCED_LABEL.toLowerCase()})` : label}</option>
+                <option key={section} value={section}>
+                  {advanced ? `${label} (${ADVANCED_LABEL.toLowerCase()})` : label}
+                </option>
               ))}
             </select>
           </label>
@@ -1062,272 +1317,353 @@ const SettingsPage: React.FC<{
                 <h2 tabIndex={-1}>Darstellung</h2>
               </header>
               <div className="settings-group__cards">
-            <section className="settings-card">
-              <h2 className="settings-card__title">Darstellung auswählen</h2>
-              <p className="settings-card__copy">
-                Wähle das Erscheinungsbild. Im Modus „System“ übernimmt Face
-                Manager automatisch die Einstellung des Betriebssystems.
-              </p>
+                <section className="settings-card">
+                  <h2 className="settings-card__title">Darstellung auswählen</h2>
+                  <p className="settings-card__copy">
+                    Wähle das Erscheinungsbild. Im Modus „System“ übernimmt Face Manager automatisch
+                    die Einstellung des Betriebssystems.
+                  </p>
 
-              <div
-                className="settings-theme-options"
-                role="radiogroup"
-                aria-label="Darstellung"
-              >
-                {THEME_OPTIONS.map((option) => (
-                  <label
-                    key={option.value}
-                    className={
-                      themeMode === option.value
-                        ? "settings-theme-option settings-theme-option--active"
-                        : "settings-theme-option"
-                    }
+                  <div
+                    className="settings-theme-options"
+                    role="radiogroup"
+                    aria-label="Darstellung"
                   >
-                    <input type="radio" name="settings-theme" checked={themeMode === option.value}
-                      aria-label={option.label} aria-describedby={`settings-theme-${option.value}-description`}
-                      onChange={() => setThemeMode(option.value)} />
-                    <strong>{option.label}</strong>
-                    <span id={`settings-theme-${option.value}-description`}>{option.description}</span>
-                  </label>
-                ))}
-              </div>
-              <AccentSettings />
-              {themeSaveFailed ? (
-                <div className="settings-feedback settings-feedback--error">
-                  <p role="alert">Die Darstellung wurde geändert. Die Auswahl konnte nicht gespeichert werden.</p>
-                  <button className="secondary-button" type="button" onClick={retryThemeSave}>Erneut speichern</button>
-                </div>
-              ) : <p className="settings-card__copy">Die Auswahl gilt sofort und wird automatisch gespeichert.</p>}
-            </section>
+                    {THEME_OPTIONS.map((option) => (
+                      <label
+                        key={option.value}
+                        className={
+                          themeMode === option.value
+                            ? "settings-theme-option settings-theme-option--active"
+                            : "settings-theme-option"
+                        }
+                      >
+                        <input
+                          type="radio"
+                          name="settings-theme"
+                          checked={themeMode === option.value}
+                          aria-label={option.label}
+                          aria-describedby={`settings-theme-${option.value}-description`}
+                          onChange={() => setThemeMode(option.value)}
+                        />
+                        <strong>{option.label}</strong>
+                        <span id={`settings-theme-${option.value}-description`}>
+                          {option.description}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                  <AccentSettings />
+                  {themeSaveFailed ? (
+                    <div className="settings-feedback settings-feedback--error">
+                      <p role="alert">
+                        Die Darstellung wurde geändert. Die Auswahl konnte nicht gespeichert werden.
+                      </p>
+                      <button className="secondary-button" type="button" onClick={retryThemeSave}>
+                        Erneut speichern
+                      </button>
+                    </div>
+                  ) : (
+                    <p className="settings-card__copy">
+                      Die Auswahl gilt sofort und wird automatisch gespeichert.
+                    </p>
+                  )}
+                </section>
               </div>
             </section>
 
             <section className="settings-group" id="settings-dateinamen">
               <header className="settings-group__header">
                 <h2 tabIndex={-1}>Dateinamen</h2>
-                <p>Lege fest, wie zugeordnete Personennamen in den Dateinamenvorschlägen erscheinen.</p>
+                <p>
+                  Lege fest, wie zugeordnete Personennamen in den Dateinamenvorschlägen erscheinen.
+                </p>
               </header>
               <div className="settings-group__cards">
-            <section className="settings-card">
-              <h2 className="settings-card__title">Benennungsschema</h2>
-              <p className="settings-card__copy">
-                Speichere die Regel für künftige Vorschläge. Welche Fotos du umbenennst,
-                entscheidest du anschließend in der Dateinamen-Ansicht.
-              </p>
+                <section className="settings-card">
+                  <h2 className="settings-card__title">Benennungsschema</h2>
+                  <p className="settings-card__copy">
+                    Speichere die Regel für künftige Vorschläge. Welche Fotos du umbenennst,
+                    entscheidest du anschließend in der Dateinamen-Ansicht.
+                  </p>
 
-              <section className="filename-rule-card filename-rule-card--name" aria-labelledby="filename-rule-name">
-                <header className="filename-rule-card__header">
-                  <div>
-                    <h3 id="filename-rule-name">Welcher Name?</h3>
-                    <p>Wähle, welche Namensform in den Dateinamen steht. Jede Person behält dabei ihren vollständigen Namen.</p>
-                  </div>
-                </header>
-                <div className="settings-format-presets" role="group" aria-label="Namensform im Dateinamen">
-                  {NAME_FORM_OPTIONS.map((option) => (
-                    <button
-                      key={option.value}
-                      className={
-                        nameFormInput === option.value
-                          ? "settings-format-preset settings-format-preset--active"
-                          : "settings-format-preset"
+                  <section
+                    className="filename-rule-card filename-rule-card--name"
+                    aria-labelledby="filename-rule-name"
+                  >
+                    <header className="filename-rule-card__header">
+                      <div>
+                        <h3 id="filename-rule-name">Welcher Name?</h3>
+                        <p>
+                          Wähle, welche Namensform in den Dateinamen steht. Jede Person behält dabei
+                          ihren vollständigen Namen.
+                        </p>
+                      </div>
+                    </header>
+                    <div
+                      className="settings-format-presets"
+                      role="group"
+                      aria-label="Namensform im Dateinamen"
+                    >
+                      {NAME_FORM_OPTIONS.map((option) => (
+                        <button
+                          key={option.value}
+                          className={
+                            nameFormInput === option.value
+                              ? "settings-format-preset settings-format-preset--active"
+                              : "settings-format-preset"
+                          }
+                          type="button"
+                          disabled={isSaving}
+                          aria-pressed={nameFormInput === option.value}
+                          aria-describedby={`filename-name-form-${option.value}`}
+                          onClick={() => {
+                            setNameFormInput(option.value);
+                            setFilenameFeedback(null);
+                          }}
+                        >
+                          <strong>{option.label}</strong>
+                          <code id={`filename-name-form-${option.value}`}>
+                            {sampleNames(option.value)[0]}
+                          </code>
+                        </button>
+                      ))}
+                    </div>
+                    <small>
+                      {
+                        NAME_FORM_OPTIONS.find((option) => option.value === nameFormInput)
+                          ?.description
                       }
-                      type="button"
+                      {nameFormInput !== "full" &&
+                        " Gleiche Namen im selben Foto werden mit dem Nachnamen unterschieden."}
+                    </small>
+                  </section>
+
+                  <div className="filename-rule-grid">
+                    <section className="filename-rule-card" aria-labelledby="filename-rule-start">
+                      <header className="filename-rule-card__header">
+                        <div>
+                          <h3 id="filename-rule-start">Zwischen Dateiname und Namen</h3>
+                          <p>Wähle die Trennung zwischen dem Dateinamen und der ersten Person.</p>
+                        </div>
+                      </header>
+                      <div
+                        className="filename-rule-card__formula"
+                        aria-label="Position der Einstellung"
+                      >
+                        <span>Originalname</span>
+                        <strong title="Verwendete Trennung">
+                          {visibleSeparator(filenameBlockSeparatorInput)}
+                        </strong>
+                        <span>{sampleFirst}</span>
+                      </div>
+                      <div
+                        className="settings-format-presets"
+                        aria-label="Beginn des Personen-Anhangs"
+                      >
+                        {FILENAME_TO_NAMES_SEPARATOR_PRESETS.map((preset) => (
+                          <button
+                            key={`${preset.label}-${preset.value}`}
+                            className={
+                              filenameBlockSeparatorInput === preset.value
+                                ? "settings-format-preset settings-format-preset--active"
+                                : "settings-format-preset"
+                            }
+                            type="button"
+                            disabled={isSaving}
+                            aria-pressed={filenameBlockSeparatorInput === preset.value}
+                            onClick={() => {
+                              setFilenameBlockSeparatorInput(preset.value);
+                              setFilenameFeedback(null);
+                            }}
+                          >
+                            <strong>{preset.label}</strong>
+                            <code>{`Datei${preset.value}${sampleFirst}.jpg`}</code>
+                          </button>
+                        ))}
+                      </div>
+                      <label className="settings-field filename-rule-card__custom">
+                        <span>Eigenes Zeichen oder eigener Text</span>
+                        <input
+                          className="settings-number-input settings-text-input"
+                          type="text"
+                          value={filenameBlockSeparatorInput}
+                          disabled={isSaving}
+                          aria-invalid={invalidBlockSeparator}
+                          aria-describedby={
+                            invalidBlockSeparator ? "filename-rule-start-error" : undefined
+                          }
+                          onChange={(event) => {
+                            setFilenameBlockSeparatorInput(event.target.value);
+                            setFilenameFeedback(null);
+                          }}
+                          onKeyDown={(event) => {
+                            if (
+                              event.key === "Enter" &&
+                              !event.nativeEvent.isComposing &&
+                              !isSaving
+                            ) {
+                              event.preventDefault();
+                              void handleSaveSuffixFormat();
+                            }
+                          }}
+                          placeholder="z. B.  - "
+                        />
+                        {invalidBlockSeparator && (
+                          <small
+                            id="filename-rule-start-error"
+                            className="settings-save-state--error"
+                          >
+                            {missingBlockSeparator
+                              ? "Wähle mindestens ein Trennzeichen, etwa ein Leerzeichen."
+                              : "Verwende gültige Zeichen für einen Dateinamen, etwa einen Bindestrich."}
+                          </small>
+                        )}
+                      </label>
+                    </section>
+
+                    <section className="filename-rule-card" aria-labelledby="filename-rule-people">
+                      <header className="filename-rule-card__header">
+                        <div>
+                          <h3 id="filename-rule-people">Mehrere Personen verbinden</h3>
+                          <p>
+                            Diese Verbindung steht zwischen den Namen, wenn mehrere Personen
+                            zugeordnet sind.
+                          </p>
+                        </div>
+                      </header>
+                      <div
+                        className="filename-rule-card__formula"
+                        aria-label="Position der Einstellung"
+                      >
+                        <span>{sampleFirst}</span>
+                        <strong title="Verwendete Verbindung">
+                          {visibleSeparator(personJoinerInput)}
+                        </strong>
+                        <span>{sampleSecond}</span>
+                      </div>
+                      <div
+                        className="settings-format-presets"
+                        aria-label="Verbindung zwischen Personennamen"
+                      >
+                        {PERSON_NAME_JOINER_PRESETS.map((preset) => (
+                          <button
+                            key={`${preset.label}-${preset.value}`}
+                            className={
+                              personJoinerInput === preset.value
+                                ? "settings-format-preset settings-format-preset--active"
+                                : "settings-format-preset"
+                            }
+                            type="button"
+                            disabled={isSaving}
+                            aria-pressed={personJoinerInput === preset.value}
+                            onClick={() => {
+                              setPersonJoinerInput(preset.value);
+                              setFilenameFeedback(null);
+                            }}
+                          >
+                            <strong>{preset.label}</strong>
+                            <code>{sampleNames(nameFormInput).join(preset.value)}</code>
+                          </button>
+                        ))}
+                      </div>
+                      <label className="settings-field filename-rule-card__custom">
+                        <span>Eigenes Zeichen oder eigener Text</span>
+                        <input
+                          className="settings-number-input settings-text-input"
+                          type="text"
+                          value={personJoinerInput}
+                          disabled={isSaving}
+                          aria-invalid={invalidPersonJoiner}
+                          aria-describedby={
+                            invalidPersonJoiner ? "filename-rule-people-error" : undefined
+                          }
+                          onChange={(event) => {
+                            setPersonJoinerInput(event.target.value);
+                            setFilenameFeedback(null);
+                          }}
+                          onKeyDown={(event) => {
+                            if (
+                              event.key === "Enter" &&
+                              !event.nativeEvent.isComposing &&
+                              !isSaving
+                            ) {
+                              event.preventDefault();
+                              void handleSaveSuffixFormat();
+                            }
+                          }}
+                          placeholder="z. B. ,  oder und"
+                        />
+                        {invalidPersonJoiner && (
+                          <small
+                            id="filename-rule-people-error"
+                            className="settings-save-state--error"
+                          >
+                            Wähle ein erlaubtes Zeichen oder Wort, etwa ein Komma oder „und“.
+                          </small>
+                        )}
+                      </label>
+                    </section>
+                  </div>
+
+                  <div className="settings-format-preview filename-format-result">
+                    <span className="settings-format-preview__label">
+                      Vorgeschlagener Dateiname
+                    </span>
+                    <code>{suffixPreview}</code>
+                    <small>
+                      Vorschau für den ursprünglichen Namen <code>{SAMPLE_BASENAME}</code>
+                    </small>
+                  </div>
+
+                  <div className="settings-actions">
+                    <button
+                      className="primary-button"
+                      onClick={handleSaveSuffixFormat}
+                      disabled={!canSaveFilenameFormat}
+                    >
+                      {isSaving ? "Speichern…" : "Dateinamen-Regeln speichern"}
+                    </button>
+                    <button
+                      className="secondary-button"
                       disabled={isSaving}
-                      aria-pressed={nameFormInput === option.value}
-                      aria-describedby={`filename-name-form-${option.value}`}
                       onClick={() => {
-                        setNameFormInput(option.value);
+                        if (!settings) return;
+                        setFilenameBlockSeparatorInput(
+                          settings.filename_person_block_separator_default,
+                        );
+                        setPersonJoinerInput(settings.filename_person_joiner_default);
+                        setNameFormInput(settings.filename_person_name_form_default ?? "full");
                         setFilenameFeedback(null);
                       }}
                     >
-                      <strong>{option.label}</strong>
-                      <code id={`filename-name-form-${option.value}`}>{sampleNames(option.value)[0]}</code>
+                      Standardwerte in der Vorschau
                     </button>
-                  ))}
-                </div>
-                <small>
-                  {NAME_FORM_OPTIONS.find((option) => option.value === nameFormInput)?.description}
-                  {nameFormInput !== "full" && " Gleiche Namen im selben Foto werden mit dem Nachnamen unterschieden."}
-                </small>
-              </section>
-
-              <div className="filename-rule-grid">
-                <section className="filename-rule-card" aria-labelledby="filename-rule-start">
-                  <header className="filename-rule-card__header">
-                    <div>
-                      <h3 id="filename-rule-start">Zwischen Dateiname und Namen</h3>
-                      <p>Wähle die Trennung zwischen dem Dateinamen und der ersten Person.</p>
-                    </div>
-                  </header>
-                  <div className="filename-rule-card__formula" aria-label="Position der Einstellung">
-                    <span>Originalname</span>
-                    <strong title="Verwendete Trennung">
-                      {visibleSeparator(filenameBlockSeparatorInput)}
-                    </strong>
-                    <span>{sampleFirst}</span>
                   </div>
-                  <div className="settings-format-presets" aria-label="Beginn des Personen-Anhangs">
-                    {FILENAME_TO_NAMES_SEPARATOR_PRESETS.map((preset) => (
-                      <button
-                        key={`${preset.label}-${preset.value}`}
-                        className={
-                          filenameBlockSeparatorInput === preset.value
-                            ? "settings-format-preset settings-format-preset--active"
-                            : "settings-format-preset"
-                        }
-                        type="button"
-                        disabled={isSaving}
-                        aria-pressed={filenameBlockSeparatorInput === preset.value}
-                        onClick={() => {
-                          setFilenameBlockSeparatorInput(preset.value);
-                          setFilenameFeedback(null);
-                        }}
-                      >
-                        <strong>{preset.label}</strong>
-                        <code>{`Datei${preset.value}${sampleFirst}.jpg`}</code>
-                      </button>
-                    ))}
-                  </div>
-                  <label className="settings-field filename-rule-card__custom">
-                    <span>Eigenes Zeichen oder eigener Text</span>
-                    <input
-                      className="settings-number-input settings-text-input"
-                      type="text"
-                      value={filenameBlockSeparatorInput}
-                      disabled={isSaving}
-                      aria-invalid={invalidBlockSeparator}
-                      aria-describedby={invalidBlockSeparator ? "filename-rule-start-error" : undefined}
-                      onChange={(event) => {
-                        setFilenameBlockSeparatorInput(event.target.value);
-                        setFilenameFeedback(null);
-                      }}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter" && !event.nativeEvent.isComposing && !isSaving) {
-                          event.preventDefault();
-                          void handleSaveSuffixFormat();
-                        }
-                      }}
-                      placeholder="z. B.  - "
-                    />
-                    {invalidBlockSeparator && (
-                      <small id="filename-rule-start-error" className="settings-save-state--error">
-                        {missingBlockSeparator
-                          ? "Wähle mindestens ein Trennzeichen, etwa ein Leerzeichen."
-                          : "Verwende gültige Zeichen für einen Dateinamen, etwa einen Bindestrich."}
-                      </small>
-                    )}
-                  </label>
+                  {filenameFormatChanged && !filenameFeedback && (
+                    <small
+                      className="settings-save-state settings-save-state--pending"
+                      role="status"
+                    >
+                      Ungespeicherte Änderung
+                    </small>
+                  )}
+                  {filenameFeedback && (
+                    <p
+                      className={
+                        filenameFeedback.error
+                          ? "settings-feedback settings-feedback--error"
+                          : "settings-feedback"
+                      }
+                      role={filenameFeedback.error ? "alert" : "status"}
+                    >
+                      {filenameFeedback.text}
+                    </p>
+                  )}
+                  <a className="rename-settings-link" href="#/dateinamen">
+                    Zu den Dateinamenvorschlägen <span aria-hidden="true">→</span>
+                  </a>
                 </section>
-
-                <section className="filename-rule-card" aria-labelledby="filename-rule-people">
-                  <header className="filename-rule-card__header">
-                    <div>
-                      <h3 id="filename-rule-people">Mehrere Personen verbinden</h3>
-                      <p>Diese Verbindung steht zwischen den Namen, wenn mehrere Personen zugeordnet sind.</p>
-                    </div>
-                  </header>
-                  <div className="filename-rule-card__formula" aria-label="Position der Einstellung">
-                    <span>{sampleFirst}</span>
-                    <strong title="Verwendete Verbindung">
-                      {visibleSeparator(personJoinerInput)}
-                    </strong>
-                    <span>{sampleSecond}</span>
-                  </div>
-                  <div className="settings-format-presets" aria-label="Verbindung zwischen Personennamen">
-                    {PERSON_NAME_JOINER_PRESETS.map((preset) => (
-                      <button
-                        key={`${preset.label}-${preset.value}`}
-                        className={
-                          personJoinerInput === preset.value
-                            ? "settings-format-preset settings-format-preset--active"
-                            : "settings-format-preset"
-                        }
-                        type="button"
-                        disabled={isSaving}
-                        aria-pressed={personJoinerInput === preset.value}
-                        onClick={() => {
-                          setPersonJoinerInput(preset.value);
-                          setFilenameFeedback(null);
-                        }}
-                      >
-                        <strong>{preset.label}</strong>
-                        <code>{sampleNames(nameFormInput).join(preset.value)}</code>
-                      </button>
-                    ))}
-                  </div>
-                  <label className="settings-field filename-rule-card__custom">
-                    <span>Eigenes Zeichen oder eigener Text</span>
-                    <input
-                      className="settings-number-input settings-text-input"
-                      type="text"
-                      value={personJoinerInput}
-                      disabled={isSaving}
-                      aria-invalid={invalidPersonJoiner}
-                      aria-describedby={invalidPersonJoiner ? "filename-rule-people-error" : undefined}
-                      onChange={(event) => {
-                        setPersonJoinerInput(event.target.value);
-                        setFilenameFeedback(null);
-                      }}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter" && !event.nativeEvent.isComposing && !isSaving) {
-                          event.preventDefault();
-                          void handleSaveSuffixFormat();
-                        }
-                      }}
-                      placeholder="z. B. ,  oder und"
-                    />
-                    {invalidPersonJoiner && <small id="filename-rule-people-error" className="settings-save-state--error">
-                      Wähle ein erlaubtes Zeichen oder Wort, etwa ein Komma oder „und“.
-                    </small>}
-                  </label>
-                </section>
-              </div>
-
-              <div className="settings-format-preview filename-format-result">
-                <span className="settings-format-preview__label">Vorgeschlagener Dateiname</span>
-                <code>{suffixPreview}</code>
-                <small>
-                  Vorschau für den ursprünglichen Namen <code>{SAMPLE_BASENAME}</code>
-                </small>
-              </div>
-
-              <div className="settings-actions">
-                <button
-                  className="primary-button"
-                  onClick={handleSaveSuffixFormat}
-                  disabled={!canSaveFilenameFormat}
-                >
-                  {isSaving ? "Speichern…" : "Dateinamen-Regeln speichern"}
-                </button>
-                <button
-                  className="secondary-button"
-                  disabled={isSaving}
-                  onClick={() => {
-                    if (!settings) return;
-                    setFilenameBlockSeparatorInput(
-                      settings.filename_person_block_separator_default,
-                    );
-                    setPersonJoinerInput(settings.filename_person_joiner_default);
-                    setNameFormInput(settings.filename_person_name_form_default ?? "full");
-                    setFilenameFeedback(null);
-                  }}
-                >
-                  Standardwerte in der Vorschau
-                </button>
-              </div>
-              {filenameFormatChanged && !filenameFeedback && (
-                <small className="settings-save-state settings-save-state--pending" role="status">Ungespeicherte Änderung</small>
-              )}
-              {filenameFeedback && (
-                <p
-                  className={filenameFeedback.error ? "settings-feedback settings-feedback--error" : "settings-feedback"}
-                  role={filenameFeedback.error ? "alert" : "status"}
-                >
-                  {filenameFeedback.text}
-                </p>
-              )}
-              <a className="rename-settings-link" href="#/dateinamen">Zu den Dateinamenvorschlägen <span aria-hidden="true">→</span></a>
-            </section>
               </div>
             </section>
 
@@ -1338,125 +1674,147 @@ const SettingsPage: React.FC<{
                 <p>Wie vorsichtig Gesichter automatisch zu Gruppen zusammengefasst werden.</p>
               </header>
               <div className="settings-group__cards">
-            <section className="settings-card settings-card--clustering">
-              <div className="settings-card__title-row">
-                <h2 className="settings-card__title">{REVIEW_TERMS.groupingPrecision.label}</h2>
-                <GlossaryHint term="groupingPrecision" />
-              </div>
-              <p className="settings-card__copy">
-                Genauer trennen vermeidet falsche Zuordnungen, erzeugt aber mehr kleine Gesichtsgruppen.
-                Im Zweifel empfehlen wir die automatische Optimierung.
-              </p>
-
-              <div className="settings-clustering-control">
-                <label className="settings-field">
-                  <span className="settings-clustering-control__label">
-                    <strong>Genauigkeit</strong>
-                    <output>{Math.round(Number(strictnessInput) * 100)} %</output>
-                  </span>
-                  <input
-                    className="settings-clustering-slider"
-                    type="range"
-                    min="0"
-                    max="1"
-                    step="0.01"
-                    value={strictnessInput}
-                    onChange={(event) => scheduleStrictnessSave(event.target.value)}
-                    onPointerUp={flushStrictnessSave}
-                    onBlur={flushStrictnessSave}
-                    aria-label="Genauigkeit der Gruppierung"
-                    disabled={isAutoTuning}
-                  />
-                  <span className="settings-clustering-scale">
-                    <span>Mehr zusammenfassen</span>
-                    <span>Vorsichtiger trennen</span>
-                  </span>
-                </label>
-
-                <div className="settings-clustering-actions">
-                  <button
-                    className="primary-button settings-auto-tune-button"
-                    type="button"
-                    onClick={handleAutoTuneThreshold}
-                    disabled={isAutoTuning || isSavingClustering}
-                    title="Passende Einstellung aus deinen bestätigten Personen und stabilen Gesichtsgruppen bestimmen"
-                  >
-                    {isAutoTuning ? "Optimiere…" : "Automatisch optimieren"}
-                  </button>
-                  <button
-                    className="settings-text-button"
-                    type="button"
-                    onClick={handleResetStrictness}
-                    disabled={isAutoTuning || isSavingClustering}
-                  >
-                    Standard wiederherstellen
-                  </button>
-                </div>
-
-                <span
-                  className={`settings-save-state settings-save-state--${clusteringSaveState}`}
-                  role="status"
-                >
-                  {clusteringSaveState === "pending"
-                    ? "Änderung wird gespeichert…"
-                    : clusteringSaveState === "error"
-                      ? "Speichern fehlgeschlagen"
-                      : "Gespeichert · Änderungen werden automatisch übernommen"}
-                </span>
-              </div>
-
-              {settings && (
-                <details className="settings-clustering-details">
-                  <summary>Was wird dabei angepasst?</summary>
-                  <p>
-                    Face Manager stimmt mehrere Sicherheitsregeln gemeinsam ab:
-                    wie ähnlich Gesichter sein müssen, wann eine Gesichtsgruppe zu uneinheitlich
-                    ist und wann eine vorhandene Person vorgeschlagen werden darf.
-                    Unsichere Gesichter bleiben weiterhin nicht zugewiesen.
-                  </p>
-                  <div className="settings-clustering-details__values">
-                    <span>Ähnlichkeit {settings.clustering_profile.neighbor_threshold.toFixed(2)}</span>
-                    <span>Einheitlichkeit der Gruppe {settings.clustering_profile.cohesion_threshold.toFixed(2)}</span>
-                    <span>Zuordnung zu Personen {settings.clustering_profile.person_anchor_threshold.toFixed(2)}</span>
-                    <span>{Math.round(settings.clustering_profile.cluster_support_ratio * 100)} % erforderliche Übereinstimmung</span>
+                <section className="settings-card settings-card--clustering">
+                  <div className="settings-card__title-row">
+                    <h2 className="settings-card__title">{REVIEW_TERMS.groupingPrecision.label}</h2>
+                    <GlossaryHint term="groupingPrecision" />
                   </div>
-                </details>
-              )}
-
-              <div className="settings-clustering-recluster">
-                <div>
-                  <h3>Bestehende Gesichtsgruppen neu ordnen</h3>
-                  <p>
-                    Die Einstellung oben gilt sofort für neue Gesichter. Bereits
-                    vorhandene Gruppen ändern sich erst bei einer neuen Sortierung.
+                  <p className="settings-card__copy">
+                    Genauer trennen vermeidet falsche Zuordnungen, erzeugt aber mehr kleine
+                    Gesichtsgruppen. Im Zweifel empfehlen wir die automatische Optimierung.
                   </p>
-                </div>
-                <button
-                  ref={reclusterButtonRef}
-                  className="secondary-button"
-                  type="button"
-                  onClick={() => setConfirmRecluster(true)}
-                  disabled={isReclustering || isAutoTuning || isSavingClustering}
-                >
-                  {isReclustering ? "Wird gestartet…" : "Gesichtsgruppen jetzt neu ordnen"}
-                </button>
-              </div>
-              <p className="settings-clustering-recluster__note">
-                Dabei werden nicht zugewiesene Gesichter und die Untergruppen
-                bestätigter Personen geprüft. Bestätigte Personen bleiben geschützt.
-                Nach manuellen Zuordnungen läuft diese Prüfung ansonsten automatisch,
-                sobald Face Manager gerade nichts anderes verarbeitet.
-              </p>
-              {sectionFeedback("erkennung")}
-              {confirmRecluster && <ConfirmActionDialog title="Gesichtsgruppen jetzt neu ordnen?"
-                confirmLabel="Jetzt neu ordnen" returnFocusRef={reclusterButtonRef}
-                onClose={() => setConfirmRecluster(false)} onConfirm={handleRecluster}>
-                <p>Das kann bei großen Bibliotheken (mehrere zehntausend Fotos) mehrere Minuten bis Stunden dauern.
-                  Du kannst währenddessen weiterarbeiten. Bestätigte Personen bleiben geschützt.</p>
-                <p>Wenn du die Neuordnung unterbrichst, indem du Gesichter zuordnest, wird sie nicht von selbst
-                  neu gestartet.</p>
-              </ConfirmActionDialog>}
-            </section>
+
+                  <div className="settings-clustering-control">
+                    <label className="settings-field">
+                      <span className="settings-clustering-control__label">
+                        <strong>Genauigkeit</strong>
+                        <output>{Math.round(Number(strictnessInput) * 100)} %</output>
+                      </span>
+                      <input
+                        className="settings-clustering-slider"
+                        type="range"
+                        min="0"
+                        max="1"
+                        step="0.01"
+                        value={strictnessInput}
+                        onChange={(event) => scheduleStrictnessSave(event.target.value)}
+                        onPointerUp={flushStrictnessSave}
+                        onBlur={flushStrictnessSave}
+                        aria-label="Genauigkeit der Gruppierung"
+                        disabled={isAutoTuning}
+                      />
+                      <span className="settings-clustering-scale">
+                        <span>Mehr zusammenfassen</span>
+                        <span>Vorsichtiger trennen</span>
+                      </span>
+                    </label>
+
+                    <div className="settings-clustering-actions">
+                      <button
+                        className="primary-button settings-auto-tune-button"
+                        type="button"
+                        onClick={handleAutoTuneThreshold}
+                        disabled={isAutoTuning || isSavingClustering}
+                        title="Passende Einstellung aus deinen bestätigten Personen und stabilen Gesichtsgruppen bestimmen"
+                      >
+                        {isAutoTuning ? "Optimiere…" : "Automatisch optimieren"}
+                      </button>
+                      <button
+                        className="settings-text-button"
+                        type="button"
+                        onClick={handleResetStrictness}
+                        disabled={isAutoTuning || isSavingClustering}
+                      >
+                        Standard wiederherstellen
+                      </button>
+                    </div>
+
+                    <span
+                      className={`settings-save-state settings-save-state--${clusteringSaveState}`}
+                      role="status"
+                    >
+                      {clusteringSaveState === "pending"
+                        ? "Änderung wird gespeichert…"
+                        : clusteringSaveState === "error"
+                          ? "Speichern fehlgeschlagen"
+                          : "Gespeichert · Änderungen werden automatisch übernommen"}
+                    </span>
+                  </div>
+
+                  {settings && (
+                    <details className="settings-clustering-details">
+                      <summary>Was wird dabei angepasst?</summary>
+                      <p>
+                        Face Manager stimmt mehrere Sicherheitsregeln gemeinsam ab: wie ähnlich
+                        Gesichter sein müssen, wann eine Gesichtsgruppe zu uneinheitlich ist und
+                        wann eine vorhandene Person vorgeschlagen werden darf. Unsichere Gesichter
+                        bleiben weiterhin nicht zugewiesen.
+                      </p>
+                      <div className="settings-clustering-details__values">
+                        <span>
+                          Ähnlichkeit {settings.clustering_profile.neighbor_threshold.toFixed(2)}
+                        </span>
+                        <span>
+                          Einheitlichkeit der Gruppe{" "}
+                          {settings.clustering_profile.cohesion_threshold.toFixed(2)}
+                        </span>
+                        <span>
+                          Zuordnung zu Personen{" "}
+                          {settings.clustering_profile.person_anchor_threshold.toFixed(2)}
+                        </span>
+                        <span>
+                          {Math.round(settings.clustering_profile.cluster_support_ratio * 100)} %
+                          erforderliche Übereinstimmung
+                        </span>
+                      </div>
+                    </details>
+                  )}
+
+                  <div className="settings-clustering-recluster">
+                    <div>
+                      <h3>Bestehende Gesichtsgruppen neu ordnen</h3>
+                      <p>
+                        Die Einstellung oben gilt sofort für neue Gesichter. Bereits vorhandene
+                        Gruppen ändern sich erst bei einer neuen Sortierung.
+                      </p>
+                    </div>
+                    <button
+                      ref={reclusterButtonRef}
+                      className="secondary-button"
+                      type="button"
+                      onClick={() => setConfirmRecluster(true)}
+                      disabled={isReclustering || isAutoTuning || isSavingClustering}
+                    >
+                      {isReclustering ? "Wird gestartet…" : "Gesichtsgruppen jetzt neu ordnen"}
+                    </button>
+                  </div>
+                  <p className="settings-clustering-recluster__note">
+                    Dabei werden nicht zugewiesene Gesichter und die Untergruppen bestätigter
+                    Personen geprüft. Bestätigte Personen bleiben geschützt. Nach manuellen
+                    Zuordnungen läuft diese Prüfung ansonsten automatisch, sobald Face Manager
+                    gerade nichts anderes verarbeitet.
+                  </p>
+                  {sectionFeedback("erkennung")}
+                  {confirmRecluster && (
+                    <ConfirmActionDialog
+                      title="Gesichtsgruppen jetzt neu ordnen?"
+                      confirmLabel="Jetzt neu ordnen"
+                      returnFocusRef={reclusterButtonRef}
+                      onClose={() => setConfirmRecluster(false)}
+                      onConfirm={handleRecluster}
+                    >
+                      <p>
+                        Das kann bei großen Bibliotheken (mehrere zehntausend Fotos) mehrere Minuten
+                        bis Stunden dauern. Du kannst währenddessen weiterarbeiten. Bestätigte
+                        Personen bleiben geschützt.
+                      </p>
+                      <p>
+                        Wenn du die Neuordnung unterbrichst, indem du Gesichter zuordnest, wird sie
+                        nicht von selbst neu gestartet.
+                      </p>
+                    </ConfirmActionDialog>
+                  )}
+                </section>
               </div>
             </section>
 
@@ -1468,9 +1826,8 @@ const SettingsPage: React.FC<{
                 <section className="settings-card">
                   <h2 className="settings-card__title">Automatisch nach Updates suchen</h2>
                   <p className="settings-card__copy">
-                    Face Manager prüft höchstens einmal pro Stunde auf GitHub, ob
-                    eine neue Version verfügbar ist. Es werden keine Bild- oder
-                    Personendaten übertragen.
+                    Face Manager prüft höchstens einmal pro Stunde auf GitHub, ob eine neue Version
+                    verfügbar ist. Es werden keine Bild- oder Personendaten übertragen.
                   </p>
                   <label className="settings-toggle-row">
                     <input
@@ -1485,7 +1842,12 @@ const SettingsPage: React.FC<{
                     </span>
                   </label>
                   <div className="settings-actions">
-                    <button className="secondary-button" type="button" onClick={handleManualUpdateCheck} disabled={isCheckingUpdates}>
+                    <button
+                      className="secondary-button"
+                      type="button"
+                      onClick={handleManualUpdateCheck}
+                      disabled={isCheckingUpdates}
+                    >
                       {isCheckingUpdates ? "Prüfe…" : "Jetzt nach Updates suchen"}
                     </button>
                   </div>
@@ -1499,162 +1861,255 @@ const SettingsPage: React.FC<{
               <header className="settings-group__header">
                 <h2 tabIndex={-1}>Daten und Wartung</h2>
               </header>
-              <section className="settings-card settings-maintenance-overview" aria-labelledby="library-maintenance-overview">
-                <h3 id="library-maintenance-overview" className="settings-card__title">Bibliotheksstatus</h3>
+              <section
+                className="settings-card settings-maintenance-overview"
+                aria-labelledby="library-maintenance-overview"
+              >
+                <h3 id="library-maintenance-overview" className="settings-card__title">
+                  Bibliotheksstatus
+                </h3>
                 <dl>
-                  <dt><strong>Letzter Sicherungsexport</strong></dt>
-                  <dd>{backupStatus.status === "loaded" ? backupStatus.generatedAt
-                    ? <time dateTime={backupStatus.generatedAt}>{formatMaintenanceDate(backupStatus.generatedAt)}</time>
-                    : "Auf diesem Gerät ist noch kein Sicherungsexport vermerkt."
-                    : backupStatus.status === "error" ? "Der Zeitpunkt ist nicht verfügbar." : "Der Zeitpunkt wird geladen…"}</dd>
-                  <dt><strong>Letzte Prüfung der Originale</strong></dt>
-                  <dd>{pathCleanup?.last_check ? <>
-                    <time dateTime={pathCleanup.last_check.completed_at}>{formatMaintenanceDate(pathCleanup.last_check.completed_at)}</time>
-                    {" · "}{pathCleanup.last_check.unavailable_paths.toLocaleString("de-DE")} von{" "}
-                    {countWithLabel(pathCleanup.last_check.scanned_paths, "Speicherort", "Speicherorten")} waren nicht erreichbar.
-                  </> : "In dieser Sitzung wurden die Speicherorte noch nicht geprüft."}</dd>
+                  <dt>
+                    <strong>Letzter Sicherungsexport</strong>
+                  </dt>
+                  <dd>
+                    {backupStatus.status === "loaded" ? (
+                      backupStatus.generatedAt ? (
+                        <time dateTime={backupStatus.generatedAt}>
+                          {formatMaintenanceDate(backupStatus.generatedAt)}
+                        </time>
+                      ) : (
+                        "Auf diesem Gerät ist noch kein Sicherungsexport vermerkt."
+                      )
+                    ) : backupStatus.status === "error" ? (
+                      "Der Zeitpunkt ist nicht verfügbar."
+                    ) : (
+                      "Der Zeitpunkt wird geladen…"
+                    )}
+                  </dd>
+                  <dt>
+                    <strong>Letzte Prüfung der Originale</strong>
+                  </dt>
+                  <dd>
+                    {pathCleanup?.last_check ? (
+                      <>
+                        <time dateTime={pathCleanup.last_check.completed_at}>
+                          {formatMaintenanceDate(pathCleanup.last_check.completed_at)}
+                        </time>
+                        {" · "}
+                        {pathCleanup.last_check.unavailable_paths.toLocaleString("de-DE")} von{" "}
+                        {countWithLabel(
+                          pathCleanup.last_check.scanned_paths,
+                          "Speicherort",
+                          "Speicherorten",
+                        )}{" "}
+                        waren nicht erreichbar.
+                      </>
+                    ) : (
+                      "In dieser Sitzung wurden die Speicherorte noch nicht geprüft."
+                    )}
+                  </dd>
                 </dl>
-                <p className="settings-card__copy">Der Sicherungsexport enthält Bibliotheksdaten wie Zuordnungen und Alben. Bewahre die Sicherungsdatei an einem Ort auf, den du wiederfindest. Sichere die Originalfotos separat. Vorschauen sind lokale Zwischendaten.</p>
+                <p className="settings-card__copy">
+                  Der Sicherungsexport enthält Bibliotheksdaten wie Zuordnungen und Alben. Bewahre
+                  die Sicherungsdatei an einem Ort auf, den du wiederfindest. Sichere die
+                  Originalfotos separat. Vorschauen sind lokale Zwischendaten.
+                </p>
               </section>
               <nav className="settings-maintenance-nav" aria-label="Daten und Wartung">
-                {MAINTENANCE_DESTINATIONS.filter(({ id }) => id !== "shared-library-title" || sharedMaintenanceAvailable)
-                  .map(({ id, label }) => (
-                    <button className="settings-nav__link" key={id} type="button" onClick={() => {
+                {MAINTENANCE_DESTINATIONS.filter(
+                  ({ id }) => id !== "shared-library-title" || sharedMaintenanceAvailable,
+                ).map(({ id, label }) => (
+                  <button
+                    className="settings-nav__link"
+                    key={id}
+                    type="button"
+                    onClick={() => {
                       const heading = document.getElementById(id);
                       heading?.scrollIntoView({ block: "start" });
                       heading?.focus({ preventScroll: true });
-                    }}>{label}</button>
-                  ))}
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
               </nav>
               <div className="settings-group__cards">
-            <section className="settings-card">
-              <h3 id="settings-sicherung" tabIndex={-1} className="settings-card__title">Daten sichern und wiederherstellen</h3>
-              <p className="settings-card__copy">
-                Erstelle eine Sicherung deiner Face-Manager-Daten oder stelle eine
-                zuvor gespeicherte Sicherung wieder her.
-              </p>
+                <section className="settings-card">
+                  <h3 id="settings-sicherung" tabIndex={-1} className="settings-card__title">
+                    Daten sichern und wiederherstellen
+                  </h3>
+                  <p className="settings-card__copy">
+                    Erstelle eine Sicherung deiner Face-Manager-Daten oder stelle eine zuvor
+                    gespeicherte Sicherung wieder her.
+                  </p>
 
-              <details className="settings-meta settings-meta--details">
-                <summary>Speicherort der Bibliothek</summary>
-                <code>{settings?.database_path}</code>
-              </details>
-              <OpenPathFolder path={settings?.database_path} isFile label="Bibliotheksordner öffnen" />
+                  <details className="settings-meta settings-meta--details">
+                    <summary>Speicherort der Bibliothek</summary>
+                    <code>{settings?.database_path}</code>
+                  </details>
+                  <OpenPathFolder
+                    path={settings?.database_path}
+                    isFile
+                    label="Bibliotheksordner öffnen"
+                  />
 
-              <div className="settings-actions">
-                <button
-                  className="primary-button"
-                  data-help-anchor="backup"
-                  type="button"
-                  onClick={() => void handleExport()}
-                  disabled={backupActionDisabled}
-                >
-                  Sicherung erstellen
-                </button>
-                {restoreButton}
-                {restoreBackupAvailable && <button className="secondary-button" type="button"
-                  onClick={() => void handleExport(true)} disabled={backupActionDisabled}>
-                  {nativeBackup()?.save_library_backup ? "Vorherige Bibliothek speichern" : "Vorherige Bibliothek herunterladen"}
-                </button>}
-              </div>
-              {restoreFeedback}
-              {restoreInput}
-            </section>
+                  <div className="settings-actions">
+                    <button
+                      className="primary-button"
+                      data-help-anchor="backup"
+                      type="button"
+                      onClick={() => void handleExport()}
+                      disabled={backupActionDisabled}
+                    >
+                      Sicherung erstellen
+                    </button>
+                    {restoreButton}
+                    {restoreBackupAvailable && (
+                      <button
+                        className="secondary-button"
+                        type="button"
+                        onClick={() => void handleExport(true)}
+                        disabled={backupActionDisabled}
+                      >
+                        {nativeBackup()?.save_library_backup
+                          ? "Vorherige Bibliothek speichern"
+                          : "Vorherige Bibliothek herunterladen"}
+                      </button>
+                    )}
+                  </div>
+                  {restoreFeedback}
+                  {restoreInput}
+                </section>
 
-            <SharedLibrarySettings controller={sharedLibrary} />
+                <SharedLibrarySettings controller={sharedLibrary} />
 
-            <div className="settings-maintenance-group">
-              <h3 id="settings-speicherorte" tabIndex={-1}>Speicherorte und Vorschauen</h3>
-              <ImagePathCleanupCard key={settings?.library_id} active={active}
-                pathCleanup={pathCleanup} setPathCleanup={setPathCleanup} />
-              {settings && <PreviewCacheSettings key={cachePolicyRevision} settings={settings}
-                disabled={isImporting || cachePolicySaving} onSavingChange={setCachePolicySaving} />}
-            </div>
+                <div className="settings-maintenance-group">
+                  <h3 id="settings-speicherorte" tabIndex={-1}>
+                    Speicherorte und Vorschauen
+                  </h3>
+                  <ImagePathCleanupCard
+                    key={settings?.library_id}
+                    active={active}
+                    pathCleanup={pathCleanup}
+                    setPathCleanup={setPathCleanup}
+                  />
+                  {settings && (
+                    <PreviewCacheSettings
+                      key={cachePolicyRevision}
+                      settings={settings}
+                      disabled={isImporting || cachePolicySaving}
+                      onSavingChange={setCachePolicySaving}
+                    />
+                  )}
+                </div>
 
-            {active && <div className="settings-maintenance-group">
-              <h3 id="settings-modelle" tabIndex={-1}>Modelle</h3>
-              <FaceModelSettings />
-              <VisualSearchSettings key={`${settings?.library_id}-visual`} />
-              <SemanticSearchSettings key={`${settings?.library_id}-semantic`} />
-            </div>}
+                {active && (
+                  <div className="settings-maintenance-group">
+                    <h3 id="settings-modelle" tabIndex={-1}>
+                      Modelle
+                    </h3>
+                    <FaceModelSettings />
+                    <VisualSearchSettings key={`${settings?.library_id}-visual`} />
+                    <SemanticSearchSettings key={`${settings?.library_id}-semantic`} />
+                  </div>
+                )}
 
-            <ArchiveRepair active={active} />
+                <ArchiveRepair active={active} />
 
-            <section className="settings-card">
-              <h3 id="settings-diagnostics" tabIndex={-1} className="settings-card__title">Fehlerprotokoll</h3>
-              <p className="settings-card__copy">
-                Lege fest, wie ausführlich Face Manager technische Ereignisse
-                protokolliert. Für die normale Nutzung reicht „Nur Fehler“. Bei
-                Problemen kann ein ausführlicherer Wert die Fehlersuche erleichtern.
-              </p>
+                <section className="settings-card">
+                  <h3 id="settings-diagnostics" tabIndex={-1} className="settings-card__title">
+                    Fehlerprotokoll
+                  </h3>
+                  <p className="settings-card__copy">
+                    Lege fest, wie ausführlich Face Manager technische Ereignisse protokolliert. Für
+                    die normale Nutzung reicht „Nur Fehler“. Bei Problemen kann ein ausführlicherer
+                    Wert die Fehlersuche erleichtern.
+                  </p>
 
-              <label className="settings-field">
-                <span>Detailgrad</span>
-                <select
-                  className="app-select settings-select-input"
-                  value={fileLogLevelInput}
-                  disabled={isSaving}
-                  aria-describedby="settings-log-save-policy"
-                  onChange={(event) => {
-                    setFileLogLevelInput(event.target.value as AppSettings["file_log_level"]);
-                    report("protokoll");
-                  }}
-                >
-                  {LOG_LEVEL_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  <label className="settings-field">
+                    <span>Detailgrad</span>
+                    <select
+                      className="app-select settings-select-input"
+                      value={fileLogLevelInput}
+                      disabled={isSaving}
+                      aria-describedby="settings-log-save-policy"
+                      onChange={(event) => {
+                        setFileLogLevelInput(event.target.value as AppSettings["file_log_level"]);
+                        report("protokoll");
+                      }}
+                    >
+                      {LOG_LEVEL_OPTIONS.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
 
-              <div className="settings-format-help">
-                <span>
-                  {
-                    LOG_LEVEL_OPTIONS.find((option) => option.value === fileLogLevelInput)
-                      ?.description
-                  }
-                </span>
-              </div>
+                  <div className="settings-format-help">
+                    <span>
+                      {
+                        LOG_LEVEL_OPTIONS.find((option) => option.value === fileLogLevelInput)
+                          ?.description
+                      }
+                    </span>
+                  </div>
 
-              <details className="settings-meta settings-meta--details">
-                <summary>Speicherort des Fehlerprotokolls</summary>
-                <code>{settings?.error_log_path}</code>
-              </details>
-              <OpenPathFolder path={settings?.error_log_path} isFile label="Protokollordner öffnen" />
+                  <details className="settings-meta settings-meta--details">
+                    <summary>Speicherort des Fehlerprotokolls</summary>
+                    <code>{settings?.error_log_path}</code>
+                  </details>
+                  <OpenPathFolder
+                    path={settings?.error_log_path}
+                    isFile
+                    label="Protokollordner öffnen"
+                  />
 
-              <div className="settings-actions">
-                <button
-                  className="primary-button"
-                  onClick={handleSaveLogLevel}
-                  disabled={isSaving || !logLevelChanged}
-                >
-                  {isSaving ? "Speichern…" : "Detailgrad speichern"}
-                </button>
-                <button
-                  className="secondary-button"
-                  disabled={isSaving || fileLogLevelInput === settings?.file_log_level_default}
-                  onClick={() => {
-                    if (!settings) return;
-                    setFileLogLevelInput(settings.file_log_level_default);
-                    report("protokoll");
-                  }}
-                >
-                  Auf Standard zurücksetzen
-                </button>
-              </div>
-              <p id="settings-log-save-policy" className="settings-card__copy">
-                {logLevelChanged ? "Ungespeicherte Änderung. Wähle „Detailgrad speichern“, um sie zu übernehmen." : "Änderungen gelten nach dem Speichern."}
-              </p>
-              {sectionFeedback("protokoll")}
-            </section>
+                  <div className="settings-actions">
+                    <button
+                      className="primary-button"
+                      onClick={handleSaveLogLevel}
+                      disabled={isSaving || !logLevelChanged}
+                    >
+                      {isSaving ? "Speichern…" : "Detailgrad speichern"}
+                    </button>
+                    <button
+                      className="secondary-button"
+                      disabled={isSaving || fileLogLevelInput === settings?.file_log_level_default}
+                      onClick={() => {
+                        if (!settings) return;
+                        setFileLogLevelInput(settings.file_log_level_default);
+                        report("protokoll");
+                      }}
+                    >
+                      Auf Standard zurücksetzen
+                    </button>
+                  </div>
+                  <p id="settings-log-save-policy" className="settings-card__copy">
+                    {logLevelChanged
+                      ? "Ungespeicherte Änderung. Wähle „Detailgrad speichern“, um sie zu übernehmen."
+                      : "Änderungen gelten nach dem Speichern."}
+                  </p>
+                  {sectionFeedback("protokoll")}
+                </section>
               </div>
             </section>
           </div>
         </div>
       )}
-      {active && pendingRestore && <RestoreConfirmation file={pendingRestore.file} preview={pendingRestore.preview}
-        recovering={settingsLoadError?.recoveryRequired ?? false}
-        onClose={() => { pendingRestore.activity.dismiss(); setPendingRestore(null); }} onConfirm={() => void confirmRestore()} />}
+      {active && pendingRestore && (
+        <RestoreConfirmation
+          file={pendingRestore.file}
+          preview={pendingRestore.preview}
+          recovering={settingsLoadError?.recoveryRequired ?? false}
+          onClose={() => {
+            pendingRestore.activity.dismiss();
+            setPendingRestore(null);
+          }}
+          onConfirm={() => void confirmRestore()}
+        />
+      )}
     </div>
   );
 };

@@ -19,10 +19,13 @@ class PhotoIndexChangesTest(unittest.TestCase):
 
     @staticmethod
     def image(conn, image_id):
-        return conn.execute("""
+        return conn.execute(
+            """
             INSERT INTO image (id, path, directory, filename, content_hash, processed_at)
             VALUES (?, ?, '/photos', 'photo.jpg', ?, NULL)
-        """, (image_id, f"/photos/{image_id}.jpg", f"hash-{image_id}"))
+        """,
+            (image_id, f"/photos/{image_id}.jpg", f"hash-{image_id}"),
+        )
 
     def test_existing_library_starts_a_durable_new_epoch_without_enqueuing_old_photos(self):
         with patch.object(schema, "initialize_photo_index_changes"):
@@ -65,8 +68,9 @@ class PhotoIndexChangesTest(unittest.TestCase):
             conn.execute("DELETE FROM image WHERE id = 2")
             _, floor, last = changes.read_state(conn)
             self.assertEqual(floor, 0)
-            self.assertEqual(changes.read_changes(conn, before, last, 16),
-                             tuple(enumerate((1, 1, 2, 2, 2, 2), start=before + 1)))
+            self.assertEqual(
+                changes.read_changes(conn, before, last, 16), tuple(enumerate((1, 1, 2, 2, 2, 2), start=before + 1))
+            )
 
     def test_rolled_back_photo_and_location_changes_are_invisible_to_other_readers(self):
         schema.init_db(scan_sources=False)

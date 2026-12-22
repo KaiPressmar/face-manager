@@ -90,18 +90,23 @@ class VectorWarmupTest(TextSearchCacheTest):
         self.idle.set()
         self.service.wake()
         self.assertTrue(self.wait_for(lambda: self.service.status()["state"] == "ready"))
-        self.assertTrue(self.wait_for(lambda: self.service._warm_key is not None
-                                      and self.service._warm_key == self.service._current_matrix_key()))
+        self.assertTrue(
+            self.wait_for(
+                lambda: (
+                    self.service._warm_key is not None and self.service._warm_key == self.service._current_matrix_key()
+                )
+            )
+        )
         loads = self.service._vector_cache.loads
         self.service.search_text("Rot")
         self.assertEqual(self.service._vector_cache.loads, loads)
 
     def wait_for(self, condition, seconds=10):
         done = threading.Event()
-        for _ in range(int(seconds / .025)):
+        for _ in range(int(seconds / 0.025)):
             if condition():
                 return True
-            done.wait(.025)
+            done.wait(0.025)
         return False
 
     def test_warm_is_idempotent_and_reports_state(self):
@@ -134,7 +139,7 @@ class WarmEndpointTest(unittest.TestCase):
 
 
 # Reuse the fixture helpers only; the inherited tests run in their own module.
-for _name in [n for n in dir(TextSearchCacheTest) if n.startswith('test_')]:
+for _name in [n for n in dir(TextSearchCacheTest) if n.startswith("test_")]:
     setattr(VectorWarmupTest, _name, None)
 
 

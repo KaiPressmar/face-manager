@@ -357,7 +357,7 @@
 }
 
 .person-outliers__group-faces li:not([data-kept]) img {
-  opacity: .35;
+  opacity: 0.35;
 }
 
 .person-outliers__group-photo {

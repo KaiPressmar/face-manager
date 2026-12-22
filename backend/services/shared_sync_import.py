@@ -89,17 +89,29 @@ class SharedImportAnalysis:
     @staticmethod
     def _identity(binding: ImportShare) -> tuple:
         return (
-            binding.source_path, binding.sync_path, binding.manifest.get("scope"),
-            binding.manifest.get("generation"), binding.producer, binding.session,
-            binding.fresh_reads, binding.excluded_roots, binding.device_name,
+            binding.source_path,
+            binding.sync_path,
+            binding.manifest.get("scope"),
+            binding.manifest.get("generation"),
+            binding.producer,
+            binding.session,
+            binding.fresh_reads,
+            binding.excluded_roots,
+            binding.device_name,
         )
 
     def _current(self, binding: ImportShare) -> ImportShare | None:
-        candidates = self.available_shares() if self.available_shares is not None else (self._lookup(binding.source_path),)
-        return next((
-            current for current in candidates
-            if current is not None and replace(current, assist_paused=False) == binding
-        ), None)
+        candidates = (
+            self.available_shares() if self.available_shares is not None else (self._lookup(binding.source_path),)
+        )
+        return next(
+            (
+                current
+                for current in candidates
+                if current is not None and replace(current, assist_paused=False) == binding
+            ),
+            None,
+        )
 
     def _request_for(self, binding: ImportShare, lane):
         def request(payload, *, staging_root=None):
@@ -112,6 +124,7 @@ class SharedImportAnalysis:
             if self._dispatch is not None:
                 return self._dispatch(binding, lane, payload, staging_root=staging_root)
             return lane.request(payload, staging_root=staging_root)
+
         return request
 
     def _scope(self, binding: ImportShare) -> _Scope:
@@ -123,12 +136,16 @@ class SharedImportAnalysis:
                 options = {
                     "request": self._request_for(binding, self._work),
                     "heartbeat_request": self._request_for(binding, self._heartbeat),
-                    "sync_root": binding.sync_path, "source_root": binding.source_path,
-                    "manifest": binding.manifest, "device_id": binding.producer, "session_id": binding.session,
+                    "sync_root": binding.sync_path,
+                    "source_root": binding.source_path,
+                    "manifest": binding.manifest,
+                    "device_id": binding.producer,
+                    "session_id": binding.session,
                     "worker_name": binding.device_name,
                 }
                 scope = _Scope(
-                    binding, SharedAnalysisExchange(**options, allow_writes=True),
+                    binding,
+                    SharedAnalysisExchange(**options, allow_writes=True),
                     SharedAnalysisExchange(**options, allow_writes=False),
                 )
                 self._scopes[key] = scope
@@ -139,10 +156,16 @@ class SharedImportAnalysis:
 
     def _queue(self, scope: _Scope, operation: str, **fields):
         binding = scope.binding
-        return self._request_for(binding, self._work)({
-            "action": "job_queue", "operation": operation, "sync_root": binding.sync_path,
-            "known_manifest": binding.manifest, "allow_writes": operation == "publish", **fields,
-        })
+        return self._request_for(binding, self._work)(
+            {
+                "action": "job_queue",
+                "operation": operation,
+                "sync_root": binding.sync_path,
+                "known_manifest": binding.manifest,
+                "allow_writes": operation == "publish",
+                **fields,
+            }
+        )
 
     def _publish(self, scope: _Scope, job: dict, relative: str) -> bool:
         expected = make_job_announcement(scope.binding.manifest, job, relative)
@@ -223,8 +246,10 @@ class SharedImportAnalysis:
             return counts
         page = response.get("value")
         if (
-            not isinstance(page, dict) or type(page.get("at_end")) is not bool
-            or not isinstance(page.get("announcements"), list) or len(page["announcements"]) > limit
+            not isinstance(page, dict)
+            or type(page.get("at_end")) is not bool
+            or not isinstance(page.get("announcements"), list)
+            or len(page["announcements"]) > limit
             or (not page["at_end"] and not page["announcements"])
         ):
             raise InvalidTransportData("Invalid shared analysis work page")
@@ -247,7 +272,10 @@ class SharedImportAnalysis:
             if not callable(getattr(model, "shared_pipeline_signature", None)):
                 model = model()
             outcome = scope.exchange.analyze_announced(
-                model, job, relative, server_fresh=current.fresh_reads,
+                model,
+                job,
+                relative,
+                server_fresh=current.fresh_reads,
             )
             if outcome.state in ("analyzed", "reused", "exhausted"):
                 latest = self._current(scope.binding)

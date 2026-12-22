@@ -17,8 +17,14 @@ from typing import TYPE_CHECKING, Protocol
 from .geo import PHOTO_METADATA_ACTIVITY
 from .library_epoch import invalidate_library_epoch
 from .library_recovery import (
-    RestoreOutcome, RollbackSnapshotUnavailable, arm_external_restore, arm_restore, commit_restore,
-    has_pending_restore, recover_interrupted_restore, replace_restore_database,
+    RestoreOutcome,
+    RollbackSnapshotUnavailable,
+    arm_external_restore,
+    arm_restore,
+    commit_restore,
+    has_pending_restore,
+    recover_interrupted_restore,
+    replace_restore_database,
 )
 from .person_face_score_store import discard_snapshot as discard_stored_face_scores
 
@@ -150,7 +156,8 @@ def restore_library(
             raise RestoreRejected(409, "Die Bildsuche schließt noch eine Anfrage. Bitte versuche es erneut.")
         if not runtime.shared_library_preview.begin_restore(resume=recovering):
             raise RestoreRejected(
-                status_code=409, detail="Eine Freigabeänderung wird noch bestätigt. Bitte versuche es erneut.",
+                status_code=409,
+                detail="Eine Freigabeänderung wird noch bestätigt. Bitte versuche es erneut.",
             )
         runtime.face_thumbnail_warmup_queue.invalidate_library()
         clustering_task = runtime.auto_cluster_queue.snapshot().get("task")
@@ -232,7 +239,8 @@ def restore_library(
             backup = None
     except RollbackSnapshotUnavailable as exc:
         raise RestoreRejected(
-            409, "Die bisherige Rückrollkopie ist nicht verfügbar. Wähle eine intakte Sicherung und bestätige ihre Vorschau.",
+            409,
+            "Die bisherige Rückrollkopie ist nicht verfügbar. Wähle eine intakte Sicherung und bestätige ihre Vorschau.",
         ) from exc
     except Exception as exc:
         try:
@@ -251,7 +259,8 @@ def restore_library(
             backup = None
             changed = True
             raise RestoreRejected(
-                500, "Die Bibliothek wurde geöffnet, konnte aber nicht abschließend gespeichert werden.",
+                500,
+                "Die Bibliothek wurde geöffnet, konnte aber nicht abschließend gespeichert werden.",
             ) from exc
         if pending:
             try:

@@ -141,8 +141,12 @@ def _named_changes(cur, state, epoch: str, *, listing: bool = False) -> _NamedCh
         if cached[1] == generation:
             return cached[2]
         age = monotonic() - cached[3]
-        if listing and cached[1] < generation and age <= LISTING_CHANGES_MAX_AGE_SECONDS \
-                and _review_writes_settled(age):
+        if (
+            listing
+            and cached[1] < generation
+            and age <= LISTING_CHANGES_MAX_AGE_SECONDS
+            and _review_writes_settled(age)
+        ):
             return cached[2]
     computed_at = monotonic()
     changes = _NamedChanges(published, current_named_inputs(cur), current_rejections(cur))
@@ -223,8 +227,7 @@ def _same_photo_keys(row):
 
 
 def _named_photo_conflict(person_id, other_person, other_trusted, overlap):
-    return (other_person == person_id and not overlap
-            or overlap and other_trusted == other_person != person_id)
+    return other_person == person_id and not overlap or overlap and other_trusted == other_person != person_id
 
 
 def _proposal_appearance_centers(vectors, captures, trusted):
@@ -256,8 +259,12 @@ def _load_person_proposal_references(conn, can_continue):
     with_metadata = assignment_metadata_available(conn)
     trust_field = "m.trusted_person_id" if with_metadata else "NULL"
     metadata_join = "LEFT JOIN face_assignment_metadata m ON m.face_id = f.id" if with_metadata else ""
-    rejection_field = """EXISTS(SELECT 1 FROM face_person_rejection r
-                                WHERE r.face_id = f.id AND r.person_id = c.person_id)""" if with_metadata else "0"
+    rejection_field = (
+        """EXISTS(SELECT 1 FROM face_person_rejection r
+                                WHERE r.face_id = f.id AND r.person_id = c.person_id)"""
+        if with_metadata
+        else "0"
+    )
     rows = conn.execute(
         f"""SELECT f.id, f.image_id, {comparable_embedding()} AS embedding, f.cluster_id, c.person_id,
                    {trust_field} AS trusted_person_id,
@@ -286,11 +293,16 @@ def _load_person_proposal_references(conn, can_continue):
         captures = [capture_evidence(row) for row in valid]
         trusted = np.asarray([row["trusted_person_id"] == person_id for row in valid])
         ranked_positions = sorted(range(len(valid)), key=lambda index: not trusted[index])
-        unique_positions = [ranked_positions[index] for index in distinct_capture_indexes(
-            [captures[index] for index in ranked_positions],
-        )]
+        unique_positions = [
+            ranked_positions[index]
+            for index in distinct_capture_indexes(
+                [captures[index] for index in ranked_positions],
+            )
+        ]
         centers = _proposal_appearance_centers(
-            vectors[unique_positions], [captures[index] for index in unique_positions], trusted[unique_positions],
+            vectors[unique_positions],
+            [captures[index] for index in unique_positions],
+            trusted[unique_positions],
         )
         appearances = np.argmax(vectors @ centers.T, axis=1)
         for mode, center in enumerate(centers):
@@ -306,7 +318,11 @@ def _load_person_proposal_references(conn, can_continue):
             selected = distinct_capture_indexes([captures[index] for index in ranked])
             for capture_index in islice(selected, 3):
                 position = ranked[capture_index]
-                examples[person_id][valid[position]["id"]] = (captures[position], vectors[position].copy(), trusted[position])
+                examples[person_id][valid[position]["id"]] = (
+                    captures[position],
+                    vectors[position].copy(),
+                    trusted[position],
+                )
     return {person_id: np.vstack(groups) for person_id, groups in modes.items()}, examples, photo_boxes
 
 
@@ -370,18 +386,28 @@ def _best_proposal_matches(vectors, prototype_blocks, can_continue):
 def _reference_face_ids(examples, supported_vectors, *, hint_captures=None, limit=2):
     center = np.mean(supported_vectors, axis=0)
     nearby = (
-        face_id for face_id, (capture, vector, _) in examples.items()
-        if hint_captures is None or (
+        face_id
+        for face_id, (capture, vector, _) in examples.items()
+        if hint_captures is None
+        or (
             np.all(supported_vectors @ vector >= 1 - 0.22)
             and not any(same_capture(capture, target) for target in hint_captures)
         )
     )
-    ranked = sorted(nearby, key=lambda face_id: (
-        -float(examples[face_id][1] @ center) - 0.02 * examples[face_id][2], face_id,
-    ))
-    return [ranked[index] for index in islice(
-        distinct_capture_indexes([examples[face_id][0] for face_id in ranked]), limit,
-    )]
+    ranked = sorted(
+        nearby,
+        key=lambda face_id: (
+            -float(examples[face_id][1] @ center) - 0.02 * examples[face_id][2],
+            face_id,
+        ),
+    )
+    return [
+        ranked[index]
+        for index in islice(
+            distinct_capture_indexes([examples[face_id][0] for face_id in ranked]),
+            limit,
+        )
+    ]
 
 
 def _score_person_proposal_groups(rows, prototypes, can_continue):
@@ -481,15 +507,22 @@ def _collect_person_proposals(conn, can_continue):
                 continue
             winner = int(winners[index])
             keys = _same_photo_keys(row)
-            if any(
-                _named_photo_conflict(winner, other_person, other_trusted, face_boxes_overlap(box, other_box))
-                for key in keys for other_person, other_trusted, other_box in named_photo_boxes.get(key, ())
-            ) or any(
-                not face_boxes_overlap(box, other_box)
-                for key in keys for other_box in group_photo_boxes[winner, key]
-            ) or any(
-                face_boxes_overlap(box, other_box)
-                for key in keys for other_box in rejected_crops.get((winner, key), ())
+            if (
+                any(
+                    _named_photo_conflict(winner, other_person, other_trusted, face_boxes_overlap(box, other_box))
+                    for key in keys
+                    for other_person, other_trusted, other_box in named_photo_boxes.get(key, ())
+                )
+                or any(
+                    not face_boxes_overlap(box, other_box)
+                    for key in keys
+                    for other_box in group_photo_boxes[winner, key]
+                )
+                or any(
+                    face_boxes_overlap(box, other_box)
+                    for key in keys
+                    for other_box in rejected_crops.get((winner, key), ())
+                )
             ):
                 anchor[index] = False
                 continue
@@ -531,8 +564,22 @@ def _collect_person_proposals(conn, can_continue):
         else:
             score = float(0.50 * ratio + 0.50 * distance_quality)
         reference_ids = hint_references if kind == "hint" else _reference_face_ids(examples[winner], vectors[supported])
-        proposals.append((cluster_id, winner, score, distance, margin, len(eligible), group_size, ratio,
-                          json.dumps(eligible), json.dumps(reference_ids), kind, independent_captures))
+        proposals.append(
+            (
+                cluster_id,
+                winner,
+                score,
+                distance,
+                margin,
+                len(eligible),
+                group_size,
+                ratio,
+                json.dumps(eligible),
+                json.dumps(reference_ids),
+                kind,
+                independent_captures,
+            )
+        )
     return proposals
 
 
@@ -556,7 +603,9 @@ def refresh_pending_person_suggestions(can_publish=None, *, may_continue=None) -
     if published is not None:
         logger.info(
             "Group suggestion pass %s after %.1f s (paused %.1f s%s)",
-            "published" if published else "discarded", monotonic() - started, can_continue.paused_seconds,
+            "published" if published else "discarded",
+            monotonic() - started,
+            can_continue.paused_seconds,
             f", {can_continue.stop_reason}" if can_continue.stop_reason else "",
         )
     return bool(published)
@@ -639,8 +688,11 @@ def _refresh_pending_person_suggestions(can_continue, epoch) -> bool | None:
                        face_count, support_ratio, eligible_face_ids, reference_face_ids,
                        proposal_kind, independent_capture_count, generation, snapshot_token
                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                ((*proposal, generation, previous_tokens.get(proposal) or uuid4().hex) for proposal in proposals
-                 if dismissed.get(proposal[0]) != (proposal[1], proposal[8])),
+                (
+                    (*proposal, generation, previous_tokens.get(proposal) or uuid4().hex)
+                    for proposal in proposals
+                    if dismissed.get(proposal[0]) != (proposal[1], proposal[8])
+                ),
             )
             write.execute("DELETE FROM person_suggestion_review_cluster")
         _published_inputs = inputs
@@ -753,8 +805,11 @@ def decode_person_suggestion_cursor(cursor: str) -> tuple:
     except (binascii.Error, UnicodeDecodeError, ValueError) as error:
         raise ValueError("invalid cursor") from error
     if not (
-        isinstance(key, list) and len(key) == 4 and isinstance(key[0], str)
-        and isinstance(key[1], (int, float)) and not isinstance(key[1], bool)
+        isinstance(key, list)
+        and len(key) == 4
+        and isinstance(key[0], str)
+        and isinstance(key[1], (int, float))
+        and not isinstance(key[1], bool)
         and all(type(value) is int and -(2**63) <= value < 2**63 for value in key[2:])
     ):
         raise ValueError("invalid cursor")
@@ -808,7 +863,9 @@ def read_person_suggestion_work_state() -> tuple[int, bool]:
 
 
 def get_person_suggestion_snapshot(
-    *, person_id: int | None = None, limit: int | None = None,
+    *,
+    person_id: int | None = None,
+    limit: int | None = None,
 ) -> tuple[list[dict], bool, str, bool]:
     """Read published suggestions and whether they can still be reviewed (see ``get_person_suggestion_page``)."""
     page = get_person_suggestion_page(person_id=person_id, limit=limit)
@@ -816,8 +873,12 @@ def get_person_suggestion_snapshot(
 
 
 def get_person_suggestion_page(
-    *, person_id: int | None = None, cluster_id: int | None = None, limit: int | None = None,
-    after: tuple | None = None, summary: bool = False,
+    *,
+    person_id: int | None = None,
+    cluster_id: int | None = None,
+    limit: int | None = None,
+    after: tuple | None = None,
+    summary: bool = False,
 ) -> dict:
     """Read one page of published suggestions and whether they can still be reviewed.
 
@@ -841,8 +902,13 @@ def get_person_suggestion_page(
         state = _person_suggestion_generation(conn)
         pending = bool(state["pending"])
         page = {
-            "items": [], "pending": pending, "library_id": epoch, "reviewable": False, "total": 0,
-            "generation": int(state["processed_generation"]), "next_cursor": None,
+            "items": [],
+            "pending": pending,
+            "library_id": epoch,
+            "reviewable": False,
+            "total": 0,
+            "generation": int(state["processed_generation"]),
+            "next_cursor": None,
         }
         changes = None
         if not (state["unchanged_references"] or state["continuing_review"]):
@@ -878,7 +944,8 @@ def get_person_suggestion_page(
             page["total"] = len(rows)
         else:
             (page["total"],) = conn.execute(
-                f"SELECT COUNT(*) FROM ({_PUBLISHED_PERSON_SUGGESTIONS} {filters})", parameters,
+                f"SELECT COUNT(*) FROM ({_PUBLISHED_PERSON_SUGGESTIONS} {filters})",
+                parameters,
             ).fetchone()
         page["items"] = [_person_suggestion_item(row, epoch, summary=summary) for row in rows]
         return page
@@ -951,7 +1018,8 @@ def _validate_proposal_photo_choices(cur, selections):
     with_metadata = assignment_metadata_available(cur)
     metadata_join = "LEFT JOIN face_assignment_metadata m ON m.face_id = f.id" if with_metadata else ""
     trust_field = "m.trusted_person_id" if with_metadata else "NULL"
-    related = cur.execute(f"""
+    related = cur.execute(
+        f"""
         SELECT f.id, f.image_id, f.review_status, c.person_id, {trust_field} AS trusted_person_id,
                i.content_hash, i.visual_hash, {_FACE_BOX_FIELDS}
         FROM face f JOIN image i ON i.id = f.image_id LEFT JOIN cluster c ON c.id = f.cluster_id
@@ -961,12 +1029,17 @@ def _validate_proposal_photo_choices(cur, selections):
             UNION SELECT id FROM image WHERE content_hash IN (SELECT value FROM json_each(?))
             UNION SELECT id FROM image WHERE visual_hash IN (SELECT value FROM json_each(?))
         )
-    """, tuple(json.dumps(sorted(photos[field])) for field in ("image_id", "content_hash", "visual_hash"))).fetchall()
+    """,
+        tuple(json.dumps(sorted(photos[field])) for field in ("image_id", "content_hash", "visual_hash")),
+    ).fetchall()
     rejected = defaultdict(set)
     if with_metadata:
-        for row in cur.execute("""
+        for row in cur.execute(
+            """
             SELECT face_id, person_id FROM face_person_rejection WHERE face_id IN (SELECT value FROM json_each(?))
-        """, (json.dumps([row["id"] for row in related]),)):
+        """,
+            (json.dumps([row["id"] for row in related]),),
+        ):
             rejected[row["face_id"]].add(row["person_id"])
     by_photo = defaultdict(dict)
     for related_row in related:
@@ -1002,14 +1075,21 @@ def _validate_person_proposal_proof(cur, row, active_faces, eligible_ids):
     references = json.loads(row["reference_face_ids"])
     if row["proposal_kind"] not in ("group", "hint") or not references or len(set(references)) != len(references):
         raise StalePersonSuggestionError()
-    exclusion = """AND NOT EXISTS (SELECT 1 FROM face_person_rejection r
-                                    WHERE r.face_id = f.id AND r.person_id = c.person_id)""" if assignment_metadata_available(cur) else ""
-    reference_rows = cur.execute(f"""
+    exclusion = (
+        """AND NOT EXISTS (SELECT 1 FROM face_person_rejection r
+                                    WHERE r.face_id = f.id AND r.person_id = c.person_id)"""
+        if assignment_metadata_available(cur)
+        else ""
+    )
+    reference_rows = cur.execute(
+        f"""
         SELECT f.id, f.image_id, {comparable_embedding()} AS embedding, {_CAPTURE_FIELDS}
         FROM face f JOIN cluster c ON c.id = f.cluster_id JOIN image i ON i.id = f.image_id
         WHERE f.review_status = ? AND c.person_id = ? AND f.id IN (SELECT value FROM json_each(?))
         {exclusion}
-    """, (FACE_REVIEW_STATUS_ACTIVE, row["person_id"], json.dumps(references))).fetchall()
+    """,
+        (FACE_REVIEW_STATUS_ACTIVE, row["person_id"], json.dumps(references)),
+    ).fetchall()
     valid_refs, reference_vectors = _valid_face_vectors(reference_rows)
     usable, vectors = _valid_face_vectors([face for face in active_faces if face["id"] in eligible_ids])
     if len(valid_refs) != len(references) or len(usable) != len(eligible_ids):
@@ -1020,9 +1100,12 @@ def _validate_person_proposal_proof(cur, row, active_faces, eligible_ids):
         raise StalePersonSuggestionError()
     if row["proposal_kind"] == "hint":
         reference_captures = [capture_evidence(face) for face in valid_refs]
-        if (len(usable) > 2 or len(list(distinct_capture_indexes(reference_captures))) < 2
-                or any(same_capture(ref, target) for ref in reference_captures for target in captures)
-                or not np.all(vectors @ reference_vectors.T >= 1 - 0.22 - 1e-6)):
+        if (
+            len(usable) > 2
+            or len(list(distinct_capture_indexes(reference_captures))) < 2
+            or any(same_capture(ref, target) for ref in reference_captures for target in captures)
+            or not np.all(vectors @ reference_vectors.T >= 1 - 0.22 - 1e-6)
+        ):
             raise StalePersonSuggestionError()
 
 
@@ -1051,7 +1134,7 @@ def _validate_new_competing_evidence(cur, proposal, active_faces, competitors):
     # Using all of that cluster's faces bounds the possible change to the margin.
     minimum_similarity = 1 - anchor - margin - 1e-6
     for start in range(0, len(vectors), 256):
-        if np.any(vectors[start:start + 256] @ competitors.T >= minimum_similarity):
+        if np.any(vectors[start : start + 256] @ competitors.T >= minimum_similarity):
             raise StalePersonSuggestionError(
                 "Eine gerade bestätigte Zuordnung kann zu denselben Gesichtern passen. "
                 "Prüfe diesen Vorschlag nach der Aktualisierung erneut."
@@ -1090,9 +1173,16 @@ def accept_person_suggestion_assignments(assignments: list[dict], *, record_hist
         token = assignment.get("proposal_token")
         scope = assignment.get("scope")
         face_ids = assignment.get("face_ids")
-        if (not _valid_proposal_id(person_id) or not _valid_proposal_id(cluster_id)
-                or not isinstance(token, str) or not token or scope not in ("preview", "detail")
-                or not isinstance(face_ids, list) or not face_ids or not all(map(_valid_proposal_id, face_ids))):
+        if (
+            not _valid_proposal_id(person_id)
+            or not _valid_proposal_id(cluster_id)
+            or not isinstance(token, str)
+            or not token
+            or scope not in ("preview", "detail")
+            or not isinstance(face_ids, list)
+            or not face_ids
+            or not all(map(_valid_proposal_id, face_ids))
+        ):
             raise ValueError("Bestätige eine konkrete Auswahl geprüfter Gesichter.")
         if cluster_id in seen_clusters or len(face_ids) != len(set(face_ids)):
             raise ValueError("Jedes Gesicht und jeder Vorschlag darf nur einmal bestätigt werden.")
@@ -1119,11 +1209,15 @@ def accept_person_suggestion_assignments(assignments: list[dict], *, record_hist
                 eligible = eligible[:_PERSON_SUGGESTION_PREVIEW_LIMIT]
             if row["person_id"] != person_id or not set(face_ids).issubset(eligible):
                 raise StalePersonSuggestionError()
-            if assignment_metadata_available(cur) and cur.execute(
-                """SELECT 1 FROM face_person_rejection
+            if (
+                assignment_metadata_available(cur)
+                and cur.execute(
+                    """SELECT 1 FROM face_person_rejection
                    WHERE person_id = ? AND face_id IN (SELECT value FROM json_each(?)) LIMIT 1""",
-                (person_id, json.dumps(face_ids)),
-            ).fetchone() is not None:
+                    (person_id, json.dumps(face_ids)),
+                ).fetchone()
+                is not None
+            ):
                 raise StalePersonSuggestionError()
             active_faces = cur.execute(
                 f"""SELECT f.id, f.image_id, {comparable_embedding()} AS embedding, {_CAPTURE_FIELDS}, {_FACE_BOX_FIELDS}
@@ -1131,13 +1225,16 @@ def accept_person_suggestion_assignments(assignments: list[dict], *, record_hist
                     WHERE f.cluster_id = ? AND f.review_status = ? ORDER BY f.id""",
                 (cluster_id, FACE_REVIEW_STATUS_ACTIVE),
             ).fetchall()
-            if len(active_faces) != row["face_count"] or not set(face_ids).issubset(face["id"] for face in active_faces):
+            if len(active_faces) != row["face_count"] or not set(face_ids).issubset(
+                face["id"] for face in active_faces
+            ):
                 raise StalePersonSuggestionError()
             _validate_person_proposal_proof(cur, row, active_faces, proof_ids)
             if state["continuing_review"] or changes is not None:
                 if person_id not in competitors_by_person:
                     competitors_by_person[person_id] = (
-                        _new_person_suggestion_competitors(cur, person_id) if changes is None
+                        _new_person_suggestion_competitors(cur, person_id)
+                        if changes is None
                         else changes.competitors(cur, person_id)
                     )
                 _validate_new_competing_evidence(cur, row, active_faces, competitors_by_person[person_id])

@@ -71,9 +71,7 @@ def _descendant_filter(folders):
             params.extend((folder, prefix, upper))
             continue
         escaped = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        conditions.append(
-            "(location.directory = ? OR location.directory LIKE ? ESCAPE '\\')"
-        )
+        conditions.append("(location.directory = ? OR location.directory LIKE ? ESCAPE '\\')")
         params.extend((folder, f"{escaped}%"))
     return conditions, params
 
@@ -120,8 +118,17 @@ def _photo_search_path_keys(query: str) -> tuple[str, ...]:
 
 
 def _matching_images_cte(
-    folders=None, persons=None, face_statuses=None, *, all_photos=False, selection=None,
-    person_id=None, include_locations=False, import_job_id=None, search="", materialize_matches=False,
+    folders=None,
+    persons=None,
+    face_statuses=None,
+    *,
+    all_photos=False,
+    selection=None,
+    person_id=None,
+    include_locations=False,
+    import_job_id=None,
+    search="",
+    materialize_matches=False,
 ):
     """Select one matching image ID, with preferred location details when requested."""
     folders = folders or []
@@ -136,8 +143,7 @@ def _matching_images_cte(
         # The stored keys are precomputed by every writer. The COALESCE fallback keeps
         # a row searchable (slowly) if a writer ever left its keys NULL.
         path_matches = " OR ".join(
-            "instr(COALESCE(location.search_path_key, "
-            "photo_search_key(replace(location.path, char(92), '/'))), ?) > 0"
+            "instr(COALESCE(location.search_path_key, photo_search_key(replace(location.path, char(92), '/'))), ?) > 0"
             for _ in path_keys
         )
         location_conditions.append(
@@ -146,7 +152,9 @@ def _matching_images_cte(
         )
         params.extend((_photo_search_key(search), *path_keys))
     location_where = f"WHERE {' AND '.join(location_conditions)}" if location_conditions else ""
-    selection_sql, selection_params = photo_selection_sql(selection, include_hidden=True) if selection is not None else ("1 = 1", [])
+    selection_sql, selection_params = (
+        photo_selection_sql(selection, include_hidden=True) if selection is not None else ("1 = 1", [])
+    )
     import_join = ""
     import_params = []
     if import_job_id is not None:
@@ -218,9 +226,7 @@ def _matching_images_cte(
         # The selected path is unique. Fetch its columns only when building the page.
         location_columns = "location.image_id, MIN(location.path) AS path"
         location_group = "GROUP BY location.image_id"
-        location_details = (
-            ", location.path AS image_path, location.directory, location.filename, location.created_at"
-        )
+        location_details = ", location.path AS image_path, location.directory, location.filename, location.created_at"
         location_join = """
         JOIN catalog_image_location location ON location.path = location_matches.path
                                     AND location.image_id = location_matches.image_id
@@ -269,7 +275,15 @@ def _matching_images_cte(
     )
     {details_cte}
     """
-    return sql, [*profile_params, *params, *import_params, *selection_params, *face_params, *person_params, *status_params]
+    return sql, [
+        *profile_params,
+        *params,
+        *import_params,
+        *selection_params,
+        *face_params,
+        *person_params,
+        *status_params,
+    ]
 
 
 def _image_order_by(prefix: str, sort_by: str, sort_direction: str):
@@ -423,12 +437,20 @@ def list_images_page(
 
     def load_page():
         filters = dict(
-            folders=folders, persons=persons, face_statuses=face_statuses, all_photos=all_photos,
-            selection=selection, person_id=person_id, import_job_id=import_job_id, search=search,
+            folders=folders,
+            persons=persons,
+            face_statuses=face_statuses,
+            all_photos=all_photos,
+            selection=selection,
+            person_id=person_id,
+            import_job_id=import_job_id,
+            search=search,
         )
         materialize_matches = bool(search) and sqlite3.sqlite_version_info >= (3, 35, 0)
         page_cte, page_params = _matching_images_cte(
-            **filters, include_locations=True, materialize_matches=materialize_matches,
+            **filters,
+            include_locations=True,
+            materialize_matches=materialize_matches,
         )
         matching_order = _image_order_by("matching_images.", sort_by, sort_direction)
         paged_order = _image_order_by("paged_images.", sort_by, sort_direction)
@@ -497,7 +519,8 @@ def list_images_page(
             if not materialize_matches:
                 count_cte, count_params = _matching_images_cte(**filters)
                 total = conn.execute(
-                    f"{count_cte} SELECT COUNT(*) AS total FROM matching_images", count_params,
+                    f"{count_cte} SELECT COUNT(*) AS total FROM matching_images",
+                    count_params,
                 ).fetchone()["total"]
             rows = conn.execute(page_sql, [*page_params, limit, offset, *visible_statuses]).fetchall()
             if materialize_matches:
@@ -572,7 +595,7 @@ def list_images(folders=None):
         JOIN face f ON f.image_id = i.id
         LEFT JOIN cluster c ON f.cluster_id = c.id
         LEFT JOIN person p ON c.person_id = p.id
-        WHERE {' AND '.join(where)}
+        WHERE {" AND ".join(where)}
         ORDER BY location.path, f.id
         """,
         [*params, FACE_REVIEW_STATUS_ACTIVE],

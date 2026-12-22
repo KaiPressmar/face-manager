@@ -1,4 +1,5 @@
 """Page through occupied map cells in the local photo library."""
+
 import json
 from contextlib import closing
 

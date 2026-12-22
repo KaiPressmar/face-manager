@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from backend import app
+from backend import app as app
 from backend.api import assignment_review as assignment_review_api
 from backend.db import schema
 from backend.services import assignment_review as review
@@ -38,20 +38,28 @@ class AssignmentReviewCacheTest(unittest.TestCase):
             face_id = 0
             for person in range(1, _PEOPLE + 1):
                 conn.execute("INSERT INTO person(id, name) VALUES (?, ?)", (person, f"Person {person}"))
-                conn.execute("INSERT INTO cluster(id, label, person_id) VALUES (?, ?, ?)", (person, f"P{person}", person))
+                conn.execute(
+                    "INSERT INTO cluster(id, label, person_id) VALUES (?, ?, ?)", (person, f"P{person}", person)
+                )
                 center = rng.normal(size=512)
                 for _ in range(_FACES_PER_PERSON):
                     face_id += 1
-                    conn.execute("""
+                    conn.execute(
+                        """
                         INSERT INTO image(id, path, directory, filename, content_hash, raw_width, raw_height,
                                           exif_orientation)
                         VALUES (?, ?, '', ?, printf('%064d', ?), 500, 500, 1)
-                    """, (face_id, f"{face_id}.jpg", f"{face_id}.jpg", face_id))
+                    """,
+                        (face_id, f"{face_id}.jpg", f"{face_id}.jpg", face_id),
+                    )
                     vector = (center + rng.normal(scale=0.3, size=512)).astype(np.float32)
-                    conn.execute("""
+                    conn.execute(
+                        """
                         INSERT INTO face(id, image_id, cluster_id, embedding, bbox_x, bbox_y, bbox_w, bbox_h)
                         VALUES (?, ?, ?, ?, 10, 10, 80, 80)
-                    """, (face_id, face_id, person, vector.tobytes()))
+                    """,
+                        (face_id, face_id, person, vector.tobytes()),
+                    )
             # Every 50th face was once rejected for its person: a recurrence case.
             for person in range(1, _PEOPLE + 1):
                 first = (person - 1) * _FACES_PER_PERSON + 1

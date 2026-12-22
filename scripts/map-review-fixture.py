@@ -74,30 +74,45 @@ PLACES = {
 }
 
 ALPS = (
-    ("home", "strasbourg", "colmar"), ("colmar", "basel", "lucerne"),
-    ("lucerne", "interlaken", "grindelwald"), ("grindelwald", "laut", "grindelwald"),
-    ("grindelwald", "spiez", "interlaken"), ("interlaken", "basel", "home"),
+    ("home", "strasbourg", "colmar"),
+    ("colmar", "basel", "lucerne"),
+    ("lucerne", "interlaken", "grindelwald"),
+    ("grindelwald", "laut", "grindelwald"),
+    ("grindelwald", "spiez", "interlaken"),
+    ("interlaken", "basel", "home"),
 )
 COAST = (
-    ("home", "strasbourg", "dijon"), ("dijon", "lyon", "avignon"),
-    ("avignon", "aix", "marseille"), ("marseille", "cassis", "calanque", "marseille"),
-    ("marseille", "nice", "nice-hill"), ("nice", "eze", "menton", "nice"),
-    ("nice", "lyon", "dijon"), ("dijon", "basel", "home"),
+    ("home", "strasbourg", "dijon"),
+    ("dijon", "lyon", "avignon"),
+    ("avignon", "aix", "marseille"),
+    ("marseille", "cassis", "calanque", "marseille"),
+    ("marseille", "nice", "nice-hill"),
+    ("nice", "eze", "menton", "nice"),
+    ("nice", "lyon", "dijon"),
+    ("dijon", "basel", "home"),
 )
 VIENNA = (
-    ("home", "salzburg", "linz"), ("linz", "wachau", "vienna"),
+    ("home", "salzburg", "linz"),
+    ("linz", "wachau", "vienna"),
     ("vienna", "graben", "hofburg", "helden", "mq", "ring"),
-    ("vienna", "belvedere", "schonbrunn", "prater"), ("vienna", "bratislava", "vienna"),
+    ("vienna", "belvedere", "schonbrunn", "prater"),
+    ("vienna", "bratislava", "vienna"),
     ("vienna", "salzburg", "home"),
 )
 JAPAN = (
-    ("tokyo", "asakusa", "tokyo"), ("tokyo", "asakusa", "tokyo"),
-    ("tokyo", "kyoto", "arashiyama"), ("arashiyama", "kyoto", "arashiyama"),
-    ("kyoto", "nara", "osaka"), ("osaka", "kyoto", "tokyo"),
+    ("tokyo", "asakusa", "tokyo"),
+    ("tokyo", "asakusa", "tokyo"),
+    ("tokyo", "kyoto", "arashiyama"),
+    ("arashiyama", "kyoto", "arashiyama"),
+    ("kyoto", "nara", "osaka"),
+    ("osaka", "kyoto", "tokyo"),
 )
 PACIFIC = (
-    ("fiji", "suva"), ("suva", "fiji"), ("fiji", "tonga"),
-    ("tonga", "haatafu", "tonga"), ("tonga", "fiji"),
+    ("fiji", "suva"),
+    ("suva", "fiji"),
+    ("fiji", "tonga"),
+    ("tonga", "haatafu", "tonga"),
+    ("tonga", "fiji"),
 )
 TRIPS = (
     ("2019-08-03", "Elsass und Schweizer Alpen", ALPS),
@@ -138,8 +153,12 @@ def make_exif(captured, latitude, longitude, timing, orientation):
             camera[36881] = f"{offset[:3]}:{offset[3:]}"
         exif[34665] = camera
     if latitude is not None:
-        gps = {1: "N" if latitude >= 0 else "S", 2: degrees(latitude),
-               3: "E" if longitude >= 0 else "W", 4: degrees(longitude)}
+        gps = {
+            1: "N" if latitude >= 0 else "S",
+            2: degrees(latitude),
+            3: "E" if longitude >= 0 else "W",
+            4: degrees(longitude),
+        }
         if timing in ("offset", "conflict"):
             utc = captured.astimezone(timezone.utc)
             if timing == "conflict":
@@ -153,40 +172,54 @@ def make_exif(captured, latitude, longitude, timing, orientation):
 def draw_scene(image, setting, rng):
     draw = ImageDraw.Draw(image)
     width, height = image.size
-    skyline = round(height * rng.uniform(.44, .59))
+    skyline = round(height * rng.uniform(0.44, 0.59))
     tint = rng.randrange(28)
     sun_x = rng.randrange(width)
-    sun_y = rng.randrange(round(height * .08), round(height * .33))
-    radius = round(height * rng.uniform(.03, .07))
+    sun_y = rng.randrange(round(height * 0.08), round(height * 0.33))
+    radius = round(height * rng.uniform(0.03, 0.07))
     for y in range(skyline):
         fraction = y / skyline
         draw.line((0, y, width, y), fill=(int(78 + tint + fraction * 120), int(135 + fraction * 72), 190 + tint))
-    draw.ellipse((sun_x-radius, sun_y-radius, sun_x+radius, sun_y+radius), fill=(251, 225, 168))
+    draw.ellipse((sun_x - radius, sun_y - radius, sun_x + radius, sun_y + radius), fill=(251, 225, 168))
     if setting == "coast":
         draw.rectangle((0, skyline, width, height), fill=(36 + tint, 104 + tint, 134 + tint))
         for _ in range(38):
             y = rng.randrange(skyline, height)
             x = rng.randrange(width)
             draw.line((x, y, x + rng.randrange(8, 100), y), fill=(104, 163, 165), width=1)
-        draw.polygon(((0, height * .77), (width * .36, height * .93), (width, height * .85), (width, height), (0, height)),
-                     fill=(206, 177, 133))
+        draw.polygon(
+            ((0, height * 0.77), (width * 0.36, height * 0.93), (width, height * 0.85), (width, height), (0, height)),
+            fill=(206, 177, 133),
+        )
     elif setting == "mountain":
         draw.rectangle((0, skyline, width, height), fill=(67, 102 + tint, 79))
         for index in range(5):
-            center = width * (index + .2) / 4
-            peak = skyline * rng.uniform(.25, .8)
-            draw.polygon(((center - width * .27, height * .8), (center, peak), (center + width * .32, height * .81)),
-                         fill=(74 + tint, 103 + index * 4, 116))
-            draw.polygon(((center - width * .07, peak + height * .15), (center, peak),
-                          (center + width * .09, peak + height * .16), (center, peak + height * .13)), fill=(219, 228, 228))
+            center = width * (index + 0.2) / 4
+            peak = skyline * rng.uniform(0.25, 0.8)
+            draw.polygon(
+                ((center - width * 0.27, height * 0.8), (center, peak), (center + width * 0.32, height * 0.81)),
+                fill=(74 + tint, 103 + index * 4, 116),
+            )
+            draw.polygon(
+                (
+                    (center - width * 0.07, peak + height * 0.15),
+                    (center, peak),
+                    (center + width * 0.09, peak + height * 0.16),
+                    (center, peak + height * 0.13),
+                ),
+                fill=(219, 228, 228),
+            )
     else:
         draw.rectangle((0, skyline, width, height), fill=(118, 111, 104))
         x = 0
         while x < width:
             span = rng.randrange(34, 95)
-            top = skyline - rng.randrange(15, round(height * .26))
-            bottom = skyline + rng.randrange(18, round(height * .25))
-            draw.rectangle((x, top, x + span, bottom), fill=(rng.randrange(131, 223), rng.randrange(105, 160), rng.randrange(92, 133)))
+            top = skyline - rng.randrange(15, round(height * 0.26))
+            bottom = skyline + rng.randrange(18, round(height * 0.25))
+            draw.rectangle(
+                (x, top, x + span, bottom),
+                fill=(rng.randrange(131, 223), rng.randrange(105, 160), rng.randrange(92, 133)),
+            )
             draw.polygon(((x, top), (x + span / 2, top - 18), (x + span, top)), fill=(101, 76, 75))
             for y in range(top + 12, bottom - 13, 22):
                 for window in range(x + 9, x + span - 6, 16):
@@ -199,10 +232,15 @@ def write_photo(path, place, captured, sequence, exif, rng):
     with Image.new("RGB", (width, height)) as scene:
         draw_scene(scene, place.setting, rng)
         with Image.frombytes("L", scene.size, rng.randbytes(width * height)) as grain:
-            with Image.blend(scene, grain.convert("RGB"), .055) as image:
+            with Image.blend(scene, grain.convert("RGB"), 0.055) as image:
                 draw = ImageDraw.Draw(image)
-                draw.text((14, height - 28), f"{place.name} · {captured:%d.%m.%Y} · {sequence:05d}", fill="#ffffff",
-                          stroke_width=2, stroke_fill="#343230")
+                draw.text(
+                    (14, height - 28),
+                    f"{place.name} · {captured:%d.%m.%Y} · {sequence:05d}",
+                    fill="#ffffff",
+                    stroke_width=2,
+                    stroke_fill="#343230",
+                )
                 if exif[274] == 6:
                     image = image.transpose(Image.Transpose.ROTATE_90)
                 image.save(path, "JPEG", quality=78, exif=exif)
@@ -219,7 +257,8 @@ def generate(root):
     trip_index = []
     weekends = (
         (date(year, month, day).isoformat(), "Alltag und Ausflüge", (("home", "park", "esslingen"),))
-        for year in range(2019, 2027) for month, day in ((1, 13), (4, 21), (11, 14))
+        for year in range(2019, 2027)
+        for month, day in ((1, 13), (4, 21), (11, 14))
     )
     for day, title, days in sorted((*TRIPS, *weekends)):
         start_day = date.fromisoformat(day)
@@ -240,8 +279,8 @@ def generate(root):
                     captured = start + timedelta(seconds=picture * 48 + rng.randrange(35))
                     sequence += 1
                     filename = f"IMG_{sequence:05d}.jpg"
-                    latitude = place.latitude + rng.uniform(-.00024, .00024)
-                    longitude = place.longitude + rng.uniform(-.00024, .00024)
+                    latitude = place.latitude + rng.uniform(-0.00024, 0.00024)
+                    longitude = place.longitude + rng.uniform(-0.00024, 0.00024)
                     if (picture == 2 and sequence % 3 == 0) or sequence % 79 == 0:
                         latitude = longitude = None
                         unlocated += 1
@@ -259,8 +298,13 @@ def generate(root):
                     trip_count += 1
         if len(days) > 1:
             trip_index.append({"title": title, "from": day, "to": local_day.isoformat(), "photos": trip_count})
-    manifest = {"photos": sequence, "with_gps": sequence - unlocated, "clock_modes": dict(clock_counts),
-                "visits_per_place": dict(visits.most_common()), "trips": trip_index}
+    manifest = {
+        "photos": sequence,
+        "with_gps": sequence - unlocated,
+        "clock_modes": dict(clock_counts),
+        "visits_per_place": dict(visits.most_common()),
+        "trips": trip_index,
+    }
     (root / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return photos, manifest
 
@@ -284,24 +328,32 @@ def index_photos(photos, library, manifest):
     with schema.get_conn() as connection:
         total, geotagged = connection.execute("SELECT COUNT(*), COUNT(latitude) FROM image").fetchone()
         if (total, geotagged) != (manifest["photos"], manifest["with_gps"]):
-            raise RuntimeError(f"Imported {total} photos with {geotagged} coordinates. See manifest.json for the expected counts.")
+            raise RuntimeError(
+                f"Imported {total} photos with {geotagged} coordinates. See manifest.json for the expected counts."
+            )
         connection.execute("INSERT OR REPLACE INTO app_settings(key, value) VALUES ('automatic_update_checks', '0')")
-        connection.execute("INSERT OR REPLACE INTO app_settings(key, value) VALUES ('last_seen_changelog_version', ?)",
-                           ((Path(__file__).resolve().parent.parent / "VERSION").read_text().strip(),))
+        connection.execute(
+            "INSERT OR REPLACE INTO app_settings(key, value) VALUES ('last_seen_changelog_version', ?)",
+            ((Path(__file__).resolve().parent.parent / "VERSION").read_text().strip(),),
+        )
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="new directory for the photos and manifest")
-    parser.add_argument("--index", action="store_true", help="import the photos into an isolated library, with face detection stubbed")
+    parser.add_argument(
+        "--index", action="store_true", help="import the photos into an isolated library, with face detection stubbed"
+    )
     args = parser.parse_args()
     root = args.output.resolve()
     root.mkdir(parents=True, exist_ok=False)
     photos, manifest = generate(root)
     if args.index:
         index_photos(photos, root / "library", manifest)
-    print(f"{manifest['photos']} JPEGs, {manifest['with_gps']} with GPS, {len(manifest['trips'])} trips, "
-          f"{len(manifest['visits_per_place'])} places in {root}")
+    print(
+        f"{manifest['photos']} JPEGs, {manifest['with_gps']} with GPS, {len(manifest['trips'])} trips, "
+        f"{len(manifest['visits_per_place'])} places in {root}"
+    )
 
 
 if __name__ == "__main__":

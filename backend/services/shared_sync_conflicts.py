@@ -13,8 +13,16 @@ from .shared_sync_merge import Assignment, FaceEvidence, MergePlan
 from .shared_sync_outbox import DirtyImage, revisions_match
 from .shared_sync_reconcile import _assignment, _canonical_uuid, compare_verified_photo
 from .shared_sync_resolution import (
-    BranchDecision, ConflictResolution, ResolutionStatus, assess_resolution, decode_resolution,
-    encode_resolution, mark_resolution_applied, record_resolution, shared_library_scope, was_resolution_applied,
+    BranchDecision,
+    ConflictResolution,
+    ResolutionStatus,
+    assess_resolution,
+    decode_resolution,
+    encode_resolution,
+    mark_resolution_applied,
+    record_resolution,
+    shared_library_scope,
+    was_resolution_applied,
 )
 from .shared_sync_snapshot import SnapshotPhoto
 from .shared_sync_transport import MAX_EVENTS_PER_BATCH
@@ -81,15 +89,24 @@ class ConflictCase:
 
     @property
     def revision(self) -> str:
-        return digest([
-            "photo-conflict-v1", self.library_scope, self.photo_sha256, self.subject_id, self.relative_path,
-            sorted((self.local_branch.revision, self.peer_branch.revision)),
-        ])
+        return digest(
+            [
+                "photo-conflict-v1",
+                self.library_scope,
+                self.photo_sha256,
+                self.subject_id,
+                self.relative_path,
+                sorted((self.local_branch.revision, self.peer_branch.revision)),
+            ]
+        )
 
     def packet(self, selected_revision: str) -> dict:
         resolution = ConflictResolution(
-            self.library_scope, self.photo_sha256, self.subject_id,
-            (self.local_branch, self.peer_branch), selected_revision,
+            self.library_scope,
+            self.photo_sha256,
+            self.subject_id,
+            (self.local_branch, self.peer_branch),
+            selected_revision,
         )
         return {
             "type": "conflict_resolution_proof",
@@ -99,7 +116,9 @@ class ConflictCase:
             "resolution": encode_resolution(resolution),
             "proofs": [
                 asdict(proof)
-                for proof in sorted(self.resolution_proofs or (self.local_proof, self.peer_proof), key=lambda item: item.producer)
+                for proof in sorted(
+                    self.resolution_proofs or (self.local_proof, self.peer_proof), key=lambda item: item.producer
+                )
             ],
         }
 
@@ -117,7 +136,14 @@ class VerifiedConflict:
 
 class _ReceiptProofs:
     def __init__(
-        self, journal: ExchangeJournal, scope: str, manifest: dict, local: str, peer: str, *, draft: bool = False,
+        self,
+        journal: ExchangeJournal,
+        scope: str,
+        manifest: dict,
+        local: str,
+        peer: str,
+        *,
+        draft: bool = False,
     ):
         if journal.bound_manifest(scope) != manifest:
             raise ValueError("The resolution does not use this witnessed share identity")
@@ -132,7 +158,10 @@ class _ReceiptProofs:
         self.photos: dict[tuple[str, int, int], PublishedEvent] = {}
 
     def _load(self, key: tuple[str, int, int]) -> PublishedEvent:
-        if self.reserved_slots + len(self.active) + len(self.verified) + len(self.photos) >= MAX_CONFLICT_ANCESTOR_RECORDS:
+        if (
+            self.reserved_slots + len(self.active) + len(self.verified) + len(self.photos)
+            >= MAX_CONFLICT_ANCESTOR_RECORDS
+        ):
             raise ValueError("Too many receipt records in the conflict confirmation history")
         entry = self.journal.published_event(self.scope, *key)
         if entry is None:
@@ -145,10 +174,16 @@ class _ReceiptProofs:
             self.photos[key] = self._load(key)
         return self.photos[key]
 
-    def receipt(self, proof: ResolutionProof, child: PublishedEvent | None = None) -> tuple[PublishedEvent, VerifiedConflict]:
+    def receipt(
+        self, proof: ResolutionProof, child: PublishedEvent | None = None
+    ) -> tuple[PublishedEvent, VerifiedConflict]:
         if proof.producer not in (self.local, self.peer):
             raise ValueError("A competing choice author is outside this two-device trial")
-        if child and child.producer == proof.producer and (proof.batch, proof.position) >= (child.batch, child.position):
+        if (
+            child
+            and child.producer == proof.producer
+            and (proof.batch, proof.position) >= (child.batch, child.position)
+        ):
             raise ValueError("A confirmation must reference earlier receipts from its author")
         key = (proof.producer, proof.batch, proof.position)
         if key in self.active:
@@ -178,9 +213,15 @@ class _ReceiptProofs:
 
 
 def _pair(
-    local: SnapshotPhoto, peer: dict, local_face_id: str, peer_face_id: str, verified_hash: str,
+    local: SnapshotPhoto,
+    peer: dict,
+    local_face_id: str,
+    peer_face_id: str,
+    verified_hash: str,
 ) -> tuple[FaceEvidence, FaceEvidence] | None:
-    return _pair_from_plan(compare_verified_photo(local, peer, verified_hash=verified_hash), local_face_id, peer_face_id)
+    return _pair_from_plan(
+        compare_verified_photo(local, peer, verified_hash=verified_hash), local_face_id, peer_face_id
+    )
 
 
 def _pair_from_plan(plan: MergePlan, local_face_id: str, peer_face_id: str) -> tuple[FaceEvidence, FaceEvidence] | None:
@@ -205,10 +246,15 @@ def _proof_snapshot(entry: PublishedEvent, photo_sha256: str, relative: str) -> 
     paths = event.get("relative_paths")
     raw_faces = event.get("faces")
     if (
-        event.get("type") != "photo_snapshot" or type(event.get("version")) is not int or event["version"] != 1
-        or event.get("photo_sha256") != photo_sha256 or not isinstance(paths, list) or not 1 <= len(paths) <= 256
+        event.get("type") != "photo_snapshot"
+        or type(event.get("version")) is not int
+        or event["version"] != 1
+        or event.get("photo_sha256") != photo_sha256
+        or not isinstance(paths, list)
+        or not 1 <= len(paths) <= 256
         or relative not in {"/".join(portable_relative_path(path)) for path in paths}
-        or not isinstance(raw_faces, list) or not 1 <= len(raw_faces) <= 512
+        or not isinstance(raw_faces, list)
+        or not 1 <= len(raw_faces) <= 512
     ):
         raise ValueError("Shared conflict proof does not describe the verified photo")
     geometry = (event.get("raw_width"), event.get("raw_height"), event.get("exif_orientation"))
@@ -222,16 +268,27 @@ def _proof_snapshot(entry: PublishedEvent, photo_sha256: str, relative: str) -> 
         if not isinstance(face, dict) or set(face) != {"face_id", "bbox", "decision"}:
             raise ValueError("Invalid shared conflict face proof")
         box = face["bbox"]
-        faces.append(FaceEvidence(
-            _canonical_uuid(face["face_id"]), photo_sha256, tuple(box) if isinstance(box, list) else None,
-            _assignment(face["decision"]), photo_verified=True, geometry_reliable=True,
-        ))
+        faces.append(
+            FaceEvidence(
+                _canonical_uuid(face["face_id"]),
+                photo_sha256,
+                tuple(box) if isinstance(box, list) else None,
+                _assignment(face["decision"]),
+                photo_verified=True,
+                geometry_reliable=True,
+            )
+        )
     return SnapshotPhoto(0, photo_sha256, (relative,), tuple(faces), *geometry)
 
 
 def _make_case(
-    manifest: dict, photo_sha256: str, relative_path: str,
-    local_entry: PublishedEvent, peer_entry: PublishedEvent, local_face_id: str, peer_face_id: str,
+    manifest: dict,
+    photo_sha256: str,
+    relative_path: str,
+    local_entry: PublishedEvent,
+    peer_entry: PublishedEvent,
+    local_face_id: str,
+    peer_face_id: str,
 ) -> ConflictCase:
     library = shared_library_scope(manifest)
     if local_entry.producer == peer_entry.producer:
@@ -242,7 +299,9 @@ def _make_case(
     if pair is None or not all(face.decision is not None for face in pair):
         raise ValueError("Published evidence does not describe a unique conflicting decision")
     if (left_photo.raw_width, left_photo.raw_height, left_photo.exif_orientation) != (
-        right_photo.raw_width, right_photo.raw_height, right_photo.exif_orientation
+        right_photo.raw_width,
+        right_photo.raw_height,
+        right_photo.exif_orientation,
     ):
         raise ValueError("Shared conflict proofs disagree about photo geometry")
     left = BranchProof(local_entry.producer, local_entry.batch, local_entry.position, local_face_id)
@@ -250,22 +309,40 @@ def _make_case(
     subject = digest(["photo-conflict-face-v1", photo_sha256, sorted((local_face_id, peer_face_id))])
 
     def branch(proof: BranchProof, published: PublishedEvent, face: FaceEvidence) -> BranchDecision:
-        revision = digest(["witnessed-photo-face-decision-v1", library, photo_sha256, asdict(proof), digest(published.event)])
+        revision = digest(
+            ["witnessed-photo-face-decision-v1", library, photo_sha256, asdict(proof), digest(published.event)]
+        )
         return BranchDecision(revision, face.decision)
 
     return ConflictCase(
-        library, photo_sha256, relative_path, subject, left, right,
-        branch(left, local_entry, pair[0]), branch(right, peer_entry, pair[1]),
+        library,
+        photo_sha256,
+        relative_path,
+        subject,
+        left,
+        right,
+        branch(left, local_entry, pair[0]),
+        branch(right, peer_entry, pair[1]),
     )
 
 
 def build_conflict_case(
-    journal: ExchangeJournal, local_scope: str, manifest: dict, local_producer: str, peer_producer: str,
-    local: SnapshotPhoto, local_face_id: str, peer_face_id: str, *, verified_hash: str, verified_relative_path: str,
+    journal: ExchangeJournal,
+    local_scope: str,
+    manifest: dict,
+    local_producer: str,
+    peer_producer: str,
+    local: SnapshotPhoto,
+    local_face_id: str,
+    peer_face_id: str,
+    *,
+    verified_hash: str,
+    verified_relative_path: str,
 ) -> ConflictCase | None:
     """Offer a choice only when the current pair equals both published decisions."""
     if (
-        verified_hash != local.photo_sha256 or verified_relative_path not in local.relative_paths
+        verified_hash != local.photo_sha256
+        or verified_relative_path not in local.relative_paths
         or journal.bound_manifest(local_scope) != manifest
     ):
         return None
@@ -276,7 +353,11 @@ def build_conflict_case(
     try:
         case = _make_case(manifest, verified_hash, verified_relative_path, own, peer, local_face_id, peer_face_id)
         current = _pair(local, peer.event, local_face_id, peer_face_id, verified_hash)
-        if current is None or current[0].decision != case.local_branch.decision or current[1].decision != case.peer_branch.decision:
+        if (
+            current is None
+            or current[0].decision != case.local_branch.decision
+            or current[1].decision != case.peer_branch.decision
+        ):
             return None
         original = _proof_snapshot(own, verified_hash, verified_relative_path)
         original_face = _face_at(original, local_face_id)
@@ -286,8 +367,15 @@ def build_conflict_case(
 
 
 def validate_conflict_packet(
-    journal: ExchangeJournal, local_scope: str, manifest: dict, local_producer: str, peer_producer: str,
-    author: str, packet: dict, *, published: PublishedEvent | None = None,
+    journal: ExchangeJournal,
+    local_scope: str,
+    manifest: dict,
+    local_producer: str,
+    peer_producer: str,
+    author: str,
+    packet: dict,
+    *,
+    published: PublishedEvent | None = None,
 ) -> VerifiedConflict:
     """Check the authenticated sender and both actual historical branch proofs."""
     evidence = _ReceiptProofs(journal, local_scope, manifest, local_producer, peer_producer, draft=published is None)
@@ -299,16 +387,29 @@ def validate_conflict_packet(
 
 
 def _validate_conflict_packet(
-    evidence: _ReceiptProofs, author: str, packet: dict, *, child: PublishedEvent | None = None,
+    evidence: _ReceiptProofs,
+    author: str,
+    packet: dict,
+    *,
+    child: PublishedEvent | None = None,
 ) -> VerifiedConflict:
     local_producer, peer_producer = evidence.local, evidence.peer
     if author not in (local_producer, peer_producer):
         raise ValueError("The resolution author is outside this two-device trial")
     if not isinstance(packet, dict) or set(packet) != {
-        "type", "version", "photo_sha256", "relative_paths", "resolution", "proofs",
+        "type",
+        "version",
+        "photo_sha256",
+        "relative_paths",
+        "resolution",
+        "proofs",
     }:
         raise ValueError("Invalid shared conflict packet")
-    if packet["type"] != "conflict_resolution_proof" or type(packet["version"]) is not int or packet["version"] not in (1, 2):
+    if (
+        packet["type"] != "conflict_resolution_proof"
+        or type(packet["version"]) is not int
+        or packet["version"] not in (1, 2)
+    ):
         raise ValueError("Unsupported shared conflict packet")
     photo_sha256, paths, values = packet["photo_sha256"], packet["relative_paths"], packet["proofs"]
     if not isinstance(photo_sha256, str) or not _PHOTO.fullmatch(photo_sha256):
@@ -341,7 +442,9 @@ def _validate_conflict_packet(
 
 
 def _competing_case(
-    evidence: _ReceiptProofs, first: tuple[PublishedEvent, VerifiedConflict], second: tuple[PublishedEvent, VerifiedConflict],
+    evidence: _ReceiptProofs,
+    first: tuple[PublishedEvent, VerifiedConflict],
+    second: tuple[PublishedEvent, VerifiedConflict],
 ) -> tuple[ConflictCase, VerifiedConflict, VerifiedConflict]:
     entries = {first[0].producer: first, second[0].producer: second}
     if set(entries) != {evidence.local, evidence.peer} or len(entries) != 2:
@@ -357,7 +460,9 @@ def _competing_case(
     if max(left.ancestry_depth, right.ancestry_depth) >= MAX_CONFLICT_PROOF_DEPTH:
         raise ValueError("The conflict confirmation history is too deep")
     case = replace(
-        left.case, local_branch=left.resolution.as_branch(), peer_branch=right.resolution.as_branch(),
+        left.case,
+        local_branch=left.resolution.as_branch(),
+        peer_branch=right.resolution.as_branch(),
         resolution_proofs=(
             ResolutionProof(own.producer, own.batch, own.position, left.resolution.event_id),
             ResolutionProof(peer.producer, peer.batch, peer.position, right.resolution.event_id),
@@ -367,8 +472,13 @@ def _competing_case(
 
 
 def build_competing_conflict_case(
-    journal: ExchangeJournal, local_scope: str, manifest: dict, local_producer: str, peer_producer: str,
-    first: PublishedEvent, second: PublishedEvent,
+    journal: ExchangeJournal,
+    local_scope: str,
+    manifest: dict,
+    local_producer: str,
+    peer_producer: str,
+    first: PublishedEvent,
+    second: PublishedEvent,
 ) -> ConflictCase:
     """Construct a follow-up review from both acknowledged competing confirmations."""
     evidence = _ReceiptProofs(journal, local_scope, manifest, local_producer, peer_producer, draft=True)
@@ -392,13 +502,21 @@ def _validate_competing_packet(evidence, packet, photo, relative, values, *, chi
         for item in (*left.supporting_resolutions, *right.supporting_resolutions, left.resolution, right.resolution)
     }
     return VerifiedConflict(
-        case, resolution, left.local_event, left.peer_event, left.original_case or left.case,
-        tuple(supporting[key] for key in sorted(supporting)), 1 + max(left.ancestry_depth, right.ancestry_depth),
+        case,
+        resolution,
+        left.local_event,
+        left.peer_event,
+        left.original_case or left.case,
+        tuple(supporting[key] for key in sorted(supporting)),
+        1 + max(left.ancestry_depth, right.ancestry_depth),
     )
 
 
 def verified_current_parents(
-    journal: ExchangeJournal, local_scope: str, witnessed: VerifiedConflict, local: SnapshotPhoto,
+    journal: ExchangeJournal,
+    local_scope: str,
+    witnessed: VerifiedConflict,
+    local: SnapshotPhoto,
 ) -> tuple[BranchDecision, ...]:
     """Return exact current branches, including a peer's matching re-publication.
 
@@ -435,13 +553,15 @@ def verified_current_parents(
         if len(candidates) != 1:
             return ()
         peer = candidates[0]
-        if peer.bbox != original_pair[1].bbox or not _same_decision(peer.decision, witnessed.resolution.chosen_decision):
+        if peer.bbox != original_pair[1].bbox or not _same_decision(
+            peer.decision, witnessed.resolution.chosen_decision
+        ):
             return ()
         plan = compare_verified_photo(local, peer_latest.event, verified_hash=photo_hash)
-        exact_match = any(
-            match.local.face_id == own_face and match.shared.face_id == peer_face
-            for match in plan.equivalent
-        ) or _pair_from_plan(plan, own_face, peer_face) is not None
+        exact_match = (
+            any(match.local.face_id == own_face and match.shared.face_id == peer_face for match in plan.equivalent)
+            or _pair_from_plan(plan, own_face, peer_face) is not None
+        )
         return parents if exact_match else ()
     except ValueError:
         return ()
@@ -449,10 +569,13 @@ def verified_current_parents(
 
 def _uniquely_matches(local: SnapshotPhoto, peer: PublishedEvent, own_face: str, peer_face: str) -> bool:
     plan = compare_verified_photo(local, peer.event, verified_hash=local.photo_sha256)
-    return any(
-        match.local.face_id == own_face and match.shared.face_id == peer_face
-        for match in (*plan.equivalent, *plan.carry_over)
-    ) or _pair_from_plan(plan, own_face, peer_face) is not None
+    return (
+        any(
+            match.local.face_id == own_face and match.shared.face_id == peer_face
+            for match in (*plan.equivalent, *plan.carry_over)
+        )
+        or _pair_from_plan(plan, own_face, peer_face) is not None
+    )
 
 
 def _witness_face(latest, original, relative, photo_hash, face_id, allowed: tuple[Assignment, ...]) -> bool:
@@ -465,19 +588,26 @@ def _witness_face(latest, original, relative, photo_hash, face_id, allowed: tupl
     prior = _proof_snapshot(original, photo_hash, relative)
     present = _proof_snapshot(latest, photo_hash, relative)
     if (prior.raw_width, prior.raw_height, prior.exif_orientation) != (
-        present.raw_width, present.raw_height, present.exif_orientation
+        present.raw_width,
+        present.raw_height,
+        present.exif_orientation,
     ):
         return False
     matching = [face for face in present.faces if face.face_id == face_id]
     return (
-        len(matching) == 1 and matching[0].bbox == _face_at(prior, face_id).bbox
+        len(matching) == 1
+        and matching[0].bbox == _face_at(prior, face_id).bbox
         and any(_same_decision(matching[0].decision, choice) for choice in allowed)
     )
 
 
 def verified_competing_parents(
-    conn: sqlite3.Connection, journal: ExchangeJournal, local_scope: str, decision_scope: str,
-    witnessed: VerifiedConflict, local: SnapshotPhoto,
+    conn: sqlite3.Connection,
+    journal: ExchangeJournal,
+    local_scope: str,
+    decision_scope: str,
+    witnessed: VerifiedConflict,
+    local: SnapshotPhoto,
 ) -> tuple[BranchDecision, ...]:
     """Prove the original untouched or exactly owned state of a two-choice fork."""
     case, original = witnessed.case, witnessed.original_case
@@ -493,10 +623,15 @@ def verified_competing_parents(
         if not _uniquely_matches(local, witnessed.peer_event, own_proof.face_id, peer_proof.face_id):
             return ()
         head = confirmed_conflict_head(
-            conn, scope=decision_scope, image_id=local.image_id, device_id=own_proof.producer, face=current,
+            conn,
+            scope=decision_scope,
+            image_id=local.image_id,
+            device_id=own_proof.producer,
+            face=current,
         )
         applied = {
-            earlier.event_id: earlier.chosen_decision for earlier in witnessed.supporting_resolutions
+            earlier.event_id: earlier.chosen_decision
+            for earlier in witnessed.supporting_resolutions
             if was_resolution_applied(conn, earlier.event_id)
         }
         if head is not None or applied:
@@ -527,24 +662,36 @@ def reserve_conflict_guard(conn: sqlite3.Connection, outbox_scope: str, image_id
     if not conn.in_transaction or type(image_id) is not int or image_id <= 0:
         raise ValueError("A local image and caller-owned write transaction are required")
     updated = conn.execute(
-        "UPDATE shared_sync_outbox_scope SET revision = revision + 1 WHERE id = ?", (outbox_scope,),
+        "UPDATE shared_sync_outbox_scope SET revision = revision + 1 WHERE id = ?",
+        (outbox_scope,),
     )
     if updated.rowcount != 1:
         raise ValueError("The image scope is not registered for sync")
-    revision, = conn.execute(
-        "SELECT revision FROM shared_sync_outbox_scope WHERE id = ?", (outbox_scope,),
+    (revision,) = conn.execute(
+        "SELECT revision FROM shared_sync_outbox_scope WHERE id = ?",
+        (outbox_scope,),
     ).fetchone()
-    conn.execute("""
+    conn.execute(
+        """
         INSERT INTO shared_sync_dirty_image (scope_id, image_id, revision) VALUES (?, ?, ?)
         ON CONFLICT (scope_id, image_id) DO UPDATE SET revision = excluded.revision
-    """, (outbox_scope, image_id, revision))
+    """,
+        (outbox_scope, image_id, revision),
+    )
     return DirtyImage(image_id, revision)
 
 
 def stage_conflict_choice(
-    conn: sqlite3.Connection, journal: ExchangeJournal, local_scope: str, outbox_scope: str,
-    case: ConflictCase, expected_revision: str, selected_revision: str, guard: DirtyImage,
-    *, current_parents: tuple[BranchDecision, ...] = (),
+    conn: sqlite3.Connection,
+    journal: ExchangeJournal,
+    local_scope: str,
+    outbox_scope: str,
+    case: ConflictCase,
+    expected_revision: str,
+    selected_revision: str,
+    guard: DirtyImage,
+    *,
+    current_parents: tuple[BranchDecision, ...] = (),
 ) -> None:
     """Queue the explicit choice, without changing the live photo or its normal outbox receipt.
 
@@ -553,7 +700,8 @@ def stage_conflict_choice(
     """
     if (
         case.library_scope != shared_library_scope(journal.bound_manifest(local_scope))
-        or expected_revision != case.revision or not revisions_match(conn, outbox_scope, (guard,))
+        or expected_revision != case.revision
+        or not revisions_match(conn, outbox_scope, (guard,))
     ):
         raise ValueError("The reviewed conflict has changed")
     if case.resolution_proofs:
@@ -569,13 +717,17 @@ def stage_conflict_choice(
             if latest is None or (latest.batch, latest.position) != (proof.batch, proof.position):
                 raise ValueError("The reviewed shared decision has changed")
     journal.stage(
-        local_scope, [case.packet(selected_revision)], local_rows=((guard.image_id, guard.revision),),
+        local_scope,
+        [case.packet(selected_revision)],
+        local_rows=((guard.image_id, guard.revision),),
         acknowledge_rows=False,
     )
 
 
 def apply_verified_choice(
-    conn: sqlite3.Connection, conflict: VerifiedConflict, current_parents: Iterable[BranchDecision],
+    conn: sqlite3.Connection,
+    conflict: VerifiedConflict,
+    current_parents: Iterable[BranchDecision],
     write_choice: Callable[[Assignment, str], None],
 ) -> ResolutionStatus:
     """Apply a received choice only if the caller's freshly checked heads are exact.

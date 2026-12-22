@@ -1,10 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 
-import {
-  ClusterFace,
-  FaceImage,
-  fetchImageDetail,
-} from "../../utils/api";
+import { ClusterFace, FaceImage, fetchImageDetail } from "../../utils/api";
 import FullscreenImageGallery from "../people/FullscreenImageGallery";
 import type { NavigateToFaceGroup } from "../people/FaceOverlay";
 

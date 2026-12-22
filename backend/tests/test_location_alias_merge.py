@@ -52,18 +52,18 @@ class LocationAliasMergeTest(unittest.TestCase):
         return image_id
 
     def paths(self, image_id):
-        return [row[0] for row in self.conn.execute(
-            "SELECT path FROM image_location WHERE image_id = ? ORDER BY id", (image_id,))]
+        return [
+            row[0]
+            for row in self.conn.execute("SELECT path FROM image_location WHERE image_id = ? ORDER BY id", (image_id,))
+        ]
 
     def test_alias_row_is_removed_and_image_path_follows_the_real_location(self):
         photo = self.real / "a.jpg"
         image_id = self.add_image("a.jpg", photo, self.alias_of(photo), stored=self.alias_of(photo))
         person = self.conn.execute("INSERT INTO person(name) VALUES ('Ada')").lastrowid
         cluster = self.conn.execute("INSERT INTO cluster(person_id) VALUES (?)", (person,)).lastrowid
-        face = self.conn.execute(
-            "INSERT INTO face(image_id, cluster_id) VALUES (?, ?)", (image_id, cluster)).lastrowid
-        self.conn.execute(
-            "INSERT INTO album(id, name, created_at, updated_at) VALUES ('a', 'One', 'now', 'now')")
+        face = self.conn.execute("INSERT INTO face(image_id, cluster_id) VALUES (?, ?)", (image_id, cluster)).lastrowid
+        self.conn.execute("INSERT INTO album(id, name, created_at, updated_at) VALUES ('a', 'One', 'now', 'now')")
         self.conn.execute("INSERT INTO album_photo(album_id, image_id, position) VALUES ('a', ?, 1)", (image_id,))
         self.conn.execute("INSERT INTO image_favorite(image_id, favorited_at) VALUES (?, 'now')", (image_id,))
         self.conn.commit()
@@ -78,8 +78,7 @@ class LocationAliasMergeTest(unittest.TestCase):
         self.assertEqual(self.paths(image_id), [str(photo)])
         row = self.conn.execute("SELECT path, directory, filename FROM image WHERE id = ?", (image_id,)).fetchone()
         self.assertEqual(tuple(row), (str(photo), str(photo.parent), "a.jpg"))
-        self.assertEqual(
-            self.conn.execute("SELECT cluster_id FROM face WHERE id = ?", (face,)).fetchone()[0], cluster)
+        self.assertEqual(self.conn.execute("SELECT cluster_id FROM face WHERE id = ?", (face,)).fetchone()[0], cluster)
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM album_photo").fetchone()[0], 1)
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM image_favorite").fetchone()[0], 1)
         self.assertEqual(merge_alias_locations(self.conn), 0)
@@ -92,7 +91,9 @@ class LocationAliasMergeTest(unittest.TestCase):
         image_id = self.add_image("b.jpg", self.alias_of(photo), photo, copy)
         merge_alias_locations(self.conn)
         self.assertEqual(self.paths(image_id), [str(photo), str(copy)])
-        self.assertEqual(self.conn.execute("SELECT path FROM image WHERE id = ?", (image_id,)).fetchone()[0], str(photo))
+        self.assertEqual(
+            self.conn.execute("SELECT path FROM image WHERE id = ?", (image_id,)).fetchone()[0], str(photo)
+        )
 
     def test_alias_only_photo_and_single_location_photos_are_untouched(self):
         photo = self.real / "c.jpg"
@@ -106,14 +107,19 @@ class LocationAliasMergeTest(unittest.TestCase):
         intent_photo, quarantine_photo = self.real / "e.jpg", self.real / "f.jpg"
         intent_image = self.add_image("e.jpg", intent_photo, self.alias_of(intent_photo))
         quarantine_image = self.add_image("f.jpg", quarantine_photo, self.alias_of(quarantine_photo))
-        location = self.conn.execute("SELECT id FROM image_location WHERE image_id = ? LIMIT 1", (intent_image,)).fetchone()[0]
+        location = self.conn.execute(
+            "SELECT id FROM image_location WHERE image_id = ? LIMIT 1", (intent_image,)
+        ).fetchone()[0]
         self.conn.execute(
             """INSERT INTO image_rename_intent(location_id, image_id, source_path, target_path, staging_path,
-               file_identity, proof) VALUES (?, ?, 's', 't', 'u', 'i', x'00')""", (location, intent_image))
+               file_identity, proof) VALUES (?, ?, 's', 't', 'u', 'i', x'00')""",
+            (location, intent_image),
+        )
         self.conn.execute(
             """INSERT INTO image_rename_quarantine(location_id, image_id, source_path, target_path, staging_path,
                file_identity, proof, quarantined_at) VALUES (1, ?, 's', 't', 'u', 'i', x'00', 'now')""",
-            (quarantine_image,))
+            (quarantine_image,),
+        )
         self.conn.commit()
         self.assertEqual(preview_alias_merge(self.conn)["skipped_photos"], 2)
         self.assertEqual(merge_alias_locations(self.conn), 0)
@@ -128,7 +134,8 @@ class LocationAliasMergeTest(unittest.TestCase):
         face = self.conn.execute("INSERT INTO face(image_id) VALUES (?)", (synced,)).lastrowid
         self.conn.execute(
             "CREATE TABLE shared_sync_face_receipt (face_id INTEGER PRIMARY KEY REFERENCES face(id) ON DELETE CASCADE,"
-            " scope TEXT NOT NULL, shared_face_key TEXT NOT NULL)")
+            " scope TEXT NOT NULL, shared_face_key TEXT NOT NULL)"
+        )
         self.conn.execute("INSERT INTO shared_sync_face_receipt VALUES (?, 's', 'k')", (face,))
         self.conn.commit()
         self.assertEqual(merge_alias_locations(self.conn), 1)

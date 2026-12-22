@@ -64,6 +64,7 @@ class SingleFlightTest(unittest.TestCase):
 
     def join_waiters(self, cache, key, count, done):
         """Start ``count`` callers that must join the flight instead of loading."""
+
         def unexpected_load():
             raise AssertionError("a waiter ran its own loader")
 
@@ -102,6 +103,7 @@ class SingleFlightTest(unittest.TestCase):
                 if not started[other].wait(TIMEOUT):
                     raise AssertionError("loads of different keys were serialized")
                 return own
+
             return load
 
         first, first_result = _run(cache.get_or_set, "first", loader("first", "second"))
@@ -172,7 +174,10 @@ class SingleFlightTest(unittest.TestCase):
             with self.subTest(invalidation=invalidation):
                 cache = AppCache()
                 leader, outcome, release, calls, done = self.start_blocked_load(
-                    cache, "photos", "old", tags={"images"},
+                    cache,
+                    "photos",
+                    "old",
+                    tags={"images"},
                 )
                 [(early, early_result)] = self.join_waiters(cache, "photos", 1, done)
                 if invalidation == "key":
@@ -236,6 +241,7 @@ class SingleFlightTest(unittest.TestCase):
                 if not nested_done[other].wait(TIMEOUT):
                     raise AssertionError("the other nested load blocked")
                 return own, nested
+
             return load
 
         first, first_result = _run(cache.get_or_set, "first", loader("first", "second"))
@@ -412,8 +418,12 @@ class SoftTtlTest(unittest.TestCase):
 
         def get(allow_stale=False, **options):
             return cache.get_or_set_soft(
-                "k", loader, soft_ttl_seconds=options.pop("soft", 10), ttl_seconds=60,
-                tags={"t"}, allow_stale=allow_stale,
+                "k",
+                loader,
+                soft_ttl_seconds=options.pop("soft", 10),
+                ttl_seconds=60,
+                tags={"t"},
+                allow_stale=allow_stale,
             )
 
         return cache, calls, get
@@ -463,8 +473,9 @@ class SoftTtlTest(unittest.TestCase):
 
         cache.set("k", "old", ttl_seconds=60, tags={"t"})
         self.age(cache, 11)
-        results = [cache.get_or_set_soft("k", loader, soft_ttl_seconds=10, ttl_seconds=60, allow_stale=True)
-                   for _ in range(3)]
+        results = [
+            cache.get_or_set_soft("k", loader, soft_ttl_seconds=10, ttl_seconds=60, allow_stale=True) for _ in range(3)
+        ]
         self.assertTrue(started.wait(TIMEOUT))
         self.assertEqual(results, ["old"] * 3)
         release.set()
@@ -506,7 +517,8 @@ class SoftTtlTest(unittest.TestCase):
         self.age(cache, 11)
         with self.assertLogs("face_manager.cache", level="WARNING"):
             self.assertEqual(
-                cache.get_or_set_soft("k", loader, soft_ttl_seconds=10, ttl_seconds=60, allow_stale=True), "old",
+                cache.get_or_set_soft("k", loader, soft_ttl_seconds=10, ttl_seconds=60, allow_stale=True),
+                "old",
             )
             deadline = time.monotonic() + TIMEOUT
             while cache._refreshing and time.monotonic() < deadline:

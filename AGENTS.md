@@ -33,11 +33,11 @@ the active runtime's tools, limits, and instructions.
   fresh, scoped handoff. Use skill-provided presets only when available. Cost
   routing is a heuristic, not a guarantee of optimality or savings:
 
-  | Work | Model tier | Reasoning |
-  | --- | --- | --- |
-  | Routine lookup or mechanical edit | Lightweight | Low |
-  | Scoped implementation, debugging, or review | Balanced | Medium |
-  | Ambiguous architecture, concurrency, or security | Frontier | High |
+  | Work                                             | Model tier  | Reasoning |
+  | ------------------------------------------------ | ----------- | --------- |
+  | Routine lookup or mechanical edit                | Lightweight | Low       |
+  | Scoped implementation, debugging, or review      | Balanced    | Medium    |
+  | Ambiguous architecture, concurrency, or security | Frontier    | High      |
 
 Escalate the approach or model when concrete failure or uncertainty justifies
 it; do not repeat cheap guesses. Continue until the task is done or a concrete

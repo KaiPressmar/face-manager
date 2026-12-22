@@ -6,9 +6,7 @@ import sys
 from importlib import metadata
 
 
-INSIGHTFACE_ONNXRUNTIME_ERROR = re.compile(
-    r"^insightface \S+ requires onnxruntime, which is not installed\.$"
-)
+INSIGHTFACE_ONNXRUNTIME_ERROR = re.compile(r"^insightface \S+ requires onnxruntime, which is not installed\.$")
 
 
 def has_distribution(name):
@@ -38,11 +36,7 @@ if result.returncode == 0:
         print(output)
     raise SystemExit(0)
 
-errors = [
-    line
-    for line in output.splitlines()
-    if line.strip() and not line.startswith("WARNING:")
-]
+errors = [line for line in output.splitlines() if line.strip() and not line.startswith("WARNING:")]
 gpu_substitutes_for_cpu_package = (
     errors
     and all(INSIGHTFACE_ONNXRUNTIME_ERROR.match(line) for line in errors)
@@ -56,10 +50,7 @@ if gpu_substitutes_for_cpu_package:
     if hasattr(ort, "preload_dlls"):
         ort.preload_dlls(directory="")
     if "CUDAExecutionProvider" in ort.get_available_providers():
-        print(
-            "Dependency check passed: onnxruntime-gpu satisfies InsightFace's "
-            "onnxruntime API requirement."
-        )
+        print("Dependency check passed: onnxruntime-gpu satisfies InsightFace's onnxruntime API requirement.")
         raise SystemExit(0)
 
 print(output, file=sys.stderr)

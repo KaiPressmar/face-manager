@@ -10,9 +10,17 @@ import numpy as np
 from insightface.model_zoo.scrfd import SCRFD
 
 from backend.models.face_model import (
-    CPU_PROVIDER, CUDA_PROVIDER, SMALL_PHOTO_MAX_CANDIDATES, FaceModel, FaceModelUnavailable,
-    _check_accelerated_sessions, _weight_identity, get_compute_mode, get_execution_provider,
-    get_runtime_provider_details, preload_gpu_runtime_dlls,
+    CPU_PROVIDER,
+    CUDA_PROVIDER,
+    SMALL_PHOTO_MAX_CANDIDATES,
+    FaceModel,
+    FaceModelUnavailable,
+    _check_accelerated_sessions,
+    _weight_identity,
+    get_compute_mode,
+    get_execution_provider,
+    get_runtime_provider_details,
+    preload_gpu_runtime_dlls,
 )
 
 
@@ -22,10 +30,12 @@ class SmallPhotoDetectionRetryTest(unittest.TestCase):
         self.detector.input_shape = [1, 3, None, None]
         self.points = np.array([[24, 36], [56, 36], [40, 49], [28, 64], [52, 64]], dtype=np.float32)
         self.face = SimpleNamespace(bbox=np.array([10, 20, 70, 80]), embedding=np.ones(512, dtype=np.float32))
-        self.detector.detect = Mock(return_value=(np.array([[-2, 20, 92, 80, .91]]), self.points[None]))
+        self.detector.detect = Mock(return_value=(np.array([[-2, 20, 92, 80, 0.91]]), self.points[None]))
         self.recognizer = Mock()
         self.recognizer.get.side_effect = lambda _image, face: setattr(face, "embedding", self.face.embedding)
-        self.app = SimpleNamespace(det_model=self.detector, models={"recognition": self.recognizer}, get=Mock(return_value=[]))
+        self.app = SimpleNamespace(
+            det_model=self.detector, models={"recognition": self.recognizer}, get=Mock(return_value=[])
+        )
         self.model = FaceModel.__new__(FaceModel)
         self.model._active = (self.app, CPU_PROVIDER)
         self.model._status = ("active", "cpu_only", CPU_PROVIDER)
@@ -37,8 +47,9 @@ class SmallPhotoDetectionRetryTest(unittest.TestCase):
         self.app.get.assert_called_once()
         self.detector.detect.assert_called_once()
         self.assertIs(self.detector.detect.call_args.args[0], self.image)
-        self.assertEqual(self.detector.detect.call_args.kwargs,
-                         {"input_size": (320, 320), "max_num": SMALL_PHOTO_MAX_CANDIDATES + 1})
+        self.assertEqual(
+            self.detector.detect.call_args.kwargs, {"input_size": (320, 320), "max_num": SMALL_PHOTO_MAX_CANDIDATES + 1}
+        )
         self.assertIs(self.recognizer.get.call_args.args[0], self.image)
         np.testing.assert_array_equal(self.recognizer.get.call_args.args[1].kps, self.points)
         self.assertEqual(result[0]["bbox"], (0, 20, 90, 60))
@@ -65,8 +76,8 @@ class SmallPhotoDetectionRetryTest(unittest.TestCase):
 
     def test_retry_ignores_unusable_detections_and_recognizes_only_one_face(self):
         self.app.get.return_value = [SimpleNamespace(bbox=self.face.bbox, embedding=np.zeros(512))]
-        boxes = np.repeat(np.array([[10, 20, 70, 80, .91]]), 3, axis=0)
-        boxes[0] = (20, 10, 10, 20, .91)
+        boxes = np.repeat(np.array([[10, 20, 70, 80, 0.91]]), 3, axis=0)
+        boxes[0] = (20, 10, 10, 20, 0.91)
         marks = np.repeat(self.points[None], len(boxes), axis=0)
         marks[1] = np.nan
         self.detector.detect.return_value = (boxes, marks)
@@ -76,7 +87,7 @@ class SmallPhotoDetectionRetryTest(unittest.TestCase):
     def test_ambiguous_or_overflowing_retry_does_not_run_recognition(self):
         for count in (2, SMALL_PHOTO_MAX_CANDIDATES + 1):
             with self.subTest(count=count):
-                boxes = np.repeat(np.array([[10, 20, 70, 80, .91]]), count, axis=0)
+                boxes = np.repeat(np.array([[10, 20, 70, 80, 0.91]]), count, axis=0)
                 if count > 2:
                     boxes[1:, :4] = 0
                 marks = np.repeat(self.points[None], count, axis=0)
@@ -92,30 +103,31 @@ class SmallPhotoDetectionRetryTest(unittest.TestCase):
         self.assertEqual(self.model._status[0], "active")
 
     def test_manual_suggestions_retry_on_the_isolated_detector(self):
-        self.detector.det_thresh = .5
+        self.detector.det_thresh = 0.5
         self.detector.center_cache = {"existing": object()}
-        suggestion = Mock(det_thresh=.5, center_cache=self.detector.center_cache)
-        candidate_boxes = np.array([[1, 2, 85, 95, .93]], dtype=np.float32)
+        suggestion = Mock(det_thresh=0.5, center_cache=self.detector.center_cache)
+        candidate_boxes = np.array([[1, 2, 85, 95, 0.93]], dtype=np.float32)
         suggestion.detect.side_effect = [(np.empty((0, 5)), None), (candidate_boxes, self.points[None])]
         with patch("backend.models.face_model.copy", return_value=suggestion):
             np.testing.assert_array_equal(self.model.suggest_face_detections(self.image), candidate_boxes)
-        self.assertEqual(suggestion.det_thresh, .36)
+        self.assertEqual(suggestion.det_thresh, 0.36)
         self.assertEqual(suggestion.center_cache, {})
-        self.assertEqual(self.detector.det_thresh, .5)
+        self.assertEqual(self.detector.det_thresh, 0.5)
         self.assertIn("existing", self.detector.center_cache)
         self.detector.detect.assert_not_called()
         self.recognizer.get.assert_not_called()
         self.assertEqual(suggestion.detect.call_count, 2)
         self.assertIs(suggestion.detect.call_args_list[0].args[0], self.image)
         self.assertIs(suggestion.detect.call_args_list[1].args[0], self.image)
-        self.assertEqual(suggestion.detect.call_args.kwargs,
-                         {"input_size": (320, 320), "max_num": SMALL_PHOTO_MAX_CANDIDATES + 1})
+        self.assertEqual(
+            suggestion.detect.call_args.kwargs, {"input_size": (320, 320), "max_num": SMALL_PHOTO_MAX_CANDIDATES + 1}
+        )
 
     def test_shared_signature_distinguishes_retry_capability_for_same_weights(self):
         self.model._shared_signature_cache = None
         self.detector.input_size = (1024, 1024)
-        self.detector.det_thresh = .5
-        self.detector.nms_thresh = .4
+        self.detector.det_thresh = 0.5
+        self.detector.nms_thresh = 0.4
         self.detector.input_mean = self.recognizer.input_mean = 127.5
         self.detector.input_std = self.recognizer.input_std = 128.0
         self.recognizer.input_size = (112, 112)
@@ -139,8 +151,10 @@ class ExecutionProviderTest(unittest.TestCase):
         for target, options in (
             ("_active_model", {"new": None}),
             ("_last_provider_error", {"new": None}),
-            ("resolve_face_model_weights", {"return_value": {"detection": Path("det_10g.onnx"),
-                                                             "recognition": Path("w600k_r50.onnx")}}),
+            (
+                "resolve_face_model_weights",
+                {"return_value": {"detection": Path("det_10g.onnx"), "recognition": Path("w600k_r50.onnx")}},
+            ),
             ("_find_intel_gpu", {"return_value": None}),
         ):
             override = patch(f"backend.models.face_model.{target}", **options)
@@ -162,7 +176,10 @@ class ExecutionProviderTest(unittest.TestCase):
                 patch("backend.models.face_model.sys.frozen", True, create=True),
                 patch("backend.models.face_model.sys._MEIPASS", folder, create=True),
                 patch("backend.models.face_model.get_build_variant", return_value="gpu"),
-                patch("backend.models.face_model.ort.preload_dlls", side_effect=lambda **_: observed.append(os.environ["PATH"])),
+                patch(
+                    "backend.models.face_model.ort.preload_dlls",
+                    side_effect=lambda **_: observed.append(os.environ["PATH"]),
+                ),
             ):
                 preload_gpu_runtime_dlls()
                 preload_gpu_runtime_dlls()
@@ -191,16 +208,12 @@ class ExecutionProviderTest(unittest.TestCase):
         available.assert_not_called()
 
     def test_cuda_is_selected_when_available(self):
-        provider = get_execution_provider(
-            ["CUDAExecutionProvider", "CPUExecutionProvider"]
-        )
+        provider = get_execution_provider(["CUDAExecutionProvider", "CPUExecutionProvider"])
 
         self.assertEqual(provider, "CUDAExecutionProvider")
 
     def test_cpu_is_selected_when_cuda_is_unavailable(self):
-        provider = get_execution_provider(
-            ["AzureExecutionProvider", "CPUExecutionProvider"]
-        )
+        provider = get_execution_provider(["AzureExecutionProvider", "CPUExecutionProvider"])
 
         self.assertEqual(provider, "CPUExecutionProvider")
 
@@ -234,10 +247,12 @@ class ExecutionProviderTest(unittest.TestCase):
         preload.assert_called_once_with()
 
     def test_missing_model_never_starts_an_upstream_session_or_download(self):
-        with (patch("backend.models.face_model.resolve_face_model_weights", side_effect=FaceModelUnavailable),
-              patch("backend.models.face_model.FaceAnalysis") as upstream,
-              patch("backend.models.face_model.get_model") as load,
-              self.assertRaises(FaceModelUnavailable)):
+        with (
+            patch("backend.models.face_model.resolve_face_model_weights", side_effect=FaceModelUnavailable),
+            patch("backend.models.face_model.FaceAnalysis") as upstream,
+            patch("backend.models.face_model.get_model") as load,
+            self.assertRaises(FaceModelUnavailable),
+        ):
             FaceModel()
         upstream.assert_not_called()
         load.assert_not_called()
@@ -249,9 +264,7 @@ class ExecutionProviderTest(unittest.TestCase):
         "backend.models.face_model.ort.get_available_providers",
         return_value=["CUDAExecutionProvider", "CPUExecutionProvider"],
     )
-    def test_model_falls_back_to_cpu_when_gpu_startup_fails(
-        self, _, preload_gpu_runtime_dlls, face_analysis
-    ):
+    def test_model_falls_back_to_cpu_when_gpu_startup_fails(self, _, preload_gpu_runtime_dlls, face_analysis):
         gpu_app = Mock()
         gpu_app.prepare.side_effect = RuntimeError("GPU init failed")
         cpu_app = Mock()
@@ -294,10 +307,12 @@ class ExecutionProviderTest(unittest.TestCase):
     ):
         cuda = Mock()
         cuda.get.side_effect = RuntimeError("CUDA runtime failure")
-        intel_app = Mock(models={
-            "detection": SimpleNamespace(model_file="detect.onnx", session=object()),
-            "recognition": SimpleNamespace(model_file="recognize.onnx", session=object()),
-        })
+        intel_app = Mock(
+            models={
+                "detection": SimpleNamespace(model_file="detect.onnx", session=object()),
+                "recognition": SimpleNamespace(model_file="recognize.onnx", session=object()),
+            }
+        )
         intel_app.get.side_effect = RuntimeError("Intel runtime failure")
         cpu = Mock()
         cpu.get.return_value = []
@@ -334,8 +349,10 @@ class ExecutionProviderTest(unittest.TestCase):
             self.assertEqual(get_runtime_provider_details()["provider_state"], "checking")
             raise RuntimeError("private model path")
 
-        with (patch.dict(os.environ, {"FACE_MANAGER_CPU_ONLY": "1"}),
-              patch.object(FaceModel, "_create_face_analysis", side_effect=fail_model)):
+        with (
+            patch.dict(os.environ, {"FACE_MANAGER_CPU_ONLY": "1"}),
+            patch.object(FaceModel, "_create_face_analysis", side_effect=fail_model),
+        ):
             with self.assertRaises(RuntimeError):
                 FaceModel()
 
@@ -351,32 +368,42 @@ class ExecutionProviderTest(unittest.TestCase):
                 path.touch()
             detector = Mock(taskname="detection", model_file=str(weights["detection"]))
             recognizer = Mock(taskname="recognition", model_file=str(weights["recognition"]))
-            with (patch.dict(os.environ, {"FACE_MANAGER_CPU_ONLY": "1"}),
-                  patch("backend.models.face_model.resolve_face_model_weights", return_value=weights),
-                  patch("backend.models.face_model.get_model", side_effect=[detector, recognizer]) as load):
+            with (
+                patch.dict(os.environ, {"FACE_MANAGER_CPU_ONLY": "1"}),
+                patch("backend.models.face_model.resolve_face_model_weights", return_value=weights),
+                patch("backend.models.face_model.get_model", side_effect=[detector, recognizer]) as load,
+            ):
                 model = FaceModel()
 
             self.assertEqual([call.args[0] for call in load.call_args_list], [str(path) for path in weights.values()])
-            self.assertTrue(all(call.kwargs == {"providers": ["CPUExecutionProvider"], "download": False}
-                                for call in load.call_args_list))
+            self.assertTrue(
+                all(
+                    call.kwargs == {"providers": ["CPUExecutionProvider"], "download": False}
+                    for call in load.call_args_list
+                )
+            )
             self.assertIs(model._active[0].det_model, detector)
             detector.prepare.assert_called_once_with(0, input_size=(1024, 1024), det_thresh=0.5)
             recognizer.prepare.assert_called_once_with(0)
-            self.assertTrue({"model_assets", "cpu_detection_session", "cpu_recognition_session", "cpu_prepare"}
-                            <= get_runtime_provider_details()["provider_timings_ms"].keys())
+            self.assertTrue(
+                {"model_assets", "cpu_detection_session", "cpu_recognition_session", "cpu_prepare"}
+                <= get_runtime_provider_details()["provider_timings_ms"].keys()
+            )
 
     def test_standard_pack_loads_intel_sessions_directly_with_device_options(self):
         weights = {"detection": Path("det_10g.onnx"), "recognition": Path("w600k_r50.onnx")}
         device = object()
         detector = Mock(taskname="detection", model_file=str(weights["detection"]))
         recognizer = Mock(taskname="recognition", model_file=str(weights["recognition"]))
-        with (patch("backend.models.face_model.resolve_face_model_weights", return_value=weights),
-              patch("backend.models.face_model._find_intel_gpu", return_value=device),
-              patch("backend.models.face_model.ort.get_available_providers", return_value=["CPUExecutionProvider"]),
-              patch("backend.models.face_model.ort.SessionOptions") as make_options,
-              patch("backend.models.face_model.ModelRouter") as router,
-              patch("backend.models.face_model.get_model") as cpu_loader,
-              patch("backend.models.face_model._check_accelerated_sessions") as warm):
+        with (
+            patch("backend.models.face_model.resolve_face_model_weights", return_value=weights),
+            patch("backend.models.face_model._find_intel_gpu", return_value=device),
+            patch("backend.models.face_model.ort.get_available_providers", return_value=["CPUExecutionProvider"]),
+            patch("backend.models.face_model.ort.SessionOptions") as make_options,
+            patch("backend.models.face_model.ModelRouter") as router,
+            patch("backend.models.face_model.get_model") as cpu_loader,
+            patch("backend.models.face_model._check_accelerated_sessions") as warm,
+        ):
             router.return_value.get_model.side_effect = [detector, recognizer]
             model = FaceModel()
 
@@ -385,8 +412,12 @@ class ExecutionProviderTest(unittest.TestCase):
         self.assertEqual(model.execution_provider, "OpenVINOExecutionProvider")
         self.assertEqual([call.args[0] for call in router.call_args_list], [str(path) for path in weights.values()])
         make_options.return_value.add_provider_for_devices.assert_called_once_with([device], {})
-        self.assertTrue(all(call.kwargs == {"sess_options": make_options.return_value}
-                            for call in router.return_value.get_model.call_args_list))
+        self.assertTrue(
+            all(
+                call.kwargs == {"sess_options": make_options.return_value}
+                for call in router.return_value.get_model.call_args_list
+            )
+        )
         cpu_loader.assert_not_called()
         warm.assert_called_once_with(model._active[0], "OpenVINOExecutionProvider")
 

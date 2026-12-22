@@ -1,43 +1,131 @@
 {
-  "normal": {"size": "medium", "difficulty": "normal", "shapes": {"difficulty": "scenario"},
-             "about": "The normal synthetic library: reference for the harder states"},
-  "hard": {"size": "medium", "difficulty": "hard", "shapes": {},
-           "about": "Wide identity clouds, drift, relatives and twins, look-alikes, low-quality faces, mixed and merged persons"},
-  "fresh": {"size": "medium", "difficulty": "hard",
-            "shapes": {"named_cap": 0, "foreign_faces": 0, "mixed_persons": 0, "merged_persons": 0, "duplicate_persons": 0,
-                       "rejections": 0, "separations": 0, "history_entries": 0},
-            "about": "Nothing named yet: a first import"},
-  "one_named_face": {"size": "medium", "difficulty": "hard",
-                     "shapes": {"named_cap": 1, "named_floor": 1, "foreign_faces": 0, "mixed_persons": 0, "merged_persons": 0},
-                     "about": "Each person has exactly one confirmed face"},
-  "three_named_faces": {"size": "medium", "difficulty": "hard",
-                        "shapes": {"named_cap": 3, "named_floor": 1, "foreign_faces": 0, "mixed_persons": 0, "merged_persons": 0},
-                        "about": "Each person has at most three confirmed faces"},
-  "long_tail_persons": {"size": "medium", "difficulty": "hard",
-                        "shapes": {"persons": 150, "named_floor": 1, "person_alpha": 1.4, "subgroup_mean": 2.0},
-                        "about": "150 persons, most with only a handful of photos"},
-  "wrongly_confirmed": {"size": "medium", "difficulty": "hard",
-                        "shapes": {"mixed_persons": 15, "mixed_fraction": [0.3, 0.5], "merged_persons": 6, "foreign_faces": 400},
-                        "about": "Many persons with wrong faces: mixed groups, whole foreign groups, two people under one name"},
-  "family": {"size": "medium", "difficulty": "hard",
-             "shapes": {"relative_pairs": 18, "twin_pairs": 5, "lookalike_share": 0.15},
-             "about": "Many relatives and twins among the named persons, many look-alike strangers"},
-  "low_quality": {"size": "medium", "difficulty": "hard", "shapes": {"low_quality_share": 0.25},
-                  "about": "A quarter of all faces blurred or tiny"},
-  "aging": {"size": "medium", "difficulty": "hard", "shapes": {"drift_share": 0.8, "drift_distance": [0.6, 0.8]},
-            "about": "Most persons photographed from childhood to adulthood"},
-  "duplicate_names": {"size": "medium", "difficulty": "hard", "shapes": {"duplicate_persons": 8},
-                      "about": "Eight persons exist twice under different names"},
-  "imbalanced": {"size": "medium", "difficulty": "hard",
-                 "shapes": {"person_alpha": 1.7, "fractions": {"1": 0.52, "2": 0.2, "3": 0.12, "4-10": 0.09, "11-100": 0.064, ">100": 0.006}},
-                 "about": "One person dominates; many very large unnamed groups"},
-  "noisy": {"size": "medium", "difficulty": "hard",
-            "shapes": {"sigma_range": [0.6, 0.85], "noisy_share": 0.25, "tau_range": [0.4, 0.65]},
-            "about": "Identity clouds overlap the app's neighbour threshold almost everywhere"},
-  "tiny_library": {"size": "small", "difficulty": "hard",
-                   "shapes": {"faces": 400, "named_faces": 60, "persons": 6, "unnamed_clusters": 90, "photos": 260,
-                              "rename_candidates": 40, "not_face": 10, "unknown_person": 10, "foreign_faces": 6,
-                              "relative_pairs": 1, "twin_pairs": 0, "mixed_persons": 1, "merged_persons": 1, "duplicate_persons": 0,
-                              "named_floor": 2},
-                   "about": "A very small library with few faces per person"}
+  "normal": {
+    "size": "medium",
+    "difficulty": "normal",
+    "shapes": { "difficulty": "scenario" },
+    "about": "The normal synthetic library: reference for the harder states"
+  },
+  "hard": {
+    "size": "medium",
+    "difficulty": "hard",
+    "shapes": {},
+    "about": "Wide identity clouds, drift, relatives and twins, look-alikes, low-quality faces, mixed and merged persons"
+  },
+  "fresh": {
+    "size": "medium",
+    "difficulty": "hard",
+    "shapes": {
+      "named_cap": 0,
+      "foreign_faces": 0,
+      "mixed_persons": 0,
+      "merged_persons": 0,
+      "duplicate_persons": 0,
+      "rejections": 0,
+      "separations": 0,
+      "history_entries": 0
+    },
+    "about": "Nothing named yet: a first import"
+  },
+  "one_named_face": {
+    "size": "medium",
+    "difficulty": "hard",
+    "shapes": {
+      "named_cap": 1,
+      "named_floor": 1,
+      "foreign_faces": 0,
+      "mixed_persons": 0,
+      "merged_persons": 0
+    },
+    "about": "Each person has exactly one confirmed face"
+  },
+  "three_named_faces": {
+    "size": "medium",
+    "difficulty": "hard",
+    "shapes": {
+      "named_cap": 3,
+      "named_floor": 1,
+      "foreign_faces": 0,
+      "mixed_persons": 0,
+      "merged_persons": 0
+    },
+    "about": "Each person has at most three confirmed faces"
+  },
+  "long_tail_persons": {
+    "size": "medium",
+    "difficulty": "hard",
+    "shapes": { "persons": 150, "named_floor": 1, "person_alpha": 1.4, "subgroup_mean": 2.0 },
+    "about": "150 persons, most with only a handful of photos"
+  },
+  "wrongly_confirmed": {
+    "size": "medium",
+    "difficulty": "hard",
+    "shapes": {
+      "mixed_persons": 15,
+      "mixed_fraction": [0.3, 0.5],
+      "merged_persons": 6,
+      "foreign_faces": 400
+    },
+    "about": "Many persons with wrong faces: mixed groups, whole foreign groups, two people under one name"
+  },
+  "family": {
+    "size": "medium",
+    "difficulty": "hard",
+    "shapes": { "relative_pairs": 18, "twin_pairs": 5, "lookalike_share": 0.15 },
+    "about": "Many relatives and twins among the named persons, many look-alike strangers"
+  },
+  "low_quality": {
+    "size": "medium",
+    "difficulty": "hard",
+    "shapes": { "low_quality_share": 0.25 },
+    "about": "A quarter of all faces blurred or tiny"
+  },
+  "aging": {
+    "size": "medium",
+    "difficulty": "hard",
+    "shapes": { "drift_share": 0.8, "drift_distance": [0.6, 0.8] },
+    "about": "Most persons photographed from childhood to adulthood"
+  },
+  "duplicate_names": {
+    "size": "medium",
+    "difficulty": "hard",
+    "shapes": { "duplicate_persons": 8 },
+    "about": "Eight persons exist twice under different names"
+  },
+  "imbalanced": {
+    "size": "medium",
+    "difficulty": "hard",
+    "shapes": {
+      "person_alpha": 1.7,
+      "fractions": { "1": 0.52, "2": 0.2, "3": 0.12, "4-10": 0.09, "11-100": 0.064, ">100": 0.006 }
+    },
+    "about": "One person dominates; many very large unnamed groups"
+  },
+  "noisy": {
+    "size": "medium",
+    "difficulty": "hard",
+    "shapes": { "sigma_range": [0.6, 0.85], "noisy_share": 0.25, "tau_range": [0.4, 0.65] },
+    "about": "Identity clouds overlap the app's neighbour threshold almost everywhere"
+  },
+  "tiny_library": {
+    "size": "small",
+    "difficulty": "hard",
+    "shapes": {
+      "faces": 400,
+      "named_faces": 60,
+      "persons": 6,
+      "unnamed_clusters": 90,
+      "photos": 260,
+      "rename_candidates": 40,
+      "not_face": 10,
+      "unknown_person": 10,
+      "foreign_faces": 6,
+      "relative_pairs": 1,
+      "twin_pairs": 0,
+      "mixed_persons": 1,
+      "merged_persons": 1,
+      "duplicate_persons": 0,
+      "named_floor": 2
+    },
+    "about": "A very small library with few faces per person"
+  }
 }

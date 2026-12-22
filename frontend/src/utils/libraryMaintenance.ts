@@ -1,5 +1,12 @@
-import { API_BASE, apiFetch, readApiError, requestJson, requestOk, type ImagePathCleanupScope,
-  type ImagePathCleanupStatus } from "./api";
+import {
+  API_BASE,
+  apiFetch,
+  readApiError,
+  requestJson,
+  requestOk,
+  type ImagePathCleanupScope,
+  type ImagePathCleanupStatus,
+} from "./api";
 
 export async function fetchLibraryExportStatus(): Promise<{ generated_at: string | null }> {
   const response = await apiFetch(`${API_BASE}/database/export-status`);
@@ -25,28 +32,41 @@ export type ReviewedImagePathCleanupStatus = ImagePathCleanupStatus & {
   } | null;
 };
 
-async function requestCleanup(suffix: string, token?: string): Promise<ReviewedImagePathCleanupStatus> {
-  return requestJson(`${API_BASE}/maintenance/image-paths/${suffix}`, {
-    method: "POST",
-    ...(token && {
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token }),
-    }),
-  }, "Die Bereinigung konnte nicht vorbereitet oder gestartet werden.");
+async function requestCleanup(
+  suffix: string,
+  token?: string,
+): Promise<ReviewedImagePathCleanupStatus> {
+  return requestJson(
+    `${API_BASE}/maintenance/image-paths/${suffix}`,
+    {
+      method: "POST",
+      ...(token && {
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token }),
+      }),
+    },
+    "Die Bereinigung konnte nicht vorbereitet oder gestartet werden.",
+  );
 }
 
 export const reviewImagePathCleanup = () => requestCleanup("review");
 export const applyImagePathCleanup = (token: string) => requestCleanup("removal", token);
 
 export function requestFolderImagePathCleanup(
-  scope: ImagePathCleanupScope, signal: AbortSignal, token?: string,
+  scope: ImagePathCleanupScope,
+  signal: AbortSignal,
+  token?: string,
 ): Promise<ReviewedImagePathCleanupStatus> {
-  return requestJson(`${API_BASE}/maintenance/image-paths/folder/${token ? "removal" : "review"}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...scope, ...(token && { token }) }),
-    signal,
-  }, "Die Speicherortprüfung konnte nicht vorbereitet oder gestartet werden.");
+  return requestJson(
+    `${API_BASE}/maintenance/image-paths/folder/${token ? "removal" : "review"}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...scope, ...(token && { token }) }),
+      signal,
+    },
+    "Die Speicherortprüfung konnte nicht vorbereitet oder gestartet werden.",
+  );
 }
 
 export interface RestorePreview {
@@ -57,11 +77,15 @@ export interface RestorePreview {
 }
 
 export async function previewDatabaseRestore(file: File): Promise<RestorePreview> {
-  return requestJson(`${API_BASE}/database/restore-preview`, {
-    method: "POST",
-    headers: { "Content-Type": "application/octet-stream" },
-    body: file,
-  }, "Die Sicherung konnte nicht geprüft werden.");
+  return requestJson(
+    `${API_BASE}/database/restore-preview`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: file,
+    },
+    "Die Sicherung konnte nicht geprüft werden.",
+  );
 }
 
 export async function hasRestoreBackup(): Promise<boolean> {
@@ -72,7 +96,9 @@ export async function hasRestoreBackup(): Promise<boolean> {
 export async function downloadRestoreBackup(): Promise<Blob> {
   const response = await apiFetch(`${API_BASE}/database/restore-backup/file`);
   if (!response.ok) {
-    throw new Error(await readApiError(response, "Die vorherige Bibliothek konnte nicht heruntergeladen werden."));
+    throw new Error(
+      await readApiError(response, "Die vorherige Bibliothek konnte nicht heruntergeladen werden."),
+    );
   }
   return await response.blob();
 }
@@ -103,22 +129,32 @@ export interface ArchiveRepairPreview {
 }
 
 async function archiveRepairRequest<Result>(suffix = "", data?: object): Promise<Result> {
-  return requestJson(`${API_BASE}/database/archive-repair${suffix}`, data && {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(data),
-  }, "Die Zuordnungen konnten nicht geprüft oder geändert werden.");
+  return requestJson(
+    `${API_BASE}/database/archive-repair${suffix}`,
+    data && {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    },
+    "Die Zuordnungen konnten nicht geprüft oder geändert werden.",
+  );
 }
 
 export const inspectArchiveRepair = () => archiveRepairRequest<ArchiveRepairPreview>();
 
 export async function addArchiveRepairSnapshot(file: File): Promise<void> {
-  await requestOk(`${API_BASE}/database/archive-repair/snapshots`, {
-    method: "POST",
-    headers: { "Content-Type": "application/octet-stream" },
-    body: file,
-  }, "Die Sicherung konnte nicht zum Vergleich gespeichert werden.");
+  await requestOk(
+    `${API_BASE}/database/archive-repair/snapshots`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: file,
+    },
+    "Die Sicherung konnte nicht zum Vergleich gespeichert werden.",
+  );
 }
 
-export const applyArchiveRepair = (tokens: string[]) => archiveRepairRequest<ArchiveRepairBatch>("/apply", { tokens });
-export const undoArchiveRepair = (batch_id: string) => archiveRepairRequest<ArchiveRepairBatch>("/undo", { batch_id });
+export const applyArchiveRepair = (tokens: string[]) =>
+  archiveRepairRequest<ArchiveRepairBatch>("/apply", { tokens });
+export const undoArchiveRepair = (batch_id: string) =>
+  archiveRepairRequest<ArchiveRepairBatch>("/undo", { batch_id });

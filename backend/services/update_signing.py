@@ -92,9 +92,9 @@ def verify_update_signature(
         return False
     for encoded_key in keys:
         try:
-            Ed25519PublicKey.from_public_bytes(
-                _decode(encoded_key, _KEY_BYTES, "public key")
-            ).verify(raw_signature, message)
+            Ed25519PublicKey.from_public_bytes(_decode(encoded_key, _KEY_BYTES, "public key")).verify(
+                raw_signature, message
+            )
         except (InvalidSignature, ValueError):
             continue
         return True

@@ -35,7 +35,8 @@ async function albumRequest<Result>(
   { signal, method, body }: { signal?: AbortSignal; method?: string; body?: object } = {},
 ) {
   const response = await apiFetch(`${API_BASE}/albums${path}`, {
-    method, signal,
+    method,
+    signal,
     headers: body ? { "Content-Type": "application/json" } : undefined,
     body: body ? JSON.stringify(body) : undefined,
   });
@@ -50,26 +51,45 @@ export const fetchPhotoAlbums = (signal?: AbortSignal) =>
 
 export const createPhotoAlbum = (name: string, photos?: AlbumPhotos, journey?: AlbumJourney) =>
   albumRequest<PhotoAlbum>("", "Das Album konnte nicht erstellt werden.", {
-    method: "POST", body: { name, ...photos, journey },
+    method: "POST",
+    body: { name, ...photos, journey },
   });
 
-export const updatePhotoAlbum = (id: string, changes: {
-  name?: string;
-  cover_image_id?: number | null;
-  journey?: AlbumJourney | null;
-  layout_draft?: object | null;
-}) =>
-  albumRequest<PhotoAlbum>(`/${encodeURIComponent(id)}`, "Das Album konnte nicht bearbeitet werden.", { method: "PATCH", body: changes });
+export const updatePhotoAlbum = (
+  id: string,
+  changes: {
+    name?: string;
+    cover_image_id?: number | null;
+    journey?: AlbumJourney | null;
+    layout_draft?: object | null;
+  },
+) =>
+  albumRequest<PhotoAlbum>(
+    `/${encodeURIComponent(id)}`,
+    "Das Album konnte nicht bearbeitet werden.",
+    { method: "PATCH", body: changes },
+  );
 
 export const deletePhotoAlbum = (id: string) =>
-  albumRequest<{ status: "deleted" }>(`/${encodeURIComponent(id)}`, "Das Album konnte nicht gelöscht werden.", { method: "DELETE" });
+  albumRequest<{ status: "deleted" }>(
+    `/${encodeURIComponent(id)}`,
+    "Das Album konnte nicht gelöscht werden.",
+    { method: "DELETE" },
+  );
 
 export const addPhotoAlbumImages = (id: string, photos: AlbumPhotos) =>
-  albumRequest<PhotoAlbum>(`/${encodeURIComponent(id)}/photos`, "Die Fotos konnten nicht hinzugefügt werden.", { method: "POST", body: photos });
+  albumRequest<PhotoAlbum>(
+    `/${encodeURIComponent(id)}/photos`,
+    "Die Fotos konnten nicht hinzugefügt werden.",
+    { method: "POST", body: photos },
+  );
 
 export const removePhotoAlbumImages = (id: string, imageIds: readonly number[]) =>
-  albumRequest<PhotoAlbum>(`/${encodeURIComponent(id)}/photos`, "Die Fotos konnten nicht aus dem Album entfernt werden.",
-    { method: "DELETE", body: { image_ids: imageIds } });
+  albumRequest<PhotoAlbum>(
+    `/${encodeURIComponent(id)}/photos`,
+    "Die Fotos konnten nicht aus dem Album entfernt werden.",
+    { method: "DELETE", body: { image_ids: imageIds } },
+  );
 
 export function usePhotoAlbums(active = true) {
   const { data, loading, error, reload } = useApiResource(

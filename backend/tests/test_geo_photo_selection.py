@@ -9,7 +9,7 @@ from unittest.mock import patch
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from backend import app
+from backend import app as app
 from backend.api import map as map_api
 from backend.api.photo_selection import _GeoSelectionBody
 from backend.db import schema
@@ -50,13 +50,24 @@ class GeoPhotoSelectionTest(unittest.TestCase):
                 conn.execute(
                     """INSERT INTO image(id, path, directory, filename, latitude, longitude, captured_at)
                     VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                    (image_id, str(path), str(folder), filename, 10 if longitude is not None else None, longitude, captured),
+                    (
+                        image_id,
+                        str(path),
+                        str(folder),
+                        filename,
+                        10 if longitude is not None else None,
+                        longitude,
+                        captured,
+                    ),
                 )
-                conn.execute("INSERT INTO image_location(image_id, path, directory, filename) VALUES (?, ?, ?, ?)",
-                             (image_id, str(path), str(folder), filename))
+                conn.execute(
+                    "INSERT INTO image_location(image_id, path, directory, filename) VALUES (?, ?, ?, ?)",
+                    (image_id, str(path), str(folder), filename),
+                )
                 conn.execute(
                     """INSERT INTO face(image_id, cluster_id, review_status, bbox_x, bbox_y, bbox_w, bbox_h)
-                    VALUES (?, ?, ?, 0, 0, 1, 1)""", (image_id, cluster, review_status),
+                    VALUES (?, ?, ?, 0, 0, 1, 1)""",
+                    (image_id, cluster, review_status),
                 )
 
     def list_images(self, **kwargs):
@@ -83,7 +94,8 @@ class GeoPhotoSelectionTest(unittest.TestCase):
         album_id = "a" * 32
         with closing(schema.get_conn()) as conn, conn:
             conn.execute(
-                "INSERT INTO album(id, name, created_at, updated_at) VALUES (?, 'Reise', '', '')", (album_id,),
+                "INSERT INTO album(id, name, created_at, updated_at) VALUES (?, 'Reise', '', '')",
+                (album_id,),
             )
             conn.executemany(
                 "INSERT INTO album_photo(album_id, image_id, position) VALUES (?, ?, ?)",
@@ -111,20 +123,30 @@ class GeoPhotoSelectionTest(unittest.TestCase):
         self.assertEqual(self.list_images(search="%_2026", folders=[str(self.folder / "east")])["total"], 0)
         self.assertEqual(self.list_images(search="stadt museum")["total"], 3)
 
-        scoped = dict(folders=[str(archive)], persons=["Anna"], search=query, album_id=album_id,
-                      from_date=date(2026, 5, 4), to_date=date(2026, 5, 4))
+        scoped = dict(
+            folders=[str(archive)],
+            persons=["Anna"],
+            search=query,
+            album_id=album_id,
+            from_date=date(2026, 5, 4),
+            to_date=date(2026, 5, 4),
+        )
         self.assertEqual([item["id"] for item in self.list_images(**scoped)["items"]], [1])
         explicit_selection = _GeoSelectionBody(image_ids=[1, 4])
         page = image_endpoints()["search_selected_images"](
-            self.request, explicit_selection, folders=[], persons=[], face_statuses=[], all_photos=True,
+            self.request,
+            explicit_selection,
+            folders=[],
+            persons=[],
+            face_statuses=[],
+            all_photos=True,
             search="(4).jpg",
         )
         self.assertEqual([item["id"] for item in page["items"]], [4])
 
     def test_materialized_photo_search_preserves_legacy_row_shape_and_count(self):
         selection = _GeoSelectionBody(image_ids=[1, 2, 4, 7]).to_selection()
-        opts = dict(all_photos=True, search="PHOTO-", selection=selection,
-                    sort_by="folder", sort_direction="desc")
+        opts = dict(all_photos=True, search="PHOTO-", selection=selection, sort_by="folder", sort_direction="desc")
         for statuses, expected in (([], 4), (["not_face"], 1)):
             for offset in (0, 2, 4, 10):
                 with self.subTest(face_statuses=statuses, offset=offset):
@@ -154,7 +176,9 @@ class GeoPhotoSelectionTest(unittest.TestCase):
 
     def test_exact_sets_use_one_id_bind_and_keep_map_cursor(self):
         selection = _GeoSelectionBody(image_ids=[*range(10, 2510), 1, 2, 4, 5, 4])
-        page = image_endpoints()["search_selected_images"](self.request, selection, folders=[], persons=[], face_statuses=[], all_photos=True)
+        page = image_endpoints()["search_selected_images"](
+            self.request, selection, folders=[], persons=[], face_statuses=[], all_photos=True
+        )
         self.assertEqual({item["id"] for item in page["items"]}, {1, 2, 4, 5})
         first = map_api.get_selected_map_images(selection, limit=2)
         second = map_api.get_selected_map_images(selection, limit=2, **first["next_cursor"])
@@ -164,15 +188,24 @@ class GeoPhotoSelectionTest(unittest.TestCase):
         self.assertEqual(first["total"], second["total"])
 
         empty = _GeoSelectionBody(image_ids=[])
-        self.assertEqual(image_endpoints()["search_selected_images"](
-            self.request, empty, folders=[], persons=[], face_statuses=[], all_photos=True,
-        )["total"], 0)
+        self.assertEqual(
+            image_endpoints()["search_selected_images"](
+                self.request,
+                empty,
+                folders=[],
+                persons=[],
+                face_statuses=[],
+                all_photos=True,
+            )["total"],
+            0,
+        )
 
     def test_scoped_map_points_preserve_viewport_grid_and_album_totals(self):
         album_id = "b" * 32
         with closing(schema.get_conn()) as conn, conn:
             conn.execute(
-                "INSERT INTO album(id, name, created_at, updated_at) VALUES (?, 'Inselreise', '', '')", (album_id,),
+                "INSERT INTO album(id, name, created_at, updated_at) VALUES (?, 'Inselreise', '', '')",
+                (album_id,),
             )
             conn.executemany(
                 "INSERT INTO album_photo(album_id, image_id, position) VALUES (?, ?, ?)",
@@ -180,7 +213,9 @@ class GeoPhotoSelectionTest(unittest.TestCase):
             )
         filters = dict(
             bounds={"west": 178, "east": -178, "south": 9, "north": 11},
-            from_date=date(2026, 5, 4), to_date=date(2026, 5, 4), album_id=album_id,
+            from_date=date(2026, 5, 4),
+            to_date=date(2026, 5, 4),
+            album_id=album_id,
         )
         viewport = dict(west=160, east=-160, south=0, north=20, grid_columns=4, grid_rows=2)
 
@@ -188,13 +223,17 @@ class GeoPhotoSelectionTest(unittest.TestCase):
         self.assertEqual(scoped["total"], 2)
         self.assertEqual(scoped["library_total"], 6)
         self.assertEqual(scoped["located_total"], 5)
-        self.assertEqual([(point["x"], point["y"], point["longitude"]) for point in scoped["points"]],
-                         [(1, 1, 179.0), (2, 1, -179.0)])
+        self.assertEqual(
+            [(point["x"], point["y"], point["longitude"]) for point in scoped["points"]],
+            [(1, 1, 179.0), (2, 1, -179.0)],
+        )
 
         exact = map_api.get_selected_map_points(_GeoSelectionBody(image_ids=[2, 5, 7, 2], **filters), **viewport)
         self.assertEqual(exact["total"], 1)
         self.assertEqual(exact["points"], [scoped["points"][1]])
-        self.assertEqual(map_api.get_selected_map_points(_GeoSelectionBody(image_ids=[], **filters), **viewport)["total"], 0)
+        self.assertEqual(
+            map_api.get_selected_map_points(_GeoSelectionBody(image_ids=[], **filters), **viewport)["total"], 0
+        )
 
     def test_invalid_bounds_dates_and_exact_ids_fail_closed(self):
         for kwargs in (

@@ -55,7 +55,8 @@ class FolderCleanupScope:
     @staticmethod
     def _read_source(conn, source_id):
         return conn.execute(
-            "SELECT folder_path, revision, pending_path FROM import_source WHERE id = ?", (source_id,),
+            "SELECT folder_path, revision, pending_path FROM import_source WHERE id = ?",
+            (source_id,),
         ).fetchone()
 
     def is_current(self, conn) -> bool:
@@ -76,19 +77,26 @@ class FolderCleanupScope:
     def probe(self, conn, stop) -> FolderCleanupEvidence:
         expectation = load_photo_source_expectation(conn, self.root)
         root_mounts = tuple(mount for mount in expectation.known_mounts if root_contains(mount, self.root))
-        probe = probe_photo_source(self.root, expected=replace(expectation, known_mounts=root_mounts), stop=stop,
-                                   require_mountinfo=True)
+        probe = probe_photo_source(
+            self.root, expected=replace(expectation, known_mounts=root_mounts), stop=stop, require_mountinfo=True
+        )
         if not probe.available or probe.root_identity is None:
             reason = probe.reason or "Der Bilderordner ist nicht erreichbar."
             raise ValueError(f"{reason.rstrip('.')}. Prüfe den Speicherort und versuche es erneut.")
         physical_root = stored_path(os.path.realpath(filesystem_path(self.root)))
         if path_key(self.root) != path_key(physical_root):
             raise ValueError("Dieser Bilderordner führt über eine Verknüpfung. Prüfe den tatsächlichen Speicherort.")
-        protected_mounts = tuple(sorted({
-            mount for mount in (*expectation.known_mounts, *probe.observed_mounts)
-            if root_contains(self.root, mount) and path_key(mount) != path_key(self.root)
-            and (root_contains(mount, self.path) or root_contains(self.path, mount))
-        }))
+        protected_mounts = tuple(
+            sorted(
+                {
+                    mount
+                    for mount in (*expectation.known_mounts, *probe.observed_mounts)
+                    if root_contains(self.root, mount)
+                    and path_key(mount) != path_key(self.root)
+                    and (root_contains(mount, self.path) or root_contains(self.path, mount))
+                }
+            )
+        )
         return FolderCleanupEvidence(probe.root_identity, probe.mountpoint, protected_mounts)
 
     def may_remove_path(self, path: str, expected_device: int | None, evidence: FolderCleanupEvidence) -> bool:

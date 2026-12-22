@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { useApiResource, type UseApiResourceOptions } from "./useApiResource";
 import {
-  getVerifiedWorkspaceLibraryId, subscribeToConnectionStatus, subscribeToVerifiedLibraryIdentity,
+  getVerifiedWorkspaceLibraryId,
+  subscribeToConnectionStatus,
+  subscribeToVerifiedLibraryIdentity,
 } from "../utils/events";
 
 export function useVerifiedActivitySnapshot<T extends { library_id: string }>(
@@ -16,7 +18,9 @@ export function useVerifiedActivitySnapshot<T extends { library_id: string }>(
     return unsubscribe;
   }, []);
   const { data, error, loading, reload } = useApiResource(libraryId ?? "", load, {
-    ...options, active: Boolean(libraryId), debounceMs: 350,
+    ...options,
+    active: Boolean(libraryId),
+    debounceMs: 350,
   });
   const current = data?.library_id === libraryId && !error ? data : undefined;
   const needsFollowup = Boolean(error || (current && hasPendingWork(current)));
@@ -31,7 +35,9 @@ export function useVerifiedActivitySnapshot<T extends { library_id: string }>(
         reload();
       }
     });
-    const restoreVisible = () => { if (!document.hidden) reload(); };
+    const restoreVisible = () => {
+      if (!document.hidden) reload();
+    };
     document.addEventListener("visibilitychange", restoreVisible);
     return () => {
       unsubscribe();
@@ -41,7 +47,9 @@ export function useVerifiedActivitySnapshot<T extends { library_id: string }>(
 
   useEffect(() => {
     if (!needsFollowup || loading) return;
-    const timer = window.setTimeout(() => { if (!document.hidden) reload(); }, 5000);
+    const timer = window.setTimeout(() => {
+      if (!document.hidden) reload();
+    }, 5000);
     return () => window.clearTimeout(timer);
   }, [loading, needsFollowup, reload]);
 

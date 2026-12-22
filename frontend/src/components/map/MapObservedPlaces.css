@@ -19,7 +19,8 @@
   border-block-start: 1px solid var(--theme-border);
 }
 
-.gps-observed-places__actions, .gps-observed-places__years {
+.gps-observed-places__actions,
+.gps-observed-places__years {
   display: flex;
   flex-wrap: wrap;
   align-items: center;

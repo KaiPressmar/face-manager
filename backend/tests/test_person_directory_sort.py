@@ -20,16 +20,31 @@ class PersonDirectorySortTest(unittest.TestCase):
         self.addCleanup(storage.app_cache.clear)
         schema.init_db()
         with closing(schema.get_conn()) as conn, conn:
-            conn.executemany("INSERT INTO person(id, name) VALUES (?, ?)", [
-                (10, "Ben"), (20, "Zoë"), (30, "Anna"), (40, "Änne"),
-            ])
+            conn.executemany(
+                "INSERT INTO person(id, name) VALUES (?, ?)",
+                [
+                    (10, "Ben"),
+                    (20, "Zoë"),
+                    (30, "Anna"),
+                    (40, "Änne"),
+                ],
+            )
             conn.executemany("INSERT INTO cluster(id, person_id) VALUES (?, ?)", [(101, 10), (102, 10), (201, 20)])
             conn.execute("INSERT INTO image(id, path, directory, filename) VALUES (1, '/p/1.jpg', '/p', '1.jpg')")
-            conn.execute("INSERT INTO image_location(image_id, path, directory, filename) VALUES (1, '/p/1.jpg', '/p', '1.jpg')")
+            conn.execute(
+                "INSERT INTO image_location(image_id, path, directory, filename) VALUES (1, '/p/1.jpg', '/p', '1.jpg')"
+            )
             # Ben: three active faces in two groups; Zoë: one active and one hidden face.
-            conn.executemany("INSERT INTO face(id, image_id, cluster_id, review_status) VALUES (?, 1, ?, ?)", [
-                (1, 101, "active"), (2, 101, "active"), (3, 102, "active"), (4, 201, "active"), (5, 201, "not_face"),
-            ])
+            conn.executemany(
+                "INSERT INTO face(id, image_id, cluster_id, review_status) VALUES (?, 1, ?, ?)",
+                [
+                    (1, 101, "active"),
+                    (2, 101, "active"),
+                    (3, 102, "active"),
+                    (4, 201, "active"),
+                    (5, 201, "not_face"),
+                ],
+            )
 
     def ids(self, **options):
         return [item["id"] for item in list_person_directory(**options)["items"]]
@@ -47,7 +62,9 @@ class PersonDirectorySortTest(unittest.TestCase):
         self.assertEqual([item["id"] for item in first["items"] + second["items"]], [10, 20, 30, 40])
         self.assertEqual((first["total"], first["has_more"], second["has_more"]), (4, True, False))
         self.assertEqual(self.ids(search="n", sort="faces"), [10, 30, 40])
-        self.assertEqual(self.ids(sort="name", limit=2), [30, 40], "The sorted page must not be served for the name order")
+        self.assertEqual(
+            self.ids(sort="name", limit=2), [30, 40], "The sorted page must not be served for the name order"
+        )
         self.assertEqual(self.ids(needs_review=True, sort="faces"), [])
 
 

@@ -78,8 +78,10 @@ class ClusterAssignmentTest(unittest.TestCase):
             conn.commit()
             conn.close()
 
-            with (patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)),
-                  patch("backend.services.reclustering.get_conn", lambda: self._make_connection(db_path))):
+            with (
+                patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)),
+                patch("backend.services.reclustering.get_conn", lambda: self._make_connection(db_path)),
+            ):
                 storage.assign_cluster_to_person(7, "Kai")
 
                 check_conn = self._make_connection(db_path)
@@ -136,8 +138,10 @@ class ClusterAssignmentTest(unittest.TestCase):
             conn.commit()
             conn.close()
 
-            with (patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)),
-                  patch("backend.services.reclustering.get_conn", lambda: self._make_connection(db_path))):
+            with (
+                patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)),
+                patch("backend.services.reclustering.get_conn", lambda: self._make_connection(db_path)),
+            ):
                 with self.assertRaises(LookupError):
                     storage.assign_cluster_to_person(7, "Kai")
 
@@ -188,8 +192,10 @@ class ClusterAssignmentTest(unittest.TestCase):
             conn.commit()
             conn.close()
 
-            with (patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)),
-                  patch("backend.services.reclustering.get_conn", lambda: self._make_connection(db_path))):
+            with (
+                patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)),
+                patch("backend.services.reclustering.get_conn", lambda: self._make_connection(db_path)),
+            ):
                 storage.assign_cluster_to_person(7, "Kai")
 
                 check_conn = self._make_connection(db_path)
@@ -255,17 +261,15 @@ class ClusterAssignmentTest(unittest.TestCase):
             conn.commit()
             conn.close()
 
-            with (patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)),
-                  patch("backend.services.reclustering.get_conn", lambda: self._make_connection(db_path))):
+            with (
+                patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)),
+                patch("backend.services.reclustering.get_conn", lambda: self._make_connection(db_path)),
+            ):
                 storage.assign_cluster_to_person(7, "Kai")
 
                 check_conn = self._make_connection(db_path)
-                person_rows = check_conn.execute(
-                    "SELECT id, name FROM person ORDER BY id"
-                ).fetchall()
-                cluster_rows = check_conn.execute(
-                    "SELECT id, person_id FROM cluster ORDER BY id"
-                ).fetchall()
+                person_rows = check_conn.execute("SELECT id, name FROM person ORDER BY id").fetchall()
+                cluster_rows = check_conn.execute("SELECT id, person_id FROM cluster ORDER BY id").fetchall()
                 check_conn.close()
 
             self.assertEqual([(row["id"], row["name"]) for row in person_rows], [(1, "Kai")])
@@ -316,17 +320,15 @@ class ClusterAssignmentTest(unittest.TestCase):
             conn.commit()
             conn.close()
 
-            with (patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)),
-                  patch("backend.services.reclustering.get_conn", lambda: self._make_connection(db_path))):
+            with (
+                patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)),
+                patch("backend.services.reclustering.get_conn", lambda: self._make_connection(db_path)),
+            ):
                 storage.assign_cluster_to_person(7, "kai")
 
                 check_conn = self._make_connection(db_path)
-                person_rows = check_conn.execute(
-                    "SELECT id, name FROM person ORDER BY id"
-                ).fetchall()
-                cluster_row = check_conn.execute(
-                    "SELECT person_id FROM cluster WHERE id = 7"
-                ).fetchone()
+                person_rows = check_conn.execute("SELECT id, name FROM person ORDER BY id").fetchall()
+                cluster_row = check_conn.execute("SELECT person_id FROM cluster WHERE id = 7").fetchone()
                 check_conn.close()
 
             self.assertEqual([(row["id"], row["name"]) for row in person_rows], [(1, "Kai")])
@@ -373,18 +375,16 @@ class ClusterAssignmentTest(unittest.TestCase):
             conn.commit()
             conn.close()
 
-            with (patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)),
-                  patch("backend.services.reclustering.get_conn", lambda: self._make_connection(db_path))):
+            with (
+                patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)),
+                patch("backend.services.reclustering.get_conn", lambda: self._make_connection(db_path)),
+            ):
                 updated = storage.remove_faces_from_cluster(7, [1])
                 self.assertEqual(updated, 1)
 
                 check_conn = self._make_connection(db_path)
-                face_row = check_conn.execute(
-                    "SELECT cluster_id, review_status FROM face WHERE id = 1"
-                ).fetchone()
-                cluster_row = check_conn.execute(
-                    "SELECT id FROM cluster WHERE id = 7"
-                ).fetchone()
+                face_row = check_conn.execute("SELECT cluster_id, review_status FROM face WHERE id = 1").fetchone()
+                cluster_row = check_conn.execute("SELECT id FROM cluster WHERE id = 7").fetchone()
                 reclustered_row = check_conn.execute(
                     "SELECT id, person_id FROM cluster WHERE id = ?",
                     (face_row["cluster_id"],),
@@ -438,15 +438,15 @@ class ClusterAssignmentTest(unittest.TestCase):
             conn.commit()
             conn.close()
 
-            with (patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)),
-                  patch("backend.services.reclustering.get_conn", lambda: self._make_connection(db_path))):
+            with (
+                patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)),
+                patch("backend.services.reclustering.get_conn", lambda: self._make_connection(db_path)),
+            ):
                 storage.mark_faces_with_review_status([1], "not_face")
                 storage.restore_faces_to_manual_review([1])
 
                 check_conn = self._make_connection(db_path)
-                face_row = check_conn.execute(
-                    "SELECT cluster_id, review_status FROM face WHERE id = 1"
-                ).fetchone()
+                face_row = check_conn.execute("SELECT cluster_id, review_status FROM face WHERE id = 1").fetchone()
                 cluster_row = check_conn.execute(
                     "SELECT person_id FROM cluster WHERE id = ?",
                     (face_row["cluster_id"],),
@@ -520,8 +520,10 @@ class ClusterAssignmentTest(unittest.TestCase):
             conn.commit()
             conn.close()
 
-            with (patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)),
-                  patch("backend.services.reclustering.get_conn", lambda: self._make_connection(db_path))):
+            with (
+                patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)),
+                patch("backend.services.reclustering.get_conn", lambda: self._make_connection(db_path)),
+            ):
                 updated = storage.mark_faces_with_review_status([1, 2], "unknown_person")
                 self.assertEqual(updated, 2)
 
@@ -529,9 +531,7 @@ class ClusterAssignmentTest(unittest.TestCase):
                 face_rows = check_conn.execute(
                     "SELECT id, cluster_id, review_status FROM face ORDER BY id ASC"
                 ).fetchall()
-                cluster_row = check_conn.execute(
-                    "SELECT id, person_id FROM cluster WHERE id = 7"
-                ).fetchone()
+                cluster_row = check_conn.execute("SELECT id, person_id FROM cluster WHERE id = 7").fetchone()
                 group_summary = storage.list_face_review_groups()
                 group_details = storage.get_faces_for_review_group("unknown_person")
                 check_conn.close()
@@ -541,9 +541,7 @@ class ClusterAssignmentTest(unittest.TestCase):
             self.assertIsNotNone(cluster_row)
             self.assertIsNone(cluster_row["person_id"])
             self.assertEqual(
-                next(group for group in group_summary if group["group_key"] == "unknown_person")[
-                    "cluster_count"
-                ],
+                next(group for group in group_summary if group["group_key"] == "unknown_person")["cluster_count"],
                 1,
             )
             self.assertEqual(group_details["cluster_count"], 1)
@@ -608,17 +606,17 @@ class ClusterAssignmentTest(unittest.TestCase):
             conn.commit()
             conn.close()
 
-            with (patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)),
-                  patch("backend.services.reclustering.get_conn", lambda: self._make_connection(db_path))):
+            with (
+                patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)),
+                patch("backend.services.reclustering.get_conn", lambda: self._make_connection(db_path)),
+            ):
                 updated = storage.remove_faces_from_cluster(7, [1])
                 self.assertEqual(updated, 1)
                 # The write only queues the face; placement into the pool follows (#300).
                 self.assertEqual(reclustering.repair_active_inbox_faces(), 1)
 
                 check_conn = self._make_connection(db_path)
-                face_row = check_conn.execute(
-                    "SELECT cluster_id, review_status FROM face WHERE id = 1"
-                ).fetchone()
+                face_row = check_conn.execute("SELECT cluster_id, review_status FROM face WHERE id = 1").fetchone()
                 cluster_row = check_conn.execute(
                     "SELECT person_id FROM cluster WHERE id = ?",
                     (face_row["cluster_id"],),
@@ -679,14 +677,14 @@ class ClusterAssignmentTest(unittest.TestCase):
             conn.commit()
             conn.close()
 
-            with (patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)),
-                  patch("backend.services.reclustering.get_conn", lambda: self._make_connection(db_path))):
+            with (
+                patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)),
+                patch("backend.services.reclustering.get_conn", lambda: self._make_connection(db_path)),
+            ):
                 storage.restore_faces_to_manual_review([1])
 
                 check_conn = self._make_connection(db_path)
-                face_row = check_conn.execute(
-                    "SELECT cluster_id, review_status FROM face WHERE id = 1"
-                ).fetchone()
+                face_row = check_conn.execute("SELECT cluster_id, review_status FROM face WHERE id = 1").fetchone()
                 cluster_row = check_conn.execute(
                     "SELECT person_id FROM cluster WHERE id = ?",
                     (face_row["cluster_id"],),
@@ -747,8 +745,10 @@ class ClusterAssignmentTest(unittest.TestCase):
             conn.commit()
             conn.close()
 
-            with (patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)),
-                  patch("backend.services.reclustering.get_conn", lambda: self._make_connection(db_path))):
+            with (
+                patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)),
+                patch("backend.services.reclustering.get_conn", lambda: self._make_connection(db_path)),
+            ):
                 repaired = reclustering.repair_active_inbox_faces()
                 self.assertEqual(repaired, 2)
 
@@ -756,9 +756,7 @@ class ClusterAssignmentTest(unittest.TestCase):
                 face_rows = check_conn.execute(
                     "SELECT id, cluster_id, review_status FROM face ORDER BY id ASC"
                 ).fetchall()
-                cluster_rows = check_conn.execute(
-                    "SELECT id, person_id FROM cluster ORDER BY id ASC"
-                ).fetchall()
+                cluster_rows = check_conn.execute("SELECT id, person_id FROM cluster ORDER BY id ASC").fetchall()
                 check_conn.close()
 
             self.assertEqual([row["review_status"] for row in face_rows], ["active", "active"])
@@ -828,8 +826,10 @@ class ClusterAssignmentTest(unittest.TestCase):
             conn.commit()
             conn.close()
 
-            with (patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)),
-                  patch("backend.services.reclustering.get_conn", lambda: self._make_connection(db_path))):
+            with (
+                patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)),
+                patch("backend.services.reclustering.get_conn", lambda: self._make_connection(db_path)),
+            ):
                 reclustered = reclustering.recluster_unassigned_faces()
                 self.assertEqual(reclustered, 2)
 
@@ -837,9 +837,7 @@ class ClusterAssignmentTest(unittest.TestCase):
                 face_rows = check_conn.execute(
                     "SELECT id, cluster_id, review_status FROM face ORDER BY id ASC"
                 ).fetchall()
-                cluster_rows = check_conn.execute(
-                    "SELECT id, person_id FROM cluster ORDER BY id ASC"
-                ).fetchall()
+                cluster_rows = check_conn.execute("SELECT id, person_id FROM cluster ORDER BY id ASC").fetchall()
                 check_conn.close()
 
             self.assertEqual(face_rows[0]["cluster_id"], face_rows[1]["cluster_id"])
@@ -910,14 +908,9 @@ class ClusterAssignmentTest(unittest.TestCase):
             check_conn = self._make_connection(db_path)
             face_cluster_ids = [
                 int(row["cluster_id"])
-                for row in check_conn.execute(
-                    "SELECT cluster_id FROM face ORDER BY id"
-                ).fetchall()
+                for row in check_conn.execute("SELECT cluster_id FROM face ORDER BY id").fetchall()
             ]
-            remaining_cluster_ids = {
-                int(row["id"])
-                for row in check_conn.execute("SELECT id FROM cluster").fetchall()
-            }
+            remaining_cluster_ids = {int(row["id"]) for row in check_conn.execute("SELECT id FROM cluster").fetchall()}
             check_conn.close()
 
             self.assertNotIn(7, remaining_cluster_ids)
@@ -1074,14 +1067,14 @@ class ClusterAssignmentTest(unittest.TestCase):
             conn.commit()
             conn.close()
 
-            with (patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)),
-                  patch("backend.services.reclustering.get_conn", lambda: self._make_connection(db_path))):
+            with (
+                patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)),
+                patch("backend.services.reclustering.get_conn", lambda: self._make_connection(db_path)),
+            ):
                 cluster_id = storage.assign_faces_to_person([1], "Kai")
 
                 check_conn = self._make_connection(db_path)
-                face_row = check_conn.execute(
-                    "SELECT cluster_id, review_status FROM face WHERE id = 1"
-                ).fetchone()
+                face_row = check_conn.execute("SELECT cluster_id, review_status FROM face WHERE id = 1").fetchone()
                 person_row = check_conn.execute(
                     """
                     SELECT p.name
@@ -1117,11 +1110,14 @@ class ExactFaceAssignmentTest(unittest.TestCase):
 
     def assignments(self):
         with closing(schema.get_conn()) as conn:
-            return [tuple(row) for row in conn.execute(
-                """SELECT f.id, f.cluster_id, f.review_status, p.name
+            return [
+                tuple(row)
+                for row in conn.execute(
+                    """SELECT f.id, f.cluster_id, f.review_status, p.name
                    FROM face f LEFT JOIN cluster c ON c.id = f.cluster_id
                    LEFT JOIN person p ON p.id = c.person_id ORDER BY f.id""",
-            )]
+                )
+            ]
 
     def test_equal_count_mixed_selection_leaves_other_faces_untouched(self):
         self.add_faces([(11, 7, "active"), (12, 7, "active"), (13, None, "active"), (14, 7, "unknown_person")])
@@ -1129,10 +1125,15 @@ class ExactFaceAssignmentTest(unittest.TestCase):
         cluster_id = storage.assign_faces_to_person([11, 13], "Andrea")
 
         self.assertNotEqual(cluster_id, 7)
-        self.assertEqual(self.assignments(), [
-            (11, cluster_id, "active", "Andrea"), (12, 7, "active", None),
-            (13, cluster_id, "active", "Andrea"), (14, 7, "unknown_person", None),
-        ])
+        self.assertEqual(
+            self.assignments(),
+            [
+                (11, cluster_id, "active", "Andrea"),
+                (12, 7, "active", None),
+                (13, cluster_id, "active", "Andrea"),
+                (14, 7, "unknown_person", None),
+            ],
+        )
 
     def test_entire_active_cluster_reuses_cluster_id(self):
         self.add_faces([(11, 7, "active"), (12, 7, "active")])

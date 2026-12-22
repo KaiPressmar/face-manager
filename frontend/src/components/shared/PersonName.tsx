@@ -27,5 +27,9 @@ export function usePersonControlProps(name: string | null | undefined) {
  */
 export default function PersonName({ name, className, noTitle }: Props) {
   const { label, fullName } = usePersonName(name);
-  return <span className={className} title={!noTitle && label !== fullName ? fullName : undefined}>{label}</span>;
+  return (
+    <span className={className} title={!noTitle && label !== fullName ? fullName : undefined}>
+      {label}
+    </span>
+  );
 }

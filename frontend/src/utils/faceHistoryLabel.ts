@@ -19,24 +19,30 @@ export function describeFaceHistoryAction(action: FaceHistoryLabelEntry, label: 
   // Full names: after an undo the person store may not know the other name any more.
   const previous = `„${action.previous_name ?? "Person"}“`;
   const current = `„${action.person_name ?? "Person"}“`;
-  if (action.action === "merge_persons") return `Personen zusammengeführt: ${previous} → ${current}`;
+  if (action.action === "merge_persons")
+    return `Personen zusammengeführt: ${previous} → ${current}`;
   if (action.action === "rename_person") {
     return action.previous_name === action.person_name
       ? `Namen von ${current} bearbeitet`
       : `Person umbenannt: ${previous} → ${current}`;
   }
   const count = countWithLabel(action.face_count, "Gesicht", "Gesichter");
-  if (action.action === "assign_person") return `${count} „${action.person_name ? label(action.person_name) : "Person"}“ zugeordnet`;
-  if (action.action === "accept_person_batch") return `${count} „${action.person_name ? label(action.person_name) : "Person"}“ aus Sammelvorschlag zugeordnet`;
-  if (action.action === "accept_person_suggestions") return `${count} aus bestätigten Vorschlägen zugeordnet`;
-  if (action.action === "accept_review_suggestions") return `${count} aus bestätigten Vorschlägen aussortiert`;
+  if (action.action === "assign_person")
+    return `${count} „${action.person_name ? label(action.person_name) : "Person"}“ zugeordnet`;
+  if (action.action === "accept_person_batch")
+    return `${count} „${action.person_name ? label(action.person_name) : "Person"}“ aus Sammelvorschlag zugeordnet`;
+  if (action.action === "accept_person_suggestions")
+    return `${count} aus bestätigten Vorschlägen zugeordnet`;
+  if (action.action === "accept_review_suggestions")
+    return `${count} aus bestätigten Vorschlägen aussortiert`;
   if (action.action === "move_to_unnamed") return `${count} zu „Ohne Namen“ verschoben`;
   if (action.action === "restore_to_review") return `${count} erneut zur Prüfung gegeben`;
   if (action.action === "split_weak_pair") return `${count} aus einer unbenannten Gruppe getrennt`;
   if (action.action === "confirm_weak_pair") return `${count} als gemeinsame Gruppe bestätigt`;
   if (action.action === "trust_example") return `${count} als Referenz bestätigt`;
   if (action.action === "untrust_example") return `${count} als Referenz entfernt`;
-  if (action.action === "reject_person") return `${count} von Vorschlägen für diese Person ausgeschlossen`;
+  if (action.action === "reject_person")
+    return `${count} von Vorschlägen für diese Person ausgeschlossen`;
   return action.action === "mark_unknown_person"
     ? `${count} als unbekannt aussortiert`
     : `${count} als „Kein Gesicht“ aussortiert`;
@@ -49,7 +55,10 @@ export function describeFaceHistoryAction(action: FaceHistoryLabelEntry, label: 
  * or a shortened first name set later would rewrite what an older entry says. `_label` is still accepted so
  * callers need not change; it is deliberately unused.
  */
-export function describeHistorySource(names: readonly string[] | null | undefined, _label?: Labeler): string {
+export function describeHistorySource(
+  names: readonly string[] | null | undefined,
+  _label?: Labeler,
+): string {
   const unique = [...new Set((names ?? []).filter(Boolean))];
   if (unique.length === 0) return "";
   const shown = unique.slice(0, 2).map((name) => `„${name}“`);

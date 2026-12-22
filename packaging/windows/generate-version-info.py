@@ -49,9 +49,7 @@ VSVersionInfo(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="Generate the PyInstaller Windows version resource."
-    )
+    parser = argparse.ArgumentParser(description="Generate the PyInstaller Windows version resource.")
     parser.add_argument("--version", required=True)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()

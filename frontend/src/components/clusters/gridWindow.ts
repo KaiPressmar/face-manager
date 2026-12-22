@@ -1,6 +1,9 @@
 /** Pure window math for the windowed face grid, kept free of React and the DOM. */
 
-export interface GridRange { start: number; end: number }
+export interface GridRange {
+  start: number;
+  end: number;
+}
 
 /** Quiet time after the last scroll event before crops of a new viewport are requested. */
 export const CROP_SETTLE_MS = 140;
@@ -9,7 +12,13 @@ export const CROP_SETTLE_MS = 140;
  * Rows to keep in the DOM: the viewport plus `overscanPx` on both sides.
  * `scrolledPast` is how far the grid top sits above the viewport top.
  */
-export function rowWindow(scrolledPast: number, viewportHeight: number, rowHeight: number, overscanPx: number, totalRows: number) {
+export function rowWindow(
+  scrolledPast: number,
+  viewportHeight: number,
+  rowHeight: number,
+  overscanPx: number,
+  totalRows: number,
+) {
   let startRow = Math.floor((scrolledPast - overscanPx) / rowHeight);
   let endRow = Math.ceil((scrolledPast + viewportHeight + overscanPx) / rowHeight);
   startRow = Math.min(Math.max(startRow, 0), totalRows);
@@ -18,10 +27,22 @@ export function rowWindow(scrolledPast: number, viewportHeight: number, rowHeigh
 }
 
 /** Item range of the rows around the viewport, widened by `extraRows` rows on both sides. */
-export function loadRange(scrolledPast: number, viewportHeight: number, rowHeight: number, extraRows: number,
-  columns: number, itemCount: number): GridRange {
+export function loadRange(
+  scrolledPast: number,
+  viewportHeight: number,
+  rowHeight: number,
+  extraRows: number,
+  columns: number,
+  itemCount: number,
+): GridRange {
   const totalRows = Math.ceil(itemCount / columns);
-  const { startRow, endRow } = rowWindow(scrolledPast, viewportHeight, rowHeight, extraRows * rowHeight, totalRows);
+  const { startRow, endRow } = rowWindow(
+    scrolledPast,
+    viewportHeight,
+    rowHeight,
+    extraRows * rowHeight,
+    totalRows,
+  );
   return { start: startRow * columns, end: Math.min(itemCount, endRow * columns) };
 }
 

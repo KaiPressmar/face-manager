@@ -111,7 +111,9 @@ def initialize_archive_repair(connection):
     if assignment_metadata_available(connection):
         for table in ("face_assignment_metadata", "face_person_rejection"):
             for event, faces in (
-                ("INSERT", "NEW.face_id"), ("UPDATE", "OLD.face_id, NEW.face_id"), ("DELETE", "OLD.face_id"),
+                ("INSERT", "NEW.face_id"),
+                ("UPDATE", "OLD.face_id, NEW.face_id"),
+                ("DELETE", "OLD.face_id"),
             ):
                 connection.execute(f"""
                     CREATE TRIGGER IF NOT EXISTS archive_repair_{table}_{event.lower()}
@@ -133,7 +135,9 @@ def initialize_archive_repair(connection):
                 _record_and_detach(connection, [(dict(row), row["review_status"]) for row in rows], "automatic")
     except (OSError, ValueError, sqlite3.Error):
         # The live library remains usable and the repair can safely retry at the next launch.
-        logger.warning("Archive integrity repair deferred because its recovery copy or transaction failed", exc_info=True)
+        logger.warning(
+            "Archive integrity repair deferred because its recovery copy or transaction failed", exc_info=True
+        )
 
 
 def _timestamp():
@@ -195,19 +199,24 @@ def _assignment_metadata(connection, face_ids):
         return {}
     encoded = json.dumps(face_ids)
     entries = {
-        face_id: {"provenance": None, "trusted_person_id": None, "rejected_person_ids": []}
-        for face_id in face_ids
+        face_id: {"provenance": None, "trusted_person_id": None, "rejected_person_ids": []} for face_id in face_ids
     }
-    for face_id, provenance, trusted in connection.execute("""
+    for face_id, provenance, trusted in connection.execute(
+        """
         SELECT face_id, provenance, trusted_person_id FROM face_assignment_metadata
         WHERE face_id IN (SELECT value FROM json_each(?))
-    """, (encoded,)):
+    """,
+        (encoded,),
+    ):
         entries[face_id]["provenance"] = provenance
         entries[face_id]["trusted_person_id"] = trusted
-    for face_id, person_id in connection.execute("""
+    for face_id, person_id in connection.execute(
+        """
         SELECT face_id, person_id FROM face_person_rejection
         WHERE face_id IN (SELECT value FROM json_each(?)) ORDER BY person_id
-    """, (encoded,)):
+    """,
+        (encoded,),
+    ):
         entries[face_id]["rejected_person_ids"].append(person_id)
     return entries
 
@@ -283,7 +292,8 @@ def _open_snapshot(path, *, scan_seconds=3):
         connection.execute("PRAGMA trusted_schema = OFF")
         required_tables = {"image", "face", "cluster", "person"}
         actual_tables = {
-            row[0] for row in connection.execute(
+            row[0]
+            for row in connection.execute(
                 "SELECT name FROM sqlite_schema WHERE type = 'table' AND sql LIKE 'CREATE TABLE %'"
             )
         }
@@ -380,16 +390,22 @@ def _read_faces(connection, *, include_filename=False, hashes=None):
     grouped = defaultdict(list)
     filename_field = ", i.filename AS photo_filename" if include_filename else ""
     # Look up the photos first: scanning every face row reads all embeddings.
-    hash_filter = """AND f.image_id IN (
+    hash_filter = (
+        """AND f.image_id IN (
         SELECT id FROM image WHERE lower(content_hash) IN (SELECT value FROM json_each(?))
-    )""" if hashes is not None else ""
+    )"""
+        if hashes is not None
+        else ""
+    )
     parameters = (json.dumps(sorted(hashes)),) if hashes is not None else ()
-    for index, row in enumerate(connection.execute(
-        f"""SELECT {_FIELDS}{filename_field} {_JOIN} WHERE length(i.content_hash) = 64
+    for index, row in enumerate(
+        connection.execute(
+            f"""SELECT {_FIELDS}{filename_field} {_JOIN} WHERE length(i.content_hash) = 64
             AND i.raw_width > 0 AND i.raw_height > 0 AND i.exif_orientation BETWEEN 1 AND 8
             {hash_filter}""",
-        parameters,
-    )):
+            parameters,
+        )
+    ):
         if index >= _MAX_FACES:
             raise _ArchiveEvidenceLimit("Archive evidence exceeds the scan limit")
         digest = row["content_hash"]
@@ -400,7 +416,8 @@ def _read_faces(connection, *, include_filename=False, hashes=None):
 
 def _archived_photo_hashes(connection):
     return {
-        row[0] for row in connection.execute(
+        row[0]
+        for row in connection.execute(
             f"""SELECT DISTINCT lower(i.content_hash) {_JOIN}
                 WHERE f.review_status IN ({", ".join("?" for _ in _ARCHIVED)}) AND length(i.content_hash) = 64
                   AND i.raw_width > 0 AND i.raw_height > 0 AND i.exif_orientation BETWEEN 1 AND 8""",
@@ -410,9 +427,12 @@ def _archived_photo_hashes(connection):
 
 
 def _in_scope(row, person_id, face_id):
-    return (row["review_status"] == "active" and row["person_id"] is not None
-            and (person_id is None or row["person_id"] == person_id)
-            and (face_id is None or row["face_id"] == face_id))
+    return (
+        row["review_status"] == "active"
+        and row["person_id"] is not None
+        and (person_id is None or row["person_id"] == person_id)
+        and (face_id is None or row["face_id"] == face_id)
+    )
 
 
 def _scoped_photo_hashes(connection, person_id, face_id):
@@ -427,7 +447,8 @@ def _scoped_photo_hashes(connection, person_id, face_id):
         parameters.append(face_id)
     clause = " AND ".join(predicates)
     return {
-        row[0] for row in connection.execute(
+        row[0]
+        for row in connection.execute(
             f"SELECT DISTINCT lower(i.content_hash) {_JOIN} WHERE {clause}",
             parameters,
         )
@@ -446,14 +467,17 @@ def _reciprocal_matches(active, old):
     old_boxes = [_bbox(row, _geometry(row)) for row in old]
     matches = [
         [
-            index for index, other in enumerate(old_boxes)
+            index
+            for index, other in enumerate(old_boxes)
             if box is not None and other is not None and _intersection_over_union(box, other) >= 0.8
         ]
         for box in active_boxes
     ]
     archival_hints = {
-        row["face_id"] for row, choices in zip(active, matches)
-        if row["review_status"] == "active" and row["person_id"] is not None
+        row["face_id"]
+        for row, choices in zip(active, matches)
+        if row["review_status"] == "active"
+        and row["person_id"] is not None
         and any(old[index]["review_status"] in _ARCHIVED for index in choices)
     }
     # Unknown geometry could overlap any valid face and therefore prevents a
@@ -465,7 +489,8 @@ def _reciprocal_matches(active, old):
         for index in choices:
             reverse[index] += 1
     reciprocal = [
-        (row, old[choices[0]]) for row, choices in zip(active, matches)
+        (row, old[choices[0]])
+        for row, choices in zip(active, matches)
         if len(choices) == 1 and reverse[choices[0]] == 1
     ]
     return reciprocal, archival_hints
@@ -473,9 +498,16 @@ def _reciprocal_matches(active, old):
 
 def _token(evidence, scan):
     encoded = json.dumps(
-        [evidence.row, evidence.restore_status, evidence.source_name, evidence.source_identity,
-         scan.generation, scan.lineage],
-        sort_keys=True, separators=(",", ":"),
+        [
+            evidence.row,
+            evidence.restore_status,
+            evidence.source_name,
+            evidence.source_identity,
+            scan.generation,
+            scan.lineage,
+        ],
+        sort_keys=True,
+        separators=(",", ":"),
     )
     return hashlib.sha256(encoded.encode()).hexdigest()
 
@@ -484,8 +516,17 @@ def _dismissal_key(evidence):
     # Cluster IDs and labels can change in a rebuild. A person's decision
     # still applies to the same face, owner and previous archive status.
     identity = (
-        "face_id", "image_id", "content_hash", "raw_width", "raw_height", "exif_orientation",
-        "bbox_x", "bbox_y", "bbox_w", "bbox_h", "person_id",
+        "face_id",
+        "image_id",
+        "content_hash",
+        "raw_width",
+        "raw_height",
+        "exif_orientation",
+        "bbox_x",
+        "bbox_y",
+        "bbox_w",
+        "bbox_h",
+        "person_id",
     )
     value = [*(evidence.row[key] for key in identity), evidence.restore_status]
     return hashlib.sha256(json.dumps(value, separators=(",", ":")).encode()).hexdigest()
@@ -581,7 +622,12 @@ def _scan_archive_evidence(connection, *, person_id=None, face_id=None, include_
                     if existing is None:
                         fields = {key: value for key, value in current.items() if key != "photo_filename"}
                         proposals[current_id] = _ArchiveEvidence(
-                            fields, status, current["photo_filename"] or None, path.name, stamp, identity,
+                            fields,
+                            status,
+                            current["photo_filename"] or None,
+                            path.name,
+                            stamp,
+                            identity,
                         )
                     elif existing.restore_status != status:
                         conflicts.add(current_id)
@@ -603,20 +649,38 @@ def _scan_archive_evidence(connection, *, person_id=None, face_id=None, include_
 def _preview_item(evidence, scan, metadata, *, dismissed=False):
     row = evidence.row
     return {
-        "face_id": row["face_id"], "image_id": row["image_id"], "person_id": row["person_id"],
-        "cluster_id": row["cluster_id"], "review_status": row["review_status"], "person_name": row["person_name"],
-        "photo_filename": evidence.photo_filename, "restore_status": evidence.restore_status,
-        "source_name": evidence.source_name, "source_date": _snapshot_date(evidence.source_stamp),
+        "face_id": row["face_id"],
+        "image_id": row["image_id"],
+        "person_id": row["person_id"],
+        "cluster_id": row["cluster_id"],
+        "review_status": row["review_status"],
+        "person_name": row["person_name"],
+        "photo_filename": evidence.photo_filename,
+        "restore_status": evidence.restore_status,
+        "source_name": evidence.source_name,
+        "source_date": _snapshot_date(evidence.source_stamp),
         "assignment_origin": _ASSIGNMENT_ORIGINS.get(metadata.get("provenance"), "unknown"),
         "is_trusted": metadata.get("trusted_person_id") == row["person_id"],
-        "token": _token(evidence, scan), "dismissed": dismissed,
+        "token": _token(evidence, scan),
+        "dismissed": dismissed,
     }
 
 
 def _conflict_id(row):
     # No repair token is derived from contradictory evidence.
-    identity = ("face_id", "image_id", "person_id", "content_hash", "raw_width", "raw_height",
-                "exif_orientation", "bbox_x", "bbox_y", "bbox_w", "bbox_h")
+    identity = (
+        "face_id",
+        "image_id",
+        "person_id",
+        "content_hash",
+        "raw_width",
+        "raw_height",
+        "exif_orientation",
+        "bbox_x",
+        "bbox_y",
+        "bbox_w",
+        "bbox_h",
+    )
     payload = ["archive_conflict", *(row[key] for key in identity)]
     return hashlib.sha256(json.dumps(payload, separators=(",", ":")).encode()).hexdigest()
 
@@ -624,7 +688,9 @@ def _conflict_id(row):
 def _preview_conflict(fingerprint, row, metadata):
     fields = ("face_id", "image_id", "person_id", "person_name", "cluster_id", "photo_filename")
     return {
-        **{key: row[key] for key in fields}, "id": fingerprint, "reason": "conflicting_backup_evidence",
+        **{key: row[key] for key in fields},
+        "id": fingerprint,
+        "reason": "conflicting_backup_evidence",
         "assignment_origin": _ASSIGNMENT_ORIGINS.get(metadata.get("provenance"), "unknown"),
         "is_trusted": metadata.get("trusted_person_id") == row["person_id"],
     }
@@ -632,8 +698,10 @@ def _preview_conflict(fingerprint, row, metadata):
 
 def _batch_summary(row):
     return {
-        "batch_id": row["id"], "count": len(json.loads(row["faces_before"])),
-        "created_at": row["created_at"], "snapshot_name": row["snapshot_name"],
+        "batch_id": row["id"],
+        "count": len(json.loads(row["faces_before"])),
+        "created_at": row["created_at"],
+        "snapshot_name": row["snapshot_name"],
     }
 
 
@@ -697,7 +765,13 @@ def _cached_scan(connection, **scope):
 
 
 def preview_archive_repair(
-    *, person_id=None, face_id=None, offset=0, limit=None, include_dismissed=False, include_conflicts=False,
+    *,
+    person_id=None,
+    face_id=None,
+    offset=0,
+    limit=None,
+    include_dismissed=False,
+    include_conflicts=False,
     person_sort=None,
 ):
     """Show historical archive evidence without writing or inferring intent."""
@@ -707,7 +781,10 @@ def preview_archive_repair(
     with closing(get_conn()) as connection:
         connection.execute("BEGIN")
         scan = _cached_scan(
-            connection, person_id=person_id, face_id=face_id, include_conflicts=include_conflicts,
+            connection,
+            person_id=person_id,
+            face_id=face_id,
+            include_conflicts=include_conflicts,
         )
         automatic = connection.execute(
             "SELECT faces_before FROM archive_repair_batch WHERE kind = 'automatic'",
@@ -723,26 +800,31 @@ def preview_archive_repair(
         conflicts = []
         if scan.conflicts:
             dismissed = {row[0] for row in connection.execute("SELECT fingerprint FROM assignment_review_dismissal")}
-            conflicts = [(identifier, row) for row in scan.conflicts if (identifier := _conflict_id(row)) not in dismissed]
+            conflicts = [
+                (identifier, row) for row in scan.conflicts if (identifier := _conflict_id(row)) not in dismissed
+            ]
         ordered_page = None
         if person_sort is None:
-            page = candidates[offset:offset + page_size]
-            conflict_page = conflicts[max(0, offset - len(candidates)):max(0, offset + page_size - len(candidates))]
+            page = candidates[offset : offset + page_size]
+            conflict_page = conflicts[max(0, offset - len(candidates)) : max(0, offset + page_size - len(candidates))]
         else:
             # Keep actionable and conflicting records in the same name order
             # before applying the shared archive offset.
             entries = [(candidate[0].row, candidate, None) for candidate in candidates]
             entries.extend((conflict[1], None, conflict) for conflict in conflicts)
             entries.sort(
-                key=lambda entry: (person_name_sort_key(entry[0]["person_name"]),
-                                   normalize_person_name_key(entry[0]["person_name"])),
+                key=lambda entry: (
+                    person_name_sort_key(entry[0]["person_name"]),
+                    normalize_person_name_key(entry[0]["person_name"]),
+                ),
                 reverse=person_sort == "desc",
             )
-            ordered_page = entries[offset:offset + page_size]
+            ordered_page = entries[offset : offset + page_size]
             page = [candidate for _, candidate, _ in ordered_page if candidate is not None]
             conflict_page = [conflict for _, _, conflict in ordered_page if conflict is not None]
         metadata = _assignment_metadata(
-            connection, [item.row["face_id"] for item, _ in page] + [row["face_id"] for _, row in conflict_page],
+            connection,
+            [item.row["face_id"] for item, _ in page] + [row["face_id"] for _, row in conflict_page],
         )
         review_count = len(candidates) + len(conflicts)
         has_more = offset + page_size < review_count
@@ -751,10 +833,15 @@ def preview_archive_repair(
                 _preview_item(item, scan, metadata.get(item.row["face_id"], {}), dismissed=dismissed)
                 for item, dismissed in page
             ],
-            "candidate_count": len(candidates), "dismissed_count": len(scan.dismissed),
-            "offset": offset, "limit": page_size, "has_more": has_more,
-            "checked_backups": scan.checked_backups, "skipped_conflicts": scan.skipped_conflicts,
-            "available_backups": len(scan.sources), "backup_sources": scan.backup_sources,
+            "candidate_count": len(candidates),
+            "dismissed_count": len(scan.dismissed),
+            "offset": offset,
+            "limit": page_size,
+            "has_more": has_more,
+            "checked_backups": scan.checked_backups,
+            "skipped_conflicts": scan.skipped_conflicts,
+            "available_backups": len(scan.sources),
+            "backup_sources": scan.backup_sources,
             "skipped_backups": len(scan.backup_sources) - scan.checked_backups,
             "scope": {"person_id": person_id, "face_id": face_id},
             "automatic_repaired": sum(len(json.loads(row[0])) for row in automatic),
@@ -806,8 +893,11 @@ def _select_evidence(connection, tokens, *, person_id, face_id):
 def _verify_write(connection, selected, scan):
     now = connection.execute("SELECT generation FROM person_suggestion_state WHERE id = 1").fetchone()[0]
     current = _face_rows(connection, [item.row["face_id"] for item in selected])
-    if (scan.lineage != _read_lineage(connection) or scan.generation != now
-            or any(current.get(item.row["face_id"]) != item.row for item in selected)):
+    if (
+        scan.lineage != _read_lineage(connection)
+        or scan.generation != now
+        or any(current.get(item.row["face_id"]) != item.row for item in selected)
+    ):
         raise LookupError("Die Bibliothek wurde seit der Vorschau geändert. Bitte lade die Vorschläge erneut.")
     if scan.sources != _candidate_backups(_database_file(connection).parent):
         raise LookupError("Die Sicherungen wurden geändert. Bitte lade die Vorschläge erneut.")
@@ -857,7 +947,8 @@ def _verify_undo_metadata(connection, journal):
         if face_id not in metadata and (value["provenance"] is not None or value["trusted_person_id"] is not None):
             raise LookupError("Die Zuordnungsprüfung wurde seit der Reparatur geändert.")
     person_ids = {
-        person_id for states in metadata.values()
+        person_id
+        for states in metadata.values()
         for person_id in [states["before"]["trusted_person_id"], *states["before"]["rejected_person_ids"]]
         if person_id is not None
     }
@@ -875,9 +966,12 @@ def _restore_undo_metadata(connection, metadata):
     for face_id, states in metadata.items():
         before = states["before"]
         if before["provenance"] is not None or before["trusted_person_id"] is not None:
-            connection.execute("""
+            connection.execute(
+                """
                 INSERT INTO face_assignment_metadata(face_id, provenance, trusted_person_id) VALUES (?, ?, ?)
-            """, (face_id, before["provenance"], before["trusted_person_id"]))
+            """,
+                (face_id, before["provenance"], before["trusted_person_id"]),
+            )
         if before["rejected_person_ids"] != states["after"]["rejected_person_ids"]:
             connection.execute("DELETE FROM face_person_rejection WHERE face_id = ?", (face_id,))
             connection.executemany(
@@ -897,7 +991,8 @@ def undo_archive_repair(batch_id: str):
         if batch is None or batch["id"] != batch_id:
             raise LookupError("Diese Reparatur kann nicht mehr rückgängig gemacht werden.")
         changed = connection.execute(
-            "SELECT 1 FROM archive_repair_watch WHERE batch_id = ? AND changed = 1 LIMIT 1", (batch_id,),
+            "SELECT 1 FROM archive_repair_watch WHERE batch_id = ? AND changed = 1 LIMIT 1",
+            (batch_id,),
         ).fetchone()
         if changed:
             raise LookupError("Gesichter wurden seit der Reparatur erneut bearbeitet.")
@@ -907,8 +1002,12 @@ def undo_archive_repair(batch_id: str):
         current = _face_rows(connection, [before["face_id"] for before, _ in selected])
         for before, status in selected:
             expected = {
-                **before, "review_status": status, "cluster_id": None,
-                "cluster_label": None, "person_id": None, "person_name": None,
+                **before,
+                "review_status": status,
+                "cluster_id": None,
+                "cluster_label": None,
+                "person_id": None,
+                "person_name": None,
             }
             person = connection.execute("SELECT name FROM person WHERE id = ?", (before["person_id"],)).fetchone()
             if current.get(before["face_id"]) != expected or person is None or person[0] != before["person_name"]:
@@ -918,7 +1017,9 @@ def undo_archive_repair(batch_id: str):
         for before, _ in selected:
             original_id = before["cluster_id"]
             if original_id not in clusters:
-                cluster = connection.execute("SELECT label, person_id FROM cluster WHERE id = ?", (original_id,)).fetchone()
+                cluster = connection.execute(
+                    "SELECT label, person_id FROM cluster WHERE id = ?", (original_id,)
+                ).fetchone()
                 identity = before["cluster_label"], before["person_id"]
                 if cluster is None or tuple(cluster) != identity:
                     original = connection.execute("INSERT INTO cluster(label, person_id) VALUES (?, ?)", identity)

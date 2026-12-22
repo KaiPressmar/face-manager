@@ -159,8 +159,15 @@ def _write_marker(current: Path, backup: Path | None, digest: str | None, outcom
     temporary = _temporary(current, "recovery-marker")
     try:
         with temporary.open("w", encoding="utf-8") as stream:
-            json.dump({"version": outcome.value, "database": current.name,
-                       "backup": backup.name if backup else None, "sha256": digest}, stream)
+            json.dump(
+                {
+                    "version": outcome.value,
+                    "database": current.name,
+                    "backup": backup.name if backup else None,
+                    "sha256": digest,
+                },
+                stream,
+            )
             stream.flush()
             os.fsync(stream.fileno())
         _replace_and_sync(temporary, _marker(current))
@@ -185,7 +192,9 @@ def arm_external_restore(current: Path, selected: Path, validate: SnapshotValida
     """Use a confirmed external backup to resume when the old rollback is unavailable."""
     _snapshot(selected)
     fd, filename = tempfile.mkstemp(
-        prefix=f"{current.stem}.pre-import-backup-", suffix=".sqlite", dir=current.parent,
+        prefix=f"{current.stem}.pre-import-backup-",
+        suffix=".sqlite",
+        dir=current.parent,
     )
     os.close(fd)
     redo_snapshot = Path(filename)
@@ -215,8 +224,12 @@ def replace_restore_database(current: Path, candidate: Path) -> None:
     """Install a staged snapshot with no SQLite connections to the old library."""
     if _read_marker(current) is None:
         raise LibraryRecoveryError("Library replacement requires an armed recovery record.")
-    if (candidate.parent.resolve() != current.parent.resolve() or candidate.resolve() == current.resolve()
-            or candidate.name == _marker(current).name or _backup_name(current, candidate.name)):
+    if (
+        candidate.parent.resolve() != current.parent.resolve()
+        or candidate.resolve() == current.resolve()
+        or candidate.name == _marker(current).name
+        or _backup_name(current, candidate.name)
+    ):
         raise LibraryRecoveryError("The candidate must be an independent sibling file.")
     _snapshot(candidate)
     _regular_file(current, missing_ok=True)

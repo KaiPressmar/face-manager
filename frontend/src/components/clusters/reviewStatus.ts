@@ -11,7 +11,12 @@ export interface ReviewStatusMessage {
   text: string;
 }
 
-const PRIORITY: Record<ReviewStatusKind, number> = { error: 0, success: 1, saving: 2, refreshing: 3 };
+const PRIORITY: Record<ReviewStatusKind, number> = {
+  error: 0,
+  success: 1,
+  saving: 2,
+  refreshing: 3,
+};
 
 /** The one message to show; among equal kinds the first one wins. Missing entries are skipped. */
 export function pickReviewStatus<T extends ReviewStatusMessage>(

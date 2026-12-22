@@ -88,7 +88,12 @@ NOW = datetime(2026, 11, 1, 12, 0, 0, tzinfo=timezone.utc)
 NOW_TEXT = NOW.strftime("%Y-%m-%d %H:%M:%S")
 IMAGE_WIDTH, IMAGE_HEIGHT = 160, 120
 KIND_NAMED, KIND_UNNAMED, KIND_UNKNOWN, KIND_NOT_FACE = 0, 1, 2, 3
-STATUS_BY_KIND = {KIND_NAMED: "active", KIND_UNNAMED: "active", KIND_UNKNOWN: "unknown_person", KIND_NOT_FACE: "not_face"}
+STATUS_BY_KIND = {
+    KIND_NAMED: "active",
+    KIND_UNNAMED: "active",
+    KIND_UNKNOWN: "unknown_person",
+    KIND_NOT_FACE: "not_face",
+}
 CLUSTER_LABELS = ("1", "2", "3", "4-10", "11-100", ">100")
 DEFAULT_CLUSTER_FRACTIONS = {"1": 0.50, "2": 0.273, "3": 0.167, "4-10": 0.03, "11-100": 0.029, ">100": 0.001}
 SIZE_FACTOR = {"large": 1.0, "medium": 0.1, "small": 0.016}
@@ -97,22 +102,72 @@ SIZE_FACTOR = {"large": 1.0, "medium": 0.1, "small": 0.016}
 # outlier person, 1 and 2 share a first name, then title, particle, kinship,
 # nickname, group name, umlaut/hyphen and compound first names.
 PERSON_NAMES = (
-    "Clara von Teststein", "Anna Muster", "Anna Beispiel", "Ben Beispiel", "Dr. David Probe", "Oma Hilde",
-    "Jonas „Joni“ Probe", "Familie Probe", "Zoë Müller-Lüdenscheid", "Maria-Luisa de la Muestra", "Emma Mustermann",
-    "Felix Lorem", "Greta Ipsum", "Max Muster", "Noah Beispiel", "Lena Testfall", "Paul Fiktiv", "Sophie Fiktiv",
-    "Tim Dolor", "Uwe Sit", "Vera Amet", "Willi Consectetur", "Xaver Elit", "Yara Sed", "Zora Tempor",
-    "Hannah Muster", "Leon Probe", "Mia Beispiel",
+    "Clara von Teststein",
+    "Anna Muster",
+    "Anna Beispiel",
+    "Ben Beispiel",
+    "Dr. David Probe",
+    "Oma Hilde",
+    "Jonas „Joni“ Probe",
+    "Familie Probe",
+    "Zoë Müller-Lüdenscheid",
+    "Maria-Luisa de la Muestra",
+    "Emma Mustermann",
+    "Felix Lorem",
+    "Greta Ipsum",
+    "Max Muster",
+    "Noah Beispiel",
+    "Lena Testfall",
+    "Paul Fiktiv",
+    "Sophie Fiktiv",
+    "Tim Dolor",
+    "Uwe Sit",
+    "Vera Amet",
+    "Willi Consectetur",
+    "Xaver Elit",
+    "Yara Sed",
+    "Zora Tempor",
+    "Hannah Muster",
+    "Leon Probe",
+    "Mia Beispiel",
 )
 EXTRA_FIRST = ("Alma", "Bruno", "Cora", "Dario", "Elsa", "Finn", "Gita", "Hugo", "Ida", "Jari", "Kira", "Lars")
 EXTRA_LAST = ("Fiktiv", "Platzhalter", "Testfall", "Probe", "Muster", "Beispiel")
 EVENT_TITLES = (
-    "Urlaub Ostsee", "Geburtstag", "Weihnachten", "Hochzeit", "Wanderung Alpen", "Stadtfest", "Einschulung", "Skiurlaub",
-    "Klassenfahrt", "Sommerfest", "Ausflug Königssee", "Umzug", "Taufe", "Familienfeier", "Silvester", "Radtour Grünau",
-    "Gartenparty", "Konzert", "Schulfest", "Sonntagsspaziergang",
+    "Urlaub Ostsee",
+    "Geburtstag",
+    "Weihnachten",
+    "Hochzeit",
+    "Wanderung Alpen",
+    "Stadtfest",
+    "Einschulung",
+    "Skiurlaub",
+    "Klassenfahrt",
+    "Sommerfest",
+    "Ausflug Königssee",
+    "Umzug",
+    "Taufe",
+    "Familienfeier",
+    "Silvester",
+    "Radtour Grünau",
+    "Gartenparty",
+    "Konzert",
+    "Schulfest",
+    "Sonntagsspaziergang",
 )
 CITIES = (
-    (52.52, 13.405), (48.8566, 2.3522), (45.764, 4.8357), (43.2965, 5.3698), (46.2044, 6.1432), (38.7223, -9.1393),
-    (35.6762, 139.6503), (40.7128, -74.006), (48.2085, 16.372), (47.5596, 7.5886), (53.5511, 9.9937), (50.9375, 6.9603),
+    (52.52, 13.405),
+    (48.8566, 2.3522),
+    (45.764, 4.8357),
+    (43.2965, 5.3698),
+    (46.2044, 6.1432),
+    (38.7223, -9.1393),
+    (35.6762, 139.6503),
+    (40.7128, -74.006),
+    (48.2085, 16.372),
+    (47.5596, 7.5886),
+    (53.5511, 9.9937),
+    (50.9375, 6.9603),
 )
 
 
@@ -175,36 +230,122 @@ class Config:
 
 
 PRESETS = {
-    "large": dict(faces=125_000, named_faces=17_000, persons=28, not_face=1_700, unknown_person=3_800,
-                  unnamed_clusters=30_000, photos=71_000, rename_candidates=13_000, alias_photos=1_500,
-                  foreign_faces=150, history_entries=50, manual_faces=150, rejections=400, separations=150),
-    "medium": dict(faces=12_500, named_faces=1_700, persons=28, not_face=170, unknown_person=380,
-                   unnamed_clusters=3_000, photos=7_100, rename_candidates=1_300, alias_photos=150,
-                   foreign_faces=40, history_entries=30, manual_faces=30, rejections=60, separations=30),
-    "small": dict(faces=2_000, named_faces=300, persons=12, not_face=30, unknown_person=60,
-                  unnamed_clusters=480, photos=1_150, rename_candidates=220, alias_photos=40,
-                  foreign_faces=12, history_entries=12, manual_faces=8, rejections=12, separations=8),
+    "large": dict(
+        faces=125_000,
+        named_faces=17_000,
+        persons=28,
+        not_face=1_700,
+        unknown_person=3_800,
+        unnamed_clusters=30_000,
+        photos=71_000,
+        rename_candidates=13_000,
+        alias_photos=1_500,
+        foreign_faces=150,
+        history_entries=50,
+        manual_faces=150,
+        rejections=400,
+        separations=150,
+    ),
+    "medium": dict(
+        faces=12_500,
+        named_faces=1_700,
+        persons=28,
+        not_face=170,
+        unknown_person=380,
+        unnamed_clusters=3_000,
+        photos=7_100,
+        rename_candidates=1_300,
+        alias_photos=150,
+        foreign_faces=40,
+        history_entries=30,
+        manual_faces=30,
+        rejections=60,
+        separations=30,
+    ),
+    "small": dict(
+        faces=2_000,
+        named_faces=300,
+        persons=12,
+        not_face=30,
+        unknown_person=60,
+        unnamed_clusters=480,
+        photos=1_150,
+        rename_candidates=220,
+        alias_photos=40,
+        foreign_faces=12,
+        history_entries=12,
+        manual_faces=8,
+        rejections=12,
+        separations=8,
+    ),
 }
 
 
 # ``--difficulty hard``: more faces and persons, a steeper person imbalance, a heavier group-size tail and
 # identity clouds that straddle the app's 0.5 neighbour threshold (see the module docstring).
 HARD_PRESETS = {
-    "large": dict(faces=160_000, named_faces=30_000, persons=60, not_face=3_000, unknown_person=5_000,
-                  unnamed_clusters=20_000, photos=90_000, rename_candidates=16_000, alias_photos=1_500,
-                  foreign_faces=300, history_entries=50, manual_faces=200, rejections=600, separations=200),
-    "medium": dict(faces=16_000, named_faces=3_000, persons=60, not_face=300, unknown_person=500,
-                   unnamed_clusters=2_000, photos=9_000, rename_candidates=1_600, alias_photos=150,
-                   foreign_faces=60, history_entries=30, manual_faces=40, rejections=80, separations=40),
-    "small": dict(faces=3_000, named_faces=600, persons=24, not_face=50, unknown_person=90,
-                  unnamed_clusters=380, photos=1_700, rename_candidates=300, alias_photos=40,
-                  foreign_faces=20, history_entries=12, manual_faces=10, rejections=16, separations=10),
+    "large": dict(
+        faces=160_000,
+        named_faces=30_000,
+        persons=60,
+        not_face=3_000,
+        unknown_person=5_000,
+        unnamed_clusters=20_000,
+        photos=90_000,
+        rename_candidates=16_000,
+        alias_photos=1_500,
+        foreign_faces=300,
+        history_entries=50,
+        manual_faces=200,
+        rejections=600,
+        separations=200,
+    ),
+    "medium": dict(
+        faces=16_000,
+        named_faces=3_000,
+        persons=60,
+        not_face=300,
+        unknown_person=500,
+        unnamed_clusters=2_000,
+        photos=9_000,
+        rename_candidates=1_600,
+        alias_photos=150,
+        foreign_faces=60,
+        history_entries=30,
+        manual_faces=40,
+        rejections=80,
+        separations=40,
+    ),
+    "small": dict(
+        faces=3_000,
+        named_faces=600,
+        persons=24,
+        not_face=50,
+        unknown_person=90,
+        unnamed_clusters=380,
+        photos=1_700,
+        rename_candidates=300,
+        alias_photos=40,
+        foreign_faces=20,
+        history_entries=12,
+        manual_faces=10,
+        rejections=16,
+        separations=10,
+    ),
 }
 HARD_SHAPES = dict(
-    difficulty="hard", person_alpha=1.15, subgroup_mean=3.5,
+    difficulty="hard",
+    person_alpha=1.15,
+    subgroup_mean=3.5,
     fractions={"1": 0.52, "2": 0.22, "3": 0.12, "4-10": 0.083, "11-100": 0.054, ">100": 0.003},
-    lookalike_share=0.06, lookalike_gap=(0.25, 0.45), sigma_range=(0.45, 0.72), noisy_share=0.10,
-    noisy_sigma=(0.85, 1.2), tau_range=(0.30, 0.55), drift_share=0.2, low_quality_share=0.08,
+    lookalike_share=0.06,
+    lookalike_gap=(0.25, 0.45),
+    sigma_range=(0.45, 0.72),
+    noisy_share=0.10,
+    noisy_sigma=(0.85, 1.2),
+    tau_range=(0.30, 0.55),
+    drift_share=0.2,
+    low_quality_share=0.08,
     mixed_fraction=(0.15, 0.35),
 )
 
@@ -286,7 +427,9 @@ def person_names(count: int) -> list[str]:
     names = list(PERSON_NAMES[:count])
     index = 0
     while len(names) < count:
-        candidate = f"{EXTRA_FIRST[index % len(EXTRA_FIRST)]} {EXTRA_LAST[(index // len(EXTRA_FIRST)) % len(EXTRA_LAST)]}"
+        candidate = (
+            f"{EXTRA_FIRST[index % len(EXTRA_FIRST)]} {EXTRA_LAST[(index // len(EXTRA_FIRST)) % len(EXTRA_LAST)]}"
+        )
         rounds = index // (len(EXTRA_FIRST) * len(EXTRA_LAST))
         if rounds:  # every combination is taken: number the next round
             candidate = f"{candidate} {rounds + 1}"
@@ -297,6 +440,7 @@ def person_names(count: int) -> list[str]:
 
 
 # ---------------------------------------------------------------- structure
+
 
 def split_total(rng, total: int, parts: int, sigma: float):
     """Split ``total`` into ``parts`` positive integers with a heavy tail."""
@@ -317,11 +461,15 @@ def unnamed_cluster_sizes(rng, n_clusters: int, fractions: dict, total_faces: in
     counts[0] += max(0, n_clusters - counts.sum())
     smallest = int(counts @ np.array([1, 2, 3, 4, 11, 101]))
     if smallest > total_faces:
-        raise SystemExit(f"The group size shares need at least {smallest} unnamed faces, but the library has "
-                         f"{total_faces}: lower the large-group shares or the number of unnamed groups.")
+        raise SystemExit(
+            f"The group size shares need at least {smallest} unnamed faces, but the library has "
+            f"{total_faces}: lower the large-group shares or the number of unnamed groups."
+        )
     middle = np.arange(4, 11)
     parts = [
-        np.full(counts[0], 1), np.full(counts[1], 2), np.full(counts[2], 3),
+        np.full(counts[0], 1),
+        np.full(counts[1], 2),
+        np.full(counts[2], 3),
         rng.choice(middle, counts[3], p=(1 / middle) / (1 / middle).sum()),
         np.clip(np.exp(rng.uniform(math.log(11), math.log(101), counts[4])).astype(int), 11, 100),
         np.maximum(101, np.exp(rng.uniform(math.log(101), math.log(2500), counts[5])).astype(int)),
@@ -420,7 +568,11 @@ def build_structure(cfg: Config, rng) -> Structure:
         return len(ident_person) - 1
 
     def add(kind, owner, ident, size, is_foreign=False):
-        kinds.append(kind); owners.append(owner); idents.append(ident); sizes.append(int(size)); foreign_flag.append(is_foreign)
+        kinds.append(kind)
+        owners.append(owner)
+        idents.append(ident)
+        sizes.append(int(size))
+        foreign_flag.append(is_foreign)
 
     for person in range(persons):
         mean = max(1.5, cfg.subgroup_mean * rng.uniform(0.6, 1.4))
@@ -446,7 +598,9 @@ def build_structure(cfg: Config, rng) -> Structure:
 
     # Unnamed active groups: some belong to the named persons, the rest to strangers.
     sizes_unnamed = unnamed_cluster_sizes(rng, cfg.unnamed_clusters, cfg.fractions, cfg.unnamed_faces)
-    chance = np.where(sizes_unnamed <= 3, 0.12, np.where(sizes_unnamed <= 10, 0.35, np.where(sizes_unnamed <= 100, 0.5, 0.75)))
+    chance = np.where(
+        sizes_unnamed <= 3, 0.12, np.where(sizes_unnamed <= 10, 0.35, np.where(sizes_unnamed <= 100, 0.5, 0.75))
+    )
     for size, named in zip(sizes_unnamed, rng.random(len(sizes_unnamed)) < chance):
         if named:
             person = int(rng.choice(persons, p=weights))
@@ -460,7 +614,7 @@ def build_structure(cfg: Config, rng) -> Structure:
         ident = new_ident()
         if rng.random() < cfg.lookalike_share:
             lookalike_of[ident] = int(rng.choice(persons, p=weights))
-        for slot in stranger_slots[position: position + chunk]:
+        for slot in stranger_slots[position : position + chunk]:
             idents[slot] = ident
         position += chunk
 
@@ -478,7 +632,8 @@ def build_structure(cfg: Config, rng) -> Structure:
     for size in archived_sizes(cfg.not_face, ((1, 2, 4), (0.7, 0.2, 0.1))):
         add(KIND_NOT_FACE, -1, new_ident(), size)
 
-    kinds_arr = np.array(kinds); sizes_arr = np.array(sizes, dtype=np.int64)
+    kinds_arr = np.array(kinds)
+    sizes_arr = np.array(sizes, dtype=np.int64)
     sigma = rng.uniform(*cfg.sigma_range, len(kinds))
     if cfg.shaped:
         noisy = rng.random(len(kinds)) < cfg.noisy_share
@@ -489,10 +644,21 @@ def build_structure(cfg: Config, rng) -> Structure:
     sigma[kinds_arr == KIND_NOT_FACE] = rng.uniform(0.9, 1.3, int((kinds_arr == KIND_NOT_FACE).sum()))
     tau = rng.uniform(*cfg.tau_range, len(kinds))
     plan = Structure(
-        names=person_names(persons), n_idents=len(ident_person), ident_person=ident_person, lookalike_of=lookalike_of,
-        cl_kind=kinds_arr, cl_person=np.array(owners), cl_ident=np.array(idents), cl_size=sizes_arr, cl_sigma=sigma,
-        cl_tau=tau, cl_foreign=np.array(foreign_flag), face_cluster=np.repeat(np.arange(len(kinds)), sizes_arr),
-        foreign_clusters=foreign_clusters, outlier_person=0, person_face_counts=n_named,
+        names=person_names(persons),
+        n_idents=len(ident_person),
+        ident_person=ident_person,
+        lookalike_of=lookalike_of,
+        cl_kind=kinds_arr,
+        cl_person=np.array(owners),
+        cl_ident=np.array(idents),
+        cl_size=sizes_arr,
+        cl_sigma=sigma,
+        cl_tau=tau,
+        cl_foreign=np.array(foreign_flag),
+        face_cluster=np.repeat(np.arange(len(kinds)), sizes_arr),
+        foreign_clusters=foreign_clusters,
+        outlier_person=0,
+        person_face_counts=n_named,
     )
     plan.face_ident = plan.cl_ident[plan.face_cluster].copy()
     plan.mixed_faces = np.zeros(len(plan.face_cluster), dtype=bool)
@@ -505,7 +671,10 @@ def add_hard_shapes(cfg: Config, rng, plan: Structure, weights) -> None:
     """Relatives and twins among named persons, drift, duplicated and merged persons, mixed named groups."""
     persons = cfg.persons
     order = [int(p) for p in rng.permutation(np.arange(1, persons))]  # person 0 keeps its foreign groups
-    for kind, pairs, gap in (("twin", cfg.twin_pairs, cfg.twin_gap), ("relative", cfg.relative_pairs, cfg.relative_gap)):
+    for kind, pairs, gap in (
+        ("twin", cfg.twin_pairs, cfg.twin_gap),
+        ("relative", cfg.relative_pairs, cfg.relative_gap),
+    ):
         for _ in range(pairs):
             if len(order) < 2:
                 break
@@ -550,7 +719,7 @@ def add_hard_shapes(cfg: Config, rng, plan: Structure, weights) -> None:
 def near(rng, center, gap):
     """A unit vector whose cosine distance to ``center`` is ``gap``."""
     mix = 1.0 - gap
-    return unit(mix * center + math.sqrt(1 - mix ** 2) * unit(rng.standard_normal(DIM).astype(np.float32)))
+    return unit(mix * center + math.sqrt(1 - mix**2) * unit(rng.standard_normal(DIM).astype(np.float32)))
 
 
 def build_vectors(cfg: Config, rng, plan: Structure):
@@ -571,7 +740,9 @@ def build_vectors(cfg: Config, rng, plan: Structure):
         distance = rng.uniform(*cfg.drift_distance)
         direction = unit(rng.standard_normal(DIM).astype(np.float32))
         progress = rng.random(len(groups))[:, None].astype(np.float32)
-        cluster_base[groups] = unit(centers[ident] * (1 - distance) + direction * math.sqrt(2 * distance - distance ** 2) * progress)
+        cluster_base[groups] = unit(
+            centers[ident] * (1 - distance) + direction * math.sqrt(2 * distance - distance**2) * progress
+        )
     offsets = unit(rng.standard_normal((len(plan.cl_kind), DIM), dtype=np.float32))
     cluster_centers = unit(cluster_base + plan.cl_tau[:, None].astype(np.float32) * offsets).astype(np.float32)
     del offsets, cluster_base
@@ -586,8 +757,11 @@ def build_vectors(cfg: Config, rng, plan: Structure):
     mixed = np.flatnonzero(plan.mixed_faces)
     if len(mixed):  # foreign faces inside a named group: their own identity, the group's spread
         owner = plan.face_cluster[mixed]
-        base = unit(centers[plan.face_ident[mixed]] + plan.cl_tau[owner][:, None].astype(np.float32)
-                    * unit(rng.standard_normal((len(mixed), DIM), dtype=np.float32)))
+        base = unit(
+            centers[plan.face_ident[mixed]]
+            + plan.cl_tau[owner][:, None].astype(np.float32)
+            * unit(rng.standard_normal((len(mixed), DIM), dtype=np.float32))
+        )
         noise = unit(rng.standard_normal((len(mixed), DIM), dtype=np.float32))
         vectors[mixed] = unit(base + noise * plan.cl_sigma[owner][:, None].astype(np.float32))
     low_quality = np.zeros(faces, dtype=bool)
@@ -607,7 +781,7 @@ def build_vectors(cfg: Config, rng, plan: Structure):
             if starts[base + index]:
                 length = min(size - index, int(rng.integers(2, 7)))
                 # A burst copies its first face: it never spans a foreign face of a mixed group.
-                if length >= 2 and not plan.mixed_faces[base + index: base + index + length].any():
+                if length >= 2 and not plan.mixed_faces[base + index : base + index + length].any():
                     members = np.arange(base + index, base + index + length)
                     burst_of[members] = len(bursts)
                     bursts.append(members)
@@ -625,6 +799,7 @@ def build_vectors(cfg: Config, rng, plan: Structure):
 
 
 # ------------------------------------------------------------------- photos
+
 
 def pack(rng, queue: deque, ident, sampler, extra_pool: deque | None = None, extra_chance: float = 0.0):
     """Group faces into photos; one photo never holds two faces of one identity."""
@@ -669,9 +844,15 @@ def build_photos(cfg: Config, rng, plan: Structure, bursts):
     named = deque(int(f) for f in rng.permutation(np.flatnonzero((face_kind == KIND_NAMED) & ~in_burst)))
     others = [int(f) for f in rng.permutation(np.flatnonzero((face_kind != KIND_NAMED) & ~in_burst))]
     named_sizes = rng.choice([1, 2, 3, 4], size=len(named) + 1, p=[0.80, 0.14, 0.04, 0.02])
-    cursor = iter(range(10 ** 9))
-    named_photos = pack(rng, named, face_ident, lambda: int(named_sizes[next(cursor) % len(named_sizes)]),
-                        deque(others), extra_chance=0.18)
+    cursor = iter(range(10**9))
+    named_photos = pack(
+        rng,
+        named,
+        face_ident,
+        lambda: int(named_sizes[next(cursor) % len(named_sizes)]),
+        deque(others),
+        extra_chance=0.18,
+    )
     used = {face for photo in named_photos for face in photo}
     remaining = [face for face in others if face not in used]
     empties = int(round(cfg.photos * cfg.empty_photo_share))
@@ -679,7 +860,7 @@ def build_photos(cfg: Config, rng, plan: Structure, bursts):
     target = max(1, cfg.photos - empties - burst_photos - len(named_photos))
     mean, other_photos = max(1.0, len(remaining) / target), []
     for _ in range(6):  # tune the group size so the photo total matches the target
-        trial = np.random.default_rng(int(rng.integers(2 ** 31)))
+        trial = np.random.default_rng(int(rng.integers(2**31)))
         probability = 1.0 / mean
         other_photos = pack(rng, deque(remaining), face_ident, lambda: min(12, int(trial.geometric(probability))))
         if abs(len(other_photos) - target) <= max(3, target * 0.01):
@@ -704,7 +885,9 @@ def layout_photos(cfg: Config, rng, plan: Structure, units, root: Path):
     events, taken = [], set()
     for index in range(n_events):
         year = int(rng.choice(years, p=year_weights))
-        day = datetime(year, 1, 1, 8) + timedelta(days=int(rng.integers(0, 300 if year == 2026 else 364)), hours=int(rng.integers(0, 11)))
+        day = datetime(year, 1, 1, 8) + timedelta(
+            days=int(rng.integers(0, 300 if year == 2026 else 364)), hours=int(rng.integers(0, 11))
+        )
         title = EVENT_TITLES[int(rng.integers(len(EVENT_TITLES)))]
         relative = f"{year}/{day:%Y-%m} {title}"
         while relative in taken:
@@ -716,8 +899,15 @@ def layout_photos(cfg: Config, rng, plan: Structure, units, root: Path):
         if rng.random() < gps_events:
             latitude, longitude = CITIES[int(rng.integers(len(CITIES)))]
             gps = (latitude + float(rng.normal(0, 0.05)), longitude + float(rng.normal(0, 0.05)))
-        events.append({"dir": relative, "start": day, "gps": gps, "style": int(rng.integers(3)),
-                       "counter": int(rng.integers(1, 8000))})
+        events.append(
+            {
+                "dir": relative,
+                "start": day,
+                "gps": gps,
+                "style": int(rng.integers(3)),
+                "counter": int(rng.integers(1, 8000)),
+            }
+        )
     photos = []
     for event_index in rng.permutation(n_events):
         event = events[event_index]
@@ -735,11 +925,19 @@ def layout_photos(cfg: Config, rng, plan: Structure, units, root: Path):
                 counter += 1
                 style = event["style"]
                 stem = {0: f"IMG_{counter:04d}", 1: f"DSC_{counter:04d}", 2: f"{clock:%Y%m%d_%H%M%S}"}[style]
-                photos.append({
-                    "faces": faces, "event": event, "time": clock, "dated": dated, "stem": stem,
-                    "series": series if burst else None, "ext": ".JPG" if style == 1 else ".jpg",
-                    "renamed": None, "alias": False,
-                })
+                photos.append(
+                    {
+                        "faces": faces,
+                        "event": event,
+                        "time": clock,
+                        "dated": dated,
+                        "stem": stem,
+                        "series": series if burst else None,
+                        "ext": ".JPG" if style == 1 else ".jpg",
+                        "renamed": None,
+                        "alias": False,
+                    }
+                )
             series += 1
     return photos
 
@@ -748,12 +946,20 @@ def face_box(rng, count: int, slot: int):
     """A face box inside the tiny photo; several faces use separate grid cells."""
     if count == 1:
         side = int(rng.integers(36, 80)) if rng.random() > 0.04 else int(rng.integers(17, 22))
-        return (int(rng.integers(4, IMAGE_WIDTH - side - 4)), int(rng.integers(4, IMAGE_HEIGHT - int(side * 1.2) - 4)),
-                side, int(side * 1.2))
+        return (
+            int(rng.integers(4, IMAGE_WIDTH - side - 4)),
+            int(rng.integers(4, IMAGE_HEIGHT - int(side * 1.2) - 4)),
+            side,
+            int(side * 1.2),
+        )
     column, row = slot % 4, (slot // 4) % 3
     side = int(rng.integers(24, 31)) if rng.random() > 0.04 else int(rng.integers(16, 21))
-    return (column * 40 + int(rng.integers(2, 40 - side - 1)), row * 40 + int(rng.integers(0, 40 - int(side * 1.2))),
-            side, int(side * 1.2))
+    return (
+        column * 40 + int(rng.integers(2, 40 - side - 1)),
+        row * 40 + int(rng.integers(0, 40 - int(side * 1.2))),
+        side,
+        int(side * 1.2),
+    )
 
 
 def place_boxes(rng, photos, face_count):
@@ -768,7 +974,12 @@ def place_boxes(rng, photos, face_count):
             if series in anchors:
                 x, y, w, h = anchors[series]
                 jitter = rng.integers(-2, 3, 2)
-                box[face] = (min(max(1, x + jitter[0]), IMAGE_WIDTH - w - 1), min(max(1, y + jitter[1]), IMAGE_HEIGHT - h - 1), w, h)
+                box[face] = (
+                    min(max(1, x + jitter[0]), IMAGE_WIDTH - w - 1),
+                    min(max(1, y + jitter[1]), IMAGE_HEIGHT - h - 1),
+                    w,
+                    h,
+                )
             else:
                 box[face] = face_box(rng, len(faces), int(slots[position]))
                 if series is not None:
@@ -777,6 +988,7 @@ def place_boxes(rng, photos, face_count):
 
 
 # --------------------------------------------------------------- photo files
+
 
 def _render(job):
     """Write one tiny JPEG with unique pixels and report its identity (runs in a worker)."""
@@ -812,15 +1024,16 @@ def render_files(jobs, workers: int):
         return pool.map(_render, jobs, chunksize=256)
 
 
-
-
 # ----------------------------------------------------------------- database
+
 
 def iso_naive(moment: datetime) -> str:
     return moment.replace(tzinfo=None).isoformat(timespec="seconds")
 
 
-def compute_suggestions(rng, plan: Structure, vectors, cluster_first, face_id_of, cluster_id_of, capture_row, profile, generation):
+def compute_suggestions(
+    rng, plan: Structure, vectors, cluster_first, face_id_of, cluster_id_of, capture_row, profile, generation
+):
     """Person suggestions for unnamed groups of named persons, scored like the app scores them."""
     from backend.services.capture_evidence import capture_evidence, distinct_capture_indexes
 
@@ -878,8 +1091,10 @@ def compute_suggestions(rng, plan: Structure, vectors, cluster_first, face_id_of
                 evidence = capture_evidence(capture_row[face])
                 close_enough = all(float(vectors[f] @ vectors[face]) >= 0.78 for f in supported)
                 # A reference must be a different capture than every target and than the other reference.
-                distinct = all(len(list(distinct_capture_indexes([evidence, other]))) == 2
-                               for other in [*captures, *(capture_evidence(capture_row[r]) for r in references)])
+                distinct = all(
+                    len(list(distinct_capture_indexes([evidence, other]))) == 2
+                    for other in [*captures, *(capture_evidence(capture_row[r]) for r in references)]
+                )
                 if close_enough and distinct:
                     references.append(face)
                 if len(references) == 2:
@@ -894,11 +1109,25 @@ def compute_suggestions(rng, plan: Structure, vectors, cluster_first, face_id_of
         score = 0.40 * ratio + 0.25 * distance_quality + 0.35 * margin_quality
         status = "dismissed" if rng.random() < 0.03 else "pending"
         token = hashlib.sha256(f"{generation}:{cluster}:{person}".encode()).hexdigest()[:32]
-        rows.append((
-            int(cluster_id_of[cluster]), person + 1, float(score), distance, margin, len(supported), size, float(ratio),
-            status, json.dumps(sorted(int(face_id_of[f]) for f in supported)),
-            json.dumps(sorted(int(face_id_of[f]) for f in references)), kind, int(independent), generation, token,
-        ))
+        rows.append(
+            (
+                int(cluster_id_of[cluster]),
+                person + 1,
+                float(score),
+                distance,
+                margin,
+                len(supported),
+                size,
+                float(ratio),
+                status,
+                json.dumps(sorted(int(face_id_of[f]) for f in supported)),
+                json.dumps(sorted(int(face_id_of[f]) for f in references)),
+                kind,
+                int(independent),
+                generation,
+                token,
+            )
+        )
     return rows
 
 
@@ -915,8 +1144,10 @@ def write_history(cur, rng, cfg: Config, plan: Structure, face_id_of, cluster_id
         "mark_not_face": np.flatnonzero(plan.cl_kind == KIND_NOT_FACE),
         "mark_unknown_person": np.flatnonzero(plan.cl_kind == KIND_UNKNOWN),
         # Only persons who still have a named group can have given a face away.
-        "move_to_unnamed": np.flatnonzero((plan.cl_kind == KIND_UNNAMED) & np.isin(
-            plan.cl_person, np.unique(plan.cl_person[plan.cl_kind == KIND_NAMED]))),
+        "move_to_unnamed": np.flatnonzero(
+            (plan.cl_kind == KIND_UNNAMED)
+            & np.isin(plan.cl_person, np.unique(plan.cl_person[plan.cl_kind == KIND_NAMED]))
+        ),
     }
     actions = rng.choice(list(pools), size=cfg.history_entries, p=[0.55, 0.12, 0.13, 0.20])
     cluster_counter = next_cluster_id
@@ -932,21 +1163,50 @@ def write_history(cur, rng, cfg: Config, plan: Structure, face_id_of, cluster_id
             earlier = dict(state)
             if action == "move_to_unnamed":
                 person = int(plan.cl_person[cluster])
-                donor = next((int(c) for c in rng.permutation(np.flatnonzero((plan.cl_person == person) & (plan.cl_kind == KIND_NAMED)))[:1]), None)
-                earlier.update(cluster_id=int(cluster_id_of[donor]), cluster_label=None, person_id=person + 1,
-                               person_name=plan.names[person], review_status="active")
+                donor = next(
+                    (
+                        int(c)
+                        for c in rng.permutation(
+                            np.flatnonzero((plan.cl_person == person) & (plan.cl_kind == KIND_NAMED))
+                        )[:1]
+                    ),
+                    None,
+                )
+                earlier.update(
+                    cluster_id=int(cluster_id_of[donor]),
+                    cluster_label=None,
+                    person_id=person + 1,
+                    person_name=plan.names[person],
+                    review_status="active",
+                )
             else:
-                earlier.update(cluster_id=cluster_counter, cluster_label=None, person_id=None, person_name=None,
-                               review_status="active", provenance=None, trusted_person_id=None)
+                earlier.update(
+                    cluster_id=cluster_counter,
+                    cluster_label=None,
+                    person_id=None,
+                    person_name=None,
+                    review_status="active",
+                    provenance=None,
+                    trusted_person_id=None,
+                )
             before.append(earlier)
         cluster_counter += 1
         person_name = after[0]["person_name"] if action == "assign_person" else None
-        created = (NOW - timedelta(hours=len(actions) - index, minutes=int(rng.integers(0, 50)))).isoformat(timespec="seconds")
+        created = (NOW - timedelta(hours=len(actions) - index, minutes=int(rng.integers(0, 50)))).isoformat(
+            timespec="seconds"
+        )
         cur.execute(
             """INSERT INTO face_action_history (id, action, person_name, face_count, created_at, before_state, after_state)
                VALUES (?, ?, ?, ?, ?, ?, ?)""",
-            (hashlib.sha256(f"history:{index}:{cluster}".encode()).hexdigest()[:32], str(action), person_name,
-             len(face_ids), created, json.dumps(before, separators=(",", ":")), json.dumps(after, separators=(",", ":"))),
+            (
+                hashlib.sha256(f"history:{index}:{cluster}".encode()).hexdigest()[:32],
+                str(action),
+                person_name,
+                len(face_ids),
+                created,
+                json.dumps(before, separators=(",", ":")),
+                json.dumps(after, separators=(",", ":")),
+            ),
         )
         cur.executemany("INSERT OR IGNORE INTO face_action_watch(face_id) VALUES (?)", ((fid,) for fid in face_ids))
     count = cur.execute("SELECT COUNT(*) FROM face_action_history").fetchone()[0]
@@ -960,21 +1220,41 @@ def main() -> int:
     parser.add_argument("--size", choices=sorted(PRESETS), default="small")
     parser.add_argument("--seed", type=int, default=20260101)
     parser.add_argument("--profile", type=Path, help="JSON from scripts/library-profile.py (aggregates only)")
-    parser.add_argument("--legacy-recipe", action="store_true",
-                        help="record the previous clustering recipe so the app runs its one-time regroup")
-    parser.add_argument("--stale-suggestions", action="store_true",
-                        help="leave person suggestions unpublished so the app computes them at startup")
-    parser.add_argument("--force", action="store_true",
-                        help="replace a library this tool generated earlier (never touches other libraries)")
-    parser.add_argument("--image-scale", type=int, default=1,
-                        help="multiply the 160x120 photo size (e.g. 10 renders 1600x1200 files for realistic decode cost)")
+    parser.add_argument(
+        "--legacy-recipe",
+        action="store_true",
+        help="record the previous clustering recipe so the app runs its one-time regroup",
+    )
+    parser.add_argument(
+        "--stale-suggestions",
+        action="store_true",
+        help="leave person suggestions unpublished so the app computes them at startup",
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="replace a library this tool generated earlier (never touches other libraries)",
+    )
+    parser.add_argument(
+        "--image-scale",
+        type=int,
+        default=1,
+        help="multiply the 160x120 photo size (e.g. 10 renders 1600x1200 files for realistic decode cost)",
+    )
     parser.add_argument("--workers", type=int, default=min(4, os.cpu_count() or 1))
-    parser.add_argument("--shapes", type=Path,
-                        help="JSON object of Config fields to override (a scenario: e.g. named_cap, persons); "
-                             "writes truth.npz like --difficulty hard")
-    parser.add_argument("--difficulty", choices=("normal", "hard"), default="normal",
-                        help="hard: more persons, relatives and twins, drift, look-alikes, low-quality faces, mixed "
-                             "groups and a heavier size tail; writes truth.npz with each face's real identity")
+    parser.add_argument(
+        "--shapes",
+        type=Path,
+        help="JSON object of Config fields to override (a scenario: e.g. named_cap, persons); "
+        "writes truth.npz like --difficulty hard",
+    )
+    parser.add_argument(
+        "--difficulty",
+        choices=("normal", "hard"),
+        default="normal",
+        help="hard: more persons, relatives and twins, drift, look-alikes, low-quality faces, mixed "
+        "groups and a heavier size tail; writes truth.npz with each face's real identity",
+    )
     args = parser.parse_args()
     scale = max(1, args.image_scale)
 
@@ -985,8 +1265,12 @@ def main() -> int:
             raise SystemExit(f"{database} exists and was not generated by this tool; refusing to touch it.")
         if not args.force:
             raise SystemExit(f"{database} exists; pass --force to replace the generated library in {root}.")
-        for stale in (*root.glob("database.sqlite*"), root / "ui-preferences.sqlite", root / "scale-library.json",
-                      root / "truth.npz"):
+        for stale in (
+            *root.glob("database.sqlite*"),
+            root / "ui-preferences.sqlite",
+            root / "scale-library.json",
+            root / "truth.npz",
+        ):
             stale.unlink(missing_ok=True)
         shutil.rmtree(root / "photos", ignore_errors=True)
         shutil.rmtree(root / "pre-migration-backups", ignore_errors=True)
@@ -1008,7 +1292,9 @@ def main() -> int:
     cfg = resolve_config(args.size, profile, args.difficulty)
     if args.shapes:
         apply_shapes(cfg, json.loads(args.shapes.read_text(encoding="utf-8")))
-    structure_rng, vector_rng, photo_rng, misc_rng = (np.random.default_rng(s) for s in np.random.SeedSequence(args.seed).spawn(4))
+    structure_rng, vector_rng, photo_rng, misc_rng = (
+        np.random.default_rng(s) for s in np.random.SeedSequence(args.seed).spawn(4)
+    )
 
     plan = build_structure(cfg, structure_rng)
     lap("structure")
@@ -1065,9 +1351,17 @@ def main() -> int:
         photo["filename"] = photo["stem"] + photo["ext"]
         photo["path"] = str(directory / photo["filename"])
         moment = photo["time"].replace(tzinfo=timezone.utc)
-        jobs.append((photo["path"], args.seed * 1_000_003 + index, [tuple(int(v) for v in box[f]) for f in photo["faces"]],
-                     int(moment.timestamp()) * 1_000_000_000, scale))
+        jobs.append(
+            (
+                photo["path"],
+                args.seed * 1_000_003 + index,
+                [tuple(int(v) for v in box[f]) for f in photo["faces"]],
+                int(moment.timestamp()) * 1_000_000_000,
+                scale,
+            )
+        )
     from backend.db import schema  # noqa: E402  (data directory is set above)
+
     schema.init_db()
     lap("setup")
     results = render_files(jobs, max(1, args.workers))
@@ -1092,7 +1386,6 @@ def main() -> int:
     cluster_first = np.concatenate([[0], np.cumsum(plan.cl_size)[:-1]])
 
     # Per-photo database rows.
-    gps_for = {}
     image_rows, location_rows, alias_rows = [], [], []
     capture_of_photo = []
     for index, photo in enumerate(photos):
@@ -1112,21 +1405,79 @@ def main() -> int:
             else:
                 source = "local"
         image_id = index + 1
-        image_rows.append((image_id, photo["path"], photo["directory"], photo["filename"], digest, visual, NOW_TEXT,
-                           IMAGE_WIDTH * scale, IMAGE_HEIGHT * scale, 1, lat, lon, captured, captured_utc, source, scanned))
+        image_rows.append(
+            (
+                image_id,
+                photo["path"],
+                photo["directory"],
+                photo["filename"],
+                digest,
+                visual,
+                NOW_TEXT,
+                IMAGE_WIDTH * scale,
+                IMAGE_HEIGHT * scale,
+                1,
+                lat,
+                lon,
+                captured,
+                captured_utc,
+                source,
+                scanned,
+            )
+        )
         created = datetime.fromtimestamp(mtime_ns / 1e9, timezone.utc).isoformat()
         keys = location_search_keys(photo["path"], photo["filename"])
-        location_rows.append((image_id, image_id, photo["path"], photo["directory"], photo["filename"], created, size,
-                              mtime_ns, device, inode, ctime_ns, digest, photo["renamed"], *keys))
-        capture_of_photo.append({"image_id": image_id, "content_hash": digest, "visual_hash": visual,
-                                 "directory": photo["directory"], "captured_at": captured,
-                                 "captured_at_utc": captured_utc, "capture_time_source": source})
+        location_rows.append(
+            (
+                image_id,
+                image_id,
+                photo["path"],
+                photo["directory"],
+                photo["filename"],
+                created,
+                size,
+                mtime_ns,
+                device,
+                inode,
+                ctime_ns,
+                digest,
+                photo["renamed"],
+                *keys,
+            )
+        )
+        capture_of_photo.append(
+            {
+                "image_id": image_id,
+                "content_hash": digest,
+                "visual_hash": visual,
+                "directory": photo["directory"],
+                "captured_at": captured,
+                "captured_at_utc": captured_utc,
+                "capture_time_source": source,
+            }
+        )
         if photo["alias"]:
             alias_dir = str(alias_root / photo["event"]["dir"])
             alias_path = str(Path(alias_dir) / photo["filename"])
             alias_keys = location_search_keys(alias_path, photo["filename"])
-            alias_rows.append((image_id, alias_path, alias_dir, photo["filename"], created, size, mtime_ns, device, inode,
-                               ctime_ns, digest, photo["renamed"], *alias_keys))
+            alias_rows.append(
+                (
+                    image_id,
+                    alias_path,
+                    alias_dir,
+                    photo["filename"],
+                    created,
+                    size,
+                    mtime_ns,
+                    device,
+                    inode,
+                    ctime_ns,
+                    digest,
+                    photo["renamed"],
+                    *alias_keys,
+                )
+            )
+
     class CaptureLookup(dict):
         def __missing__(self, face):
             return capture_of_photo[int(photo_of_face[face])]
@@ -1143,34 +1494,58 @@ def main() -> int:
     sync_person_name_parts(cur)
     cluster_rows = sorted(
         (int(cluster_id_of[c]), None, int(plan.cl_person[c]) + 1 if plan.cl_kind[c] == KIND_NAMED else None)
-        for c in range(len(plan.cl_kind)))
+        for c in range(len(plan.cl_kind))
+    )
     cur.executemany("INSERT INTO cluster(id, label, person_id) VALUES (?, ?, ?)", cluster_rows)
     cur.executemany(
         """INSERT INTO image(id, path, directory, filename, content_hash, visual_hash, processed_at, raw_width, raw_height,
            exif_orientation, latitude, longitude, captured_at, captured_at_utc, capture_time_source, metadata_scanned_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", image_rows)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        image_rows,
+    )
     cur.executemany(
         """INSERT INTO image_location(id, image_id, path, directory, filename, created_at, file_size, modified_at_ns,
            file_device, file_inode, file_changed_at_ns, content_hash, person_name_suffix, search_filename_key, search_path_key)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", location_rows)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        location_rows,
+    )
     cur.executemany(
         """INSERT INTO image_location(image_id, path, directory, filename, created_at, file_size, modified_at_ns,
            file_device, file_inode, file_changed_at_ns, content_hash, person_name_suffix, search_filename_key, search_path_key)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", alias_rows)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        alias_rows,
+    )
 
-    manual = set(int(f) for f in misc_rng.choice(np.flatnonzero(face_kind <= KIND_UNNAMED), size=min(cfg.manual_faces, faces), replace=False))
+    manual = set(
+        int(f)
+        for f in misc_rng.choice(
+            np.flatnonzero(face_kind <= KIND_UNNAMED), size=min(cfg.manual_faces, faces), replace=False
+        )
+    )
 
     def face_rows():
         for face in sequence:
             x, y, w, h = box[face]
-            yield (int(face_id_of[face]), int(photo_of_face[face]) + 1, float(x * scale), float(y * scale),
-                   float(w * scale), float(h * scale),
-                   int(cluster_id_of[face_cluster[face]]), STATUS_BY_KIND[int(face_kind[face])], vectors[face].tobytes(),
-                   "limited_v1" if min(w, h) < 24 else None, 1 if face in manual else 0, CANONICAL_EMBEDDING_SPACE)
+            yield (
+                int(face_id_of[face]),
+                int(photo_of_face[face]) + 1,
+                float(x * scale),
+                float(y * scale),
+                float(w * scale),
+                float(h * scale),
+                int(cluster_id_of[face_cluster[face]]),
+                STATUS_BY_KIND[int(face_kind[face])],
+                vectors[face].tobytes(),
+                "limited_v1" if min(w, h) < 24 else None,
+                1 if face in manual else 0,
+                CANONICAL_EMBEDDING_SPACE,
+            )
 
     cur.executemany(
         """INSERT INTO face(id, image_id, bbox_x, bbox_y, bbox_w, bbox_h, cluster_id, review_status, embedding,
-           comparison_quality, is_manual, embedding_space) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", face_rows())
+           comparison_quality, is_manual, embedding_space) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        face_rows(),
+    )
     lap("insert_faces")
 
     named_faces = np.flatnonzero(face_kind == KIND_NAMED)
@@ -1183,7 +1558,9 @@ def main() -> int:
         if cfg.shaped and (plan.cl_foreign[face_cluster[face]] or plan.mixed_faces[face]):
             trusted = None  # nobody confirms a stranger's face as an example on purpose
         meta.append((int(face_id_of[face]), provenance, trusted))
-    cur.executemany("INSERT INTO face_assignment_metadata(face_id, provenance, trusted_person_id) VALUES (?, ?, ?)", meta)
+    cur.executemany(
+        "INSERT INTO face_assignment_metadata(face_id, provenance, trusted_person_id) VALUES (?, ?, ?)", meta
+    )
 
     # Rejections (look-alike strangers are not the person they resemble), dismissals, separations.
     rejections = set()
@@ -1198,35 +1575,72 @@ def main() -> int:
         rejections.add((int(face_id_of[face]), int(misc_rng.integers(1, cfg.persons + 1))))
     cur.executemany("INSERT OR IGNORE INTO face_person_rejection(face_id, person_id) VALUES (?, ?)", sorted(rejections))
     named_identity = np.flatnonzero((face_kind == KIND_UNNAMED) & (plan.cl_person[face_cluster] >= 0))
-    dismissals = {(int(face_id_of[f]), int(plan.cl_person[face_cluster[f]]) + 1)
-                  for f in misc_rng.choice(named_identity, size=min(len(named_identity), max(1, cfg.rejections // 2)), replace=False)} if len(named_identity) else set()
-    cur.executemany("INSERT OR IGNORE INTO person_batch_dismissal(face_id, person_id) VALUES (?, ?)", sorted(dismissals))
+    dismissals = (
+        {
+            (int(face_id_of[f]), int(plan.cl_person[face_cluster[f]]) + 1)
+            for f in misc_rng.choice(
+                named_identity, size=min(len(named_identity), max(1, cfg.rejections // 2)), replace=False
+            )
+        }
+        if len(named_identity)
+        else set()
+    )
+    cur.executemany(
+        "INSERT OR IGNORE INTO person_batch_dismissal(face_id, person_id) VALUES (?, ?)", sorted(dismissals)
+    )
     separations, big = set(), np.flatnonzero((plan.cl_kind == KIND_UNNAMED) & (plan.cl_size >= 4))
     while len(separations) < cfg.separations and len(big):
         cluster = int(misc_rng.choice(big))
-        first, second = sorted(int(face_id_of[cluster_first[cluster] + int(i)]) for i in misc_rng.choice(plan.cl_size[cluster], size=2, replace=False))
+        first, second = sorted(
+            int(face_id_of[cluster_first[cluster] + int(i)])
+            for i in misc_rng.choice(plan.cl_size[cluster], size=2, replace=False)
+        )
         separations.add((first, second))
-    cur.executemany("INSERT OR IGNORE INTO face_pair_separation(first_face_id, second_face_id) VALUES (?, ?)", sorted(separations))
+    cur.executemany(
+        "INSERT OR IGNORE INTO face_pair_separation(first_face_id, second_face_id) VALUES (?, ?)", sorted(separations)
+    )
 
     favorites = misc_rng.choice(len(photos), size=min(len(photos), max(5, len(photos) // 250)), replace=False)
-    cur.executemany("INSERT INTO image_favorite(image_id, favorited_at) VALUES (?, ?)", ((int(i) + 1, NOW_TEXT) for i in favorites))
+    cur.executemany(
+        "INSERT INTO image_favorite(image_id, favorited_at) VALUES (?, ?)", ((int(i) + 1, NOW_TEXT) for i in favorites)
+    )
     lap("insert_meta")
 
     # Suggestions, history and the settings that make the library look finished.
     generation = 1
     suggestions = []
     if not args.stale_suggestions:
-        suggestions = compute_suggestions(misc_rng, plan, vectors, cluster_first, face_id_of, cluster_id_of, capture_row,
-                                          get_clustering_profile(conn), generation)
+        suggestions = compute_suggestions(
+            misc_rng,
+            plan,
+            vectors,
+            cluster_first,
+            face_id_of,
+            cluster_id_of,
+            capture_row,
+            get_clustering_profile(conn),
+            generation,
+        )
         cur.executemany(
             """INSERT INTO cluster_person_suggestion(cluster_id, person_id, confidence, best_distance, runner_up_margin,
                support_count, face_count, support_ratio, status, eligible_face_ids, reference_face_ids, proposal_kind,
                independent_capture_count, generation, snapshot_token) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            suggestions)
-        cur.execute("UPDATE person_suggestion_state SET generation = ?, processed_generation = ? WHERE id = 1", (generation, generation))
-    history_count = write_history(cur, misc_rng, cfg, plan, face_id_of, cluster_id_of, cluster_first, len(plan.cl_kind) + 1000) if cfg.history_entries else 0
+            suggestions,
+        )
+        cur.execute(
+            "UPDATE person_suggestion_state SET generation = ?, processed_generation = ? WHERE id = 1",
+            (generation, generation),
+        )
+    history_count = (
+        write_history(cur, misc_rng, cfg, plan, face_id_of, cluster_id_of, cluster_first, len(plan.cl_kind) + 1000)
+        if cfg.history_entries
+        else 0
+    )
     recipe = CLUSTERING_RECIPE_VERSION - 1 if args.legacy_recipe else CLUSTERING_RECIPE_VERSION
-    settings = [("last_seen_changelog_version", (ROOT / "VERSION").read_text().strip()), ("automatic_update_checks", "0")]
+    settings = [
+        ("last_seen_changelog_version", (ROOT / "VERSION").read_text().strip()),
+        ("automatic_update_checks", "0"),
+    ]
     if recipe >= 1:
         settings.append(("clustering_recipe", f"{recipe}:current"))
     cur.executemany("INSERT OR REPLACE INTO app_settings(key, value) VALUES (?, ?)", settings)
@@ -1234,40 +1648,63 @@ def main() -> int:
     lap("insert_derived")
 
     summary = {
-        "size": args.size, "seed": args.seed, "faces": faces,
+        "size": args.size,
+        "seed": args.seed,
+        "faces": faces,
         "named_faces": int((face_kind == KIND_NAMED).sum()),
         "unnamed_faces": int((face_kind == KIND_UNNAMED).sum()),
-        "archived_faces": {"not_face": int((face_kind == KIND_NOT_FACE).sum()), "unknown_person": int((face_kind == KIND_UNKNOWN).sum())},
-        "persons": cfg.persons, "clusters": int(len(plan.cl_kind)),
+        "archived_faces": {
+            "not_face": int((face_kind == KIND_NOT_FACE).sum()),
+            "unknown_person": int((face_kind == KIND_UNKNOWN).sum()),
+        },
+        "persons": cfg.persons,
+        "clusters": int(len(plan.cl_kind)),
         "named_clusters": int((plan.cl_kind == KIND_NAMED).sum()),
         "unnamed_clusters": int((plan.cl_kind == KIND_UNNAMED).sum()),
         "unnamed_cluster_sizes": {
-            label: int(count) for label, count in zip(CLUSTER_LABELS, np.histogram(
-                plan.cl_size[plan.cl_kind == KIND_UNNAMED], bins=[1, 2, 3, 4, 11, 101, 10 ** 9])[0])},
-        "photos": len(photos), "photo_locations": len(photos) + len(alias_rows), "alias_photos": len(alias_rows),
+            label: int(count)
+            for label, count in zip(
+                CLUSTER_LABELS,
+                np.histogram(plan.cl_size[plan.cl_kind == KIND_UNNAMED], bins=[1, 2, 3, 4, 11, 101, 10**9])[0],
+            )
+        },
+        "photos": len(photos),
+        "photo_locations": len(photos) + len(alias_rows),
+        "alias_photos": len(alias_rows),
         "photos_without_faces": sum(1 for p in photos if not p["faces"]),
-        "rename_candidates": expected_candidates, "suggestions": len(suggestions), "history_entries": history_count,
-        "recipe": f"{recipe}:current", "burst_faces": int(sum(len(b) for b in bursts)),
+        "rename_candidates": expected_candidates,
+        "suggestions": len(suggestions),
+        "history_entries": history_count,
+        "recipe": f"{recipe}:current",
+        "burst_faces": int(sum(len(b) for b in bursts)),
     }
     manifest = dict(summary)
     manifest["special"] = {
-        "outlier_person_id": 1, "outlier_cluster_ids": sorted(int(cluster_id_of[c]) for c in plan.foreign_clusters),
+        "outlier_person_id": 1,
+        "outlier_cluster_ids": sorted(int(cluster_id_of[c]) for c in plan.foreign_clusters),
         "outlier_foreign_faces": int(plan.cl_size[plan.foreign_clusters].sum()) if plan.foreign_clusters else 0,
-        "ambiguous_first_name_person_ids": [2, 3], "person_names": names,
-        "real_photo_root": str(real_root), "alias_photo_root": str(alias_root),
+        "ambiguous_first_name_person_ids": [2, 3],
+        "person_names": names,
+        "real_photo_root": str(real_root),
+        "alias_photo_root": str(alias_root),
     }
     conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     conn.close()
     from backend.services.ui_preferences import update_ui_preferences
+
     update_ui_preferences({"help_introduction_seen": True, "help_introduction_v2": "completed"})
     if cfg.shaped:
         manifest["difficulty"] = cfg.difficulty
         manifest["special"]["duplicate_person_ids"] = [[a + 1, b + 1] for a, b in plan.duplicates]
         manifest["special"]["merged_person_ids"] = [[a + 1, b + 1] for a, b in plan.merged]
         manifest["special"]["relatives"] = [
-            {"person_ids": [first + 1, second + 1], "gap": round(gap, 3), "kind": kind} for first, second, gap, kind in plan.relatives]
+            {"person_ids": [first + 1, second + 1], "gap": round(gap, 3), "kind": kind}
+            for first, second, gap, kind in plan.relatives
+        ]
         manifest["special"]["drift_person_ids"] = [ident + 1 for ident in plan.drift_idents if ident < cfg.persons]
-        manifest["special"]["mixed_cluster_ids"] = sorted({int(cluster_id_of[c]) for c in plan.face_cluster[plan.mixed_faces]})
+        manifest["special"]["mixed_cluster_ids"] = sorted(
+            {int(cluster_id_of[c]) for c in plan.face_cluster[plan.mixed_faces]}
+        )
         manifest["special"]["mixed_foreign_faces"] = int(plan.mixed_faces.sum())
         manifest["special"]["low_quality_faces"] = int(low_quality.sum())
         manifest["special"]["lookalike_identities"] = len(plan.lookalike_of)
@@ -1277,16 +1714,26 @@ def main() -> int:
         for ident, person in plan.lookalike_of.items():
             lookalike[ident] = person + 1
         np.savez_compressed(
-            root / "truth.npz", face_id=face_id_of[order], ident=plan.face_ident[order],
-            kind=face_kind[order], low_quality=low_quality[order], mixed=plan.mixed_faces[order],
+            root / "truth.npz",
+            face_id=face_id_of[order],
+            ident=plan.face_ident[order],
+            kind=face_kind[order],
+            low_quality=low_quality[order],
+            mixed=plan.mixed_faces[order],
             ident_person=np.array([p + 1 if p >= 0 else 0 for p in plan.ident_person], dtype=np.int64),
             lookalike_person=lookalike,
-            relatives=np.array([(a + 1, b + 1, round(g, 4), 1 if k == "twin" else 0) for a, b, g, k in plan.relatives]
-                               or np.zeros((0, 4)), dtype=np.float64),
+            relatives=np.array(
+                [(a + 1, b + 1, round(g, 4), 1 if k == "twin" else 0) for a, b, g, k in plan.relatives]
+                or np.zeros((0, 4)),
+                dtype=np.float64,
+            ),
             drift_person=np.array([i + 1 for i in plan.drift_idents if i < cfg.persons], dtype=np.int64),
             duplicates=np.array([(a + 1, b + 1) for a, b in plan.duplicates] or np.zeros((0, 2)), dtype=np.int64),
-            merged=np.array([(a + 1, b + 1) for a, b in plan.merged] or np.zeros((0, 2)), dtype=np.int64))
-    (root / "scale-library.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            merged=np.array([(a + 1, b + 1) for a, b in plan.merged] or np.zeros((0, 2)), dtype=np.int64),
+        )
+    (root / "scale-library.json").write_text(
+        json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
     lap("finish")
     summary["database_mb"] = round(sum(f.stat().st_size for f in root.glob("database.sqlite*")) / 1e6, 1)
     summary["seconds"] = round(time.perf_counter() - started, 1)

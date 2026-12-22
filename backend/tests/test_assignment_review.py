@@ -8,7 +8,12 @@ import numpy as np
 
 from backend.db import schema
 from backend.services import assignment_review as review
-from backend.services.assignment_review_metadata import dismiss_evidence, record_assignment_provenance, record_person_rejection, set_trusted_person
+from backend.services.assignment_review_metadata import (
+    dismiss_evidence,
+    record_assignment_provenance,
+    record_person_rejection,
+    set_trusted_person,
+)
 from backend.services.face_image_quality import LIMITED_COMPARISON_QUALITY
 
 
@@ -45,7 +50,8 @@ class AssignmentReviewTest(unittest.TestCase):
             vector = value.tobytes()
         face_id = self.conn.execute(
             """INSERT INTO face(cluster_id, image_id, embedding, bbox_x, bbox_y, bbox_w, bbox_h, review_status)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""", (cluster, photo, vector, *box, status),
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (cluster, photo, vector, *box, status),
         ).lastrowid
         if trusted is not None:
             record_assignment_provenance(self.conn, [face_id], "accepted")
@@ -146,7 +152,7 @@ class AssignmentReviewTest(unittest.TestCase):
             self.face(alternative, self.image(f"alternative-{number}"), 0, trusted=alternative_person)
             example = self.face(runner_up, self.image(f"runner-up-{number}"))
             vector = np.zeros(512, dtype=np.float32)
-            vector[0], vector[2] = .8, .6
+            vector[0], vector[2] = 0.8, 0.6
             self.conn.execute("UPDATE face SET embedding = ? WHERE id = ?", (vector.tobytes(), example))
         self.assertEqual(self.issue("similar_name", face_id=probe)[0]["target_person_id"], alternative_person)
         record_person_rejection(self.conn, [probe], alternative_person)
@@ -211,7 +217,9 @@ class AssignmentReviewTest(unittest.TestCase):
         second = self.face(unusual, self.image("small-group-b"), 2)
         with patch.object(review, "_MAX_REFS", 4):
             self.assertEqual(self.issue("outlier", face_id=isolated)[0]["reason_code"], "isolated_face")
-            self.assertEqual([face["face_id"] for face in self.issue("outlier", face_id=first)[0]["faces"]], [first, second])
+            self.assertEqual(
+                [face["face_id"] for face in self.issue("outlier", face_id=first)[0]["faces"]], [first, second]
+            )
             self.face(alternative, self.image("same-appearance-as-single"), 1, trusted=person)
             self.face(alternative, self.image("same-appearance-as-group"), 2, trusted=person)
 
@@ -248,7 +256,7 @@ class AssignmentReviewTest(unittest.TestCase):
             self.face(preferred, self.image(f"preferred-{index}"), 0, trusted=stronger_target)
             face = self.face(weak, self.image(f"weaker-{index}"), trusted=weaker_target)
             vector = np.zeros(512, dtype=np.float32)
-            vector[[0, 2]] = [.8, .6]
+            vector[[0, 2]] = [0.8, 0.6]
             self.conn.execute("UPDATE face SET embedding = ? WHERE id = ?", (vector.tobytes(), face))
         self.conn.commit()
         self.assertEqual(self.issue("similar_name", face_id=probe)[0]["target_person_id"], stronger_target)

@@ -88,8 +88,12 @@ def _relative_path(path: str, root: str) -> str | None:
 def _geometry(row: sqlite3.Row) -> tuple[int | None, int | None, int | None]:
     width, height, orientation = row["raw_width"], row["raw_height"], row["exif_orientation"]
     if (
-        type(width) is int and width > 0 and type(height) is int and height > 0
-        and type(orientation) is int and 1 <= orientation <= 8
+        type(width) is int
+        and width > 0
+        and type(height) is int
+        and height > 0
+        and type(orientation) is int
+        and 1 <= orientation <= 8
     ):
         return width, height, orientation
     return None, None, None
@@ -139,7 +143,10 @@ def _face_evidence(
 
 
 def _capture_records(
-    conn: sqlite3.Connection, root: str, device_namespace: UUID, rows: list[sqlite3.Row],
+    conn: sqlite3.Connection,
+    root: str,
+    device_namespace: UUID,
+    rows: list[sqlite3.Row],
 ) -> tuple[SnapshotPhoto, ...]:
     if not rows:
         return ()
@@ -220,14 +227,20 @@ def capture_library(
 
 
 def capture_image(
-    conn: sqlite3.Connection, source_path: str | os.PathLike[str], device_id: str, image_id: int,
+    conn: sqlite3.Connection,
+    source_path: str | os.PathLike[str],
+    device_id: str,
+    image_id: int,
 ) -> SnapshotPhoto | None:
     """Read a single changed image with the same scope and trust rules."""
     return capture_images(conn, source_path, device_id, (image_id,)).get(image_id)
 
 
 def capture_images(
-    conn: sqlite3.Connection, source_path: str | os.PathLike[str], device_id: str, image_ids: tuple[int, ...],
+    conn: sqlite3.Connection,
+    source_path: str | os.PathLike[str],
+    device_id: str,
+    image_ids: tuple[int, ...],
 ) -> dict[int, SnapshotPhoto]:
     """Read a bounded batch of changed images, omitting missing or ineligible records."""
     root, namespace = _capture_context(conn, source_path, device_id)

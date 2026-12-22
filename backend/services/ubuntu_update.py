@@ -17,12 +17,22 @@ _TERMINALS = (
     ("/usr/bin/ptyxis", "--new-window", "--"),
     ("/usr/bin/gnome-terminal", "--"),
 )
-_REQUIRED_TOOLS = ("/bin/sh", "/usr/bin/sudo", "/usr/bin/apt", "/usr/bin/sha256sum", "/usr/bin/sleep",
-                   "/usr/bin/mkdir", "/usr/bin/mktemp", "/usr/bin/mv", "/usr/bin/rm")
+_REQUIRED_TOOLS = (
+    "/bin/sh",
+    "/usr/bin/sudo",
+    "/usr/bin/apt",
+    "/usr/bin/sha256sum",
+    "/usr/bin/sleep",
+    "/usr/bin/mkdir",
+    "/usr/bin/mktemp",
+    "/usr/bin/mv",
+    "/usr/bin/rm",
+)
 _STARTUP_TIMEOUT = 5.0
 _RESULT_NAME = "ubuntu-update-result"
-_RESULT = re.compile(r"(\d+\.\d+\.\d+)\n(pending|installed|shutdown_timeout|checksum_failed|apt_failed)\n(\d{1,3})\n",
-                     re.ASCII)
+_RESULT = re.compile(
+    r"(\d+\.\d+\.\d+)\n(pending|installed|shutdown_timeout|checksum_failed|apt_failed)\n(\d{1,3})\n", re.ASCII
+)
 logger = logging.getLogger("face_manager.updates")
 
 # Arguments are passed positionally, including arbitrary characters in the data path.
@@ -108,8 +118,9 @@ def read_ubuntu_install_result(directory: Path) -> dict[str, str | int] | None:
 
 
 def _try_terminal(command: tuple[str, ...], package: Path, checksum: str, version: str) -> None:
-    environment = {key: value for key, value in os.environ.items()
-                   if key not in {"LD_LIBRARY_PATH", "LD_PRELOAD", "LD_AUDIT"}}
+    environment = {
+        key: value for key, value in os.environ.items() if key not in {"LD_LIBRARY_PATH", "LD_PRELOAD", "LD_AUDIT"}
+    }
     # Ptyxis can pass the command through systemd, which expands variables in
     # its arguments. Only pass a generated path and let sh read the script.
     with tempfile.TemporaryDirectory(prefix="face-manager-install-", dir="/tmp") as directory:
@@ -122,7 +133,9 @@ def _try_terminal(command: tuple[str, ...], package: Path, checksum: str, versio
         with terminal_error.open("wb") as error:
             terminal = subprocess.Popen(
                 [*command, "/bin/sh", str(script)],
-                env=environment, stderr=error, start_new_session=True,
+                env=environment,
+                stderr=error,
+                start_new_session=True,
             )
         deadline = time.monotonic() + _STARTUP_TIMEOUT
         while not claim.is_dir():

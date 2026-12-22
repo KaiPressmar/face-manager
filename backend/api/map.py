@@ -19,9 +19,15 @@ router = APIRouter(prefix="/api/map")
 
 
 def _validate_map_bounds(west, east, south, north, from_date, to_date, album_id=None, favorites_only=False):
-    validated_photo_selection(GeoPhotoSelection(
-        GeoBounds(west, east, south, north), from_date, to_date, album_id=album_id, favorites_only=favorites_only,
-    ))
+    validated_photo_selection(
+        GeoPhotoSelection(
+            GeoBounds(west, east, south, north),
+            from_date,
+            to_date,
+            album_id=album_id,
+            favorites_only=favorites_only,
+        )
+    )
 
 
 def _validate_map_cursor(offset, before_id, before_captured_at):
@@ -58,8 +64,17 @@ def get_map_points(
     generation = library.get_generation()
     _validate_map_bounds(west, east, south, north, from_date, to_date, album_id, favorites_only)
     result = list_map_points(
-        west, east, south, north, from_date, to_date, zoom, grid_columns, grid_rows,
-        album_id=album_id, favorites_only=favorites_only,
+        west,
+        east,
+        south,
+        north,
+        from_date,
+        to_date,
+        zoom,
+        grid_columns,
+        grid_rows,
+        album_id=album_id,
+        favorites_only=favorites_only,
     )
     library.get_generation(generation)
     return result
@@ -79,7 +94,12 @@ def get_selected_map_points(
     generation = library.get_generation()
     _validate_map_bounds(west, east, south, north, None, None)
     result = list_map_points(
-        west, east, south, north, grid_columns=grid_columns, grid_rows=grid_rows,
+        west,
+        east,
+        south,
+        north,
+        grid_columns=grid_columns,
+        grid_rows=grid_rows,
         selection=selection.to_selection(),
     )
     library.get_generation(generation)
@@ -103,9 +123,14 @@ def get_map_detail_tile(
         raise HTTPException(status_code=503, detail="Kartendetails sind vorübergehend ausgelastet.") from exc
     except MapDetailUnavailable as exc:
         raise HTTPException(status_code=502, detail="Diese Kartenkachel ist gerade nicht verfügbar.") from exc
-    return Response(content=tile.data, media_type=tile.media_type, headers={
-        "Cache-Control": tile.cache_control, "X-Content-Type-Options": "nosniff",
-    })
+    return Response(
+        content=tile.data,
+        media_type=tile.media_type,
+        headers={
+            "Cache-Control": tile.cache_control,
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.get("/images")
@@ -128,8 +153,17 @@ def get_map_images(
     _validate_map_bounds(west, east, south, north, from_date, to_date, album_id, favorites_only)
     _validate_map_cursor(offset, before_id, before_captured_at)
     page = list_map_images(
-        west, east, south, north, from_date, to_date, limit, offset,
-        before_id=before_id, before_captured_at=before_captured_at, album_id=album_id,
+        west,
+        east,
+        south,
+        north,
+        from_date,
+        to_date,
+        limit,
+        offset,
+        before_id=before_id,
+        before_captured_at=before_captured_at,
+        album_id=album_id,
         favorites_only=favorites_only,
     )
     library.get_generation(generation)
@@ -166,8 +200,12 @@ def get_map_journey(
     """Return observed journey groups for the specified capture period."""
     generation = library.get_generation()
     result = get_journey(
-        from_date, to_date, optional_map_bounds(west, east, south, north), detail,
-        album_id=album_id, favorites_only=favorites_only,
+        from_date,
+        to_date,
+        optional_map_bounds(west, east, south, north),
+        detail,
+        album_id=album_id,
+        favorites_only=favorites_only,
     )
     library.get_generation(generation)
     return result
@@ -191,9 +229,14 @@ def get_observed_places(
     favorites_only: bool = False,
 ):
     generation = library.get_generation()
-    selection = validated_photo_selection(GeoPhotoSelection(
-        from_date=from_date, to_date=to_date, album_id=album_id, favorites_only=favorites_only,
-    ))
+    selection = validated_photo_selection(
+        GeoPhotoSelection(
+            from_date=from_date,
+            to_date=to_date,
+            album_id=album_id,
+            favorites_only=favorites_only,
+        )
+    )
     result = list_observed_places(selection, limit, offset)
     library.get_generation(generation)
     return result

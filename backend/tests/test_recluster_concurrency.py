@@ -156,14 +156,11 @@ class ReclusterConcurrencyTest(unittest.TestCase):
 
             # The pass now tries to claim both faces for its own fresh cluster.
             cur.execute("INSERT INTO cluster(id, label, person_id) VALUES (50, NULL, NULL)")
-            claimed = storage._assign_faces_to_cluster(
-                cur, [1, 2], 50, only_unclaimed=True
-            )
+            claimed = storage._assign_faces_to_cluster(cur, [1, 2], 50, only_unclaimed=True)
             conn.commit()
 
             rows = dict(
-                (row["id"], row["cluster_id"])
-                for row in conn.execute("SELECT id, cluster_id FROM face").fetchall()
+                (row["id"], row["cluster_id"]) for row in conn.execute("SELECT id, cluster_id FROM face").fetchall()
             )
             conn.close()
 
@@ -277,9 +274,13 @@ class ReclusterConcurrencyTest(unittest.TestCase):
                 patch.object(storage, "_plan_fresh_inbox_clusters", side_effect=check_slot),
                 patch.object(reclustering, "_plan_fresh_inbox_clusters", side_effect=check_slot),
             ):
-                self.assertEqual(reclustering.recluster_all_active_faces(
-                    work_slot=work_slot, commit_callback=check_commit,
-                ), 1)
+                self.assertEqual(
+                    reclustering.recluster_all_active_faces(
+                        work_slot=work_slot,
+                        commit_callback=check_commit,
+                    ),
+                    1,
+                )
             self.assertEqual(permits, [False, True, True])
             self.assertEqual(planned_faces, [[6]])
             with self._make_connection(db_path) as check:
@@ -313,11 +314,14 @@ class ReclusterConcurrencyTest(unittest.TestCase):
                     with self._make_connection(db_path) as writer:
                         writer.execute("PRAGMA busy_timeout = 100")
                         writer.execute("BEGIN IMMEDIATE")
-                        writer.execute("""
+                        writer.execute(
+                            """
                             INSERT INTO cluster_review_suggestion (
                                 cluster_id, review_status, status
                             ) VALUES (?, 'unknown_person', 'dismissed')
-                        """, (planned[0][0],))
+                        """,
+                            (planned[0][0],),
+                        )
                 return planned
 
             with (
@@ -330,7 +334,9 @@ class ReclusterConcurrencyTest(unittest.TestCase):
 
             self.assertEqual(result_counts, [1, 0])
             with self._make_connection(db_path) as check:
-                self.assertEqual([row[0] for row in check.execute("SELECT status FROM cluster_review_suggestion")], ["dismissed"])
+                self.assertEqual(
+                    [row[0] for row in check.execute("SELECT status FROM cluster_review_suggestion")], ["dismissed"]
+                )
 
     def test_legacy_repair_retries_after_an_inbox_candidate_is_named(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -357,15 +363,22 @@ class ReclusterConcurrencyTest(unittest.TestCase):
                 patch.object(storage, "get_conn", lambda: self._make_connection(db_path)),
                 patch.object(reclustering, "get_conn", lambda: self._make_connection(db_path)),
                 patch.object(storage, "_plan_incremental_inbox_clusters", side_effect=name_candidate_during_scoring),
-                patch.object(reclustering, "_plan_incremental_inbox_clusters", side_effect=name_candidate_during_scoring),
+                patch.object(
+                    reclustering, "_plan_incremental_inbox_clusters", side_effect=name_candidate_during_scoring
+                ),
             ):
                 self.assertEqual(reclustering.repair_active_inbox_faces(), 1)
 
             self.assertEqual(attempts, [[10], []])
             with self._make_connection(db_path) as check:
-                self.assertEqual(dict(check.execute("""
+                self.assertEqual(
+                    dict(
+                        check.execute("""
                     SELECT f.id, c.person_id FROM face f JOIN cluster c ON c.id = f.cluster_id
-                """)), {1: None, 2: 1})
+                """)
+                    ),
+                    {1: None, 2: 1},
+                )
 
     def test_unrelated_write_reuses_an_identical_group_plan(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -463,10 +476,7 @@ class ReclusterConcurrencyTest(unittest.TestCase):
     def test_large_group_stays_below_sqlite_variable_limit(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             db_path = Path(temp_dir) / "database.sqlite"
-            faces = [
-                (face_id, 10, None, float(face_id % 3))
-                for face_id in range(1, 1201)
-            ]
+            faces = [(face_id, 10, None, float(face_id % 3)) for face_id in range(1, 1201)]
             self._seed(db_path, faces=faces)
 
             def limited_connection():
@@ -494,9 +504,7 @@ class ReclusterConcurrencyTest(unittest.TestCase):
                 rebuilt = reclustering.recluster_all_active_faces()
 
             check = self._make_connection(db_path)
-            assigned = check.execute(
-                "SELECT COUNT(*) FROM face WHERE cluster_id IS NOT NULL"
-            ).fetchone()[0]
+            assigned = check.execute("SELECT COUNT(*) FROM face WHERE cluster_id IS NOT NULL").fetchone()[0]
             check.close()
 
             self.assertEqual(rebuilt, 1200)
@@ -510,8 +518,10 @@ class ReclusterConcurrencyTest(unittest.TestCase):
                 db_path,
                 persons=["Anna", "Bob"],
                 faces=[
-                    (1, 10, 1, 0), (2, 10, 1, 3),
-                    (3, 11, 2, 90), (4, 11, 2, 93),
+                    (1, 10, 1, 0),
+                    (2, 10, 1, 3),
+                    (3, 11, 2, 90),
+                    (4, 11, 2, 93),
                 ],
             )
 
@@ -536,8 +546,7 @@ class ReclusterConcurrencyTest(unittest.TestCase):
 
             check = self._make_connection(db_path)
             clusters = dict(
-                (row["id"], row["cluster_id"])
-                for row in check.execute("SELECT id, cluster_id FROM face").fetchall()
+                (row["id"], row["cluster_id"]) for row in check.execute("SELECT id, cluster_id FROM face").fetchall()
             )
             check.close()
 
@@ -554,8 +563,10 @@ class ReclusterConcurrencyTest(unittest.TestCase):
                 persons=["Anna", "Bob"],
                 faces=[
                     # Anna's faces are far apart, so a rebuild would re-split them.
-                    (1, 10, 1, 0), (2, 10, 1, 120),
-                    (3, 11, 2, 40), (4, 11, 2, 160),
+                    (1, 10, 1, 0),
+                    (2, 10, 1, 120),
+                    (3, 11, 2, 40),
+                    (4, 11, 2, 160),
                 ],
             )
             conn = self._make_connection(db_path)
@@ -567,9 +578,9 @@ class ReclusterConcurrencyTest(unittest.TestCase):
 
             def after_commit(processed, total):
                 checkpoint_conn = self._make_connection(db_path)
-                visible = checkpoint_conn.execute(
-                    "SELECT COUNT(*) FROM face WHERE cluster_id IS NOT NULL"
-                ).fetchone()[0]
+                visible = checkpoint_conn.execute("SELECT COUNT(*) FROM face WHERE cluster_id IS NOT NULL").fetchone()[
+                    0
+                ]
                 checkpoint_conn.close()
                 committed_checkpoints.append((processed, total, visible))
 
@@ -594,31 +605,32 @@ class ReclusterConcurrencyTest(unittest.TestCase):
 
             check = self._make_connection(db_path)
             faces = dict(
-                (row["id"], row["cluster_id"])
-                for row in check.execute("SELECT id, cluster_id FROM face").fetchall()
+                (row["id"], row["cluster_id"]) for row in check.execute("SELECT id, cluster_id FROM face").fetchall()
             )
             remaining_dirty = [
-                row["person_id"]
-                for row in check.execute(
-                    "SELECT person_id FROM recluster_dirty_person"
-                ).fetchall()
+                row["person_id"] for row in check.execute("SELECT person_id FROM recluster_dirty_person").fetchall()
             ]
             check.close()
 
             self.assertEqual(faces[3], 11, "Bob was not dirty and must stay untouched")
             self.assertEqual(faces[4], 11, "Bob was not dirty and must stay untouched")
-            self.assertNotEqual(
-                faces[1], faces[2], "Anna was dirty, so her faces get re-split"
-            )
+            self.assertNotEqual(faces[1], faces[2], "Anna was dirty, so her faces get re-split")
             self.assertNotIn(1, remaining_dirty, "a rebuilt person is no longer dirty")
             self.assertEqual(committed_checkpoints, [(2, 2, 4)])
 
     def test_recipe_resumes_only_uncommitted_groups_and_finishes_after_restart(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             db_path = Path(temp_dir) / "database.sqlite"
-            self._seed(db_path, persons=["Anna", "Bob"], faces=[
-                (1, 10, 1, 0), (2, 10, 1, 120), (3, 11, 2, 40), (4, 12, None, 160),
-            ])
+            self._seed(
+                db_path,
+                persons=["Anna", "Bob"],
+                faces=[
+                    (1, 10, 1, 0),
+                    (2, 10, 1, 120),
+                    (3, 11, 2, 40),
+                    (4, 12, None, 160),
+                ],
+            )
             cancel = threading.Event()
             first_group = []
 
@@ -626,17 +638,27 @@ class ReclusterConcurrencyTest(unittest.TestCase):
                 first_group.append((processed, total))
                 cancel.set()
 
-            with (patch.object(storage, "get_conn", lambda: self._make_connection(db_path)),
-                  patch.object(reclustering, "get_conn", lambda: self._make_connection(db_path))):
+            with (
+                patch.object(storage, "get_conn", lambda: self._make_connection(db_path)),
+                patch.object(reclustering, "get_conn", lambda: self._make_connection(db_path)),
+            ):
                 self.assertEqual(storage.get_clustering_recipe_state(), "needed")
                 storage.prepare_clustering_recipe()
                 self.assertEqual(reclustering.count_scoped_reclusterable_faces(), 4)
-                self.assertEqual(reclustering.recluster_all_active_faces(
-                    scoped=True, finalize_pending=True, commit_callback=stop_after_first_group, cancel_token=cancel,
-                ), 2)
+                self.assertEqual(
+                    reclustering.recluster_all_active_faces(
+                        scoped=True,
+                        finalize_pending=True,
+                        commit_callback=stop_after_first_group,
+                        cancel_token=cancel,
+                    ),
+                    2,
+                )
                 self.assertEqual(first_group, [(2, 4)])
                 with self._make_connection(db_path) as check:
-                    committed_ids = check.execute("SELECT cluster_id FROM face WHERE id IN (1, 2) ORDER BY id").fetchall()
+                    committed_ids = check.execute(
+                        "SELECT cluster_id FROM face WHERE id IN (1, 2) ORDER BY id"
+                    ).fetchall()
                 self.assertEqual(storage.get_clustering_recipe_state(), "pending")
                 self.assertFalse(storage.complete_clustering_recipe())
                 self.assertEqual(reclustering.count_scoped_reclusterable_faces(), 2)
@@ -649,10 +671,16 @@ class ReclusterConcurrencyTest(unittest.TestCase):
                     if processed == total:
                         cancel.set()
 
-                self.assertEqual(reclustering.recluster_all_active_faces(
-                    scoped=True, finalize_pending=True, commit_callback=stop_after_last_group, cancel_token=cancel,
-                    stage_callback=stages.append,
-                ), 2)
+                self.assertEqual(
+                    reclustering.recluster_all_active_faces(
+                        scoped=True,
+                        finalize_pending=True,
+                        commit_callback=stop_after_last_group,
+                        cancel_token=cancel,
+                        stage_callback=stages.append,
+                    ),
+                    2,
+                )
                 self.assertIn("refining", stages)
                 self.assertIn("saving", stages)
                 self.assertNotIn("finalizing", stages)
@@ -662,17 +690,23 @@ class ReclusterConcurrencyTest(unittest.TestCase):
 
                 stages.clear()
                 with patch.object(reclustering, "_read_review_suggestion_inputs", return_value=None) as suggestions:
-                    self.assertEqual(reclustering.recluster_all_active_faces(
-                        scoped=True, finalize_pending=True, stage_callback=stages.append,
-                    ), 0)
+                    self.assertEqual(
+                        reclustering.recluster_all_active_faces(
+                            scoped=True,
+                            finalize_pending=True,
+                            stage_callback=stages.append,
+                        ),
+                        0,
+                    )
                     suggestions.assert_called_once()
                 self.assertEqual(stages, ["finalizing"])
                 self.assertEqual(storage.get_clustering_recipe_state(), "current")
                 self.assertTrue(storage.complete_clustering_recipe())
                 with self._make_connection(db_path) as check:
-                    self.assertEqual(check.execute(
-                        "SELECT cluster_id FROM face WHERE id IN (1, 2) ORDER BY id"
-                    ).fetchall(), committed_ids)
+                    self.assertEqual(
+                        check.execute("SELECT cluster_id FROM face WHERE id IN (1, 2) ORDER BY id").fetchall(),
+                        committed_ids,
+                    )
 
     def test_recipe_rebuilds_older_recipes_once_and_ignores_empty_libraries(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -680,16 +714,20 @@ class ReclusterConcurrencyTest(unittest.TestCase):
             self._seed(db_path)
             with self._make_connection(db_path) as conn:
                 conn.execute("INSERT INTO app_settings VALUES ('applied_clustering_version', '0.25.0')")
-            with (patch.object(storage, "get_conn", lambda: self._make_connection(db_path)),
-                  patch.object(reclustering, "get_conn", lambda: self._make_connection(db_path))):
+            with (
+                patch.object(storage, "get_conn", lambda: self._make_connection(db_path)),
+                patch.object(reclustering, "get_conn", lambda: self._make_connection(db_path)),
+            ):
                 # Recipe 2 merges fragments, so libraries grouped by recipe 1 rebuild once.
                 self.assertEqual(storage.get_clustering_recipe_state(), "needed")
                 with self._make_connection(db_path) as conn:
                     conn.execute("INSERT INTO app_settings VALUES ('clustering_recipe', '1:current')")
                 self.assertEqual(storage.get_clustering_recipe_state(), "needed")
                 with self._make_connection(db_path) as conn:
-                    conn.execute("UPDATE app_settings SET value = ? WHERE key = 'clustering_recipe'",
-                                 (f"{storage.CLUSTERING_RECIPE_VERSION + 1}:current",))
+                    conn.execute(
+                        "UPDATE app_settings SET value = ? WHERE key = 'clustering_recipe'",
+                        (f"{storage.CLUSTERING_RECIPE_VERSION + 1}:current",),
+                    )
                 self.assertEqual(storage.get_clustering_recipe_state(), "current")
                 with self._make_connection(db_path) as conn:
                     conn.execute("DELETE FROM app_settings WHERE key = 'clustering_recipe'")

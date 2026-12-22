@@ -32,7 +32,8 @@ class CudaBundleTest(unittest.TestCase):
                 source.parent.mkdir(parents=True, exist_ok=True)
                 source.touch()
             (wheel_dir / "RECORD").write_text(
-                "".join(f"{entry.as_posix()},,\n" for entry in entries), encoding="utf-8",
+                "".join(f"{entry.as_posix()},,\n" for entry in entries),
+                encoding="utf-8",
             )
         distributions = {dist.name: dist for dist in metadata.distributions(path=[str(self.root)])}
         lookup = patch.object(metadata, "distribution", side_effect=distributions.__getitem__)
@@ -43,7 +44,8 @@ class CudaBundleTest(unittest.TestCase):
         collected = self.module["collect_cuda_binaries"]()
         expected = {
             (str(self.root / "nvidia" / component / "bin" / filename), f"nvidia/{component}/bin")
-            for component, filenames in CUDA_WHEELS.values() for filename in filenames
+            for component, filenames in CUDA_WHEELS.values()
+            for filename in filenames
         }
         self.assertEqual(set(collected), expected)
 

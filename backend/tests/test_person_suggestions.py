@@ -25,7 +25,7 @@ from backend.services.pipeline import ImagePreparer, ImportProcessor, SourceChan
 class PersonSuggestionMatchingTest(unittest.TestCase):
     def test_score_blocks_keep_distinct_people_and_first_tie(self):
         prototypes = {
-            7: np.array([(1, 0), (1, 0), (0, 1), (.8, .6)], dtype=np.float32),
+            7: np.array([(1, 0), (1, 0), (0, 1), (0.8, 0.6)], dtype=np.float32),
             3: np.array([(1, 0), (0, -1)], dtype=np.float32),
             4: np.array([(-1, 0)], dtype=np.float32),
             2: np.array([(0, -1)], dtype=np.float32),
@@ -91,10 +91,12 @@ class PersonSuggestionTest(unittest.TestCase):
                     vector = np.zeros(512, dtype=np.float32)
                     vector[:2] = point
                     embedding = (vector / np.linalg.norm(vector)).tobytes()
-                ids.append(conn.execute(
-                    "INSERT INTO face(image_id,cluster_id,embedding) VALUES (?,?,?)",
-                    (image_id, cluster_id, embedding),
-                ).lastrowid)
+                ids.append(
+                    conn.execute(
+                        "INSERT INTO face(image_id,cluster_id,embedding) VALUES (?,?,?)",
+                        (image_id, cluster_id, embedding),
+                    ).lastrowid
+                )
         return ids
 
     def _refresh(self):
@@ -112,7 +114,9 @@ class PersonSuggestionTest(unittest.TestCase):
 
     def _state(self):
         with closing(schema.get_conn()) as conn:
-            return tuple(conn.execute("SELECT generation, processed_generation FROM person_suggestion_state").fetchone())
+            return tuple(
+                conn.execute("SELECT generation, processed_generation FROM person_suggestion_state").fetchone()
+            )
 
     def _image_metadata(self, face_id, **fields):
         values = ", ".join(f"{key} = ?" for key in fields)
@@ -138,8 +142,13 @@ class PersonSuggestionTest(unittest.TestCase):
         clusterer.add_and_assign.side_effect = place_face
         with closing(schema.get_conn()) as conn:
             return ImportProcessor()._commit_faces(
-                conn.cursor(), conn, None, [{"bbox": (1, 2, 10, 12), "embedding": embedding}],
-                clusterer, 0.4, source,
+                conn.cursor(),
+                conn,
+                None,
+                [{"bbox": (1, 2, 10, 12), "embedding": embedding}],
+                clusterer,
+                0.4,
+                source,
             )[0]
 
     @staticmethod
@@ -156,7 +165,7 @@ class PersonSuggestionTest(unittest.TestCase):
         anna, confirmed = self._group("Anna")
         _, second = self._group("Bob")
         _, open_group = self._group()
-        references = self._faces(confirmed, [(1, 0), (.99, .01), (.98, -.01)])
+        references = self._faces(confirmed, [(1, 0), (0.99, 0.01), (0.98, -0.01)])
         self._faces(second, [(0, 1)] * 3)
         supported = self._faces(open_group, [(1, 0)] * 6)
         residual = self._faces(open_group, [(0, 1)] * 3 + [(-1, 0), None])
@@ -174,9 +183,14 @@ class PersonSuggestionTest(unittest.TestCase):
         self.assertTrue(set(proposal["reference_face_ids"]).issubset(references))
         self.assertFalse(person_suggestions.refresh_pending_person_suggestions())
 
-        self.assertEqual(person_suggestions.accept_person_suggestion_assignments([
-            self._decision(proposal, supported[:2]),
-        ]), 1)
+        self.assertEqual(
+            person_suggestions.accept_person_suggestion_assignments(
+                [
+                    self._decision(proposal, supported[:2]),
+                ]
+            ),
+            1,
+        )
         final = self._membership()
         self.assertTrue(all(final[face_id][1] == anna for face_id in supported[:2]))
         self.assertTrue(all(final[face_id] == (open_group, None) for face_id in supported[2:] + residual))
@@ -235,10 +249,13 @@ class PersonSuggestionTest(unittest.TestCase):
         proposals = self._refresh()
         self.assertEqual([item["person_id"] for item in proposals], [anna, bob, bob])
         library_id = library_epoch.get_library_epoch()
-        self.assertEqual(person_suggestions.get_person_suggestion_snapshot(person_id=bob),
-                         (proposals[1:], False, library_id, True))
-        self.assertEqual(person_suggestions.get_person_suggestion_snapshot(person_id=bob, limit=1),
-                         (proposals[1:2], False, library_id, True))
+        self.assertEqual(
+            person_suggestions.get_person_suggestion_snapshot(person_id=bob), (proposals[1:], False, library_id, True)
+        )
+        self.assertEqual(
+            person_suggestions.get_person_suggestion_snapshot(person_id=bob, limit=1),
+            (proposals[1:2], False, library_id, True),
+        )
 
     def test_next_approval_stays_available_before_and_after_a_witnessed_refresh(self):
         anna, anna_reference = self._group("Anna")
@@ -254,21 +271,41 @@ class PersonSuggestionTest(unittest.TestCase):
         proposals = {proposal["cluster_id"]: proposal for proposal in self._refresh()}
         library_id = library_epoch.get_library_epoch()
 
-        self.assertEqual(person_suggestions.accept_person_suggestion_assignments([
-            self._decision(proposals[first], [selected_first]),
-        ], record_history=True)[0], 1)
-        self.assertEqual(person_suggestions.get_person_suggestion_snapshot(),
-                         ([proposals[second], proposals[third]], True, library_id, True))
-        self.assertEqual(person_suggestions.accept_person_suggestion_assignments([
-            self._decision(proposals[second], [selected_second]),
-        ]), 1)
+        self.assertEqual(
+            person_suggestions.accept_person_suggestion_assignments(
+                [
+                    self._decision(proposals[first], [selected_first]),
+                ],
+                record_history=True,
+            )[0],
+            1,
+        )
+        self.assertEqual(
+            person_suggestions.get_person_suggestion_snapshot(),
+            ([proposals[second], proposals[third]], True, library_id, True),
+        )
+        self.assertEqual(
+            person_suggestions.accept_person_suggestion_assignments(
+                [
+                    self._decision(proposals[second], [selected_second]),
+                ]
+            ),
+            1,
+        )
 
         refreshed = next(proposal for proposal in self._refresh() if proposal["cluster_id"] == third)
         self.assertEqual(refreshed, proposals[third])
-        self.assertEqual(person_suggestions.accept_person_suggestion_assignments([
-            self._decision(proposals[third], [selected_third]),
-        ]), 1)
-        decisions = {face_id: self._membership()[face_id][1] for face_id in (selected_first, selected_second, selected_third)}
+        self.assertEqual(
+            person_suggestions.accept_person_suggestion_assignments(
+                [
+                    self._decision(proposals[third], [selected_third]),
+                ]
+            ),
+            1,
+        )
+        decisions = {
+            face_id: self._membership()[face_id][1] for face_id in (selected_first, selected_second, selected_third)
+        }
         self.assertEqual(decisions, {selected_first: anna, selected_second: bob, selected_third: bob})
 
     def test_new_competitor_blocks_only_affected_proposals_and_keeps_mixed_batches_atomic(self):
@@ -286,20 +323,37 @@ class PersonSuggestionTest(unittest.TestCase):
         [selected_clara, *_] = self._faces(clara_proposal, [(0, -1)] * 3)
         proposals = {proposal["cluster_id"]: proposal for proposal in self._refresh()}
 
-        self.assertEqual(person_suggestions.accept_person_suggestion_assignments([
-            self._decision(proposals[bob_proposal]),
-        ]), 1)
+        self.assertEqual(
+            person_suggestions.accept_person_suggestion_assignments(
+                [
+                    self._decision(proposals[bob_proposal]),
+                ]
+            ),
+            1,
+        )
         before = self._membership()
-        with self.assertRaisesRegex(person_suggestions.StalePersonSuggestionError, "kann zu denselben Gesichtern passen"):
+        with self.assertRaisesRegex(
+            person_suggestions.StalePersonSuggestionError, "kann zu denselben Gesichtern passen"
+        ):
             person_suggestions.dismiss_person_suggestion(anna_proposal, proposals[anna_proposal]["proposal_token"])
-        with self.assertRaisesRegex(person_suggestions.StalePersonSuggestionError, "kann zu denselben Gesichtern passen"):
-            person_suggestions.accept_person_suggestion_assignments([
-                self._decision(proposals[clara_proposal]), self._decision(proposals[anna_proposal]),
-            ])
+        with self.assertRaisesRegex(
+            person_suggestions.StalePersonSuggestionError, "kann zu denselben Gesichtern passen"
+        ):
+            person_suggestions.accept_person_suggestion_assignments(
+                [
+                    self._decision(proposals[clara_proposal]),
+                    self._decision(proposals[anna_proposal]),
+                ]
+            )
         self.assertEqual(self._membership(), before)
-        self.assertEqual(person_suggestions.accept_person_suggestion_assignments([
-            self._decision(proposals[clara_proposal], [selected_clara]),
-        ]), 1)
+        self.assertEqual(
+            person_suggestions.accept_person_suggestion_assignments(
+                [
+                    self._decision(proposals[clara_proposal], [selected_clara]),
+                ]
+            ),
+            1,
+        )
         self.assertEqual(self._membership()[selected_clara][1], clara)
 
     def test_recomputed_review_replaces_token_when_competitor_changes_the_margin(self):
@@ -335,9 +389,14 @@ class PersonSuggestionTest(unittest.TestCase):
 
         with patch.object(person_suggestions, "_PERSON_SUGGESTION_REVIEW_FACE_LIMIT", 1):
             for proposal in (first, second):
-                self.assertEqual(person_suggestions.accept_person_suggestion_assignments([
-                    self._decision(proposal, proposal["preview_face_ids"][:1]),
-                ]), 1)
+                self.assertEqual(
+                    person_suggestions.accept_person_suggestion_assignments(
+                        [
+                            self._decision(proposal, proposal["preview_face_ids"][:1]),
+                        ]
+                    ),
+                    1,
+                )
 
         # Past the limit the published inputs still tell what changed: only new groups of Anna.
         self.assertTrue(person_suggestions.get_person_suggestion_snapshot()[3])
@@ -363,7 +422,9 @@ class PersonSuggestionTest(unittest.TestCase):
 
         self._faces(zoe, [(0.8, 0.6)] * 2)
         self.assertEqual(person_suggestions.get_person_suggestion_snapshot()[0], [remaining])
-        with self.assertRaisesRegex(person_suggestions.StalePersonSuggestionError, "kann zu denselben Gesichtern passen"):
+        with self.assertRaisesRegex(
+            person_suggestions.StalePersonSuggestionError, "kann zu denselben Gesichtern passen"
+        ):
             person_suggestions.accept_person_suggestion_assignments([self._decision(remaining)])
         with patch.object(person_suggestions, "_published_inputs", None):  # as after a restart
             self.assertFalse(person_suggestions.get_person_suggestion_snapshot()[3])
@@ -412,9 +473,11 @@ class PersonSuggestionTest(unittest.TestCase):
         self._faces(bob_open, [(0, 1)] * 3)
         self._faces(other_open, [(1, 0)] * 3)
         self._refresh()
-        restart = (patch.object(person_suggestions, "_published_inputs", None),
-                   patch.object(library_epoch, "_epoch", "restarted"),
-                   patch.object(suggestion_inputs, "_cache", None))
+        restart = (
+            patch.object(person_suggestions, "_published_inputs", None),
+            patch.object(library_epoch, "_epoch", "restarted"),
+            patch.object(suggestion_inputs, "_cache", None),
+        )
         for change in restart:
             change.start()
             self.addCleanup(change.stop)
@@ -501,8 +564,10 @@ class PersonSuggestionTest(unittest.TestCase):
             regrouped = conn.execute("INSERT INTO cluster(person_id) VALUES (?)", (bob,)).lastrowid
             conn.execute("UPDATE face SET cluster_id = ? WHERE id = ?", (regrouped, bob_faces[0]))
         settled = Mock(return_value=True)
-        with patch.object(person_suggestions, "_review_writes_settled", settled), \
-                patch.object(person_suggestions, "current_named_inputs", side_effect=AssertionError):
+        with (
+            patch.object(person_suggestions, "_review_writes_settled", settled),
+            patch.object(person_suggestions, "current_named_inputs", side_effect=AssertionError),
+        ):
             self.assertEqual(len(person_suggestions.list_person_suggestions()), 2)
         settled.assert_called()
         # An accept always compares the current state.
@@ -514,8 +579,10 @@ class PersonSuggestionTest(unittest.TestCase):
             self.assertEqual([item["person_id"] for item in person_suggestions.list_person_suggestions()], [anna])
         with closing(schema.get_conn()) as conn, conn:
             conn.execute("UPDATE person_suggestion_state SET generation = generation + 1")
-        with patch.object(person_suggestions, "_review_writes_settled", settled), \
-                patch.object(person_suggestions, "LISTING_CHANGES_MAX_AGE_SECONDS", -1.0):
+        with (
+            patch.object(person_suggestions, "_review_writes_settled", settled),
+            patch.object(person_suggestions, "LISTING_CHANGES_MAX_AGE_SECONDS", -1.0),
+        ):
             self.assertEqual([item["person_id"] for item in person_suggestions.list_person_suggestions()], [anna])
         self.assertEqual(person_suggestions.accept_person_suggestion_assignments([self._decision(anna_proposal)]), 1)
 
@@ -525,16 +592,20 @@ class PersonSuggestionTest(unittest.TestCase):
         self._faces(reference, [(1, 0)] * 2)
         self._faces(open_group, [(1, 0)] * 3)
         self._refresh()
-        with patch.object(person_suggestions, "_published_inputs", None), \
-                patch.object(suggestion_inputs, "_cache", None):
+        with (
+            patch.object(person_suggestions, "_published_inputs", None),
+            patch.object(suggestion_inputs, "_cache", None),
+        ):
             _, unrelated = self._group()
             self._faces(unrelated, [(0, 1)])
             self.assertFalse(person_suggestions.remember_published_person_suggestion_inputs())
             self.assertFalse(person_suggestions.get_person_suggestion_snapshot()[3])
             self.assertIsNone(person_suggestions._published_inputs)
         self._refresh()
-        with patch.object(person_suggestions, "_published_inputs", None), \
-                patch.object(suggestion_inputs, "_cache", None):  # A stopping worker reads nothing.
+        with (
+            patch.object(person_suggestions, "_published_inputs", None),
+            patch.object(suggestion_inputs, "_cache", None),
+        ):  # A stopping worker reads nothing.
             self.assertFalse(person_suggestions.remember_published_person_suggestion_inputs(lambda: False))
             self.assertIsNone(person_suggestions._published_inputs)
 
@@ -554,12 +625,17 @@ class PersonSuggestionTest(unittest.TestCase):
             return args[0] if args and callable(args[0]) else (lambda endpoint: endpoint)
 
         app = FastAPI()
-        app.include_router(create_suggestions_router(
-            safe_cluster_mutation=unchanged, handle_sqlite_write_contention=nullcontext,
-            shared_library_preview=Mock(**{"local_face_history_allowed.return_value": nullcontext(False)}),
-            notify_clusters_changed=Mock(), mark_cluster_assignments_dirty=Mock(), reset_import_resources=Mock(),
-            **worker_status,
-        ))
+        app.include_router(
+            create_suggestions_router(
+                safe_cluster_mutation=unchanged,
+                handle_sqlite_write_contention=nullcontext,
+                shared_library_preview=Mock(**{"local_face_history_allowed.return_value": nullcontext(False)}),
+                notify_clusters_changed=Mock(),
+                mark_cluster_assignments_dirty=Mock(),
+                reset_import_resources=Mock(),
+                **worker_status,
+            )
+        )
         return TestClient(app)
 
     def test_work_status_only_reports_real_pending_work_in_the_current_library(self):
@@ -567,8 +643,11 @@ class PersonSuggestionTest(unittest.TestCase):
         import_blocked = Mock(return_value=False)
         import_job_id = Mock(return_value=None)
         endpoint = "/api/person-suggestions/status"
-        with self._client(suggestion_worker_active=active, suggestion_import_blocked=import_blocked,
-                          suggestion_import_job_id=import_job_id) as client:
+        with self._client(
+            suggestion_worker_active=active,
+            suggestion_import_blocked=import_blocked,
+            suggestion_import_job_id=import_job_id,
+        ) as client:
             with closing(schema.get_conn()) as conn, conn:
                 conn.execute("UPDATE person_suggestion_state SET generation = 7, processed_generation = 7")
             idle = client.get(endpoint)
@@ -591,7 +670,9 @@ class PersonSuggestionTest(unittest.TestCase):
             self.assertEqual(client.get(endpoint).json(), {**waiting, "blocking_import_job_id": "current-import"})
             import_job_id.return_value = None
             self.assertEqual(client.get(endpoint).json(), waiting)
-            with patch.object(library, "get_generation", side_effect=[11, HTTPException(409, "Bibliothekswechsel")]) as fence:
+            with patch.object(
+                library, "get_generation", side_effect=[11, HTTPException(409, "Bibliothekswechsel")]
+            ) as fence:
                 self.assertEqual(client.get(endpoint).status_code, 409)
             fence.assert_called_with(11)
 
@@ -599,8 +680,11 @@ class PersonSuggestionTest(unittest.TestCase):
         with closing(schema.get_conn()) as conn, conn:
             conn.execute("UPDATE person_suggestion_state SET processed_generation = generation")
         face_work = {"batch": "waiting", "outliers": "running"}
-        with self._client(suggestion_import_blocked=lambda: True, suggestion_import_job_id=lambda: "active-import",
-                          face_suggestion_work=lambda *_: face_work) as client:
+        with self._client(
+            suggestion_import_blocked=lambda: True,
+            suggestion_import_job_id=lambda: "active-import",
+            face_suggestion_work=lambda *_: face_work,
+        ) as client:
             result = client.get("/api/person-suggestions/status").json()
         self.assertEqual(result["state"], "idle")
         self.assertEqual(result["face_work"], face_work)
@@ -624,17 +708,26 @@ class PersonSuggestionTest(unittest.TestCase):
         self.assertEqual(plain.headers["x-person-suggestions-total"], "55")
         self.assertTrue(plain.headers["x-person-suggestions-next-cursor"])
         # Persons late in the alphabet stay reachable through the cursor.
-        rest = client.get("/api/person-suggestions", params={"cursor": plain.headers["x-person-suggestions-next-cursor"]})
+        rest = client.get(
+            "/api/person-suggestions", params={"cursor": plain.headers["x-person-suggestions-next-cursor"]}
+        )
         self.assertEqual([item["person_name"] for item in rest.json()][-3:], ["Zoe"] * 3)
-        self.assertEqual(plain.json() + [{key: value for key, value in item.items() if key != "face_ids"}
-                                         for item in rest.json()], summaries)
+        self.assertEqual(
+            plain.json() + [{key: value for key, value in item.items() if key != "face_ids"} for item in rest.json()],
+            summaries,
+        )
         generation = plain.headers["x-person-suggestions-generation"]
 
         pages, cursor = [], None
         while True:
-            reply = client.get("/api/person-suggestions", params={
-                "fields": "summary", "limit": 20, **({"cursor": cursor} if cursor else {}),
-            })
+            reply = client.get(
+                "/api/person-suggestions",
+                params={
+                    "fields": "summary",
+                    "limit": 20,
+                    **({"cursor": cursor} if cursor else {}),
+                },
+            )
             self.assertEqual(reply.status_code, 200)
             self.assertEqual(reply.headers["x-person-suggestions-total"], "55")
             self.assertEqual(reply.headers["x-person-suggestions-generation"], generation)
@@ -646,11 +739,13 @@ class PersonSuggestionTest(unittest.TestCase):
         self.assertEqual([len(page) for page in pages], [20, 20, 15])
         listed = [item for page in pages for item in page]
         self.assertEqual(listed, [{key: value for key, value in item.items() if key != "face_ids"} for item in full])
-        self.assertTrue(all(item["preview_face_ids"] and item["face_count"] and item["proposal_token"]
-                            for item in listed))
+        self.assertTrue(
+            all(item["preview_face_ids"] and item["face_count"] and item["proposal_token"] for item in listed)
+        )
 
-        zoe = client.get("/api/person-suggestions", params={
-            "person_id": full[-1]["person_id"], "limit": 2, "fields": "summary"})
+        zoe = client.get(
+            "/api/person-suggestions", params={"person_id": full[-1]["person_id"], "limit": 2, "fields": "summary"}
+        )
         self.assertEqual([item["cluster_id"] for item in zoe.json()], [item["cluster_id"] for item in full[-3:-1]])
         self.assertEqual(zoe.headers["x-person-suggestions-total"], "3")
         self.assertEqual(client.get("/api/person-suggestions", params={"limit": 200}).status_code, 200)
@@ -681,8 +776,12 @@ class PersonSuggestionTest(unittest.TestCase):
         self.assertEqual([item["cluster_id"] for item in first["items"]], [item["cluster_id"] for item in full[:3]])
         # Accepting listed suggestions removes them; the cursor still continues after its last row.
         accepted = full[3]
-        self.assertEqual(person_suggestions.accept_person_suggestion_assignments([
-            self._decision(first["items"][0]), self._decision(accepted)]), 2)
+        self.assertEqual(
+            person_suggestions.accept_person_suggestion_assignments(
+                [self._decision(first["items"][0]), self._decision(accepted)]
+            ),
+            2,
+        )
         after = person_suggestions.decode_person_suggestion_cursor(first["next_cursor"])
         rest = person_suggestions.get_person_suggestion_page(limit=3, after=after, summary=True)
         self.assertEqual([item["cluster_id"] for item in rest["items"]], [item["cluster_id"] for item in full[4:]])
@@ -711,12 +810,12 @@ class PersonSuggestionTest(unittest.TestCase):
         self.assertEqual(client.get(f"/api/person-suggestions/{reference}").status_code, 404)
 
         selection = detail.json()["face_ids"][-2:]
-        reply = client.post("/api/person-suggestions/accept", json={
-            "assignments": [self._decision(summary, selection, scope="detail")]})
+        reply = client.post(
+            "/api/person-suggestions/accept", json={"assignments": [self._decision(summary, selection, scope="detail")]}
+        )
         self.assertEqual(reply.status_code, 200, reply.text)
         self.assertEqual(self._membership()[faces[-1]][1], proposal["person_id"])
         self.assertEqual(client.get(f"/api/person-suggestions/{open_group}").status_code, 404)
-
 
     def test_a_changed_person_hides_only_its_own_proposals_until_the_next_pass(self):
         _, anna = self._group("Anna")
@@ -762,22 +861,36 @@ class PersonSuggestionTest(unittest.TestCase):
             person_suggestions.dismiss_person_suggestion(changed, proposals[changed]["proposal_token"])
         before = self._membership()
         with self.assertRaises(person_suggestions.StalePersonSuggestionError):
-            person_suggestions.accept_person_suggestion_assignments([
-                self._decision(proposals[assignable]), self._decision(proposals[changed]),
-            ])
+            person_suggestions.accept_person_suggestion_assignments(
+                [
+                    self._decision(proposals[assignable]),
+                    self._decision(proposals[changed]),
+                ]
+            )
         self.assertEqual(self._membership(), before)
 
         person_suggestions.dismiss_person_suggestion(dismissible, proposals[dismissible]["proposal_token"])
-        self.assertEqual(person_suggestions.list_person_suggestions(), [proposals[assignable], proposals[next_assignment]])
+        self.assertEqual(
+            person_suggestions.list_person_suggestions(), [proposals[assignable], proposals[next_assignment]]
+        )
         [selected, *_] = proposals[assignable]["preview_face_ids"]
-        self.assertEqual(person_suggestions.accept_person_suggestion_assignments([
-            self._decision(proposals[assignable], [selected]),
-        ]), 1)
+        self.assertEqual(
+            person_suggestions.accept_person_suggestion_assignments(
+                [
+                    self._decision(proposals[assignable], [selected]),
+                ]
+            ),
+            1,
+        )
         self.assertEqual(self._membership()[selected][1], person_id)
 
         self._import_photo(self.photos / "third-photo.jpg", changed, "gold")
-        self.assertEqual(person_suggestions.get_person_suggestion_snapshot(), ([proposals[next_assignment]], True, library_id, True))
-        self.assertEqual(person_suggestions.accept_person_suggestion_assignments([self._decision(proposals[next_assignment])]), 1)
+        self.assertEqual(
+            person_suggestions.get_person_suggestion_snapshot(), ([proposals[next_assignment]], True, library_id, True)
+        )
+        self.assertEqual(
+            person_suggestions.accept_person_suggestion_assignments([self._decision(proposals[next_assignment])]), 1
+        )
 
     def test_rolled_back_import_and_existing_path_do_not_extend_append_horizon(self):
         _, confirmed = self._group("Anna")
@@ -882,15 +995,34 @@ class PersonSuggestionTest(unittest.TestCase):
         self.assertEqual(proposal["face_ids"], faces)
 
     def test_capture_copies_and_time_comparability(self):
-        first = capture_evidence({"image_id": 1, "content_hash": "bytes", "directory": "/pics",
-                                  "captured_at_utc": "2026-11-27T11:15:30+00:00"})
+        first = capture_evidence(
+            {
+                "image_id": 1,
+                "content_hash": "bytes",
+                "directory": "/pics",
+                "captured_at_utc": "2026-11-27T11:15:30+00:00",
+            }
+        )
         self.assertTrue(same_capture(first, capture_evidence({"image_id": 2, "content_hash": "bytes"})))
-        self.assertTrue(same_capture(first, capture_evidence({"image_id": 3, "directory": "/pics",
-                                                            "captured_at_utc": "2026-11-27T12:15:33+01:00"})))
-        self.assertFalse(same_capture(first, capture_evidence({"image_id": 4, "directory": "/pics",
-                                                             "captured_at": "2026-11-27T11:15:30"})))
-        self.assertFalse(same_capture(first, capture_evidence({"image_id": 5, "directory": "/elsewhere",
-                                                             "captured_at_utc": "2026-11-27T11:15:30+00:00"})))
+        self.assertTrue(
+            same_capture(
+                first,
+                capture_evidence({"image_id": 3, "directory": "/pics", "captured_at_utc": "2026-11-27T12:15:33+01:00"}),
+            )
+        )
+        self.assertFalse(
+            same_capture(
+                first, capture_evidence({"image_id": 4, "directory": "/pics", "captured_at": "2026-11-27T11:15:30"})
+            )
+        )
+        self.assertFalse(
+            same_capture(
+                first,
+                capture_evidence(
+                    {"image_id": 5, "directory": "/elsewhere", "captured_at_utc": "2026-11-27T11:15:30+00:00"}
+                ),
+            )
+        )
 
     def test_hint_needs_independent_matching_references_and_explicit_detail_selection(self):
         person, confirmed = self._group("Anna")
@@ -902,8 +1034,9 @@ class PersonSuggestionTest(unittest.TestCase):
         self.assertEqual(self._refresh(), [])
         refs += self._faces(confirmed, [(1, 0)])
         [hint] = self._refresh()
-        self.assertEqual((hint["proposal_kind"], hint["independent_capture_count"], hint["recommended"]),
-                         ("hint", 1, False))
+        self.assertEqual(
+            (hint["proposal_kind"], hint["independent_capture_count"], hint["recommended"]), ("hint", 1, False)
+        )
         self.assertEqual((hint["face_ids"], len(hint["reference_face_ids"])), (selected, 2))
         self.assertTrue(set(hint["reference_face_ids"]).issubset(refs))
         with self.assertRaises(person_suggestions.StalePersonSuggestionError):
@@ -928,11 +1061,14 @@ class PersonSuggestionTest(unittest.TestCase):
         references = self._faces(confirmed, [(1, 0)] * 2)
         faces = self._faces(inbox, [(1, 0)] * 4)
         with closing(schema.get_conn()) as conn, conn:
-            conn.execute("UPDATE face SET bbox_x = 0, bbox_y = 0, bbox_w = 40, bbox_h = 40 WHERE id = ?",
-                         (references[0],))
-            conn.execute("""UPDATE face SET bbox_x = 100, bbox_y = 0, bbox_w = 40, bbox_h = 40,
+            conn.execute(
+                "UPDATE face SET bbox_x = 0, bbox_y = 0, bbox_w = 40, bbox_h = 40 WHERE id = ?", (references[0],)
+            )
+            conn.execute(
+                """UPDATE face SET bbox_x = 100, bbox_y = 0, bbox_w = 40, bbox_h = 40,
                             image_id = (SELECT image_id FROM face WHERE id = ?) WHERE id = ?""",
-                         (references[0], faces[0]))
+                (references[0], faces[0]),
+            )
         [proposal] = self._refresh()
         self.assertEqual(proposal["face_ids"], faces[1:])
         self.assertEqual(proposal["independent_capture_count"], 3)
@@ -947,8 +1083,10 @@ class PersonSuggestionTest(unittest.TestCase):
         self._image_metadata(first_ids[0], visual_hash="same-pixels")
         self._image_metadata(second_ids[0], visual_hash="same-pixels")
         with closing(schema.get_conn()) as conn, conn:
-            conn.executemany("UPDATE face SET bbox_x = ?, bbox_y = 0, bbox_w = 40, bbox_h = 40 WHERE id = ?",
-                             ((0, first_ids[0]), (100, second_ids[0])))
+            conn.executemany(
+                "UPDATE face SET bbox_x = ?, bbox_y = 0, bbox_w = 40, bbox_h = 40 WHERE id = ?",
+                ((0, first_ids[0]), (100, second_ids[0])),
+            )
         initial = self._membership()
         first_proposal, second_proposal = self._refresh()
         first_choice = self._decision(first_proposal, first_ids[:2])
@@ -959,11 +1097,14 @@ class PersonSuggestionTest(unittest.TestCase):
         self.assertEqual(self._membership(), initial)
         self.assertIsNone(history.face_action_history(library_epoch.get_library_epoch())["undo"])
         second_choice["face_ids"] = [second_ids[1]]
-        count, action = person_suggestions.accept_person_suggestion_assignments([first_choice, second_choice], record_history=True)
+        count, action = person_suggestions.accept_person_suggestion_assignments(
+            [first_choice, second_choice], record_history=True
+        )
         self.assertEqual((count, action["face_count"]), (2, 3))
         assigned = self._membership()
-        self.assertEqual({face_id for face_id in assigned if assigned[face_id] != initial[face_id]},
-                         {*first_ids[:2], second_ids[1]})
+        self.assertEqual(
+            {face_id for face_id in assigned if assigned[face_id] != initial[face_id]}, {*first_ids[:2], second_ids[1]}
+        )
         self.assertEqual(assigned[first_ids[0]][1], person)
 
     def test_exact_duplicate_inherits_negative_or_conflicting_trusted_crop_for_suggestions(self):
@@ -979,8 +1120,10 @@ class PersonSuggestionTest(unittest.TestCase):
                 for face_id in (known, proposed[0]):
                     self._image_metadata(face_id, visual_hash="copy-" + evidence)
                 with closing(schema.get_conn()) as conn, conn:
-                    conn.execute("UPDATE face SET bbox_x = 0, bbox_y = 0, bbox_w = 40, bbox_h = 40 WHERE id IN (?, ?)",
-                                 (known, proposed[0]))
+                    conn.execute(
+                        "UPDATE face SET bbox_x = 0, bbox_y = 0, bbox_w = 40, bbox_h = 40 WHERE id IN (?, ?)",
+                        (known, proposed[0]),
+                    )
                 if evidence == "negative":
                     storage.reject_face_person_assignments([known], person)
                 else:
@@ -997,8 +1140,9 @@ class PersonSuggestionTest(unittest.TestCase):
         [suggestion] = self._refresh()
         before = self._membership()
         with closing(schema.get_conn()) as conn, conn:
-            conn.execute("UPDATE cluster_person_suggestion SET reference_face_ids = '[99999]' WHERE cluster_id = ?",
-                         (inbox,))
+            conn.execute(
+                "UPDATE cluster_person_suggestion SET reference_face_ids = '[99999]' WHERE cluster_id = ?", (inbox,)
+            )
         with self.assertRaises(person_suggestions.StalePersonSuggestionError):
             person_suggestions.accept_person_suggestion_assignments([self._decision(suggestion)], record_history=True)
         self.assertEqual(self._membership(), before)
@@ -1007,8 +1151,10 @@ class PersonSuggestionTest(unittest.TestCase):
         _, inbox = self._group()
         first, second, third = self._faces(inbox, [(1, 0)] * 3)
         with closing(schema.get_conn()) as conn, conn:
-            conn.executemany("INSERT INTO face_pair_separation(first_face_id, second_face_id) VALUES (?, ?)",
-                             ((first, second), (second, third)))
+            conn.executemany(
+                "INSERT INTO face_pair_separation(first_face_id, second_face_id) VALUES (?, ?)",
+                ((first, second), (second, third)),
+            )
         self.assertEqual(reclustering.recluster_all_active_faces(), 3)
         groups = self._membership()
         self.assertNotEqual(groups[first], groups[second])
@@ -1018,8 +1164,10 @@ class PersonSuggestionTest(unittest.TestCase):
         self.assertEqual(self._membership()[first], (manual, None))
         self.assertEqual(self._membership()[second], (manual, None))
         with closing(schema.get_conn()) as conn:
-            self.assertEqual([tuple(row) for row in conn.execute("SELECT first_face_id, second_face_id FROM face_pair_separation")],
-                             [(second, third)])
+            self.assertEqual(
+                [tuple(row) for row in conn.execute("SELECT first_face_id, second_face_id FROM face_pair_separation")],
+                [(second, third)],
+            )
         reclustering.recluster_all_active_faces()
         groups = self._membership()
         self.assertEqual(groups[first], groups[second])
@@ -1039,8 +1187,10 @@ class PersonSuggestionTest(unittest.TestCase):
         selected = [first_ids[0], second_ids[0]]
         choices = [self._decision(proposal, [face_id]) for proposal, face_id in zip(proposals, selected)]
         count, action = person_suggestions.accept_person_suggestion_assignments(choices, record_history=True)
-        self.assertEqual((count, action["action"], action["face_count"], action["person_name"]),
-                         (2, "accept_person_suggestions", 2, None))
+        self.assertEqual(
+            (count, action["action"], action["face_count"], action["person_name"]),
+            (2, "accept_person_suggestions", 2, None),
+        )
         assigned = self._membership()
         self.assertEqual([assigned[face_id][1] for face_id in selected], [anna, bob])
         self.assertEqual({face_id for face_id in assigned if assigned[face_id] != initial[face_id]}, set(selected))
@@ -1062,9 +1212,14 @@ class PersonSuggestionTest(unittest.TestCase):
         with self.assertRaises(person_suggestions.StalePersonSuggestionError):
             person_suggestions.accept_person_suggestion_assignments([self._decision(proposal, supported[6:])])
         self.assertEqual(self._membership(), initial)
-        self.assertEqual(person_suggestions.accept_person_suggestion_assignments([
-            self._decision(proposal, supported[6:], scope="detail"),
-        ]), 1)
+        self.assertEqual(
+            person_suggestions.accept_person_suggestion_assignments(
+                [
+                    self._decision(proposal, supported[6:], scope="detail"),
+                ]
+            ),
+            1,
+        )
         self.assertEqual(self._membership()[supported[-1]][1], anna)
         self.assertEqual(self._membership()[supported[0]], (open_group, None))
 
@@ -1082,7 +1237,7 @@ class PersonSuggestionTest(unittest.TestCase):
             with self.subTest(kind=kind):
                 [proposal] = self._refresh()
                 if kind == "profile":
-                    storage.set_cluster_distance_threshold(.51)
+                    storage.set_cluster_distance_threshold(0.51)
                 elif kind == "reference":
                     with closing(schema.get_conn()) as conn, conn:
                         conn.execute("DELETE FROM face WHERE id = ?", (references[0],))
@@ -1124,7 +1279,9 @@ class PersonSuggestionTest(unittest.TestCase):
         with self.assertRaises(person_suggestions.StalePersonSuggestionError):
             person_suggestions.accept_person_suggestion_assignments([valid, invalid])
         self.assertEqual(self._membership(), initial)
-        self.assertEqual(person_suggestions.accept_person_suggestion_assignments([valid, self._decision(choices[1])]), 2)
+        self.assertEqual(
+            person_suggestions.accept_person_suggestion_assignments([valid, self._decision(choices[1])]), 2
+        )
 
     def test_epoch_protects_old_clients_and_in_flight_workers_even_with_same_generation(self):
         _, confirmed = self._group("Anna")
@@ -1173,9 +1330,12 @@ class PersonSuggestionTest(unittest.TestCase):
             return calls[-1]
 
         with patch.object(background_pass, "CHECK_SECONDS", 0), patch.object(background_pass, "sleep"):
-            self.assertTrue(person_suggestions.refresh_pending_person_suggestions(
-                busy_every_third_check, may_continue=lambda: True,
-            ))
+            self.assertTrue(
+                person_suggestions.refresh_pending_person_suggestions(
+                    busy_every_third_check,
+                    may_continue=lambda: True,
+                )
+            )
         self.assertIn(False, calls)
         generation, processed = self._state()
         self.assertEqual(processed, generation)
@@ -1188,15 +1348,21 @@ class PersonSuggestionTest(unittest.TestCase):
         self._faces(open_group, [(1, 0)] * 3)
         readiness = iter([True, False])
         with patch.object(background_pass, "CHECK_SECONDS", 0), patch.object(background_pass, "sleep"):
-            self.assertFalse(person_suggestions.refresh_pending_person_suggestions(
-                lambda: next(readiness, False), may_continue=lambda: False,
-            ))
+            self.assertFalse(
+                person_suggestions.refresh_pending_person_suggestions(
+                    lambda: next(readiness, False),
+                    may_continue=lambda: False,
+                )
+            )
             self.assertEqual(self._state()[1], 0)
             # A library that is never quiet must not starve the pass (#273).
             with patch.object(background_pass, "MAX_PAUSE_SECONDS", 0):
-                self.assertTrue(person_suggestions.refresh_pending_person_suggestions(
-                    lambda: False, may_continue=lambda: True,
-                ))
+                self.assertTrue(
+                    person_suggestions.refresh_pending_person_suggestions(
+                        lambda: False,
+                        may_continue=lambda: True,
+                    )
+                )
         self.assertEqual(len(person_suggestions.list_person_suggestions()), 1)
 
     def test_worker_only_publishes_the_generation_it_scored(self):
@@ -1224,7 +1390,7 @@ class PersonSuggestionTest(unittest.TestCase):
         [proposal] = self._refresh()
         person_suggestions.dismiss_person_suggestion(open_group, proposal["proposal_token"])
         self.assertEqual(person_suggestions.list_person_suggestions(), [])
-        storage.set_cluster_distance_threshold(.51)
+        storage.set_cluster_distance_threshold(0.51)
         self.assertEqual(self._refresh(), [])
         self._faces(open_group, [(1, 0)])
         [changed] = self._refresh()

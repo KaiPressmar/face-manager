@@ -1,5 +1,9 @@
 import {
-  eventsUrl, invalidateLibraryMediaUrls, invalidateSharedReads, resetMediaToken, type PhotoSourceAvailability,
+  eventsUrl,
+  invalidateLibraryMediaUrls,
+  invalidateSharedReads,
+  resetMediaToken,
+  type PhotoSourceAvailability,
 } from "./api";
 
 /**
@@ -84,7 +88,10 @@ let sourceRecoveryEpoch = 0;
 let mediaSourceIds = new Map<string, string>();
 
 function sourcePath(path: string): string {
-  const clean = path.replace(/\\/g, "/").replace(/^\/\/\?\/UNC\//i, "//").replace(/^\/\/\?\//, "");
+  const clean = path
+    .replace(/\\/g, "/")
+    .replace(/^\/\/\?\/UNC\//i, "//")
+    .replace(/^\/\/\?\//, "");
   const windows = /^[a-z]:|^\/\//i.test(clean);
   const normalized = clean.replace(/\/+$/, "") || "/";
   return windows ? normalized.toLowerCase() : normalized;
@@ -97,8 +104,10 @@ function sourceContains(root: string, path: string): boolean {
 
   // A Windows client of a WSL server displays drive paths for registered /mnt paths.
   const asDrive = (value: string) => value.replace(/^\/mnt\/([a-z])(?=\/|$)/i, "$1:").toLowerCase();
-  if (/^[a-z]:/i.test(root) && /^\/mnt\/[a-z](?:\/|$)/i.test(path)) return within(root, asDrive(path));
-  if (/^[a-z]:/i.test(path) && /^\/mnt\/[a-z](?:\/|$)/i.test(root)) return within(asDrive(root), path);
+  if (/^[a-z]:/i.test(root) && /^\/mnt\/[a-z](?:\/|$)/i.test(path))
+    return within(root, asDrive(path));
+  if (/^[a-z]:/i.test(path) && /^\/mnt\/[a-z](?:\/|$)/i.test(root))
+    return within(asDrive(root), path);
   return false;
 }
 
@@ -112,7 +121,7 @@ export function updatePhotoSourceScopes({ unavailable }: PhotoSourceAvailability
       next.add(sourceContains(root, mount) ? mount : root);
     }
   }
-  const recovered = [...unavailableSourceScopes].filter(scope => !next.has(scope));
+  const recovered = [...unavailableSourceScopes].filter((scope) => !next.has(scope));
   unavailableSourceScopes = next;
   recordSourceRecovery(recovered);
 }
@@ -132,14 +141,26 @@ function recordSourceRecovery(recovered: string[]) {
   for (const callback of sourceRecoveryHandlers) callback();
 }
 
-export function photoMediaRequestEpoch(): number { return sourceRecoveryEpoch; }
+export function photoMediaRequestEpoch(): number {
+  return sourceRecoveryEpoch;
+}
 
-export function subscribeToPhotoSourceRecovery(paths: string[], since: number, retry: () => void): () => void {
+export function subscribeToPhotoSourceRecovery(
+  paths: string[],
+  since: number,
+  retry: () => void,
+): () => void {
   const locations = paths.filter(Boolean).map(sourcePath);
   const check = () => {
-    const shouldRetry = [...recoveredSourceEpochs].some(([root, epoch]) => epoch > since && locations.some(
-      path => sourceContains(root, path) && ![...unavailableSourceScopes].some(blocked => sourceContains(blocked, path)),
-    ));
+    const shouldRetry = [...recoveredSourceEpochs].some(
+      ([root, epoch]) =>
+        epoch > since &&
+        locations.some(
+          (path) =>
+            sourceContains(root, path) &&
+            ![...unavailableSourceScopes].some((blocked) => sourceContains(blocked, path)),
+        ),
+    );
     if (shouldRetry) {
       sourceRecoveryHandlers.delete(check);
       retry();
@@ -156,8 +177,12 @@ export function subscribeToPhotoSourceRecovery(paths: string[], since: number, r
 
 function notifyTopic(topic: EventTopic, payload: unknown) {
   // Reads started before this change must not be shared with the reloads it triggers.
-  if (DATA_TOPICS.has(topic) && (payload as ClustersEvent | null)?.reason !== "library_identity") invalidateSharedReads();
-  if (topic === "clusters" && (payload as { reason?: string } | null)?.reason === "database_import") {
+  if (DATA_TOPICS.has(topic) && (payload as ClustersEvent | null)?.reason !== "library_identity")
+    invalidateSharedReads();
+  if (
+    topic === "clusters" &&
+    (payload as { reason?: string } | null)?.reason === "database_import"
+  ) {
     invalidateLibraryMediaUrls();
     // Crops of the previous library must not be served from the browser cache.
     resetMediaToken();
@@ -165,14 +190,19 @@ function notifyTopic(topic: EventTopic, payload: unknown) {
     recoveredSourceEpochs.clear();
     mediaSourceIds.clear();
   }
-  if (topic === "photo-sources" && Array.isArray((payload as PhotoSourceAvailability | null)?.unavailable)) {
+  if (
+    topic === "photo-sources" &&
+    Array.isArray((payload as PhotoSourceAvailability | null)?.unavailable)
+  ) {
     updatePhotoSourceScopes(payload as PhotoSourceAvailability);
   }
   if (topic === "photo-source-recovered") {
     const recovery = payload as { roots?: Record<string, string>; library_id?: string } | null;
     if (recovery?.library_id && recovery.library_id === currentLibraryId && recovery.roots) {
       const current = new Map(Object.entries(recovery.roots));
-      const recovered = [...current].filter(([path, id]) => path && id !== mediaSourceIds.get(path));
+      const recovered = [...current].filter(
+        ([path, id]) => path && id !== mediaSourceIds.get(path),
+      );
       mediaSourceIds = current;
       recordSourceRecovery(recovered.map(([path]) => sourcePath(path)));
     }
@@ -184,7 +214,11 @@ function notifyTopic(topic: EventTopic, payload: unknown) {
 
 function dispatch(topic: EventTopic, event: MessageEvent) {
   let parsed: unknown;
-  try { parsed = JSON.parse(event.data); } catch { return; }
+  try {
+    parsed = JSON.parse(event.data);
+  } catch {
+    return;
+  }
   const update = parsed as { library_id?: unknown; reason?: string } | null;
   if (topic === "clusters" && typeof update?.library_id === "string" && update.library_id) {
     if (update.library_id !== verifiedLibraryId) {
@@ -197,33 +231,46 @@ function dispatch(topic: EventTopic, event: MessageEvent) {
   notifyTopic(topic, parsed);
 }
 
-export function seedWorkspaceLibraryId(id?: string) { currentLibraryId ??= id; }
+export function seedWorkspaceLibraryId(id?: string) {
+  currentLibraryId ??= id;
+}
 
 export function publishWorkspaceLibraryId(id: string) {
   const changed = Boolean(currentLibraryId && currentLibraryId !== id);
   currentLibraryId = verifiedLibraryId = id;
-  notifyTopic("clusters", { library_id: id, reason: changed ? "database_import" : "library_identity" });
+  notifyTopic("clusters", {
+    library_id: id,
+    reason: changed ? "database_import" : "library_identity",
+  });
   for (const handler of verifiedLibraryHandlers) handler(id);
 }
 
 export function subscribeToLibraryIdentityHints(handler: (id: string) => void) {
   libraryHintHandlers.add(handler);
-  return () => { libraryHintHandlers.delete(handler); };
+  return () => {
+    libraryHintHandlers.delete(handler);
+  };
 }
 
 export function subscribeToVerifiedLibraryIdentity(handler: (id: string) => void) {
   verifiedLibraryHandlers.add(handler);
-  return () => { verifiedLibraryHandlers.delete(handler); };
+  return () => {
+    verifiedLibraryHandlers.delete(handler);
+  };
 }
 
-export function getVerifiedWorkspaceLibraryId() { return verifiedLibraryId; }
+export function getVerifiedWorkspaceLibraryId() {
+  return verifiedLibraryId;
+}
 
 function ensureConnection() {
   if (source) return;
   setStatus("connecting");
   const connection = new EventSource(eventsUrl());
   source = connection;
-  connection.onopen = () => { if (source === connection) setStatus("open"); };
+  connection.onopen = () => {
+    if (source === connection) setStatus("open");
+  };
   connection.onerror = () => {
     if (source !== connection) return;
     // EventSource retries on its own; surface the interim disconnected state.
@@ -237,9 +284,7 @@ function ensureConnection() {
 }
 
 function closeConnectionIfIdle() {
-  const hasSubscribers = ALL_TOPICS.some(
-    (topic) => (topicHandlers.get(topic)?.size ?? 0) > 0,
-  );
+  const hasSubscribers = ALL_TOPICS.some((topic) => (topicHandlers.get(topic)?.size ?? 0) > 0);
   if (hasSubscribers || sourceRecoveryHandlers.size || !source) return;
   source.close();
   source = null;
@@ -285,9 +330,7 @@ export function getConnectionStatus(): ConnectionStatus {
  * @param handler - Called immediately with the current status and on changes.
  * @returns Unsubscribe function.
  */
-export function subscribeToConnectionStatus(
-  handler: StatusHandler,
-): () => void {
+export function subscribeToConnectionStatus(handler: StatusHandler): () => void {
   statusHandlers.add(handler);
   handler(status);
   return () => {

@@ -45,11 +45,16 @@ DEFAULT_STEPS = 25
 # helpers shared by the operations
 # ---------------------------------------------------------------------------
 
+
 def _rows(state, face_ids):
     """The ``expected_faces`` payload the UI sends: what the user saw when selecting."""
     return [
-        {"id": face, "cluster_id": state.faces[face].cluster_id, "review_status": state.faces[face].status,
-         "person_name": state.faces[face].person_name}
+        {
+            "id": face,
+            "cluster_id": state.faces[face].cluster_id,
+            "review_status": state.faces[face].status,
+            "person_name": state.faces[face].person_name,
+        }
         for face in face_ids
     ]
 
@@ -75,6 +80,7 @@ def _recorded(run, response, state):
 # ---------------------------------------------------------------------------
 # operations: one HTTP call the UI makes, with its expected effect
 # ---------------------------------------------------------------------------
+
 
 def do_assign(run, faces, name, *, guarded=True):
     state = run.state
@@ -116,27 +122,50 @@ def do_move_to_unnamed(run, person_id, faces):
     state = run.state
     reviewed = []
     for face in faces:
-        shown = run.request("GET", "/api/assignment-review", params={
-            "face_id": face, "include_archive": "false", "limit": 1,
-        }).json()["face"]
-        reviewed.append({
-            "id": face, "cluster_id": shown["cluster_id"], "review_status": shown["review_status"],
-            "person_name": shown["person_name"], "assignment_origin": shown["assignment_origin"],
-            "is_trusted": shown["is_trusted"],
-        })
+        shown = run.request(
+            "GET",
+            "/api/assignment-review",
+            params={
+                "face_id": face,
+                "include_archive": "false",
+                "limit": 1,
+            },
+        ).json()["face"]
+        reviewed.append(
+            {
+                "id": face,
+                "cluster_id": shown["cluster_id"],
+                "review_status": shown["review_status"],
+                "person_name": shown["person_name"],
+                "assignment_origin": shown["assignment_origin"],
+                "is_trusted": shown["is_trusted"],
+            }
+        )
     run.context.recorded, run.context.note = True, "move_to_unnamed"
     _expect(run, faces, ("active", None))
-    _recorded(run, _batch(run, {
-        "action": "move_to_unnamed", "face_ids": faces, "review_source_person_id": person_id,
-        "expected_faces": reviewed, "expected_library_id": run.library_id,
-    }), state)
+    _recorded(
+        run,
+        _batch(
+            run,
+            {
+                "action": "move_to_unnamed",
+                "face_ids": faces,
+                "review_source_person_id": person_id,
+                "expected_faces": reviewed,
+                "expected_library_id": run.library_id,
+            },
+        ),
+        state,
+    )
     return f"move_to_unnamed {faces} from {state.persons[person_id]!r}"
 
 
 def do_assign_cluster(run, cluster_id, name):
     """Name a whole group (unrecorded: it has no history entry)."""
     state = run.state
-    active = [face for face, row in sorted(state.faces.items()) if row.cluster_id == cluster_id and row.status == "active"]
+    active = [
+        face for face, row in sorted(state.faces.items()) if row.cluster_id == cluster_id and row.status == "active"
+    ]
     run.context.recorded, run.context.note = False, "assign cluster"
     _expect(run, active, ("active", name))
     run.request("POST", f"/api/clusters/{cluster_id}/assign-person", json={"person_name": name})
@@ -150,10 +179,15 @@ def do_remove_from_cluster(run, cluster_id, faces, *, legacy=False):
     if legacy:
         run.request("POST", f"/api/clusters/{cluster_id}/remove-face/{faces[0]}")
         return f"remove face {faces[0]} from cluster {cluster_id}"
-    _batch(run, {
-        "action": "remove_from_cluster", "cluster_id": cluster_id, "face_ids": faces,
-        "expected_faces": _rows(state, faces),
-    })
+    _batch(
+        run,
+        {
+            "action": "remove_from_cluster",
+            "cluster_id": cluster_id,
+            "face_ids": faces,
+            "expected_faces": _rows(state, faces),
+        },
+    )
     return f"remove_from_cluster {faces} of cluster {cluster_id}"
 
 
@@ -184,7 +218,9 @@ def do_merge(run, source, target, *, profile_editor=False):
     run.context.recorded, run.context.note = True, "merge_persons"
     _expect(run, _person_faces(state, source), ("active", target_name))
     body = {
-        "name": target_name, "expected_target_person_id": target, "expected_source_name": old,
+        "name": target_name,
+        "expected_target_person_id": target,
+        "expected_source_name": old,
         "expected_library_id": run.library_id,
     }
     if profile_editor:
@@ -193,7 +229,11 @@ def do_merge(run, source, target, *, profile_editor=False):
     return f"merge person {old!r} into {target_name!r}"
 
 
-DELETE_TARGETS = {"unassigned": ("active", None), "unknown_person": ("unknown_person", None), "not_face": ("not_face", None)}
+DELETE_TARGETS = {
+    "unassigned": ("active", None),
+    "unknown_person": ("unknown_person", None),
+    "not_face": ("not_face", None),
+}
 
 
 def do_delete_person(run, person_id, group):
@@ -201,9 +241,14 @@ def do_delete_person(run, person_id, group):
     state = run.state
     run.context.recorded, run.context.note = False, f"delete person ({group})"
     _expect(run, _person_faces(state, person_id), DELETE_TARGETS[group])
-    run.request("DELETE", f"/api/persons/{person_id}", params={
-        "reassignment_group": group, "expected_library_id": run.library_id,
-    })
+    run.request(
+        "DELETE",
+        f"/api/persons/{person_id}",
+        params={
+            "reassignment_group": group,
+            "expected_library_id": run.library_id,
+        },
+    )
     return f"delete person {state.persons[person_id]!r} -> {group}"
 
 
@@ -222,9 +267,16 @@ def do_replay(run, *, redo):
     state = run.state
     context = run.context
     context.kind, context.note = "history", f"{verb} of {head['action']}"
-    response = run.request("POST", f"/api/faces/action-history/{verb}", allowed=(200, 409), json={
-        "action_id": head["id"], "library_id": history["library_id"], "revision": history["revision"],
-    })
+    response = run.request(
+        "POST",
+        f"/api/faces/action-history/{verb}",
+        allowed=(200, 409),
+        json={
+            "action_id": head["id"],
+            "library_id": history["library_id"],
+            "revision": history["revision"],
+        },
+    )
     if response.status_code == 409:
         if clean:
             run.violation(
@@ -237,11 +289,16 @@ def do_replay(run, *, redo):
         run.violation(f"{verb} reported {result['action']}")
     if entry is not None and entry.action == "rename_person":
         # A rename belongs to the person, so every face the person has now follows the name.
-        target, current = (head["person_name"], head["previous_name"]) if redo else (head["previous_name"], head["person_name"])
-        context.expected.update({
-            face: ("active", target) for face, row in state.faces.items()
-            if row.person_name == current and row.status == "active"
-        })
+        target, current = (
+            (head["person_name"], head["previous_name"]) if redo else (head["previous_name"], head["person_name"])
+        )
+        context.expected.update(
+            {
+                face: ("active", target)
+                for face, row in state.faces.items()
+                if row.person_name == current and row.status == "active"
+            }
+        )
     elif entry is not None:
         if clean:
             context.expected.update(entry.after if redo else entry.before)
@@ -362,6 +419,7 @@ def do_refresh_suggestions(run):
 # suggestions
 # ---------------------------------------------------------------------------
 
+
 def _suggestions(run):
     """The proposals the UI shows, and whether a refresh was still pending when they were read."""
     for attempt in (0, 1):
@@ -395,6 +453,7 @@ def _batches(run):
 # ---------------------------------------------------------------------------
 # the random vocabulary: choose arguments, then call the operation
 # ---------------------------------------------------------------------------
+
 
 def _pick_faces(run, predicate, *, cross=False):
     """A selection like the UI's: part or all of one group, sometimes spanning groups."""
@@ -442,7 +501,9 @@ def act_assign_to_new_person(run):
 
 def act_assign_cluster(run):
     state = run.state
-    clusters = sorted({row.cluster_id for row in state.faces.values() if row.cluster_id is not None and row.status == "active"})
+    clusters = sorted(
+        {row.cluster_id for row in state.faces.values() if row.cluster_id is not None and row.status == "active"}
+    )
     if not clusters:
         return None
     existing = sorted(state.persons.values())
@@ -464,7 +525,9 @@ def act_restore_to_review(run):
 
 def act_move_to_unnamed(run):
     state = run.state
-    people = sorted({row.person_id for row in state.faces.values() if row.person_id is not None and row.status == "active"})
+    people = sorted(
+        {row.person_id for row in state.faces.values() if row.person_id is not None and row.status == "active"}
+    )
     if not people:
         return None
     person_id = run.rng.choice(people)
@@ -489,7 +552,9 @@ def act_create_cluster(run):
 def act_rename_person(run):
     if not run.state.persons:
         return None
-    return do_rename(run, run.rng.choice(sorted(run.state.persons)), _fresh_name(run), profile_editor=run.rng.random() < 0.5)
+    return do_rename(
+        run, run.rng.choice(sorted(run.state.persons)), _fresh_name(run), profile_editor=run.rng.random() < 0.5
+    )
 
 
 def act_merge_persons(run):
@@ -533,12 +598,23 @@ def act_accept_suggestion(run):
     if run.rng.random() < 0.5:
         faces = sorted(run.rng.sample(faces, run.rng.randint(1, len(faces))))
     run.context.recorded, run.context.note = True, "accept person suggestion"
-    response = run.request("POST", "/api/person-suggestions/accept", allowed=(200, 409), json={
-        "record_history": True, "assignments": [{
-            "cluster_id": proposal["cluster_id"], "person_id": proposal["person_id"],
-            "proposal_token": proposal["proposal_token"], "face_ids": faces, "scope": scope,
-        }],
-    })
+    response = run.request(
+        "POST",
+        "/api/person-suggestions/accept",
+        allowed=(200, 409),
+        json={
+            "record_history": True,
+            "assignments": [
+                {
+                    "cluster_id": proposal["cluster_id"],
+                    "person_id": proposal["person_id"],
+                    "proposal_token": proposal["proposal_token"],
+                    "face_ids": faces,
+                    "scope": scope,
+                }
+            ],
+        },
+    )
     label = f"accept suggestion cluster {proposal['cluster_id']} -> {proposal['person_name']!r} faces {faces}"
     if response.status_code == 409:
         return _refused(run, response, label, pending=pending)
@@ -553,8 +629,12 @@ def act_dismiss_suggestion(run):
         return None
     proposal = run.rng.choice(proposals)
     run.context.recorded, run.context.note = False, "dismiss person suggestion"
-    response = run.request("POST", f"/api/person-suggestions/{proposal['cluster_id']}/dismiss", allowed=(200, 409),
-                           json={"proposal_token": proposal["proposal_token"]})
+    response = run.request(
+        "POST",
+        f"/api/person-suggestions/{proposal['cluster_id']}/dismiss",
+        allowed=(200, 409),
+        json={"proposal_token": proposal["proposal_token"]},
+    )
     label = f"dismiss suggestion cluster {proposal['cluster_id']} for {proposal['person_name']!r}"
     return _refused(run, response, label, pending=pending) if response.status_code == 409 else label
 
@@ -567,9 +647,17 @@ def act_accept_batch(run):
     item = run.rng.choice(items)
     faces = sorted(run.rng.choice(item["groups"])["face_ids"])
     run.context.recorded, run.context.note = True, "accept person batch"
-    response = run.request("POST", "/api/person-batch-suggestions/accept", allowed=(200, 409), json={
-        "person_id": item["person_id"], "token": item["token"], "face_ids": faces, "record_history": True,
-    })
+    response = run.request(
+        "POST",
+        "/api/person-batch-suggestions/accept",
+        allowed=(200, 409),
+        json={
+            "person_id": item["person_id"],
+            "token": item["token"],
+            "face_ids": faces,
+            "record_history": True,
+        },
+    )
     label = f"accept batch of {item['person_name']!r}: faces {faces}"
     if response.status_code == 409:
         return _refused(run, response, label, pending=pending)
@@ -585,19 +673,38 @@ def act_dismiss_batch(run):
     item = run.rng.choice(items)
     faces = sorted(run.rng.choice(item["groups"])["face_ids"])
     run.context.recorded, run.context.note = False, "dismiss person batch"
-    response = run.request("POST", "/api/person-batch-suggestions/dismiss", allowed=(200, 409),
-                           json={"person_id": item["person_id"], "face_ids": faces})
+    response = run.request(
+        "POST",
+        "/api/person-batch-suggestions/dismiss",
+        allowed=(200, 409),
+        json={"person_id": item["person_id"], "face_ids": faces},
+    )
     label = f"dismiss batch faces {faces} for {item['person_name']!r}"
     return _refused(run, response, label, pending=pending) if response.status_code == 409 else label
 
 
 ACTIONS = (
-    (5, act_assign_to_person), (3, act_assign_to_new_person), (4, act_assign_cluster), (4, act_archive),
-    (4, act_restore_to_review), (3, act_move_to_unnamed), (2, act_remove_from_cluster), (1, act_create_cluster),
-    (4, act_rename_person), (3, act_merge_persons), (3, act_delete_person),
-    (14, act_undo), (8, act_redo), (4, lambda run: do_roundtrip(run)),
-    (6, act_recluster_idle), (2, act_recluster_full), (3, do_refresh_suggestions),
-    (5, act_accept_suggestion), (2, act_dismiss_suggestion), (4, act_accept_batch), (1, act_dismiss_batch),
+    (5, act_assign_to_person),
+    (3, act_assign_to_new_person),
+    (4, act_assign_cluster),
+    (4, act_archive),
+    (4, act_restore_to_review),
+    (3, act_move_to_unnamed),
+    (2, act_remove_from_cluster),
+    (1, act_create_cluster),
+    (4, act_rename_person),
+    (3, act_merge_persons),
+    (3, act_delete_person),
+    (14, act_undo),
+    (8, act_redo),
+    (4, lambda run: do_roundtrip(run)),
+    (6, act_recluster_idle),
+    (2, act_recluster_full),
+    (3, do_refresh_suggestions),
+    (5, act_accept_suggestion),
+    (2, act_dismiss_suggestion),
+    (4, act_accept_batch),
+    (1, act_dismiss_batch),
 )
 
 
@@ -639,6 +746,7 @@ def run_sequence(seed, steps, actions=ACTIONS, **options):
 # scripted sequences
 # ---------------------------------------------------------------------------
 
+
 def person_id(run, name):
     return next(pid for pid, person in run.state.persons.items() if person == name)
 
@@ -673,8 +781,10 @@ def scripted(steps, *, seed=0, known_issues=OPEN_ISSUES, label="scripted sequenc
 class ActionSequenceTest(unittest.TestCase):
     def setUp(self):
         for throttled in (
-            app._publish_recluster_progress_throttled, app._publish_autocluster_throttled,
-            app._publish_imports_throttled, app._publish_background_cluster_progress_throttled,
+            app._publish_recluster_progress_throttled,
+            app._publish_autocluster_throttled,
+            app._publish_imports_throttled,
+            app._publish_background_cluster_progress_throttled,
         ):
             self.addCleanup(throttled.flush)
 
@@ -690,7 +800,9 @@ class ActionSequenceTest(unittest.TestCase):
             with self.subTest(seed=seed):
                 known.extend(f"seed {seed}: {hit}" for hit in run_sequence(seed, steps).known_hits)
         if known:
-            print(f"\nopen issues seen in randomized runs ({len(known)}): {sorted({hit.split(': ', 2)[1] for hit in known})}")
+            print(
+                f"\nopen issues seen in randomized runs ({len(known)}): {sorted({hit.split(': ', 2)[1] for hit in known})}"
+            )
 
 
 class ScriptedSequenceTest(unittest.TestCase):
@@ -700,66 +812,82 @@ class ScriptedSequenceTest(unittest.TestCase):
         """#268: the person's groups still referenced it, so the delete failed with a foreign-key error."""
         for group in DELETE_TARGETS:
             with self.subTest(group=group):
-                scripted([
-                    lambda run: do_delete_person(run, person_id(run, "Anna Berg"), group),
-                    lambda run: do_recluster(run, scoped=True),
-                    lambda run: do_delete_person(run, person_id(run, "Ben Vogel"), group),
-                    lambda run: do_recluster(run, scoped=False),
-                ])
+                scripted(
+                    [
+                        lambda run: do_delete_person(run, person_id(run, "Anna Berg"), group),
+                        lambda run: do_recluster(run, scoped=True),
+                        lambda run: do_delete_person(run, person_id(run, "Ben Vogel"), group),
+                        lambda run: do_recluster(run, scoped=False),
+                    ]
+                )
 
     def test_restore_to_review_is_undoable_after_other_work(self):
         """#274: 'Erneut prüfen' had no history entry, so undo failed with 409."""
-        scripted([
-            lambda run: do_archive(run, faces_of(run, "Anna Koch", 2), "not_face"),
-            lambda run: do_restore(run, archived_faces(run, "not_face", 3)),
-            lambda run: do_recluster(run, scoped=True),
-            lambda run: do_replay(run, redo=False),
-            lambda run: do_replay(run, redo=True),
-            lambda run: do_replay(run, redo=False),
-            lambda run: do_replay(run, redo=False),
-        ])
+        scripted(
+            [
+                lambda run: do_archive(run, faces_of(run, "Anna Koch", 2), "not_face"),
+                lambda run: do_restore(run, archived_faces(run, "not_face", 3)),
+                lambda run: do_recluster(run, scoped=True),
+                lambda run: do_replay(run, redo=False),
+                lambda run: do_replay(run, redo=True),
+                lambda run: do_replay(run, redo=False),
+                lambda run: do_replay(run, redo=False),
+            ]
+        )
 
     def test_undo_after_a_background_recluster(self):
         """#275: a recluster renumbered the groups, so the next action or undo failed with 409/404."""
-        scripted([
-            lambda run: do_assign(run, lookalike_faces(run, "Ben Vogel"), "Ben Vogel"),
-            lambda run: do_recluster(run, scoped=True),  # Ben's groups merge; the faces get another group id
-            lambda run: do_replay(run, redo=False),
-            lambda run: do_recluster(run, scoped=True),
-            lambda run: do_replay(run, redo=True),
-            lambda run: do_recluster(run, scoped=False),
-            lambda run: do_replay(run, redo=False),
-            lambda run: do_replay(run, redo=True),
-        ])
+        scripted(
+            [
+                lambda run: do_assign(run, lookalike_faces(run, "Ben Vogel"), "Ben Vogel"),
+                lambda run: do_recluster(run, scoped=True),  # Ben's groups merge; the faces get another group id
+                lambda run: do_replay(run, redo=False),
+                lambda run: do_recluster(run, scoped=True),
+                lambda run: do_replay(run, redo=True),
+                lambda run: do_recluster(run, scoped=False),
+                lambda run: do_replay(run, redo=False),
+                lambda run: do_replay(run, redo=True),
+            ]
+        )
 
     def test_undo_and_redo_of_a_merge(self):
         """#276: undoing a merge failed on the first try."""
         for profile_editor in (False, True):
             with self.subTest(profile_editor=profile_editor):
-                scripted([
-                    lambda run: do_merge(run, person_id(run, "Dora Zeh"), person_id(run, "Ben Vogel"), profile_editor=profile_editor),
-                    lambda run: do_replay(run, redo=False),
-                    lambda run: do_replay(run, redo=True),
-                    lambda run: do_recluster(run, scoped=True),
-                    lambda run: do_replay(run, redo=False),
-                    lambda run: do_replay(run, redo=True),
-                ])
+                scripted(
+                    [
+                        lambda run: do_merge(
+                            run, person_id(run, "Dora Zeh"), person_id(run, "Ben Vogel"), profile_editor=profile_editor
+                        ),
+                        lambda run: do_replay(run, redo=False),
+                        lambda run: do_replay(run, redo=True),
+                        lambda run: do_recluster(run, scoped=True),
+                        lambda run: do_replay(run, redo=False),
+                        lambda run: do_replay(run, redo=True),
+                    ]
+                )
 
     def test_assigning_a_group_to_a_new_person_and_undoing_it(self):
         """The shape of the sequence that left an empty person (#304), with a recluster and a roundtrip in between."""
-        scripted([
-            lambda run: do_assign(run, faces_of(run, "Emil Ruh"), "Neue Person"),
-            lambda run: do_recluster(run, scoped=True),
-            lambda run: do_roundtrip(run),
-            lambda run: do_replay(run, redo=False),
-        ], known_issues=())
+        scripted(
+            [
+                lambda run: do_assign(run, faces_of(run, "Emil Ruh"), "Neue Person"),
+                lambda run: do_recluster(run, scoped=True),
+                lambda run: do_roundtrip(run),
+                lambda run: do_replay(run, redo=False),
+            ],
+            known_issues=(),
+        )
 
     def test_issue_304_undo_of_create_person_and_assign_leaves_no_empty_person(self):
         """#304: undoing 'create person and assign' must not leave the new person behind without any face."""
-        scripted([
-            lambda run: do_assign(run, faces_of(run, "Emil Ruh"), "Neue Person"),
-            lambda run: do_replay(run, redo=False),
-        ], known_issues=())
+        scripted(
+            [
+                lambda run: do_assign(run, faces_of(run, "Emil Ruh"), "Neue Person"),
+                lambda run: do_replay(run, redo=False),
+            ],
+            known_issues=(),
+        )
 
     def test_undoing_a_rename_does_not_block_undoing_the_older_assignment(self):
         """Assign faces to a person, rename that person, then undo twice.
@@ -768,23 +896,29 @@ class ScriptedSequenceTest(unittest.TestCase):
         assignment) works once the name is back. Redo likewise: rename, assign, undo,
         undo, redo, redo.
         """
-        scripted([
-            lambda run: do_assign(run, faces_of(run, "Anna Koch", 1), "Zed Zorn"),
-            lambda run: do_rename(run, person_id(run, "Zed Zorn"), "Zed Zahn"),
-            lambda run: do_replay(run, redo=False),
-            lambda run: do_replay(run, redo=False),
-        ], known_issues=())
+        scripted(
+            [
+                lambda run: do_assign(run, faces_of(run, "Anna Koch", 1), "Zed Zorn"),
+                lambda run: do_rename(run, person_id(run, "Zed Zorn"), "Zed Zahn"),
+                lambda run: do_replay(run, redo=False),
+                lambda run: do_replay(run, redo=False),
+            ],
+            known_issues=(),
+        )
 
     def test_redo_after_undoing_and_redoing_an_older_rename(self):
         """Rename, assign, undo, undo, redo, redo (every step works)."""
-        scripted([
-            lambda run: do_rename(run, person_id(run, "Anna Koch"), "Anna Kolb"),
-            lambda run: do_assign(run, faces_of(run, "Anna Kolb", 1), "Ben Vogel"),
-            lambda run: do_replay(run, redo=False),
-            lambda run: do_replay(run, redo=False),
-            lambda run: do_replay(run, redo=True),
-            lambda run: do_replay(run, redo=True),
-        ], known_issues=())
+        scripted(
+            [
+                lambda run: do_rename(run, person_id(run, "Anna Koch"), "Anna Kolb"),
+                lambda run: do_assign(run, faces_of(run, "Anna Kolb", 1), "Ben Vogel"),
+                lambda run: do_replay(run, redo=False),
+                lambda run: do_replay(run, redo=False),
+                lambda run: do_replay(run, redo=True),
+                lambda run: do_replay(run, redo=True),
+            ],
+            known_issues=(),
+        )
 
 
 if __name__ == "__main__":

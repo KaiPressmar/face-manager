@@ -30,7 +30,11 @@ def _publish_new_file(temporary: Path, path: Path) -> None:
 
 
 def write_export_file(
-    path: Path, source: BinaryIO, approved: tuple[int, ...] | None, *, expected_size: int | None = None,
+    path: Path,
+    source: BinaryIO,
+    approved: tuple[int, ...] | None,
+    *,
+    expected_size: int | None = None,
 ) -> None:
     fd, name = tempfile.mkstemp(prefix=".face-manager-export-", dir=path.parent)
     temporary = Path(name)

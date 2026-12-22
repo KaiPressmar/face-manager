@@ -37,17 +37,24 @@ class ClusterOverviewTest(unittest.TestCase):
             for cluster in range(1, 601):
                 person = cluster % len(names) or None
                 person = person if person and names[person - 1] is not None else None
-                conn.execute("INSERT INTO cluster(id, label, person_id) VALUES (?, ?, ?)",
-                             (cluster, f"Gruppe {cluster % 7}" if cluster % 3 else None, person))
+                conn.execute(
+                    "INSERT INTO cluster(id, label, person_id) VALUES (?, ?, ?)",
+                    (cluster, f"Gruppe {cluster % 7}" if cluster % 3 else None, person),
+                )
                 for index in range(cluster % 9 + 1):
                     face += 1
-                    conn.execute("INSERT INTO image(id, path, directory, filename) VALUES (?, ?, '', ?)",
-                                 (face, f"{face}.jpg", f"{face}.jpg"))
+                    conn.execute(
+                        "INSERT INTO image(id, path, directory, filename) VALUES (?, ?, '', ?)",
+                        (face, f"{face}.jpg", f"{face}.jpg"),
+                    )
                     status = ("not_face", "unknown_person")[face % 2] if face % 13 == 0 else "active"
-                    conn.execute("""
+                    conn.execute(
+                        """
                         INSERT INTO face(id, image_id, cluster_id, review_status, bbox_x, bbox_y, bbox_w, bbox_h)
                         VALUES (?, ?, ?, ?, 1.5, 2, 30, 40)
-                    """, (face, face, None if face % 17 == 0 else cluster, status))
+                    """,
+                        (face, face, None if face % 17 == 0 else cluster, status),
+                    )
         self.client = TestClient(app.app)
         self.addCleanup(self.client.close)
 

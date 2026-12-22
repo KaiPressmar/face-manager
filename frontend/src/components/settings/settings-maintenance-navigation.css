@@ -10,7 +10,7 @@
 
 .settings-page .settings-page__title {
   margin: 0;
-  letter-spacing: -.04em;
+  letter-spacing: -0.04em;
 }
 
 .settings-page .settings-nav {
@@ -44,7 +44,7 @@
 
 .settings-page .settings-group__header h2 {
   font-size: clamp(1.25rem, 2.2vw, 1.65rem);
-  letter-spacing: -.035em;
+  letter-spacing: -0.035em;
 }
 
 .settings-page .settings-group__header p {
@@ -184,7 +184,12 @@
   transform: none;
 }
 
-.settings-page :is(.settings-format-preset[aria-pressed="true"], .settings-theme-option--active, .settings-toggle-row:has(:checked)) {
+.settings-page
+  :is(
+    .settings-format-preset[aria-pressed="true"],
+    .settings-theme-option--active,
+    .settings-toggle-row:has(:checked)
+  ) {
   border-color: var(--theme-action);
   background: var(--theme-selected);
 }
@@ -261,7 +266,14 @@
 }
 
 @media (pointer: coarse), (max-width: 700px) {
-  .settings-page :is(.settings-nav__link, .settings-text-button, .settings-meta > summary, .settings-clustering-details > summary, .settings-clustering-slider) {
+  .settings-page
+    :is(
+      .settings-nav__link,
+      .settings-text-button,
+      .settings-meta > summary,
+      .settings-clustering-details > summary,
+      .settings-clustering-slider
+    ) {
     min-block-size: 44px;
   }
 }

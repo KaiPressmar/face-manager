@@ -23,7 +23,7 @@ class SharedSyncMergeTest(unittest.TestCase):
         for local, shared, source in ((old, fresh, "local"), (fresh, old, "shared")):
             with self.subTest(source=source):
                 plan = plan_merge([local], [shared])
-                match, = plan.carry_over
+                (match,) = plan.carry_over
                 self.assertEqual((match.local, match.shared), (local, shared))
                 self.assertEqual((match.decision, match.decision_source), (old.decision, source))
                 self.assertEqual(plan.conflicts, ())
@@ -38,7 +38,7 @@ class SharedSyncMergeTest(unittest.TestCase):
         ):
             with self.subTest(other=other):
                 plan = plan_merge([face("local", ANNA)], [face("shared", other)])
-                conflict, = plan.conflicts
+                (conflict,) = plan.conflicts
                 self.assertEqual(conflict.reason, expected_reason)
                 self.assertEqual(conflict.local[0].decision, ANNA)
                 self.assertEqual(conflict.shared[0].decision, other)
@@ -49,13 +49,14 @@ class SharedSyncMergeTest(unittest.TestCase):
 
     def test_explicit_unassignment_conflicts_while_fresh_none_does_not(self):
         confirmed_unassigned = Assignment("unassigned")
-        conflict, = plan_merge(
-            [face("named", ANNA)], [face("unassigned", confirmed_unassigned)],
+        (conflict,) = plan_merge(
+            [face("named", ANNA)],
+            [face("unassigned", confirmed_unassigned)],
         ).conflicts
         self.assertEqual(conflict.reason, "different_decisions")
-        carry, = plan_merge([face("fresh")], [face("unassigned", confirmed_unassigned)]).carry_over
+        (carry,) = plan_merge([face("fresh")], [face("unassigned", confirmed_unassigned)]).carry_over
         self.assertEqual(carry.decision, confirmed_unassigned)
-        equivalent, = plan_merge([face("fresh-1")], [face("fresh-2")]).equivalent
+        (equivalent,) = plan_merge([face("fresh-1")], [face("fresh-2")]).equivalent
         self.assertIsNone(equivalent.decision)
         self.assertEqual(equivalent.decision_source, "none")
 
@@ -65,10 +66,10 @@ class SharedSyncMergeTest(unittest.TestCase):
         self.assertEqual(plan.unmatched_local, (rejected,))
         self.assertEqual(plan.unmatched_local[0].decision.archive_status, "not_face")
         fresh = face("fresh")
-        carry, = plan_merge([rejected], [fresh]).carry_over
+        (carry,) = plan_merge([rejected], [fresh]).carry_over
         self.assertEqual(carry.decision, rejected.decision)
         unknown = face("shared-unknown", Assignment("archived", archive_status="unknown_person"))
-        conflict, = plan_merge([rejected], [unknown]).conflicts
+        (conflict,) = plan_merge([rejected], [unknown]).conflicts
         self.assertEqual(conflict.reason, "different_decisions")
 
     def test_photo_or_geometry_without_verification_never_carries_legacy_decisions(self):
@@ -94,7 +95,7 @@ class SharedSyncMergeTest(unittest.TestCase):
         first = face("candidate-a")
         second = face("candidate-b", bbox=(0.104, 0.204, 0.304, 0.404))
         plan = plan_merge([old], [second, first])
-        conflict, = plan.conflicts
+        (conflict,) = plan.conflicts
         self.assertEqual(conflict.reason, "ambiguous_geometry")
         self.assertEqual(conflict.local, (old,))
         self.assertEqual(conflict.shared, (first, second))
@@ -124,7 +125,7 @@ class SharedSyncMergeTest(unittest.TestCase):
         unaffected = face("other", ANNA, digest=OTHER)
         shared = face("current")
         plan = plan_merge((*crowded, unaffected), (shared, face("other-current", digest=OTHER)))
-        conflict, = plan.conflicts
+        (conflict,) = plan.conflicts
         self.assertEqual(conflict.reason, "photo_match_limit")
         self.assertEqual(conflict.local, crowded)
         self.assertEqual(conflict.shared, (shared,))

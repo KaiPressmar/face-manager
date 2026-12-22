@@ -57,22 +57,26 @@ class BudgetTests(unittest.TestCase):
         self.assertEqual(result["violations"], [])
 
     def test_write_rejects_slow_busy_server_error_and_conflict(self):
-        self.assertIn("max 4.00s > 2s", evaluate("write:merge-person", [sample(4.0, 503, retry_after=True)])["violations"])
+        self.assertIn(
+            "max 4.00s > 2s", evaluate("write:merge-person", [sample(4.0, 503, retry_after=True)])["violations"]
+        )
         self.assertIn("HTTP 503 without Retry-After", evaluate("write:merge-person", [sample(0.1, 503)])["violations"])
         self.assertIn("HTTP 500", evaluate("write:merge-person", [sample(0.1, 500)])["violations"])
         self.assertIn("HTTP 409", evaluate("undo:merge-person", [sample(0.1, 409)])["violations"])
         self.assertIn("HTTP 500", evaluate("read:persons:warm", [sample(0.1, 500)])["violations"])
 
     def test_timeouts_and_explicit_failures_violate(self):
-        self.assertIn("no response (timeout or connection error)",
-                      evaluate("read:persons:warm", [sample(0.5, 0)])["violations"])
+        self.assertIn(
+            "no response (timeout or connection error)", evaluate("read:persons:warm", [sample(0.5, 0)])["violations"]
+        )
         result = evaluate("liveness:stable-reviewable", [sample(300.0, None, fail="not reviewable")])
         self.assertEqual(result["violations"], ["not reviewable", "max 300.00s > 120s"])
 
     def test_duration_checks_use_max_without_request_limit(self):
         self.assertEqual(evaluate("liveness:first-reviewable", [sample(95.0, None)])["violations"], [])
-        self.assertEqual(evaluate("lock-wait:library.write_lock", [sample(5.5, None)])["violations"],
-                         ["max 5.50s > 5s"])
+        self.assertEqual(
+            evaluate("lock-wait:library.write_lock", [sample(5.5, None)])["violations"], ["max 5.50s > 5s"]
+        )
 
     def test_repeated_reasons_are_counted(self):
         result = evaluate("write:rename-person", [sample(0.1, 500), sample(0.1, 500)])
@@ -91,12 +95,15 @@ class KnownIssueTests(unittest.TestCase):
         return check_scale.classify({result["check"]: result for result in results}, known)
 
     def test_known_violation_does_not_fail_and_unknown_does(self):
-        results, fixed, unused = self.classify([
-            evaluate("read:image-renames-last:warm", [sample(30.0)]),
-            evaluate("write:rename-person", [sample(0.1, 500)]),
-            evaluate("read:persons:warm", [sample(0.1)]),
-            evaluate("read:folders:warm", []),
-        ], [{"check": "read:image-renames-*", "issue": 296, "note": ""}])
+        results, fixed, unused = self.classify(
+            [
+                evaluate("read:image-renames-last:warm", [sample(30.0)]),
+                evaluate("write:rename-person", [sample(0.1, 500)]),
+                evaluate("read:persons:warm", [sample(0.1)]),
+                evaluate("read:folders:warm", []),
+            ],
+            [{"check": "read:image-renames-*", "issue": 296, "note": ""}],
+        )
         self.assertEqual(results["read:image-renames-last:warm"]["status"], "KNOWN")
         self.assertEqual(results["read:image-renames-last:warm"]["issues"], ["296"])
         self.assertEqual(check_scale.status_label(results["read:image-renames-last:warm"]), "KNOWN #296")
@@ -107,25 +114,32 @@ class KnownIssueTests(unittest.TestCase):
 
     def test_known_entry_without_violation_is_fixed(self):
         entry = {"check": "read:assignment-review*", "issue": 302, "note": ""}
-        _, fixed, _ = self.classify([
-            evaluate("read:assignment-review:warm", [sample(0.2)]),
-            evaluate("read:assignment-review:cold", [sample(0.3)]),
-        ], [entry])
+        _, fixed, _ = self.classify(
+            [
+                evaluate("read:assignment-review:warm", [sample(0.2)]),
+                evaluate("read:assignment-review:cold", [sample(0.3)]),
+            ],
+            [entry],
+        )
         self.assertEqual(fixed, [entry])
 
     def test_known_entry_with_one_violating_match_is_not_fixed(self):
         entry = {"check": "read:assignment-review*", "issue": 302, "note": ""}
-        results, fixed, _ = self.classify([
-            evaluate("read:assignment-review:warm", [sample(6.0)]),
-            evaluate("read:assignment-review:cold", [sample(0.3)]),
-        ], [entry])
+        results, fixed, _ = self.classify(
+            [
+                evaluate("read:assignment-review:warm", [sample(6.0)]),
+                evaluate("read:assignment-review:cold", [sample(0.3)]),
+            ],
+            [entry],
+        )
         self.assertEqual(fixed, [])
         self.assertEqual(results["read:assignment-review:cold"]["status"], "PASS")
 
     def test_known_entry_for_unmeasured_check_is_neither_fixed_nor_failing(self):
         entry = {"check": "upgrade:regroup", "issue": 1, "note": ""}
-        _, fixed, unused = self.classify([evaluate("upgrade:regroup", []), evaluate("read:persons:warm", [sample(0.1)])],
-                                         [entry])
+        _, fixed, unused = self.classify(
+            [evaluate("upgrade:regroup", []), evaluate("read:persons:warm", [sample(0.1)])], [entry]
+        )
         self.assertEqual((fixed, unused), ([], [entry]))
 
     def test_size_restricted_entry_applies_only_to_its_sizes(self):
@@ -137,13 +151,18 @@ class KnownIssueTests(unittest.TestCase):
         _, fixed, unused = check_scale.classify(fast, [entry], "medium")
         self.assertEqual((fixed, unused), ([], []))
         results, _, _ = check_scale.classify(
-            {"read:image-renames-last:warm": evaluate("read:image-renames-last:warm", [sample(30.0)])}, [entry], "large")
+            {"read:image-renames-last:warm": evaluate("read:image-renames-last:warm", [sample(30.0)])}, [entry], "large"
+        )
         self.assertEqual(results["read:image-renames-last:warm"]["status"], "KNOWN")
 
     def test_match_is_exact_unless_the_entry_is_a_pattern(self):
-        results, _, _ = self.classify([evaluate("write:delete-person:unassigned", [sample(9.0)]),
-                                       evaluate("write:delete-person:not_face", [sample(9.0)])],
-                                      [{"check": "write:delete-person:unassigned", "issue": 300, "note": ""}])
+        results, _, _ = self.classify(
+            [
+                evaluate("write:delete-person:unassigned", [sample(9.0)]),
+                evaluate("write:delete-person:not_face", [sample(9.0)]),
+            ],
+            [{"check": "write:delete-person:unassigned", "issue": 300, "note": ""}],
+        )
         self.assertEqual(results["write:delete-person:unassigned"]["status"], "KNOWN")
         self.assertEqual(results["write:delete-person:not_face"]["status"], "FAIL")
 
@@ -170,12 +189,12 @@ class LogParsingTests(unittest.TestCase):
         "2026-12-11 23:46:41,100 WARNING [face_manager.lock_monitor] scan: library.write_lock waited 1.0 s in scan (1); "
         "held by AnyIO worker thread (2)\n"
         "Holder stack:\n"
-        "  File \"storage.py\", line 1194, in _plan_incremental_inbox_clusters\n"
+        '  File "storage.py", line 1194, in _plan_incremental_inbox_clusters\n'
         "2026-12-11 23:46:57,200 WARNING [face_manager.lock_monitor] scan: library.write_lock acquired after 16.2 s in scan (1)\n"
         "2026-12-11 23:46:58,000 INFO [face_manager.api] main: ignored\n"
         "2026-12-11 23:47:01,000 ERROR [face_manager.autocluster_queue] repair: Auto-clustering repair task failed\n"
         "Traceback (most recent call last):\n"
-        "  File \"reclustering.py\", line 469, in recluster_all_active_faces\n"
+        '  File "reclustering.py", line 469, in recluster_all_active_faces\n'
         "sqlite3.OperationalError: database is locked\n"
     )
 
@@ -194,8 +213,9 @@ class LogParsingTests(unittest.TestCase):
         samples = check_scale.lock_samples(self.records())
         self.assertEqual(list(samples), ["lock-wait:library.write_lock"])
         self.assertEqual(samples["lock-wait:library.write_lock"][0]["s"], 16.2)
-        result = check_scale.evaluate_check(samples["lock-wait:library.write_lock"],
-                                            check_scale.budget_for("lock-wait:library.write_lock"))
+        result = check_scale.evaluate_check(
+            samples["lock-wait:library.write_lock"], check_scale.budget_for("lock-wait:library.write_lock")
+        )
         self.assertEqual(result["violations"], ["max 16.20s > 5s"])
 
     def test_errors_are_grouped_by_exception(self):

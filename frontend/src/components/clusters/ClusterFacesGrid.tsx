@@ -48,43 +48,54 @@ const FaceTile: React.FC<{
   // same element (React StrictMode in development) restores it, since React keeps the prop.
   useEffect(() => {
     const image = imageRef.current;
-    if (image && sourceRef.current && !image.hasAttribute("src")) image.setAttribute("src", sourceRef.current);
+    if (image && sourceRef.current && !image.hasAttribute("src"))
+      image.setAttribute("src", sourceRef.current);
     return () => image?.removeAttribute("src");
   }, []);
   return (
-  <div onFocus={onFocusTile}
-    className={isSelected ? "face-grid-tile face-grid-tile--selected" : "face-grid-tile"}
-    style={{ width: TILE_SIZE, height: TILE_SIZE }}
-  >
-    <label className="face-grid-tile__select" onClick={(event) => event.stopPropagation()}>
-      <img ref={imageRef} src={source} decoding="async"
-        className="face-grid-tile__image" alt="" />
-      {isNew && <span className="face-grid-tile__new" aria-hidden="true">Neu</span>}
-      <span className="face-grid-tile__selector">
-        <input
-          type="checkbox"
-          checked={isSelected}
-          onChange={() => onToggle(face.id)}
-          className="face-grid-tile__checkbox"
-          aria-label={`${isNew ? "Neues Gesicht" : "Gesicht"} ${face.id} auswählen`}
+    <div
+      onFocus={onFocusTile}
+      className={isSelected ? "face-grid-tile face-grid-tile--selected" : "face-grid-tile"}
+      style={{ width: TILE_SIZE, height: TILE_SIZE }}
+    >
+      <label className="face-grid-tile__select" onClick={(event) => event.stopPropagation()}>
+        <img
+          ref={imageRef}
+          src={source}
+          decoding="async"
+          className="face-grid-tile__image"
+          alt=""
         />
-      </span>
-    </label>
-    {onOpenImage && (
-      <button
-        type="button"
-        className="face-grid-tile__expand"
-        title="Originalfoto öffnen"
-        aria-label={`Originalfoto zu Gesicht ${face.id} öffnen`}
-        onClick={(event) => {
-          event.stopPropagation();
-          onOpenImage(face, event.currentTarget);
-        }}
-      >
-        ⤢
-      </button>
-    )}
-  </div>
+        {isNew && (
+          <span className="face-grid-tile__new" aria-hidden="true">
+            Neu
+          </span>
+        )}
+        <span className="face-grid-tile__selector">
+          <input
+            type="checkbox"
+            checked={isSelected}
+            onChange={() => onToggle(face.id)}
+            className="face-grid-tile__checkbox"
+            aria-label={`${isNew ? "Neues Gesicht" : "Gesicht"} ${face.id} auswählen`}
+          />
+        </span>
+      </label>
+      {onOpenImage && (
+        <button
+          type="button"
+          className="face-grid-tile__expand"
+          title="Originalfoto öffnen"
+          aria-label={`Originalfoto zu Gesicht ${face.id} öffnen`}
+          onClick={(event) => {
+            event.stopPropagation();
+            onOpenImage(face, event.currentTarget);
+          }}
+        >
+          ⤢
+        </button>
+      )}
+    </div>
   );
 };
 
@@ -107,9 +118,7 @@ const ClusterFacesGrid: React.FC<ClusterFacesGridProps> = ({
   // Rows near the viewport that may request crops; follows `range` only after scrolling settles.
   const [settled, setSettled] = useState<GridRange>({ start: 0, end: 0 });
 
-  const itemCount = loaded
-    ? safeFaces.length
-    : Math.max(reservedCount ?? safeFaces.length, 0);
+  const itemCount = loaded ? safeFaces.length : Math.max(reservedCount ?? safeFaces.length, 0);
   const totalRows = Math.ceil(itemCount / columns);
   const totalHeight = totalRows * ROW_HEIGHT;
   const arrangedFaces = useMemo(() => {
@@ -153,7 +162,13 @@ const ClusterFacesGrid: React.FC<ClusterFacesGridProps> = ({
       // How far the grid's top sits above the viewport top (positive = scrolled past).
       const scrolledPast = (scrollerTop - containerRect.top) / scale;
 
-      const { startRow, endRow } = rowWindow(scrolledPast, viewportHeight, ROW_HEIGHT, OVERSCAN_PX, totalRows);
+      const { startRow, endRow } = rowWindow(
+        scrolledPast,
+        viewportHeight,
+        ROW_HEIGHT,
+        OVERSCAN_PX,
+        totalRows,
+      );
       const start = startRow * columns;
       const end = Math.min(itemCount, endRow * columns);
       setRange((prev) => (prev.start !== start || prev.end !== end ? { start, end } : prev));
@@ -198,10 +213,7 @@ const ClusterFacesGrid: React.FC<ClusterFacesGridProps> = ({
   const skeletonCount = loaded ? 0 : range.end - range.start;
 
   return (
-    <div
-      ref={containerRef}
-      style={{ position: "relative", width: "100%", height: totalHeight }}
-    >
+    <div ref={containerRef} style={{ position: "relative", width: "100%", height: totalHeight }}>
       <div
         style={{
           position: "absolute",
@@ -219,7 +231,9 @@ const ClusterFacesGrid: React.FC<ClusterFacesGridProps> = ({
           ? visibleFaces.map((face, offset) => (
               <FaceTile
                 key={face.id}
-                loadImage={mayLoad(range.start + offset, settled, false) || focusedFaceId === face.id}
+                loadImage={
+                  mayLoad(range.start + offset, settled, false) || focusedFaceId === face.id
+                }
                 onFocusTile={() => setFocusedFaceId(face.id)}
                 face={face}
                 isSelected={selectedSet.has(face.id)}

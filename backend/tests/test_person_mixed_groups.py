@@ -34,10 +34,12 @@ class SplitUnitTest(unittest.TestCase):
         self.assertIsNone(mixed.split_unit(tight))
 
     def test_small_or_close_sides_are_not_split(self):
-        self.assertIsNone(mixed.split_unit(np.vstack([_faces(self.rng, _centre(0.0), 4),
-                                                       _faces(self.rng, _centre(0.9), 2)])))
-        self.assertIsNone(mixed.split_unit(np.vstack([_faces(self.rng, _centre(0.0), 10),
-                                                       _faces(self.rng, _centre(0.3), 10)])))
+        self.assertIsNone(
+            mixed.split_unit(np.vstack([_faces(self.rng, _centre(0.0), 4), _faces(self.rng, _centre(0.9), 2)]))
+        )
+        self.assertIsNone(
+            mixed.split_unit(np.vstack([_faces(self.rng, _centre(0.0), 10), _faces(self.rng, _centre(0.3), 10)]))
+        )
         self.assertIsNone(mixed.split_unit(_faces(self.rng, _centre(0.0), 5)))
 
     def test_a_coherent_foreign_side_is_split_off(self):
@@ -78,11 +80,14 @@ class SplitMixedUnitsTest(unittest.TestCase):
         self.addCleanup(mixed.reset_split_cache)
 
     def _library(self):
-        vectors = np.vstack([
-            _faces(self.rng, _centre(0.0), 12), _faces(self.rng, _centre(0.8), 3),  # Group 7: mixed.
-            _faces(self.rng, _centre(0.0, 2), 8),  # Group 9: one person.
-            _faces(self.rng, _centre(0.8, 3), 5),  # Group 11: too small to split.
-        ])
+        vectors = np.vstack(
+            [
+                _faces(self.rng, _centre(0.0), 12),
+                _faces(self.rng, _centre(0.8), 3),  # Group 7: mixed.
+                _faces(self.rng, _centre(0.0, 2), 8),  # Group 9: one person.
+                _faces(self.rng, _centre(0.8, 3), 5),  # Group 11: too small to split.
+            ]
+        )
         keys = np.asarray([7] * 15 + [9] * 8 + [11] * 5)
         return keys, np.arange(10, 10 + len(keys)), vectors, np.zeros(len(keys), dtype=bool)
 
@@ -121,19 +126,29 @@ class MixedGroupDetectionTest(unittest.TestCase):
         self.rng = np.random.default_rng(3)
 
     def _named(self, own=16, injected=4, trusted_rows=()):
-        vectors = np.vstack([
-            _faces(self.rng, _centre(0.0), own), _faces(self.rng, _centre(0.85), injected),
-            _faces(self.rng, _centre(0.0, 5), 12),  # Another person.
-        ])
+        vectors = np.vstack(
+            [
+                _faces(self.rng, _centre(0.0), own),
+                _faces(self.rng, _centre(0.85), injected),
+                _faces(self.rng, _centre(0.0, 5), 12),  # Another person.
+            ]
+        )
         count = len(vectors)
         persons = np.asarray([1] * (own + injected) + [2] * 12)
         trusted = np.zeros(count, dtype=bool)
         trusted[list(trusted_rows)] = True
         return scoring._Named(
-            face_ids=np.arange(1, count + 1), image_ids=np.arange(1, count + 1),
-            cluster_ids=[40] * (own + injected) + [50] * 12, person_ids=persons, vectors=vectors,
-            groups=np.arange(count), folders=np.full(count, -1), is_reference=np.ones(count, dtype=bool),
-            rejections=set(), photo_boxes={}, trusted=trusted,
+            face_ids=np.arange(1, count + 1),
+            image_ids=np.arange(1, count + 1),
+            cluster_ids=[40] * (own + injected) + [50] * 12,
+            person_ids=persons,
+            vectors=vectors,
+            groups=np.arange(count),
+            folders=np.full(count, -1),
+            is_reference=np.ones(count, dtype=bool),
+            rejections=set(),
+            photo_boxes={},
+            trusted=trusted,
         )
 
     def test_the_foreign_side_of_one_group_is_reported_with_a_negative_id(self):
@@ -156,8 +171,9 @@ class MixedGroupDetectionTest(unittest.TestCase):
         refs, columns = scoring._references(named)
         ranked = scoring._rank_outliers(named, refs, columns, lambda: True)[1]
         self.assertEqual({item.face_id for item in ranked[:4]}, {17, 18, 19, 20})
-        self.assertTrue(all(item.reason_code == "foreign_group" and item.group_id == group.group_id
-                            for item in ranked[:4]))
+        self.assertTrue(
+            all(item.reason_code == "foreign_group" and item.group_id == group.group_id for item in ranked[:4])
+        )
 
     def test_a_confirmed_face_keeps_its_side_in_the_core(self):
         named = self._named(trusted_rows=[17])

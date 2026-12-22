@@ -37,7 +37,8 @@ export function planGroupSelection(
   for (const group of groups) {
     if (selected.has(group.cluster_id)) continue;
     if (groupCount >= maxGroups) return { add, groupCount, faceCount, limitedBy: "groups" };
-    if (faceCount + group.face_count > maxFaces) return { add, groupCount, faceCount, limitedBy: "faces" };
+    if (faceCount + group.face_count > maxFaces)
+      return { add, groupCount, faceCount, limitedBy: "faces" };
     add.push(group.cluster_id);
     groupCount += 1;
     faceCount += group.face_count;
@@ -61,21 +62,38 @@ export function groupSelectionBlock(
 const number = new Intl.NumberFormat("de-DE");
 
 /** Explanation of a reached limit, naming it. */
-export function groupLimitText(limit: "groups" | "faces", maxGroups = MAX_GROUP_SELECTION, maxFaces = MAX_GROUP_ACTION_FACES) {
+export function groupLimitText(
+  limit: "groups" | "faces",
+  maxGroups = MAX_GROUP_SELECTION,
+  maxFaces = MAX_GROUP_ACTION_FACES,
+) {
   return limit === "groups"
     ? `Eine gemeinsame Aktion umfasst höchstens ${number.format(maxGroups)} Gruppen.`
     : `Eine gemeinsame Aktion umfasst höchstens ${number.format(maxFaces)} Gesichter.`;
 }
 
 /** Label of the button that chooses the listed groups. */
-export function selectGroupsLabel(visibleCount: number, plan: GroupSelectionPlan, alreadyChosen: number) {
+export function selectGroupsLabel(
+  visibleCount: number,
+  plan: GroupSelectionPlan,
+  alreadyChosen: number,
+) {
   const adding = plan.add.length;
   if (!plan.limitedBy) {
-    if (alreadyChosen > 0) return adding === 1 ? "Die restliche sichtbare Gruppe auswählen"
-      : `Die restlichen ${number.format(adding)} sichtbaren Gruppen auswählen`;
-    return visibleCount === 1 ? "Die sichtbare Gruppe auswählen" : `Alle ${number.format(visibleCount)} sichtbaren Gruppen auswählen`;
+    if (alreadyChosen > 0)
+      return adding === 1
+        ? "Die restliche sichtbare Gruppe auswählen"
+        : `Die restlichen ${number.format(adding)} sichtbaren Gruppen auswählen`;
+    return visibleCount === 1
+      ? "Die sichtbare Gruppe auswählen"
+      : `Alle ${number.format(visibleCount)} sichtbaren Gruppen auswählen`;
   }
   if (adding === 0) return "Keine weitere Gruppe auswählbar";
-  if (alreadyChosen > 0) return adding === 1 ? "Die nächste Gruppe auswählen" : `Die nächsten ${number.format(adding)} Gruppen auswählen`;
-  return adding === 1 ? "Die erste Gruppe auswählen" : `Die ersten ${number.format(adding)} Gruppen auswählen`;
+  if (alreadyChosen > 0)
+    return adding === 1
+      ? "Die nächste Gruppe auswählen"
+      : `Die nächsten ${number.format(adding)} Gruppen auswählen`;
+  return adding === 1
+    ? "Die erste Gruppe auswählen"
+    : `Die ersten ${number.format(adding)} Gruppen auswählen`;
 }

@@ -29,30 +29,38 @@ class FaceBoxSuggestionTests(unittest.TestCase):
 
             def find(pixels):
                 self.assertEqual(pixels.shape, (160, 80, 3))
-                return np.array([
-                    [40, 10, 65, 40, .91],    # Already named
-                    [20, 100, 45, 125, .88],  # Already dismissed
-                    [9, 55, 31, 82, .43],
-                    [-4, 130, 22, 158, .42],  # Visible part of an edge box
-                    [2, 4, 8, 11, .99],      # Too small
-                    [3, 84, 26, 100, .25],   # Too weak
-                    [10, 56, 30, 81, .40],   # Duplicate of the accepted hint
-                    [-36, 40, 16, 60, .8],   # Mostly outside the photo
-                    [np.nan, 0, 20, 21, .9],
-                ], dtype=np.float32)
+                return np.array(
+                    [
+                        [40, 10, 65, 40, 0.91],  # Already named
+                        [20, 100, 45, 125, 0.88],  # Already dismissed
+                        [9, 55, 31, 82, 0.43],
+                        [-4, 130, 22, 158, 0.42],  # Visible part of an edge box
+                        [2, 4, 8, 11, 0.99],  # Too small
+                        [3, 84, 26, 100, 0.25],  # Too weak
+                        [10, 56, 30, 81, 0.40],  # Duplicate of the accepted hint
+                        [-36, 40, 16, 60, 0.8],  # Mostly outside the photo
+                        [np.nan, 0, 20, 21, 0.9],
+                    ],
+                    dtype=np.float32,
+                )
 
             model = SimpleNamespace(
                 suggest_face_detections=Mock(side_effect=find),
                 detect_and_embed=Mock(side_effect=AssertionError("Recognition must not run")),
             )
             result = service.suggest_face_boxes(
-                [str(Path(folder) / "offline.jpg"), str(mismatch), str(source)], digest,
-                [(10, 15, 30, 25), (100, 35, 25, 25), (None, 0, 10, 10)], lambda: model,
+                [str(Path(folder) / "offline.jpg"), str(mismatch), str(source)],
+                digest,
+                [(10, 15, 30, 25), (100, 35, 25, 25), (None, 0, 10, 10)],
+                lambda: model,
             )
-            self.assertEqual(json.loads(json.dumps(result)), [
-                {"x": 9 / 80, "y": 55 / 160, "width": 22 / 80, "height": 27 / 160},
-                {"x": 0., "y": 130 / 160, "width": 22 / 80, "height": 28 / 160},
-            ])
+            self.assertEqual(
+                json.loads(json.dumps(result)),
+                [
+                    {"x": 9 / 80, "y": 55 / 160, "width": 22 / 80, "height": 27 / 160},
+                    {"x": 0.0, "y": 130 / 160, "width": 22 / 80, "height": 28 / 160},
+                ],
+            )
             model.suggest_face_detections.assert_called_once()
             model.detect_and_embed.assert_not_called()
 
@@ -63,11 +71,8 @@ class FaceBoxSuggestionTests(unittest.TestCase):
                 exif = image.getexif()
                 exif[274] = 2
                 image.save(source, exif=exif)
-            chosen = [
-                [30 * index, 100, 30 * index + 20, 122, .37 + index / 100]
-                for index in range(12)
-            ]
-            chosen.extend(([540, 20, 580, 62, .95], [350, 125, 374, 210, .85]))
+            chosen = [[30 * index, 100, 30 * index + 20, 122, 0.37 + index / 100] for index in range(12)]
+            chosen.extend(([540, 20, 580, 62, 0.95], [350, 125, 374, 210, 0.85]))
             model = SimpleNamespace(suggest_face_detections=lambda _: np.array(chosen))
             result = service.suggest_face_boxes([str(source)], None, [(20, 20, 40, 42)], lambda: model)
             self.assertEqual(len(result), 8)
@@ -114,32 +119,35 @@ class FaceBoxSuggestionTests(unittest.TestCase):
                 with self.assertRaises(service.FaceBoxSuggestionPhotoUnavailable):
                     service.suggest_face_boxes([str(source)], None, [], get_model)
                 with self.assertRaises(service.FaceBoxSuggestionPhotoUnavailable):
-                    service.suggest_face_boxes([str(source)], hashlib.sha256(source.read_bytes()).hexdigest(), [], get_model)
+                    service.suggest_face_boxes(
+                        [str(source)], hashlib.sha256(source.read_bytes()).hexdigest(), [], get_model
+                    )
             get_model.assert_not_called()
 
 
 class IsolatedDetectorTests(unittest.TestCase):
     def test_suggestion_holds_model_lock_without_modifying_prepared_detector(self):
         class Detector:
-            det_thresh = .5
+            det_thresh = 0.5
             center_cache = {"ordinary": object()}
             observed = []
 
             def detect(self, image):
                 self.observed.append((self.det_thresh, dict(self.center_cache)))
                 self.center_cache["suggestions"] = object()
-                return np.array([[4., 6., 26., 32., .41]]), None
+                return np.array([[4.0, 6.0, 26.0, 32.0, 0.41]]), None
 
         detector = Detector()
         application = SimpleNamespace(
-            det_model=detector, get=Mock(side_effect=AssertionError("Recognition must not run")),
+            det_model=detector,
+            get=Mock(side_effect=AssertionError("Recognition must not run")),
         )
         model = face_model.FaceModel.__new__(face_model.FaceModel)
         model._active = (application, face_model.CPU_PROVIDER)
         model._lock = Lock()
         image = np.zeros((48, 48, 3), dtype=np.uint8)
-        self.assertEqual(model.suggest_face_detections(image)[0, 4], .41)
-        self.assertEqual(detector.det_thresh, .5)
+        self.assertEqual(model.suggest_face_detections(image)[0, 4], 0.41)
+        self.assertEqual(detector.det_thresh, 0.5)
         self.assertEqual(list(detector.center_cache), ["ordinary"])
         self.assertEqual(detector.observed, [(face_model.SUGGESTION_SCORE_THRESHOLD, {})])
         application.get.assert_not_called()

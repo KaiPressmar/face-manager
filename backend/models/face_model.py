@@ -22,7 +22,10 @@ from onnxruntime.capi.onnxruntime_pybind11_state import EPFail, Fail, InvalidArg
 from ..config import get_build_variant
 from ..error_logging import configure_error_logging
 from ..services.face_model_setup import (
-    FaceModelUnavailable, ModelWeightsInvalid, resolve_face_model_weights, weight_sha256,
+    FaceModelUnavailable,
+    ModelWeightsInvalid,
+    resolve_face_model_weights,
+    weight_sha256,
     weight_identity as _weight_identity,
 )
 from .embedding_space import CANONICAL_EMBEDDING_SPACE, PREPROCESSING_VERSION, embedding_space_for
@@ -39,7 +42,7 @@ DETECTION_SIZE = (1024, 1024)
 SMALL_PHOTO_DETECTION_SIZE = (320, 320)
 SMALL_PHOTO_MIN_SIDE = 48
 SMALL_PHOTO_MAX_CANDIDATES = 8
-SUGGESTION_SCORE_THRESHOLD = .36
+SUGGESTION_SCORE_THRESHOLD = 0.36
 _openvino_lock = Lock()
 _openvino_registered = False
 _openvino_dll_directory = None
@@ -163,11 +166,15 @@ def _find_intel_gpu():
                 _openvino_dll_directory = os.add_dll_directory(str(path.parent))
             ort.register_execution_provider_library("face_manager_openvino", str(path))
             _openvino_registered = True
-        return next((
-            device for device in ort.get_ep_devices()
-            if device.ep_name == INTEL_PROVIDER
-            and device.ep_metadata.get("ov_device", "").split(".", 1)[0] == "GPU"
-        ), None)
+        return next(
+            (
+                device
+                for device in ort.get_ep_devices()
+                if device.ep_name == INTEL_PROVIDER
+                and device.ep_metadata.get("ov_device", "").split(".", 1)[0] == "GPU"
+            ),
+            None,
+        )
 
 
 def _check_accelerated_sessions(app, provider):
@@ -197,16 +204,23 @@ def _enable_assignment_check(options) -> bool:
 
 def _small_photo_retry_available(app, provider):
     detector = getattr(app, "det_model", None)
-    return (provider == CPU_PROVIDER and isinstance(detector, SCRFD)
-            and all(not isinstance(side, (int, np.integer)) for side in detector.input_shape[-2:]))
+    return (
+        provider == CPU_PROVIDER
+        and isinstance(detector, SCRFD)
+        and all(not isinstance(side, (int, np.integer)) for side in detector.input_shape[-2:])
+    )
 
 
 def _small_photo_retry_allowed(app, provider, image):
-    return (isinstance(image, np.ndarray) and image.dtype == np.uint8
-            and image.ndim == 3 and image.shape[2] == 3
-            and min(image.shape[:2]) >= SMALL_PHOTO_MIN_SIDE
-            and max(image.shape[:2]) <= min(SMALL_PHOTO_DETECTION_SIZE)
-            and _small_photo_retry_available(app, provider))
+    return (
+        isinstance(image, np.ndarray)
+        and image.dtype == np.uint8
+        and image.ndim == 3
+        and image.shape[2] == 3
+        and min(image.shape[:2]) >= SMALL_PHOTO_MIN_SIDE
+        and max(image.shape[:2]) <= min(SMALL_PHOTO_DETECTION_SIZE)
+        and _small_photo_retry_available(app, provider)
+    )
 
 
 def _face_results(faces):
@@ -227,8 +241,9 @@ def _face_results(faces):
 def _small_photo_face(detector, image):
     height, width = image.shape[:2]
     # Ask for one extra result so truncation cannot make a crowded retry seem unambiguous.
-    boxes, landmarks = detector.detect(image, input_size=SMALL_PHOTO_DETECTION_SIZE,
-                                       max_num=SMALL_PHOTO_MAX_CANDIDATES + 1)
+    boxes, landmarks = detector.detect(
+        image, input_size=SMALL_PHOTO_DETECTION_SIZE, max_num=SMALL_PHOTO_MAX_CANDIDATES + 1
+    )
     if landmarks is None or len(boxes) > SMALL_PHOTO_MAX_CANDIDATES:
         return None
     face = None
@@ -471,11 +486,16 @@ class FaceModel:
             detector, recognizer = (app.models[task] for task in FACE_MODELS)
             settings = (
                 tuple(tuple(size) for size in getattr(detector, "input_sizes", (detector.input_size,))),
-                float(detector.det_thresh), float(detector.nms_thresh),
-                float(detector.input_mean), float(detector.input_std), tuple(recognizer.input_size),
-                float(recognizer.input_mean), float(recognizer.input_std),
+                float(detector.det_thresh),
+                float(detector.nms_thresh),
+                float(detector.input_mean),
+                float(detector.input_std),
+                tuple(recognizer.input_size),
+                float(recognizer.input_mean),
+                float(recognizer.input_std),
                 (SMALL_PHOTO_DETECTION_SIZE, SMALL_PHOTO_MIN_SIDE, SMALL_PHOTO_MAX_CANDIDATES)
-                if _small_photo_retry_available(app, provider) else None,
+                if _small_photo_retry_available(app, provider)
+                else None,
             )
             cached = self._shared_signature_cache
             if cached is not None and cached[0] == (assets, settings):
@@ -490,7 +510,10 @@ class FaceModel:
                     while block := source.read(1024 * 1024):
                         digest.update(block)
                     weights[task] = digest.hexdigest()
-                    if _weight_identity(os.fstat(source.fileno())) != identity or _weight_identity(path.stat()) != identity:
+                    if (
+                        _weight_identity(os.fstat(source.fileno())) != identity
+                        or _weight_identity(path.stat()) != identity
+                    ):
                         raise RuntimeError("Model weights changed while fingerprinting")
             import cv2
             from PIL import __version__ as pillow_version

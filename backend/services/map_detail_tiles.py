@@ -22,7 +22,12 @@ _MAX_TILE_BYTES = 2 * 1024 * 1024
 _CONNECTION_TIMEOUT = 5
 _SLOTS = BoundedSemaphore(8)
 _RASTER_SIGNATURES = {"image/jpeg": b"\xff\xd8\xff", "image/png": b"\x89PNG\r\n\x1a\n"}
-_VECTOR_TYPES = {"application/vnd.mapbox-vector-tile", "application/x-protobuf", "application/protobuf", "application/octet-stream"}
+_VECTOR_TYPES = {
+    "application/vnd.mapbox-vector-tile",
+    "application/x-protobuf",
+    "application/protobuf",
+    "application/octet-stream",
+}
 _USER_AGENT = "FaceManager/OnlineMap (+https://github.com/KaiPressmar/face-manager)"
 
 
@@ -61,13 +66,28 @@ def _provider_url(source: MapDetailSource, z: int, x: int, y: int, pixels: int =
     degrees = 180 / rows
     west = -180 + x * degrees
     north = 90 - y * degrees
-    query = urlencode({
-        "SERVICE": "WMS", "VERSION": "1.1.1", "REQUEST": "GetMap", "SRS": "EPSG:4326",
-        "LAYERS": _WMS_LAYERS[source], "BBOX": ",".join(format(value, ".15g") for value in (
-            west, north - degrees, west + degrees, north,
-        )),
-        "WIDTH": pixels, "HEIGHT": pixels, "FORMAT": "image/jpeg", "STYLES": "",
-    })
+    query = urlencode(
+        {
+            "SERVICE": "WMS",
+            "VERSION": "1.1.1",
+            "REQUEST": "GetMap",
+            "SRS": "EPSG:4326",
+            "LAYERS": _WMS_LAYERS[source],
+            "BBOX": ",".join(
+                format(value, ".15g")
+                for value in (
+                    west,
+                    north - degrees,
+                    west + degrees,
+                    north,
+                )
+            ),
+            "WIDTH": pixels,
+            "HEIGHT": pixels,
+            "FORMAT": "image/jpeg",
+            "STYLES": "",
+        }
+    )
     return f"{_WMS_URL}?{query}"
 
 
@@ -90,9 +110,14 @@ def fetch_map_detail_tile(source: MapDetailSource, z: int, x: int, y: int, pixel
         raise MapDetailBusy
     try:
         media_types = _VECTOR_TYPES if source == "street" else _RASTER_SIGNATURES.keys()
-        request = Request(url, headers={
-            "User-Agent": _USER_AGENT, "Accept": ", ".join(sorted(media_types)), "Accept-Encoding": "identity",
-        })
+        request = Request(
+            url,
+            headers={
+                "User-Agent": _USER_AGENT,
+                "Accept": ", ".join(sorted(media_types)),
+                "Accept-Encoding": "identity",
+            },
+        )
         with build_opener(_NoRedirect()).open(request, timeout=_CONNECTION_TIMEOUT) as response:
             media_type = response.headers.get_content_type()
             encoding = response.headers.get("Content-Encoding", "").strip().lower()

@@ -1,5 +1,10 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { isExactPersonMatch, orderWithRecent, personKey, searchPersons } from "../../utils/personNameCore";
+import {
+  isExactPersonMatch,
+  orderWithRecent,
+  personKey,
+  searchPersons,
+} from "../../utils/personNameCore";
 import { recentPersonIds } from "../../utils/recentPersons";
 
 /** A selectable person. `name` is the unique full name and the identity key. */
@@ -28,7 +33,8 @@ export function personSecondLine(person: PersonOption): string {
   return parts.join(" · ");
 }
 
-export const isExactMatch = (person: PersonOption, search: string) => isExactPersonMatch(person, search);
+export const isExactMatch = (person: PersonOption, search: string) =>
+  isExactPersonMatch(person, search);
 
 interface Props {
   people: readonly PersonOption[];
@@ -45,7 +51,17 @@ interface Props {
 }
 
 export default function PersonCombobox({
-  people, label, placeholder, value, disabled, describedBy, initialFocus, maxOptions, onChange, onSelect, onConfirm,
+  people,
+  label,
+  placeholder,
+  value,
+  disabled,
+  describedBy,
+  initialFocus,
+  maxOptions,
+  onChange,
+  onSelect,
+  onConfirm,
 }: Props) {
   const listId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -56,7 +72,8 @@ export default function PersonCombobox({
     if (!search) return orderWithRecent(people, recentPersonIds());
     const matches = searchPersons(people, value);
     const exactIndex = matches.findIndex((person) => personKey(person.name) === search);
-    const exact = exactIndex >= 0 ? exactIndex : matches.findIndex((person) => isExactMatch(person, search));
+    const exact =
+      exactIndex >= 0 ? exactIndex : matches.findIndex((person) => isExactMatch(person, search));
     return exact > 0
       ? [matches[exact], ...matches.slice(0, exact), ...matches.slice(exact + 1)]
       : matches;
@@ -86,9 +103,12 @@ export default function PersonCombobox({
   };
 
   return (
-    <div className="cluster-person-combobox" onBlur={(event) => {
-      if (!event.currentTarget.contains(event.relatedTarget)) closeOptions();
-    }}>
+    <div
+      className="cluster-person-combobox"
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) closeOptions();
+      }}
+    >
       <input
         ref={inputRef}
         type="text"
@@ -118,14 +138,19 @@ export default function PersonCombobox({
             event.preventDefault();
             const direction = event.key === "ArrowDown" ? 1 : -1;
             setOpen(true);
-            const nextIndex = activeIndex < 0
-              ? direction === 1 ? 0 : options.length - 1
-              : (activeIndex + direction + options.length) % options.length;
+            const nextIndex =
+              activeIndex < 0
+                ? direction === 1
+                  ? 0
+                  : options.length - 1
+                : (activeIndex + direction + options.length) % options.length;
             setActivePersonId(options[nextIndex].id);
           } else if (expanded && (event.key === "PageDown" || event.key === "PageUp")) {
             event.preventDefault();
-            const nextIndex = event.key === "PageDown"
-              ? Math.min(activeIndex + 8, options.length - 1) : Math.max(activeIndex - 8, 0);
+            const nextIndex =
+              event.key === "PageDown"
+                ? Math.min(activeIndex + 8, options.length - 1)
+                : Math.max(activeIndex - 8, 0);
             setActivePersonId(options[nextIndex].id);
           } else if (event.key === "Escape" && expanded) {
             event.preventDefault();
@@ -146,18 +171,34 @@ export default function PersonCombobox({
         }}
       />
       {expanded && (
-        <ul id={listId} className="cluster-person-combobox__menu" role="listbox" aria-label="Passende Personen"
-          tabIndex={-1} onFocus={() => inputRef.current?.focus({ preventScroll: true })}>
+        <ul
+          id={listId}
+          className="cluster-person-combobox__menu"
+          role="listbox"
+          aria-label="Passende Personen"
+          tabIndex={-1}
+          onFocus={() => inputRef.current?.focus({ preventScroll: true })}
+        >
           {options.map((person, index) => (
-            <li id={optionId(index)} key={person.id} role="option"
+            <li
+              id={optionId(index)}
+              key={person.id}
+              role="option"
               aria-selected={activeIndex === index}
               className="cluster-person-combobox__option"
               onMouseDown={(event) => event.preventDefault()}
-              aria-label={personSecondLine(person) ? `${person.label ?? person.name}, ${personSecondLine(person)}` : undefined}
-              onClick={() => choosePerson(person)}>
+              aria-label={
+                personSecondLine(person)
+                  ? `${person.label ?? person.name}, ${personSecondLine(person)}`
+                  : undefined
+              }
+              onClick={() => choosePerson(person)}
+            >
               <span className="cluster-person-combobox__label">{person.label ?? person.name}</span>
               {personSecondLine(person) && (
-                <span className="cluster-person-combobox__detail" aria-hidden="true">{personSecondLine(person)}</span>
+                <span className="cluster-person-combobox__detail" aria-hidden="true">
+                  {personSecondLine(person)}
+                </span>
               )}
             </li>
           ))}

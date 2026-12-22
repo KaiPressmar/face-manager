@@ -45,17 +45,22 @@ class FaceActionHistoryTest(unittest.TestCase):
 
     def faces(self):
         with closing(schema.get_conn()) as connection:
-            return [tuple(row) for row in connection.execute("""
+            return [
+                tuple(row)
+                for row in connection.execute("""
                 SELECT f.id, f.cluster_id, f.review_status, p.name
                 FROM face f LEFT JOIN cluster c ON c.id = f.cluster_id
                 LEFT JOIN person p ON p.id = c.person_id ORDER BY f.id
-            """)]
+            """)
+            ]
 
     def replay(self, *, redo=False, history=None):
         history = history or app.api_face_action_history()
         action = history["redo"] if redo else history["undo"]
         payload = app._FaceActionReplay(
-            action_id=action["id"], revision=history["revision"], library_id=history["library_id"],
+            action_id=action["id"],
+            revision=history["revision"],
+            library_id=history["library_id"],
         )
         return (app.api_redo_face_action if redo else app.api_undo_face_action)(payload)
 
@@ -190,19 +195,26 @@ class FaceActionHistoryTest(unittest.TestCase):
     def test_stale_expected_state_and_prior_library_id_are_rejected(self):
         history = app.api_face_action_history()
         with self.assertRaises(HTTPException) as rejected:
-            app.api_batch_update_faces({
-                "action": "mark_not_face", "face_ids": [1],
-                "expected_faces": [{"id": 1, "cluster_id": 7, "review_status": "active", "person_name": "Ben"}],
-                "expected_library_id": history["library_id"],
-            })
+            app.api_batch_update_faces(
+                {
+                    "action": "mark_not_face",
+                    "face_ids": [1],
+                    "expected_faces": [{"id": 1, "cluster_id": 7, "review_status": "active", "person_name": "Ben"}],
+                    "expected_library_id": history["library_id"],
+                }
+            )
         self.assertEqual(rejected.exception.status_code, 409)
         self.assertEqual(self.faces()[0][3], "Anna")
         batch = app.api_batch_update_faces({"action": "mark_not_face", "face_ids": [1]})
         with patch("backend.app.get_library_epoch", return_value="a-new-library"):
             with self.assertRaises(HTTPException) as moved:
-                app.api_undo_face_action(app._FaceActionReplay(
-                    action_id=batch["history_action"]["id"], library_id=history["library_id"], revision=history["revision"] + 1,
-                ))
+                app.api_undo_face_action(
+                    app._FaceActionReplay(
+                        action_id=batch["history_action"]["id"],
+                        library_id=history["library_id"],
+                        revision=history["revision"] + 1,
+                    )
+                )
         self.assertEqual(moved.exception.status_code, 409)
         self.assertEqual(self.faces()[0][2], "not_face")
 
@@ -256,11 +268,14 @@ class FaceActionHistoryTest(unittest.TestCase):
         app.api_batch_update_faces({"action": "mark_unknown_person", "face_ids": [2]})
         app.api_batch_update_faces({"action": "mark_not_face", "face_ids": [4]})
         entries = app.api_face_action_history()["entries"]
-        self.assertEqual([(entry["action"], entry["face_ids"], entry["source_person_names"]) for entry in entries], [
-            ("mark_not_face", [4], []),
-            ("mark_unknown_person", [2], ["Ben"]),
-            ("assign_person", [1, 2], ["Anna"]),
-        ])
+        self.assertEqual(
+            [(entry["action"], entry["face_ids"], entry["source_person_names"]) for entry in entries],
+            [
+                ("mark_not_face", [4], []),
+                ("mark_unknown_person", [2], ["Ben"]),
+                ("assign_person", [1, 2], ["Anna"]),
+            ],
+        )
         # The target person is never listed as a source.
         app.api_batch_update_faces({"action": "assign_person", "face_ids": [1], "person_name": "Ben"})
         self.assertEqual(app.api_face_action_history()["entries"][0]["source_person_names"], [])
@@ -269,8 +284,10 @@ class FaceActionHistoryTest(unittest.TestCase):
         faces = ", ".join(f"({10 + index}, 1, {20 + index}, 'active', 10, 10, 10, 10)" for index in range(8))
         clusters = ", ".join(f"({20 + index}, NULL, {30 + index})" for index in range(8))
         people = ", ".join(f"({30 + index}, 'Quelle {index}')" for index in range(8))
-        self.execute(f"INSERT INTO person(id, name) VALUES {people}; INSERT INTO cluster(id, label, person_id) VALUES {clusters};"
-                     f"INSERT INTO face(id, image_id, cluster_id, review_status, bbox_x, bbox_y, bbox_w, bbox_h) VALUES {faces};")
+        self.execute(
+            f"INSERT INTO person(id, name) VALUES {people}; INSERT INTO cluster(id, label, person_id) VALUES {clusters};"
+            f"INSERT INTO face(id, image_id, cluster_id, review_status, bbox_x, bbox_y, bbox_w, bbox_h) VALUES {faces};"
+        )
         app.api_batch_update_faces({"action": "assign_person", "face_ids": list(range(10, 18)), "person_name": "Ben"})
         entry = app.api_face_action_history()["entries"][0]
         self.assertEqual(entry["face_count"], 8)
@@ -279,16 +296,22 @@ class FaceActionHistoryTest(unittest.TestCase):
 
     def test_history_limit_defaults_to_ten_and_is_capped_at_fifty(self):
         for index in range(12):
-            app.api_batch_update_faces({"action": "assign_person", "face_ids": [1], "person_name": "Ben" if index % 2 == 0 else "Anna"})
+            app.api_batch_update_faces(
+                {"action": "assign_person", "face_ids": [1], "person_name": "Ben" if index % 2 == 0 else "Anna"}
+            )
         self.assertEqual(len(app.api_face_action_history()["entries"]), 10)
         self.assertEqual(len(app.api_face_action_history(limit=11)["entries"]), 11)
         self.assertEqual(len(app.api_face_action_history(limit=1)["entries"]), 1)
         self.assertEqual(len(app.api_face_action_history(limit=50)["entries"]), 12)
-        self.assertEqual(app.api_face_action_history(limit=50)["entries"][0]["id"], app.api_face_action_history()["entries"][0]["id"])
+        self.assertEqual(
+            app.api_face_action_history(limit=50)["entries"][0]["id"], app.api_face_action_history()["entries"][0]["id"]
+        )
         # The endpoint bounds the parameter; the service clamps it for any other caller.
         self.assertEqual(len(face_action_history.face_action_history("library", limit=500)["entries"]), 12)
         self.assertEqual(len(face_action_history.face_action_history("library", limit=0)["entries"]), 1)
-        limit = next(parameter for parameter in __import__("inspect").signature(app.api_face_action_history).parameters.values())
+        limit = next(
+            parameter for parameter in __import__("inspect").signature(app.api_face_action_history).parameters.values()
+        )
         metadata = limit.annotation.__metadata__[0]
         self.assertEqual((metadata.metadata[0].ge, metadata.metadata[1].le), (1, 50))
 
@@ -298,14 +321,19 @@ class FaceActionHistoryTest(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         endpoints = person_endpoints()
-        endpoints["api_rename_person"](2, {"name": "Benno", "expected_target_person_id": None, "expected_source_name": "Ben"})
+        endpoints["api_rename_person"](
+            2, {"name": "Benno", "expected_target_person_id": None, "expected_source_name": "Ben"}
+        )
         renamed = app.api_face_action_history()["entries"][0]
         self.assertEqual(renamed["action"], "rename_person")
         self.assertNotIn("face_ids", renamed)
-        endpoints["api_rename_person"](1, {"name": "Benno", "expected_target_person_id": 2, "expected_source_name": "Anna"})
+        endpoints["api_rename_person"](
+            1, {"name": "Benno", "expected_target_person_id": 2, "expected_source_name": "Anna"}
+        )
         merged = app.api_face_action_history()["entries"][0]
-        self.assertEqual((merged["action"], merged["face_ids"], merged["source_person_names"]),
-                         ("merge_persons", [1, 2], ["Anna"]))
+        self.assertEqual(
+            (merged["action"], merged["face_ids"], merged["source_person_names"]), ("merge_persons", [1, 2], ["Anna"])
+        )
 
     def test_blocked_shared_history_lists_no_entries_for_any_limit(self):
         app.api_batch_update_faces({"action": "assign_person", "face_ids": [1], "person_name": "Ben"})
@@ -411,11 +439,13 @@ class FaceActionHistoryTest(unittest.TestCase):
         self.assertEqual(self.faces()[0][3], "Anna")
 
     def test_person_stays_when_other_decisions_reference_it(self):
-        for index, reference in enumerate((
-            "INSERT INTO person_batch_dismissal(face_id, person_id) VALUES (4, {id})",
-            "INSERT INTO face_person_rejection(face_id, person_id) VALUES (4, {id})",
-            "INSERT INTO face_assignment_metadata(face_id, provenance, trusted_person_id) VALUES (4, 'manual', {id})",
-        )):
+        for index, reference in enumerate(
+            (
+                "INSERT INTO person_batch_dismissal(face_id, person_id) VALUES (4, {id})",
+                "INSERT INTO face_person_rejection(face_id, person_id) VALUES (4, {id})",
+                "INSERT INTO face_assignment_metadata(face_id, provenance, trusted_person_id) VALUES (4, 'manual', {id})",
+            )
+        ):
             with self.subTest(reference=reference):
                 name = f"Neu {index}"
                 self.assign_new([1], name)
@@ -471,8 +501,12 @@ class MergedPartsHistoryTest(FaceActionHistoryTest):
             cur = connection.cursor()
             cur.execute("BEGIN IMMEDIATE")
             return face_action_history.record_face_action(
-                cur, face_ids, action,
-                lambda: cur.execute(f"UPDATE face SET cluster_id = {cluster} WHERE id IN ({','.join(map(str, face_ids))})"),
+                cur,
+                face_ids,
+                action,
+                lambda: cur.execute(
+                    f"UPDATE face SET cluster_id = {cluster} WHERE id IN ({','.join(map(str, face_ids))})"
+                ),
                 continue_entry=continue_entry,
             )[1]
 
@@ -483,8 +517,9 @@ class MergedPartsHistoryTest(FaceActionHistoryTest):
         second = self.part([7, 6], first["id"])
         self.assertTrue(second["continued"])
         self.assertEqual((second["id"], second["face_count"]), (first["id"], 4))
-        self.assertEqual([(row["id"], row["face_count"]) for row in app.api_face_action_history()["entries"]],
-                         [(first["id"], 4)])
+        self.assertEqual(
+            [(row["id"], row["face_count"]) for row in app.api_face_action_history()["entries"]], [(first["id"], 4)]
+        )
         merged = self.faces()
         self.replay()
         self.assertEqual(self.faces(), original)
@@ -500,8 +535,10 @@ class MergedPartsHistoryTest(FaceActionHistoryTest):
             self.assertFalse(self.part([7], head["id"])["continued"])
         self.replay()
         self.assertFalse(self.part([5], head["id"], cluster=8)["continued"])
-        self.execute("UPDATE face_action_history SET person_name = 'Ben' "
-                     "WHERE position = (SELECT MAX(position) FROM face_action_history)")
+        self.execute(
+            "UPDATE face_action_history SET person_name = 'Ben' "
+            "WHERE position = (SELECT MAX(position) FROM face_action_history)"
+        )
         newest = app.api_face_action_history()["entries"][0]
         self.assertFalse(self.part([3], newest["id"], cluster=8)["continued"])
 

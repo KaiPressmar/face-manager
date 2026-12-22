@@ -40,23 +40,22 @@ class SchemaRecoveryTest(unittest.TestCase):
             self.assertIsNotNone(archived_path)
             self.assertFalse(db_path.exists())
             self.assertTrue(archived_path.exists())
-            self.assertTrue(
-                archived_path.with_name(f"{archived_path.name}-wal").exists()
-            )
-            self.assertTrue(
-                archived_path.with_name(f"{archived_path.name}-shm").exists()
-            )
+            self.assertTrue(archived_path.with_name(f"{archived_path.name}-wal").exists())
+            self.assertTrue(archived_path.with_name(f"{archived_path.name}-shm").exists())
 
     def test_init_db_retries_after_recoverable_database_error(self):
         marker_error = sqlite3.DatabaseError("database disk image is malformed")
         healthy_connection = sqlite3.connect(":memory:")
         healthy_connection.row_factory = sqlite3.Row
 
-        with patch.object(schema, "_open_connection", side_effect=[marker_error, healthy_connection]), patch.object(
-            schema,
-            "recover_database",
-            return_value=Path("/tmp/database.corrupt.sqlite"),
-        ) as recover_database:
+        with (
+            patch.object(schema, "_open_connection", side_effect=[marker_error, healthy_connection]),
+            patch.object(
+                schema,
+                "recover_database",
+                return_value=Path("/tmp/database.corrupt.sqlite"),
+            ) as recover_database,
+        ):
             schema.init_db()
 
         recover_database.assert_called_once()
@@ -87,8 +86,9 @@ class SchemaRecoveryTest(unittest.TestCase):
 
     def test_init_db_preserves_current_content_hash_index_on_startup(self):
         statements = []
-        with tempfile.TemporaryDirectory() as temp_dir, patch.object(
-            schema, "DB_PATH", str(Path(temp_dir) / "database.sqlite")
+        with (
+            tempfile.TemporaryDirectory() as temp_dir,
+            patch.object(schema, "DB_PATH", str(Path(temp_dir) / "database.sqlite")),
         ):
             schema.init_db(scan_sources=False)
             with closing(schema.get_conn()) as conn, conn:
@@ -114,8 +114,9 @@ class SchemaRecoveryTest(unittest.TestCase):
         self.assertEqual([row["path"] for row in locations], ["/photos/a.jpg"])
 
     def test_init_db_repairs_nonunique_content_hash_index(self):
-        with tempfile.TemporaryDirectory() as temp_dir, patch.object(
-            schema, "DB_PATH", str(Path(temp_dir) / "database.sqlite")
+        with (
+            tempfile.TemporaryDirectory() as temp_dir,
+            patch.object(schema, "DB_PATH", str(Path(temp_dir) / "database.sqlite")),
         ):
             schema.init_db(scan_sources=False)
             with closing(schema.get_conn()) as conn, conn:
@@ -130,9 +131,7 @@ class SchemaRecoveryTest(unittest.TestCase):
                 )
             schema.init_db(scan_sources=False)
             with closing(schema.get_conn()) as conn:
-                locations = conn.execute(
-                    "SELECT image_id, path FROM image_location ORDER BY path"
-                ).fetchall()
+                locations = conn.execute("SELECT image_id, path FROM image_location ORDER BY path").fetchall()
                 self.assertEqual(
                     [(row["image_id"], row["path"]) for row in locations],
                     [(1, "/photos/a.jpg"), (1, "/photos/b.jpg")],
@@ -144,8 +143,9 @@ class SchemaRecoveryTest(unittest.TestCase):
                     )
 
     def test_init_db_can_deduplicate_newly_hashed_sources_with_current_index(self):
-        with tempfile.TemporaryDirectory() as temp_dir, patch.object(
-            schema, "DB_PATH", str(Path(temp_dir) / "database.sqlite")
+        with (
+            tempfile.TemporaryDirectory() as temp_dir,
+            patch.object(schema, "DB_PATH", str(Path(temp_dir) / "database.sqlite")),
         ):
             root = Path(temp_dir)
             first, second = root / "a.jpg", root / "b.jpg"
@@ -229,9 +229,7 @@ class SchemaRecoveryTest(unittest.TestCase):
             with patch.object(schema, "DB_PATH", str(db_path)):
                 schema.init_db()
                 conn = schema.get_conn()
-                cluster_rows = conn.execute(
-                    "SELECT id, person_id FROM cluster ORDER BY id"
-                ).fetchall()
+                cluster_rows = conn.execute("SELECT id, person_id FROM cluster ORDER BY id").fetchall()
                 conn.close()
 
             self.assertEqual(
@@ -267,17 +265,11 @@ class SchemaRecoveryTest(unittest.TestCase):
             0,
         )
         # The migrated faces now share a single positive cluster that exists.
-        migrated = cur.execute(
-            "SELECT DISTINCT cluster_id FROM face WHERE cluster_id != 3"
-        ).fetchall()
+        migrated = cur.execute("SELECT DISTINCT cluster_id FROM face WHERE cluster_id != 3").fetchall()
         self.assertEqual(len(migrated), 1)
         migrated_cluster_id = migrated[0]["cluster_id"]
         self.assertGreater(migrated_cluster_id, 0)
-        self.assertIsNotNone(
-            cur.execute(
-                "SELECT 1 FROM cluster WHERE id = ?", (migrated_cluster_id,)
-            ).fetchone()
-        )
+        self.assertIsNotNone(cur.execute("SELECT 1 FROM cluster WHERE id = ?", (migrated_cluster_id,)).fetchone())
         conn.close()
 
     def test_repair_preserves_zero_cluster_person_and_label(self):
@@ -303,12 +295,8 @@ class SchemaRecoveryTest(unittest.TestCase):
         schema._repair_cluster_integrity(cur)
         conn.commit()
 
-        self.assertIsNone(
-            cur.execute("SELECT 1 FROM cluster WHERE id = 0").fetchone()
-        )
-        rows = cur.execute(
-            "SELECT id, label, person_id FROM cluster"
-        ).fetchall()
+        self.assertIsNone(cur.execute("SELECT 1 FROM cluster WHERE id = 0").fetchone())
+        rows = cur.execute("SELECT id, label, person_id FROM cluster").fetchall()
         self.assertEqual(len(rows), 1)
         self.assertGreater(rows[0]["id"], 0)
         self.assertEqual(rows[0]["label"], "Zero")

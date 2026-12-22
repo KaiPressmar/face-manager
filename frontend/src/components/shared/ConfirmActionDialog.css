@@ -18,10 +18,19 @@
   overflow-wrap: anywhere;
 }
 
-.confirm-action-dialog :is(h2, p) { margin: 0; }
-.confirm-action-dialog h2 { font-size: var(--font-section); }
-.confirm-action-dialog__description { display: grid; gap: 8px; }
-.confirm-action-dialog__error { color: var(--theme-danger); }
+.confirm-action-dialog :is(h2, p) {
+  margin: 0;
+}
+.confirm-action-dialog h2 {
+  font-size: var(--font-section);
+}
+.confirm-action-dialog__description {
+  display: grid;
+  gap: 8px;
+}
+.confirm-action-dialog__error {
+  color: var(--theme-danger);
+}
 
 .confirm-action-dialog__actions {
   display: flex;
@@ -30,7 +39,9 @@
   gap: 8px;
 }
 
-.confirm-action-dialog__actions button { min-block-size: 44px; }
+.confirm-action-dialog__actions button {
+  min-block-size: 44px;
+}
 
 .confirm-action-dialog__confirm:not(:disabled) {
   background: var(--theme-danger);

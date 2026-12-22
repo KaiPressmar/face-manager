@@ -81,15 +81,17 @@ class ReviewSuggestionTest(unittest.TestCase):
                 self.assertTrue(suggestions[0]["recommended"])
 
                 check = self._connect(path)
-                before = check.execute(
-                    "SELECT DISTINCT review_status FROM face WHERE cluster_id = 30"
-                ).fetchall()
+                before = check.execute("SELECT DISTINCT review_status FROM face WHERE cluster_id = 30").fetchall()
                 check.close()
                 self.assertEqual([row["review_status"] for row in before], ["active"])
 
-                self.assertEqual(review_suggestions.accept_review_suggestions(
-                    [30], expected_face_ids={"30": suggestions[0]["preview_face_ids"]},
-                ), 1)
+                self.assertEqual(
+                    review_suggestions.accept_review_suggestions(
+                        [30],
+                        expected_face_ids={"30": suggestions[0]["preview_face_ids"]},
+                    ),
+                    1,
+                )
                 check = self._connect(path)
                 accepted = check.execute(
                     "SELECT cluster_id, review_status FROM face WHERE image_id >= 10 ORDER BY id"
@@ -161,11 +163,17 @@ class ReviewSuggestionTest(unittest.TestCase):
                 changed.execute("INSERT INTO face VALUES (3, 30, 'active')")
                 changed.commit()
                 changed.close()
-                self.assertEqual(next(item for item in review_suggestions.list_review_suggestions()
-                                      if item["cluster_id"] == 30)["face_count"], 2)
+                self.assertEqual(
+                    next(item for item in review_suggestions.list_review_suggestions() if item["cluster_id"] == 30)[
+                        "face_count"
+                    ],
+                    2,
+                )
                 with self.assertRaisesRegex(ValueError, "Aussortiervorschlag hat sich geändert"):
                     review_suggestions.accept_review_suggestions(
-                        [30], {"30": "unknown_person"}, {"30": [1]},
+                        [30],
+                        {"30": "unknown_person"},
+                        {"30": [1]},
                     )
                 with self.assertRaises(LookupError):
                     review_suggestions.dismiss_review_suggestion(30, "not_face")

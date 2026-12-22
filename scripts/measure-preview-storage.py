@@ -31,8 +31,12 @@ def cluster_size(directory: Path) -> int:
         sectors, bytes_per_sector = ctypes.c_ulong(), ctypes.c_ulong()
         free, total = ctypes.c_ulong(), ctypes.c_ulong()
         ok = ctypes.windll.kernel32.GetDiskFreeSpaceW(
-            ctypes.c_wchar_p(str(directory.drive + "\\")), ctypes.byref(sectors),
-            ctypes.byref(bytes_per_sector), ctypes.byref(free), ctypes.byref(total))
+            ctypes.c_wchar_p(str(directory.drive + "\\")),
+            ctypes.byref(sectors),
+            ctypes.byref(bytes_per_sector),
+            ctypes.byref(free),
+            ctypes.byref(total),
+        )
         if ok:
             return sectors.value * bytes_per_sector.value
         return 4096
@@ -64,7 +68,10 @@ def defender_state() -> str:
     try:
         result = subprocess.run(
             [shell, "-NoProfile", "-Command", "(Get-MpComputerStatus).RealTimeProtectionEnabled"],
-            capture_output=True, text=True, timeout=30)
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
     except (OSError, subprocess.SubprocessError):
         return "unknown"
     value = result.stdout.strip().lower()
@@ -87,9 +94,11 @@ def tree_stats(root: Path) -> dict:
     per_directory = Counter(path.parent for path in files)
     counts = list(per_directory.values()) or [0]
     return {
-        "file_count": len(files), "total_bytes": sum(sizes),
+        "file_count": len(files),
+        "total_bytes": sum(sizes),
         "size_on_disk_bytes": sum(size_on_disk(p, cluster, s) for p, s in zip(files, sizes)),
-        "cluster_size_bytes": cluster, "directories": len(per_directory),
+        "cluster_size_bytes": cluster,
+        "directories": len(per_directory),
         "files_per_directory": {"max": max(counts), "mean": round(sum(counts) / len(counts), 1)},
         "mean_file_bytes": round(sum(sizes) / len(sizes)) if sizes else 0,
         "paths": files,
@@ -135,7 +144,9 @@ def measure(count: int, faces_per_photo: int, seed: int, directory: Path) -> dic
         read_preview_bytes(path, 64 * 1024 * 1024)
     read_seconds = perf_counter() - started
     return {
-        "platform": sys.platform, "photos": count, "faces_per_photo": faces_per_photo,
+        "platform": sys.platform,
+        "photos": count,
+        "faces_per_photo": faces_per_photo,
         **stats,
         "write_seconds": round(write_seconds, 2),
         "write_files_per_second": round(stats["file_count"] / write_seconds, 1),
@@ -154,8 +165,7 @@ def summary(result: dict) -> str:
         ("Total bytes", f"{result['total_bytes']:,}"),
         ("Size on disk", f"{result['size_on_disk_bytes']:,} (cluster {result['cluster_size_bytes']})"),
         ("Mean file size", f"{result['mean_file_bytes']:,}"),
-        ("Directories / max files per directory",
-         f"{result['directories']} / {result['files_per_directory']['max']}"),
+        ("Directories / max files per directory", f"{result['directories']} / {result['files_per_directory']['max']}"),
         ("Write throughput", f"{result['write_files_per_second']} files/s, {result['write_mib_per_second']} MiB/s"),
         ("Cold read", f"{result['cold_read_seconds']} s ({result['cold_read_files_per_second']} files/s)"),
         ("Defender real-time protection", result["defender_realtime_protection"]),

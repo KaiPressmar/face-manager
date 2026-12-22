@@ -48,7 +48,12 @@ export const personKey = (name: string) => name.trim().normalize("NFC").toLocale
 
 /** Case- and accent-insensitive form used for searching. */
 export function searchKey(value: string): string {
-  return value.normalize("NFD").replace(/\p{M}+/gu, "").normalize("NFC").toLocaleLowerCase("de").trim();
+  return value
+    .normalize("NFD")
+    .replace(/\p{M}+/gu, "")
+    .normalize("NFC")
+    .toLocaleLowerCase("de")
+    .trim();
 }
 
 function textOrNull(value: unknown): string | null {
@@ -71,9 +76,15 @@ export function toPersonRecord(item: ApiPerson): PersonRecord {
 
 function searchFields(person: PersonLike): string[] {
   return [
-    person.firstName ?? person.first_name, person.lastName ?? person.last_name, person.nickname,
-    person.name, person.fullName, person.label,
-  ].filter((value): value is string => typeof value === "string" && value.length > 0).map(searchKey);
+    person.firstName ?? person.first_name,
+    person.lastName ?? person.last_name,
+    person.nickname,
+    person.name,
+    person.fullName,
+    person.label,
+  ]
+    .filter((value): value is string => typeof value === "string" && value.length > 0)
+    .map(searchKey);
 }
 
 /**
@@ -92,11 +103,17 @@ export function personMatchRank(person: PersonLike, query: string): 0 | 1 | null
       const index = field.indexOf(token);
       if (index < 0) continue;
       found = true;
-      if (index === 0 || /[\s\-'’.]/.test(field[index - 1])) { atWordStart = true; break; }
+      if (index === 0 || /[\s\-'’.]/.test(field[index - 1])) {
+        atWordStart = true;
+        break;
+      }
       // A later occurrence may still start a word.
       let next = field.indexOf(token, index + 1);
       while (next >= 0) {
-        if (/[\s\-'’.]/.test(field[next - 1])) { atWordStart = true; break; }
+        if (/[\s\-'’.]/.test(field[next - 1])) {
+          atWordStart = true;
+          break;
+        }
         next = field.indexOf(token, next + 1);
       }
       if (atWordStart) break;
@@ -165,7 +182,12 @@ export function personAccessibleName(label: string, fullName: string): string {
 }
 
 /** Monogram: initials of first and last name, else the first two letters of the base. */
-export function personInitials(person: Pick<PersonLike, "name" | "label" | "nickname" | "firstName" | "lastName" | "first_name" | "last_name">): string {
+export function personInitials(
+  person: Pick<
+    PersonLike,
+    "name" | "label" | "nickname" | "firstName" | "lastName" | "first_name" | "last_name"
+  >,
+): string {
   const first = person.firstName ?? person.first_name ?? "";
   const last = person.lastName ?? person.last_name ?? "";
   const letter = (value: string) => Array.from(value.trim())[0] ?? "";
@@ -179,8 +201,11 @@ export function personInitials(person: Pick<PersonLike, "name" | "label" | "nick
 
 /** True when the search names the person by full name, short label or nickname. */
 export function isExactPersonMatch(person: PersonLike, search: string): boolean {
-  return personKey(person.name) === search || personKey(person.label ?? person.name) === search ||
-    (person.nickname ? personKey(person.nickname) === search : false);
+  return (
+    personKey(person.name) === search ||
+    personKey(person.label ?? person.name) === search ||
+    (person.nickname ? personKey(person.nickname) === search : false)
+  );
 }
 
 export interface AssignmentTarget<T extends PersonLike> {
@@ -190,11 +215,15 @@ export interface AssignmentTarget<T extends PersonLike> {
   candidates: T[];
 }
 
-export function resolveAssignmentTarget<T extends PersonLike>(people: readonly T[], typed: string): AssignmentTarget<T> {
+export function resolveAssignmentTarget<T extends PersonLike>(
+  people: readonly T[],
+  typed: string,
+): AssignmentTarget<T> {
   const search = personKey(typed);
   if (!search) return { exact: undefined, candidates: [] };
   const shortMatches = people.filter((person) => isExactPersonMatch(person, search));
-  const exact = people.find((person) => personKey(person.name) === search) ??
+  const exact =
+    people.find((person) => personKey(person.name) === search) ??
     (shortMatches.length === 1 ? shortMatches[0] : undefined);
   return { exact, candidates: exact ? [] : searchPersons(people, typed) };
 }
@@ -202,19 +231,31 @@ export function resolveAssignmentTarget<T extends PersonLike>(people: readonly T
 export const MAX_RECENT_PERSONS = 5;
 
 /** Puts `personId` first in `recentIds`, without duplicates, at most `limit` entries. */
-export function pushRecentPersonId(recentIds: readonly number[], personId: number, limit = MAX_RECENT_PERSONS): number[] {
+export function pushRecentPersonId(
+  recentIds: readonly number[],
+  personId: number,
+  limit = MAX_RECENT_PERSONS,
+): number[] {
   return [personId, ...recentIds.filter((id) => id !== personId)].slice(0, limit);
 }
 
 /** Recently used people first (in recency order), then everyone else in the given order. */
-export function orderWithRecent<T extends { id: number }>(people: readonly T[], recentIds: readonly number[]): T[] {
+export function orderWithRecent<T extends { id: number }>(
+  people: readonly T[],
+  recentIds: readonly number[],
+): T[] {
   if (!recentIds.length) return [...people];
   const byId = new Map(people.map((person) => [person.id, person] as const));
   const recent: T[] = [];
   const seen = new Set<number>();
   for (const id of recentIds) {
     const person = byId.get(id);
-    if (person && !seen.has(id)) { seen.add(id); recent.push(person); }
+    if (person && !seen.has(id)) {
+      seen.add(id);
+      recent.push(person);
+    }
   }
-  return recent.length ? [...recent, ...people.filter((person) => !seen.has(person.id))] : [...people];
+  return recent.length
+    ? [...recent, ...people.filter((person) => !seen.has(person.id))]
+    : [...people];
 }

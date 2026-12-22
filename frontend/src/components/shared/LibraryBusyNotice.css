@@ -30,9 +30,13 @@
 }
 
 @keyframes library-busy-pulse {
-  50% { opacity: .3; }
+  50% {
+    opacity: 0.3;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .library-busy-notice__pulse { animation: none; }
+  .library-busy-notice__pulse {
+    animation: none;
+  }
 }

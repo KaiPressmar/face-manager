@@ -69,7 +69,8 @@ class ImagePathCleanupTest(unittest.TestCase):
     def seed_scoped_photo(conn, path, device, image_id=None):
         if image_id is None:
             image_id = conn.execute(
-                "INSERT INTO image(path, directory, filename) VALUES (?, ?, ?)", (str(path), str(path.parent), path.name),
+                "INSERT INTO image(path, directory, filename) VALUES (?, ?, ?)",
+                (str(path), str(path.parent), path.name),
             ).lastrowid
         conn.execute(
             "INSERT INTO image_location(image_id, path, directory, filename, file_device) VALUES (?, ?, ?, ?, ?)",
@@ -108,10 +109,19 @@ class ImagePathCleanupTest(unittest.TestCase):
         result = self.finish_task(cleanup, "manual", generation=1, review_token=review["token"], scope=scope)
         self.assertEqual((result["removed_paths"], result["removed_images"]), (2, 1))
         with closing(schema.get_conn()) as conn:
-            self.assertEqual({row[0] for row in conn.execute("SELECT path FROM image_location")}, {str(copy), str(sibling)})
-            self.assertEqual(conn.execute("SELECT path FROM image WHERE id = ?", (retained_id,)).fetchone()[0], str(copy))
-            self.assertEqual(conn.execute("SELECT cluster_id FROM face WHERE image_id = ?", (retained_id,)).fetchone()[0], retained_cluster)
-            self.assertIsNotNone(conn.execute("SELECT 1 FROM cluster WHERE id = ?", (unrelated_empty_cluster,)).fetchone())
+            self.assertEqual(
+                {row[0] for row in conn.execute("SELECT path FROM image_location")}, {str(copy), str(sibling)}
+            )
+            self.assertEqual(
+                conn.execute("SELECT path FROM image WHERE id = ?", (retained_id,)).fetchone()[0], str(copy)
+            )
+            self.assertEqual(
+                conn.execute("SELECT cluster_id FROM face WHERE image_id = ?", (retained_id,)).fetchone()[0],
+                retained_cluster,
+            )
+            self.assertIsNotNone(
+                conn.execute("SELECT 1 FROM cluster WHERE id = ?", (unrelated_empty_cluster,)).fetchone()
+            )
         self.assertTrue(copy.is_file())
 
     def test_scoped_cleanup_rejects_moved_registry_source_and_offline_root(self):
@@ -148,7 +158,9 @@ class ImagePathCleanupTest(unittest.TestCase):
             self.assertEqual(result["review"]["paths"], 1)
             self.finish_task(cleanup, "manual", generation=1, scope=scope, review_token=result["review"]["token"])
         with closing(schema.get_conn()) as conn:
-            self.assertEqual([row[0] for row in conn.execute("SELECT path FROM image_location")], [str(mounted / "offline.jpg")])
+            self.assertEqual(
+                [row[0] for row in conn.execute("SELECT path FROM image_location")], [str(mounted / "offline.jpg")]
+            )
 
     def test_scoped_cleanup_does_not_trust_a_present_same_device_nested_mount(self):
         root, cleanup = self.scoped_library()
@@ -181,8 +193,9 @@ class ImagePathCleanupTest(unittest.TestCase):
         def reparse_lstat(path, *args, **kwargs):
             info = real_lstat(path, *args, **kwargs)
             if Path(stored_path(path)) == junction:
-                return SimpleNamespace(st_mode=info.st_mode, st_dev=info.st_dev,
-                                       st_file_attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT)
+                return SimpleNamespace(
+                    st_mode=info.st_mode, st_dev=info.st_dev, st_file_attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT
+                )
             return info
 
         with patch("backend.services.scoped_image_path_cleanup.os.lstat", side_effect=reparse_lstat):
@@ -252,7 +265,8 @@ class ImagePathCleanupTest(unittest.TestCase):
 
                 cleanup = ImagePathCleanup(is_idle=lambda: True, check_delay_seconds=0)
                 self.assertEqual(
-                    self.finish_task(cleanup, "startup")["last_check"]["unavailable_paths"], 2,
+                    self.finish_task(cleanup, "startup")["last_check"]["unavailable_paths"],
+                    2,
                 )
                 with self.assertRaises(CleanupReviewChanged):
                     cleanup.start("manual", generation=1)
@@ -411,8 +425,9 @@ class ImagePathCleanupTest(unittest.TestCase):
             missing_duplicate = root / "missing duplicate.jpg"
             missing_only = root / "missing-only.jpg"
 
-            with patch.object(schema, "DB_PATH", str(db_path)), patch(
-                "backend.services.image_path_cleanup.get_conn", schema.get_conn
+            with (
+                patch.object(schema, "DB_PATH", str(db_path)),
+                patch("backend.services.image_path_cleanup.get_conn", schema.get_conn),
             ):
                 schema.init_db()
                 conn = schema.get_conn()
@@ -450,15 +465,9 @@ class ImagePathCleanupTest(unittest.TestCase):
                 result = self.finish_task(cleanup, "manual", generation=1, review_token=review["token"])
                 self.assertEqual((result["removed_paths"], result["removed_images"]), (2, 1))
                 conn = schema.get_conn()
-                remaining = conn.execute(
-                    "SELECT path FROM image_location ORDER BY path"
-                ).fetchall()
-                canonical = conn.execute(
-                    "SELECT path FROM image WHERE id = ?", (first_id,)
-                ).fetchone()["path"]
-                removed = conn.execute(
-                    "SELECT 1 FROM image WHERE id = ?", (second_id,)
-                ).fetchone()
+                remaining = conn.execute("SELECT path FROM image_location ORDER BY path").fetchall()
+                canonical = conn.execute("SELECT path FROM image WHERE id = ?", (first_id,)).fetchone()["path"]
+                removed = conn.execute("SELECT 1 FROM image WHERE id = ?", (second_id,)).fetchone()
                 conn.close()
 
                 self.assertEqual([row["path"] for row in remaining], [str(available)])
@@ -472,8 +481,9 @@ class ImagePathCleanupTest(unittest.TestCase):
             restored = root / "restored.jpg"
             restored.write_bytes(b"back")
 
-            with patch.object(schema, "DB_PATH", str(db_path)), patch(
-                "backend.services.image_path_cleanup.get_conn", schema.get_conn
+            with (
+                patch.object(schema, "DB_PATH", str(db_path)),
+                patch("backend.services.image_path_cleanup.get_conn", schema.get_conn),
             ):
                 schema.init_db()
                 conn = schema.get_conn()

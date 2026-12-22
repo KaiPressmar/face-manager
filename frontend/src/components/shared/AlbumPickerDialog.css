@@ -37,7 +37,7 @@
 .photo-album-dialog h2 {
   margin: 0;
   font-size: 1.375rem;
-  letter-spacing: -.025em;
+  letter-spacing: -0.025em;
 }
 
 .photo-album-form,
@@ -64,11 +64,15 @@
   background: var(--theme-canvas);
 }
 
-.photo-album-dialog button:not(.neon-button):hover:not(:disabled) { background: var(--wash-3); }
-.photo-album-dialog header > button:not(.neon-button) { background: transparent; }
+.photo-album-dialog button:not(.neon-button):hover:not(:disabled) {
+  background: var(--wash-3);
+}
+.photo-album-dialog header > button:not(.neon-button) {
+  background: transparent;
+}
 
 .photo-album-dialog button:disabled {
-  opacity: .65;
+  opacity: 0.65;
 }
 
 .photo-album-form label {

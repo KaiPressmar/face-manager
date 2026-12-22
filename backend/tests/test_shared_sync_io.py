@@ -85,7 +85,7 @@ class SharedSyncProcessTests(unittest.TestCase):
     def test_read_only_crash_and_invalid_json_are_errors(self):
         cases = (
             (1, b'{"status":"ok"}'),
-            (0, b'[]'),
+            (0, b"[]"),
             (0, b'{"key":"\xff"}'),
             (0, b'{"value":"' + b"x" * shared_sync_io._MAX_RESULT_BYTES + b'"}'),
         )

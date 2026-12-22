@@ -68,13 +68,20 @@ class SemanticQuery(BaseModel):
 
 def _scope(body: SemanticQuery) -> PhotoSearchScope | None:
     selection = GeoPhotoSelection(
-        album_id=body.album_id, from_date=body.from_date, to_date=body.to_date, favorites_only=body.favorites_only,
+        album_id=body.album_id,
+        from_date=body.from_date,
+        to_date=body.to_date,
+        favorites_only=body.favorites_only,
     )
     try:
         validate_photo_selection(selection)
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
-    return PhotoSearchScope(selection) if any((selection.album_id, selection.from_date, selection.to_date, selection.favorites_only)) else None
+    return (
+        PhotoSearchScope(selection)
+        if any((selection.album_id, selection.from_date, selection.to_date, selection.favorites_only))
+        else None
+    )
 
 
 def create_semantic_search_router(service: VisualSearchService, data_root: Path) -> APIRouter:
@@ -99,8 +106,11 @@ def create_semantic_search_router(service: VisualSearchService, data_root: Path)
     def with_model_status(status: dict) -> dict:
         health = semantic_model_health(data_root)
         return {
-            **status, "model_installed": health == "ready", "model_health": health,
-            "model_bytes": SEMANTIC_ARCHIVE_BYTES, "model_download_url": SEMANTIC_ARCHIVE_URL,
+            **status,
+            "model_installed": health == "ready",
+            "model_health": health,
+            "model_bytes": SEMANTIC_ARCHIVE_BYTES,
+            "model_download_url": SEMANTIC_ARCHIVE_URL,
         }
 
     def status():
@@ -206,7 +216,9 @@ def create_semantic_search_router(service: VisualSearchService, data_root: Path)
             raise HTTPException(422, str(error)) from error
         except OSError as error:
             logger.warning("Could not install semantic search model", exc_info=True)
-            raise HTTPException(507, "Das Suchmodell konnte nicht gespeichert werden. Prüfe den freien Speicher.") from error
+            raise HTTPException(
+                507, "Das Suchmodell konnte nicht gespeichert werden. Prüfe den freien Speicher."
+            ) from error
 
     @router.post("/model/download")
     async def download_model():
@@ -223,6 +235,8 @@ def create_semantic_search_router(service: VisualSearchService, data_root: Path)
             raise HTTPException(422, str(error)) from error
         except OSError as error:
             logger.warning("Could not save downloaded semantic search model", exc_info=True)
-            raise HTTPException(507, "Das Suchmodell konnte nicht gespeichert werden. Prüfe den freien Speicher.") from error
+            raise HTTPException(
+                507, "Das Suchmodell konnte nicht gespeichert werden. Prüfe den freien Speicher."
+            ) from error
 
     return router

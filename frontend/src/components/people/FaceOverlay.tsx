@@ -6,7 +6,10 @@ import { personAccessibleName } from "../../utils/personNameCore";
 import { usePersonLabeler } from "../../utils/personNames";
 
 export type NavigateToFaceGroup = (
-  clusterId: number, personName?: string | null, groupKey?: FaceReviewGroupKey, assignmentFaceId?: number,
+  clusterId: number,
+  personName?: string | null,
+  groupKey?: FaceReviewGroupKey,
+  assignmentFaceId?: number,
   originPhotoId?: number,
 ) => void;
 
@@ -106,9 +109,7 @@ const FaceOverlay: React.FC<FaceOverlayProps> = ({
   const leaderPosition: React.CSSProperties = {
     ...horizontalAnchor,
     height: `${leaderLength}px`,
-    ...(flipBelow
-      ? { top: `${top + height}%` }
-      : { top: `calc(${top}% - ${leaderLength}px)` }),
+    ...(flipBelow ? { top: `${top + height}%` } : { top: `calc(${top}% - ${leaderLength}px)` }),
   };
 
   const handleNavigate = (event: React.MouseEvent) => {
@@ -134,27 +135,39 @@ const FaceOverlay: React.FC<FaceOverlayProps> = ({
           height: `${height}%`,
         }}
         onClick={canNavigate ? handleNavigate : undefined}
-        title={canNavigate ? archive ? "Im Archiv öffnen" : `Gesichtsgruppe ${face.cluster_id} ansehen` : undefined}
+        title={
+          canNavigate
+            ? archive
+              ? "Im Archiv öffnen"
+              : `Gesichtsgruppe ${face.cluster_id} ansehen`
+            : undefined
+        }
         aria-hidden="true"
       />
 
       {showLabel && <span className="hologram-leader" style={leaderPosition} aria-hidden="true" />}
 
-      {showLabel && <button
-        type="button"
-        className={`hologram-label${canNavigate ? " hologram-label--interactive" : ""}`}
-        style={labelPosition}
-        onClick={handleNavigate}
-        disabled={!canNavigate}
-        aria-label={canNavigate ? `${spokenName} ${archive ? "im Archiv" : "unter „Personen“"} öffnen` : spokenName}
-        title={
-          canNavigate
-            ? `${detailText} – ${archive ? "im Archiv" : "unter „Personen“"} öffnen`
-            : detailText
-        }
-      >
-        <span>{labelText}</span>
-      </button>}
+      {showLabel && (
+        <button
+          type="button"
+          className={`hologram-label${canNavigate ? " hologram-label--interactive" : ""}`}
+          style={labelPosition}
+          onClick={handleNavigate}
+          disabled={!canNavigate}
+          aria-label={
+            canNavigate
+              ? `${spokenName} ${archive ? "im Archiv" : "unter „Personen“"} öffnen`
+              : spokenName
+          }
+          title={
+            canNavigate
+              ? `${detailText} – ${archive ? "im Archiv" : "unter „Personen“"} öffnen`
+              : detailText
+          }
+        >
+          <span>{labelText}</span>
+        </button>
+      )}
     </div>
   );
 };

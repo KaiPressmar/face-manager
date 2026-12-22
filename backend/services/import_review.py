@@ -29,7 +29,8 @@ def get_import_review_summaries(job_ids):
     placeholders = ", ".join("?" for _ in jobs)
     photos_sql = _REVIEW_PHOTOS.format(jobs=placeholders)
     with closing(get_conn()) as conn:
-        rows = conn.execute(f"""
+        rows = conn.execute(
+            f"""
             WITH photos AS ({photos_sql}),
             faces AS ({_REVIEW_FACES}),
             photo_counts AS (SELECT job_id, COUNT(*) AS count FROM photos GROUP BY job_id),
@@ -41,7 +42,9 @@ def get_import_review_summaries(job_ids):
             LEFT JOIN photo_counts ON photo_counts.job_id = review.job_id
             LEFT JOIN face_counts ON face_counts.job_id = review.job_id
             WHERE review.job_id IN ({placeholders})
-        """, (*jobs, FACE_REVIEW_STATUS_ACTIVE, *jobs)).fetchall()
+        """,
+            (*jobs, FACE_REVIEW_STATUS_ACTIVE, *jobs),
+        ).fetchall()
     return {
         row["job_id"]: {
             "photos_available": row["photo_count"],
@@ -57,20 +60,26 @@ def get_import_review(job_id):
     photos_sql = _REVIEW_PHOTOS.format(jobs="?")
     with closing(get_conn()) as conn:
         conn.execute("BEGIN")
-        status = conn.execute(f"""
+        status = conn.execute(
+            f"""
             WITH photos AS ({photos_sql})
             SELECT ready, (SELECT COUNT(*) FROM photos) AS photo_count
             FROM import_review_run WHERE job_id = ?
-        """, (job_id, job_id)).fetchone()
+        """,
+            (job_id, job_id),
+        ).fetchone()
         if status is None:
             return None
         rows = []
         if status["ready"]:
-            rows = conn.execute(f"""
+            rows = conn.execute(
+                f"""
                 WITH photos AS ({photos_sql})
                 {_REVIEW_FACES}
                 ORDER BY face.id
-            """, (job_id, FACE_REVIEW_STATUS_ACTIVE)).fetchall()
+            """,
+                (job_id, FACE_REVIEW_STATUS_ACTIVE),
+            ).fetchall()
 
     group_counts = {}
     for row in rows:

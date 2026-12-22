@@ -69,12 +69,14 @@ RENAME_CANDIDATE_CACHE_HARD_TTL_SECONDS = 3600.0
 # Measuring tens of thousands of nested candidates costs about as much as
 # building them, so the entry is charged a flat budget instead.
 _RENAME_CANDIDATE_CACHE_BYTES = 32 * 1024 * 1024
-_RENAME_CANDIDATE_CACHE_TAGS = frozenset({
-    QUERY_CACHE_TAG_RENAMES,
-    QUERY_CACHE_TAG_IMAGES,
-    QUERY_CACHE_TAG_PERSONS,
-    QUERY_CACHE_TAG_SETTINGS,
-})
+_RENAME_CANDIDATE_CACHE_TAGS = frozenset(
+    {
+        QUERY_CACHE_TAG_RENAMES,
+        QUERY_CACHE_TAG_IMAGES,
+        QUERY_CACHE_TAG_PERSONS,
+        QUERY_CACHE_TAG_SETTINGS,
+    }
+)
 
 
 def _dedupe_alias_candidates(candidates: list[dict]) -> list[dict]:
@@ -86,8 +88,7 @@ def _dedupe_alias_candidates(candidates: list[dict]) -> list[dict]:
     a photo in different real folders are separate files and all stay.
     """
     ignored = alias_location_ids(
-        (candidate["location_id"], candidate["image_id"], candidate["path"])
-        for candidate in candidates
+        (candidate["location_id"], candidate["image_id"], candidate["path"]) for candidate in candidates
     )
     if not ignored:
         return candidates
@@ -95,7 +96,14 @@ def _dedupe_alias_candidates(candidates: list[dict]) -> list[dict]:
 
 
 def _load_all_filename_rename_candidates(
-    *, block_separator, joiner, name_form, folders, persons, sort_by, sort_direction,
+    *,
+    block_separator,
+    joiner,
+    name_form,
+    folders,
+    persons,
+    sort_by,
+    sort_direction,
 ) -> list[dict]:
     conn = get_conn()
     try:
@@ -201,7 +209,13 @@ def _cached_candidate_list(spec: _CandidateListSpec, *, allow_stale: bool = Fals
 
 
 def _filename_rename_candidate_list(
-    suffix_format, folders, persons, sort_by, sort_direction, *, allow_stale: bool = False,
+    suffix_format,
+    folders,
+    persons,
+    sort_by,
+    sort_direction,
+    *,
+    allow_stale: bool = False,
 ) -> list[dict]:
     """Return the complete ordered candidate list for one filter and sort.
 
@@ -212,9 +226,16 @@ def _filename_rename_candidate_list(
     person, rename and setting changes invalidate it.
     """
     _note_candidate_request()
-    return _cached_candidate_list(_candidate_list_spec(
-        suffix_format, folders, persons, sort_by, sort_direction,
-    ), allow_stale=allow_stale)
+    return _cached_candidate_list(
+        _candidate_list_spec(
+            suffix_format,
+            folders,
+            persons,
+            sort_by,
+            sort_direction,
+        ),
+        allow_stale=allow_stale,
+    )
 
 
 def warm_default_filename_rename_candidates() -> int:
@@ -298,11 +319,13 @@ def _ordered_date_prefix_locations(conn, spec: _CandidateListSpec, wanted: int):
             chunk = cursor.fetchmany(_PREFIX_CHUNK)
             if not chunk:
                 break
-            matching = {row[0] for row in conn.execute(
-                f"{cte} SELECT image_id FROM matching_images "
-                "WHERE image_id IN (SELECT value FROM json_each(?))",
-                [*params, json.dumps(sorted({row[1] for row in chunk}))],
-            )}
+            matching = {
+                row[0]
+                for row in conn.execute(
+                    f"{cte} SELECT image_id FROM matching_images WHERE image_id IN (SELECT value FROM json_each(?))",
+                    [*params, json.dumps(sorted({row[1] for row in chunk}))],
+                )
+            }
             for location_id, image_id, created_at in chunk:
                 if image_id not in matching:
                     continue
@@ -359,12 +382,14 @@ def _filename_rename_prefix_page(spec: _CandidateListSpec, limit: int, offset: i
                 """,
                 [json.dumps(sorted({image_id for _, image_id in prefix})), *folder_params],
             ).fetchall()
-            candidates = _dedupe_alias_candidates(_build_filename_rename_candidates_from_rows(
-                rows,
-                block_separator=spec.block_separator,
-                joiner=spec.joiner,
-                name_form=spec.name_form,
-            ))
+            candidates = _dedupe_alias_candidates(
+                _build_filename_rename_candidates_from_rows(
+                    rows,
+                    block_separator=spec.block_separator,
+                    joiner=spec.joiner,
+                    name_form=spec.name_form,
+                )
+            )
             head_candidates = [candidate for candidate in candidates if candidate["location_id"] in head]
             if len(head_candidates) >= wanted:
                 return head_candidates[offset:wanted]
@@ -448,9 +473,7 @@ def _fetch_filename_rename_candidate_rows(
     folder_conditions, folder_params = _descendant_filter(folders)
     folder_scope = f"AND ({' OR '.join(folder_conditions)})" if folder_conditions else ""
     query_params = [*params, *folder_params]
-    location_order = _filename_rename_location_order(
-        "matching_locations.", sort_by, sort_direction
-    )
+    location_order = _filename_rename_location_order("matching_locations.", sort_by, sort_direction)
     if limit is None:
         paging_cte = ""
         from_table = "matching_locations"
@@ -519,7 +542,7 @@ def _rename_face_rows_select(from_table: str, sort_by: str, sort_direction: str)
         JOIN face f ON f.image_id = {from_table}.image_id
         JOIN cluster c ON f.cluster_id = c.id
         JOIN person p ON c.person_id = p.id
-        ORDER BY {_filename_rename_location_order(f'{from_table}.', sort_by, sort_direction)}, f.bbox_x ASC, f.id ASC
+        ORDER BY {_filename_rename_location_order(f"{from_table}.", sort_by, sort_direction)}, f.bbox_x ASC, f.id ASC
     """
 
 
@@ -532,13 +555,16 @@ def _filename_person_names(location_rows, name_form: str) -> tuple[list[str], li
     """
     people = {}
     for row in location_rows:
-        people.setdefault(row["person_id"], {
-            "id": row["person_id"],
-            "name": row["person_name"],
-            "first_name": row["person_first_name"],
-            "last_name": row["person_last_name"],
-            "nickname": row["person_nickname"],
-        })
+        people.setdefault(
+            row["person_id"],
+            {
+                "id": row["person_id"],
+                "name": row["person_name"],
+                "first_name": row["person_first_name"],
+                "last_name": row["person_last_name"],
+                "nickname": row["person_nickname"],
+            },
+        )
     if name_form == "full":
         forms = {person_id: person["name"] for person_id, person in people.items()}
     else:
@@ -605,8 +631,13 @@ def _build_filename_rename_candidates_from_rows(
             filename_limits[directory] = _rename_filename_limit(directory)
         # Photos of the same people in the same order share their written names.
         people_key = tuple(
-            (row["person_id"], row["person_name"], row["person_first_name"],
-             row["person_last_name"], row["person_nickname"])
+            (
+                row["person_id"],
+                row["person_name"],
+                row["person_first_name"],
+                row["person_last_name"],
+                row["person_nickname"],
+            )
             for row in location_rows
         )
         names = people_names.get(people_key)
@@ -638,9 +669,7 @@ def _build_filename_rename_candidates_from_rows(
                 "created_at": first_row["created_at"],
                 "current_filename": preview["current_filename"],
                 "proposed_filename": preview["proposed_filename"],
-                "proposed_path": os.path.join(
-                    first_row["directory"], preview["proposed_filename"]
-                ),
+                "proposed_path": os.path.join(first_row["directory"], preview["proposed_filename"]),
                 "detected_person_names": preview["detected_person_names"],
                 "detected_person_full_names": list(full_names),
                 "current_suffix_person_names": preview["current_suffix_person_names"],
@@ -660,9 +689,16 @@ def count_filename_rename_candidates(
     sort_direction: str = "desc",
 ):
     """Count rename candidates after preview filtering (may use a list that is rebuilding)."""
-    return len(_filename_rename_candidate_list(
-        suffix_format, folders, persons, sort_by, sort_direction, allow_stale=True,
-    ))
+    return len(
+        _filename_rename_candidate_list(
+            suffix_format,
+            folders,
+            persons,
+            sort_by,
+            sort_direction,
+            allow_stale=True,
+        )
+    )
 
 
 def list_filename_rename_candidates_for_paths(
@@ -729,11 +765,7 @@ def list_filename_rename_candidates_for_paths(
         name_form=name_form,
     )
     candidate_by_path = {candidate["path"]: candidate for candidate in candidates}
-    return [
-        candidate_by_path[path]
-        for path in requested_paths
-        if path in candidate_by_path
-    ]
+    return [candidate_by_path[path] for path in requested_paths if path in candidate_by_path]
 
 
 def list_all_filename_rename_candidates(
@@ -799,11 +831,7 @@ def _selected_rename_candidates(
             sort_by=sort_by,
             sort_direction=sort_direction,
         )
-        return [
-            candidate
-            for candidate in candidates
-            if candidate["path"] not in excluded
-        ]
+        return [candidate for candidate in candidates if candidate["path"] not in excluded]
     return list_filename_rename_candidates_for_paths(
         selected_paths,
         suffix_format=None,
@@ -838,8 +866,11 @@ def _case_only_existing_target(source: str, target: str) -> bool:
 
 def _rename_file_identity(source_stat):
     return (
-        source_stat.st_dev, source_stat.st_ino, stat.S_IFMT(source_stat.st_mode),
-        source_stat.st_size, source_stat.st_mtime_ns,
+        source_stat.st_dev,
+        source_stat.st_ino,
+        stat.S_IFMT(source_stat.st_mode),
+        source_stat.st_size,
+        source_stat.st_mtime_ns,
     )
 
 
@@ -1007,8 +1038,11 @@ def _rename_operation_lock():
     """Serialize file moves and recovery across processes sharing a library."""
     from ..db.schema import DB_PATH
 
-    fd = os.open(filesystem_path(os.fspath(DB_PATH) + ".rename.lock"),
-                 os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    fd = os.open(
+        filesystem_path(os.fspath(DB_PATH) + ".rename.lock"),
+        os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0),
+        0o600,
+    )
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise OSError("Die Umbenennungssperre ist nicht verfügbar.")
@@ -1081,7 +1115,10 @@ _KEEP_PERSON_NAME_SUFFIX = object()
 
 
 def _publish_registered_rename(
-    intent, destination: str, file_info, person_name_suffix=_KEEP_PERSON_NAME_SUFFIX,
+    intent,
+    destination: str,
+    file_info,
+    person_name_suffix=_KEEP_PERSON_NAME_SUFFIX,
 ) -> None:
     """Publish a moved file; a new name also records the appended person block."""
     device, inode, size, modified, changed = database_file_identity(file_identity(file_info))
@@ -1094,10 +1131,21 @@ def _publish_registered_rename(
                    person_name_suffix = CASE WHEN ? THEN person_name_suffix ELSE ? END,
                    search_filename_key = ?, search_path_key = ?
                WHERE id = ? AND image_id = ? AND path = ?""",
-            (destination, os.path.basename(destination), size, modified, device, inode, changed,
-             int(keep_suffix), None if keep_suffix else person_name_suffix,
-             *location_search_keys(destination, os.path.basename(destination)),
-             intent["location_id"], intent["image_id"], intent["source_path"]),
+            (
+                destination,
+                os.path.basename(destination),
+                size,
+                modified,
+                device,
+                inode,
+                changed,
+                int(keep_suffix),
+                None if keep_suffix else person_name_suffix,
+                *location_search_keys(destination, os.path.basename(destination)),
+                intent["location_id"],
+                intent["image_id"],
+                intent["source_path"],
+            ),
         )
         if cur.rowcount == 0:
             raise sqlite3.IntegrityError("Der registrierte Dateipfad wurde geändert.")
@@ -1124,8 +1172,11 @@ def _rename_registered_file(candidate, source: str, target: str, source_stat) ->
     stage_fs = os.path.join(stage_directory, os.path.basename(source_fs))
     source_identity = _rename_file_identity(source_stat)
     intent = {
-        "location_id": candidate["location_id"], "image_id": candidate["image_id"],
-        "source_path": source, "target_path": target, "staging_path": stored_path(stage_fs),
+        "location_id": candidate["location_id"],
+        "image_id": candidate["image_id"],
+        "source_path": source,
+        "target_path": target,
+        "staging_path": stored_path(stage_fs),
         "file_identity": json.dumps(source_identity),
     }
     with _rename_operation_lock() as key:
@@ -1167,9 +1218,18 @@ def _rename_registered_file(candidate, source: str, target: str, source_stat) ->
                     person_name_suffix)
                    SELECT id, image_id, ?, ?, ?, ?, ?, ?, ? FROM image_location
                    WHERE id = ? AND image_id = ? AND path = ?""",
-                (source, target, intent["staging_path"], intent["file_identity"],
-                 content_hash, _rename_intent_proof(intent, key), candidate.get("person_name_suffix"),
-                 intent["location_id"], intent["image_id"], source),
+                (
+                    source,
+                    target,
+                    intent["staging_path"],
+                    intent["file_identity"],
+                    content_hash,
+                    _rename_intent_proof(intent, key),
+                    candidate.get("person_name_suffix"),
+                    intent["location_id"],
+                    intent["image_id"],
+                    source,
+                ),
             )
             if cursor.rowcount == 0:
                 raise _RenameSourceChanged()
@@ -1203,8 +1263,12 @@ def list_interrupted_image_renames() -> dict:
             """SELECT source_path, target_path, staging_path FROM image_rename_quarantine
                ORDER BY id DESC LIMIT 20""",
         )
-        return {"pending_count": pending_count, "pending": [dict(row) for row in pending],
-                "quarantined_count": quarantined_count, "quarantined": [dict(row) for row in quarantined]}
+        return {
+            "pending_count": pending_count,
+            "pending": [dict(row) for row in pending],
+            "quarantined_count": quarantined_count,
+            "quarantined": [dict(row) for row in quarantined],
+        }
 
 
 def quarantine_restored_rename_intents() -> int:
@@ -1214,7 +1278,8 @@ def quarantine_restored_rename_intents() -> int:
     with _rename_operation_lock() as key, closing(get_conn()) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
         foreign = [
-            row["location_id"] for row in conn.execute("SELECT * FROM image_rename_intent")
+            row["location_id"]
+            for row in conn.execute("SELECT * FROM image_rename_intent")
             if not _rename_intent_is_local(row, key)
         ]
         conn.executemany(
@@ -1226,8 +1291,9 @@ def quarantine_restored_rename_intents() -> int:
                FROM image_rename_intent WHERE location_id = ?""",
             ((location_id,) for location_id in foreign),
         )
-        conn.executemany("DELETE FROM image_rename_intent WHERE location_id = ?",
-                         ((location_id,) for location_id in foreign))
+        conn.executemany(
+            "DELETE FROM image_rename_intent WHERE location_id = ?", ((location_id,) for location_id in foreign)
+        )
     return len(foreign)
 
 
@@ -1239,8 +1305,9 @@ def _recover_registered_rename(intent, key: bytes) -> bool:
         return False
     source, target, staging = (filesystem_path(intent[name]) for name in ("source_path", "target_path", "staging_path"))
     stage_directory = os.path.dirname(staging)
-    if (os.path.islink(stage_directory)
-            or os.path.normcase(os.path.realpath(os.path.dirname(source))) != os.path.normcase(os.path.dirname(stage_directory))):
+    if os.path.islink(stage_directory) or os.path.normcase(
+        os.path.realpath(os.path.dirname(source))
+    ) != os.path.normcase(os.path.dirname(stage_directory)):
         return False
 
     with closing(get_conn()) as conn:
@@ -1290,7 +1357,9 @@ def recover_interrupted_image_renames() -> dict:
                 try:
                     resolved_count += int(_recover_registered_rename(intent, key))
                 except (OSError, sqlite3.DatabaseError, ValueError):
-                    logger.warning("Could not reconcile file rename for location %s", intent["location_id"], exc_info=True)
+                    logger.warning(
+                        "Could not reconcile file rename for location %s", intent["location_id"], exc_info=True
+                    )
     if resolved_count:
         invalidate_image_query_cache()
     return {**list_interrupted_image_renames(), "resolved_count": resolved_count}
@@ -1310,7 +1379,13 @@ def rename_image_locations_to_match_people(
 ):
     """Apply still-valid, confirmed file renames without replacing any path."""
     candidates = _selected_rename_candidates(
-        selected_paths, rename_all, excluded_paths, folders, persons, sort_by, sort_direction,
+        selected_paths,
+        rename_all,
+        excluded_paths,
+        folders,
+        persons,
+        sort_by,
+        sort_direction,
     )
     plan = _build_location_rename_plan(candidates)
 
@@ -1318,7 +1393,7 @@ def rename_image_locations_to_match_people(
     skipped = []
     errors = []
     current_paths = {item["path"] for item in plan}
-    for path in (confirmed_targets or {}):
+    for path in confirmed_targets or {}:
         if path not in current_paths:
             skipped.append({"path": path, "reason": "preview_changed"})
     for candidate, item in zip(candidates, plan):

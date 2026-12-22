@@ -18,7 +18,10 @@ from backend.api.media_revision_header import MediaRevisionHeaderMiddleware, ins
 from backend.db import migrations, schema
 from backend.services import library_epoch, media_revision, storage
 from backend.services.media_revision import (
-    MEDIA_REVISION_HEADER, crop_cache_control, current_media_token, forget_media_token,
+    MEDIA_REVISION_HEADER,
+    crop_cache_control,
+    current_media_token,
+    forget_media_token,
 )
 from backend.services.thumbnail_cache_headers import IMMUTABLE, REVALIDATE
 
@@ -105,8 +108,12 @@ class MediaRevisionSchemaTest(MediaRevisionLibraryCase):
         self.assertEqual(self.revision(), 1)
         with closing(sqlite3.connect(self.db_path)) as conn:
             self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], migrations.SCHEMA_VERSION)
-            triggers = {row[0] for row in conn.execute(
-                "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name GLOB 'media_revision_*'")}
+            triggers = {
+                row[0]
+                for row in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name GLOB 'media_revision_*'"
+                )
+            }
         self.assertEqual(triggers, {name for name, _ in migrations.MEDIA_REVISION_TRIGGERS})
 
     async def test_version_seven_library_gains_the_counter_once(self):
@@ -145,6 +152,7 @@ class MediaRevisionMutationTest(MediaRevisionLibraryCase):
         def mark():
             face_id, _ = storage.create_manual_face(1, "hash-a", (1, 100, 80), (70, 50, 20, 20), "Mira")
             self.assertGreater(face_id, 3)
+
         await self.assert_change_ends_cached_crops(mark)
 
     async def test_face_delete(self):
@@ -157,6 +165,7 @@ class MediaRevisionMutationTest(MediaRevisionLibraryCase):
         def redetect():
             self.sql("""DELETE FROM face WHERE image_id = 1 AND is_manual = 0;
                         INSERT INTO face(image_id, bbox_x, bbox_y, bbox_w, bbox_h) VALUES (1, 12, 12, 18, 18);""")
+
         await self.assert_change_ends_cached_crops(redetect, face_id=3)
 
     async def test_reused_face_id(self):
@@ -164,19 +173,23 @@ class MediaRevisionMutationTest(MediaRevisionLibraryCase):
             self.sql("DELETE FROM face WHERE id = 3")
             self.sql("DELETE FROM sqlite_sequence WHERE name = 'face'")
             self.sql("INSERT INTO face(id, image_id, bbox_x, bbox_y, bbox_w, bbox_h) VALUES (3, 1, 70, 40, 20, 20)")
+
         await self.assert_change_ends_cached_crops(reuse, face_id=3)
 
     async def test_photo_content_change(self):
         await self.assert_change_ends_cached_crops(
-            lambda: self.sql("UPDATE image SET content_hash = 'hash-a2' WHERE id = 1"))
+            lambda: self.sql("UPDATE image SET content_hash = 'hash-a2' WHERE id = 1")
+        )
 
     async def test_photo_rotation(self):
         await self.assert_change_ends_cached_crops(
-            lambda: self.sql("UPDATE image SET exif_orientation = 6 WHERE id = 1"))
+            lambda: self.sql("UPDATE image SET exif_orientation = 6 WHERE id = 1")
+        )
 
     async def test_photo_raw_size_change(self):
         await self.assert_change_ends_cached_crops(
-            lambda: self.sql("UPDATE image SET raw_width = 200, raw_height = 160 WHERE id = 2"))
+            lambda: self.sql("UPDATE image SET raw_width = 200, raw_height = 160 WHERE id = 2")
+        )
 
     async def test_restore_or_library_switch(self):
         before, after = await self.assert_change_ends_cached_crops(library_epoch.invalidate_library_epoch)
@@ -201,6 +214,7 @@ class MediaRevisionMutationTest(MediaRevisionLibraryCase):
         def restart():
             with patch.object(library_epoch, "_epoch", "f" * 32):
                 self.restarted = self.token()
+
         before = self.token()
         restart()
         self.assertNotEqual(self.restarted, before)
@@ -208,17 +222,22 @@ class MediaRevisionMutationTest(MediaRevisionLibraryCase):
 
 class MediaRevisionUnchangedTest(MediaRevisionLibraryCase):
     async def test_new_detections_assignments_and_reviews_keep_the_token(self):
-        await self.assert_change_keeps_token(lambda: self.sql("""
+        await self.assert_change_keeps_token(
+            lambda: self.sql("""
             INSERT INTO face(image_id, bbox_x, bbox_y, bbox_w, bbox_h) VALUES (2, 60, 10, 20, 20);
             INSERT INTO cluster(id, label) VALUES (2, 'H');
             UPDATE face SET cluster_id = 2 WHERE id = 2;
             UPDATE face SET review_status = 'not_face' WHERE id = 3;
             UPDATE face SET bbox_x = 10 WHERE id = 1;
-        """))
+        """)
+        )
 
     async def test_first_hash_and_geometry_of_a_photo_keep_the_token(self):
-        await self.assert_change_keeps_token(lambda: self.sql(
-            "UPDATE image SET content_hash = 'hash-c', exif_orientation = 1, raw_width = 9, raw_height = 9 WHERE id = 3"))
+        await self.assert_change_keeps_token(
+            lambda: self.sql(
+                "UPDATE image SET content_hash = 'hash-c', exif_orientation = 1, raw_width = 9, raw_height = 9 WHERE id = 3"
+            )
+        )
 
 
 class CropCacheControlTest(MediaRevisionLibraryCase):
@@ -261,15 +280,19 @@ class CropCacheControlTest(MediaRevisionLibraryCase):
             calls.append("source")
             return real_source(face_id)
 
-        with patch.object(app, "media_token", side_effect=token), \
-                patch.object(app, "get_face_preview_source", side_effect=source):
+        with (
+            patch.object(app, "media_token", side_effect=token),
+            patch.object(app, "get_face_preview_source", side_effect=source),
+        ):
             response = await app.api_face_crop(1, _request("t"))
         self.assertEqual(calls, ["token", "source"])
         self.assertEqual(response.headers["cache-control"], IMMUTABLE)
 
     async def test_photo_thumbnails_need_no_token(self):
-        with patch.object(app, "media_token") as token, \
-                patch.object(app, "get_cached_image_thumbnail", side_effect=lambda *_a: app.get_cached_face_thumbnail()):
+        with (
+            patch.object(app, "media_token") as token,
+            patch.object(app, "get_cached_image_thumbnail", side_effect=lambda *_a: app.get_cached_face_thumbnail()),
+        ):
             await app.get_image_thumbnail(1, _request())
         token.assert_not_called()
 

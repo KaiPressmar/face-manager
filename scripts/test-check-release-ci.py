@@ -11,9 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 
-SPEC = importlib.util.spec_from_file_location(
-    "check_release_ci", Path(__file__).with_name("check-release-ci.py")
-)
+SPEC = importlib.util.spec_from_file_location("check_release_ci", Path(__file__).with_name("check-release-ci.py"))
 verifier = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(verifier)
 
@@ -25,8 +23,14 @@ TREE = "d" * 40
 PR = 147
 PASS = {"status": "completed", "conclusion": "success"}
 CHECKED_PATHS = (
-    "diff", "--name-only", BASE, "HEAD", "--",
-    verifier.WORKFLOW, verifier.UBUNTU_PACKAGE_ACTION, verifier.VERIFIER,
+    "diff",
+    "--name-only",
+    BASE,
+    "HEAD",
+    "--",
+    verifier.WORKFLOW,
+    verifier.UBUNTU_PACKAGE_ACTION,
+    verifier.VERIFIER,
 )
 
 
@@ -38,17 +42,25 @@ class ReleaseCIProofTest(unittest.TestCase):
             CHECKED_PATHS: "",
             ("rev-parse", "HEAD^{tree}"): TREE,
         }
-        self.pulls = [{
-            "number": PR,
-            "merged_at": "2026-11-27T09:00:00Z",
-            "merge_commit_sha": SHA,
-            "head": {"ref": "develop", "repo": {"full_name": REPOSITORY}, "sha": SOURCE},
-            "base": {"ref": "main", "repo": {"full_name": REPOSITORY}},
-        }]
+        self.pulls = [
+            {
+                "number": PR,
+                "merged_at": "2026-11-27T09:00:00Z",
+                "merge_commit_sha": SHA,
+                "head": {"ref": "develop", "repo": {"full_name": REPOSITORY}, "sha": SOURCE},
+                "base": {"ref": "main", "repo": {"full_name": REPOSITORY}},
+            }
+        ]
         self.run = {
-            **PASS, "id": 123, "run_number": 5, "run_attempt": 2,
-            "event": "pull_request", "head_branch": "develop", "head_sha": SOURCE,
-            "head_repository": {"full_name": REPOSITORY}, "pull_requests": [{"number": PR}],
+            **PASS,
+            "id": 123,
+            "run_number": 5,
+            "run_attempt": 2,
+            "event": "pull_request",
+            "head_branch": "develop",
+            "head_sha": SOURCE,
+            "head_repository": {"full_name": REPOSITORY},
+            "pull_requests": [{"number": PR}],
         }
         self.runs = [self.run]
         self.jobs = [{**PASS, "name": name, "steps": []} for name in verifier.REQUIRED_JOBS]
@@ -60,9 +72,7 @@ class ReleaseCIProofTest(unittest.TestCase):
         if path == f"commits/{SHA}/pulls":
             return self.pulls
         if path == "actions/workflows/ci.yml/runs":
-            self.assertEqual(
-                parameters, {"branch": "develop", "event": "pull_request", "head_sha": SOURCE}
-            )
+            self.assertEqual(parameters, {"branch": "develop", "event": "pull_request", "head_sha": SOURCE})
             return {"total_count": len(self.runs), "workflow_runs": self.runs}
         self.assertEqual(path, "actions/runs/123/attempts/2/jobs")
         return {"total_count": len(self.jobs), "jobs": self.jobs}

@@ -1,5 +1,8 @@
 import { useSyncExternalStore } from "react";
-import { getVerifiedWorkspaceLibraryId, subscribeToVerifiedLibraryIdentity } from "../../utils/events";
+import {
+  getVerifiedWorkspaceLibraryId,
+  subscribeToVerifiedLibraryIdentity,
+} from "../../utils/events";
 import { navigationHash, type NavigationEntry } from "../../utils/navigation";
 import type { BackgroundTaskView } from "./activityTaskView";
 
@@ -37,11 +40,17 @@ subscribeToVerifiedLibraryIdentity((verified) => {
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
-  return () => { listeners.delete(listener); };
+  return () => {
+    listeners.delete(listener);
+  };
 }
 
 export function useOperationActivities() {
-  return useSyncExternalStore(subscribe, () => activities, () => activities);
+  return useSyncExternalStore(
+    subscribe,
+    () => activities,
+    () => activities,
+  );
 }
 
 /** Report only work the caller can observe. Keep terminal receipts in this session, not across library switches. */
@@ -53,7 +62,9 @@ export function beginOperationActivity({ title, summary, target, linkLabel }: Op
     if (settled || startedIn !== generation) return;
     settled = Boolean(outcome);
     const row: BackgroundTaskView = {
-      id, sourceId: id, kind: "library",
+      id,
+      sourceId: id,
+      kind: "library",
       controlState: outcome ? "terminal" : "running",
       title,
       status: outcome ? labels[outcome] : "In Arbeit",
@@ -66,11 +77,14 @@ export function beginOperationActivity({ title, summary, target, linkLabel }: Op
       details: { href: navigationHash(target), label: linkLabel },
     };
     const previousPosition = activities.findIndex((entry) => entry.id === id);
-    const next = previousPosition === -1
-      ? [row, ...activities]
-      : activities.map((entry) => entry.id === id ? row : entry);
-    const recentReceipts = next.filter((entry) => entry.controlState === "terminal")
-      .sort((a, b) => (b.finishedAt ?? "").localeCompare(a.finishedAt ?? "")).slice(0, 8);
+    const next =
+      previousPosition === -1
+        ? [row, ...activities]
+        : activities.map((entry) => (entry.id === id ? row : entry));
+    const recentReceipts = next
+      .filter((entry) => entry.controlState === "terminal")
+      .sort((a, b) => (b.finishedAt ?? "").localeCompare(a.finishedAt ?? ""))
+      .slice(0, 8);
     const kept = new Set(recentReceipts);
     publish(next.filter((entry) => entry.controlState !== "terminal" || kept.has(entry)));
   }

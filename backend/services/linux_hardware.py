@@ -9,8 +9,15 @@ from threading import Lock
 
 _PCI_ID = re.compile(r"0x([0-9a-f]{4})", re.IGNORECASE)
 _PCI_CLASS = re.compile(r"0x([0-9a-f]{6})", re.IGNORECASE)
-_VENDORS = {"1002": "AMD", "10de": "NVIDIA", "8086": "Intel", "102b": "Matrox",
-            "1a03": "ASPEED", "1af4": "Virtio", "15ad": "VMware"}
+_VENDORS = {
+    "1002": "AMD",
+    "10de": "NVIDIA",
+    "8086": "Intel",
+    "102b": "Matrox",
+    "1a03": "ASPEED",
+    "1af4": "Virtio",
+    "15ad": "VMware",
+}
 _inventory_lock = Lock()
 
 

@@ -65,7 +65,8 @@ def _report_source_verification_failure(source_root, relative_path, verification
             details["worker_entry_before"] = identity(stat_entry())
             details["named_entry_before"] = identity(os.lstat(named_path))
             details["opened_vs_named_differences"] = [
-                field for field, value in details["opened_before"].items()
+                field
+                for field, value in details["opened_before"].items()
                 if value != details["named_entry_before"][field]
             ]
             details["opened_sha256"] = hashlib.file_digest(opened, "sha256").hexdigest()
@@ -90,11 +91,18 @@ def _prove_announced_work(root, manifest, client, meet):
     seen = set()
 
     def request(action, operation, **values):
-        reply = run_request({
-            "action": action, "operation": operation, "sync_root": str(root / "transport"),
-            "known_manifest": manifest, "allow_writes": True,
-            "device_id": device, "session_id": session, **values,
-        })
+        reply = run_request(
+            {
+                "action": action,
+                "operation": operation,
+                "sync_root": str(root / "transport"),
+                "known_manifest": manifest,
+                "allow_writes": True,
+                "device_id": device,
+                "session_id": session,
+                **values,
+            }
+        )
         if reply.get("status") != action or reply.get("operation") != operation:
             raise RuntimeError(f"{client} {action} {operation} failed: {reply}")
         return reply["value"]
@@ -108,10 +116,14 @@ def _prove_announced_work(root, manifest, client, meet):
             photo_path.parent.mkdir(parents=True)
             photo_path.write_bytes(photo_bytes)
             expected_sha256 = hashlib.sha256(photo_bytes).hexdigest()
-            verified = run_request({
-                "action": "verify_source", "source_root": str(source_root), "relative_path": relative_path,
-                "expected_hash": expected_sha256,
-            })
+            verified = run_request(
+                {
+                    "action": "verify_source",
+                    "source_root": str(source_root),
+                    "relative_path": relative_path,
+                    "expected_hash": expected_sha256,
+                }
+            )
             if verified.get("status") != "verified" or verified.get("photo_sha256") != expected_sha256:
                 _report_source_verification_failure(source_root, relative_path, verified, expected_sha256)
                 raise RuntimeError(f"{publisher} could not verify its announced photo")
@@ -125,7 +137,7 @@ def _prove_announced_work(root, manifest, client, meet):
         notices = [notice for notice in page["announcements"] if notice["announcement_id"] not in seen]
         if not page["at_end"] or len(notices) != 1:
             raise RuntimeError(f"{client} did not discover exactly one new {publisher} announcement")
-        notice, = notices
+        (notice,) = notices
         seen.add(notice["announcement_id"])
         if notice["relative_path"] != relative_path or (publishing and notice != announced):
             raise RuntimeError(f"{client} read a different announcement")
@@ -143,18 +155,27 @@ def _prove_announced_work(root, manifest, client, meet):
         meet(f"{publisher}-reservation-verified")
 
         expected = {
-            "version": 1, "embedding_format": "f32le", "photo_sha256": job["photo_sha256"],
-            "pipeline_signature": signature, "geometry": [1, 1, 1], "faces": [],
+            "version": 1,
+            "embedding_format": "f32le",
+            "photo_sha256": job["photo_sha256"],
+            "pipeline_signature": signature,
+            "geometry": [1, 1, 1],
+            "faces": [],
         }
         if not publishing:
             with TemporaryDirectory(prefix="face-manager-smb-analysis-") as staging:
                 staging_root = Path(staging).absolute()
                 staged = staging_root / "photo"
-                verified = run_request({
-                    "action": "stage_source", "source_root": str(source_root),
-                    "relative_path": notice["relative_path"], "expected_hash": job["photo_sha256"],
-                    "output_path": str(staged),
-                }, staging_root=staging_root)
+                verified = run_request(
+                    {
+                        "action": "stage_source",
+                        "source_root": str(source_root),
+                        "relative_path": notice["relative_path"],
+                        "expected_hash": job["photo_sha256"],
+                        "output_path": str(staged),
+                    },
+                    staging_root=staging_root,
+                )
                 if verified.get("status") != "verified":
                     raise RuntimeError(f"{client} could not stage the announced photo")
                 staged_bytes = staged.read_bytes()

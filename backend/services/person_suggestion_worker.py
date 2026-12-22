@@ -108,9 +108,7 @@ class PersonSuggestionWorker:
     def _start_locked(self) -> None:
         self._restart_on_exit = False
         self._stop.clear()
-        self._thread = threading.Thread(
-            target=self._run, name=f"{self._name}-worker", daemon=True
-        )
+        self._thread = threading.Thread(target=self._run, name=f"{self._name}-worker", daemon=True)
         self._thread.start()
 
     def wake(self) -> None:

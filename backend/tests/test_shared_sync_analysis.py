@@ -52,9 +52,14 @@ class SharedAnalysisTest(unittest.TestCase):
 
     def exchange(self, *, allow_writes=True, request=None, **options):
         return analysis.SharedAnalysisExchange(
-            request=request or self.request, sync_root=self.share, source_root=self.source_root,
-            manifest=self.manifest, device_id=uuid4().hex, session_id=uuid4().hex,
-            allow_writes=allow_writes, **options,
+            request=request or self.request,
+            sync_root=self.share,
+            source_root=self.source_root,
+            manifest=self.manifest,
+            device_id=uuid4().hex,
+            session_id=uuid4().hex,
+            allow_writes=allow_writes,
+            **options,
         )
 
     def test_verified_local_inference_is_committed_then_reused_without_source(self):
@@ -68,9 +73,7 @@ class SharedAnalysisTest(unittest.TestCase):
         self.assertEqual(self.requests.count(("stage_source", None)), 1)
         self.source.unlink()
         self.requests.clear()
-        reused = self.exchange(allow_writes=False).analyze_or_reuse(
-            self.model, self.source.name, self.photo_sha256
-        )
+        reused = self.exchange(allow_writes=False).analyze_or_reuse(self.model, self.source.name, self.photo_sha256)
         self.assertEqual(reused.state, "reused")
         self.assertIsNone(reused.worker_name)
         self.assertEqual(self.requests, [("job", "get_result")])
@@ -83,7 +86,9 @@ class SharedAnalysisTest(unittest.TestCase):
         completed = owner.analyze_or_reuse(self.model, self.source.name, self.photo_sha256)
         self.assertEqual(completed.worker_name, "Büro-PC")
         reused = self.exchange(allow_writes=False).analyze_or_reuse(
-            self.model, self.source.name, self.photo_sha256,
+            self.model,
+            self.source.name,
+            self.photo_sha256,
         )
         self.assertEqual(reused.worker_name, "Büro-PC")
         self.assertEqual(reused.worker_device_id, owner.device_id)
@@ -92,8 +97,11 @@ class SharedAnalysisTest(unittest.TestCase):
         self.assertEqual(analysis.decode_analysis(completed.job, old)[0], (1, 64, 32))
         for invalid_name in ("\nPC", "PC\u202e1", "PC\u2028Name", "/private/photos", "x" * 81):
             invalid = analysis.encode_analysis(
-                completed.job, (1, 64, 32), [],
-                worker_name=invalid_name, worker_device_id=owner.device_id,
+                completed.job,
+                (1, 64, 32),
+                [],
+                worker_name=invalid_name,
+                worker_device_id=owner.device_id,
             )
             self.assertNotIn("worker_name", invalid)
             self.assertEqual(analysis.decode_analysis(completed.job, invalid), ((1, 64, 32), []))
@@ -215,7 +223,11 @@ class SharedAnalysisTest(unittest.TestCase):
                 path.write_bytes(task.encode())
                 assets.append((task, path, face_model._weight_identity(path.stat())))
                 models[task] = SimpleNamespace(
-                    input_size=(112, 112), input_mean=127.5, input_std=128, det_thresh=0.5, nms_thresh=0.4,
+                    input_size=(112, 112),
+                    input_mean=127.5,
+                    input_std=128,
+                    det_thresh=0.5,
+                    nms_thresh=0.4,
                 )
             instance = object.__new__(face_model.FaceModel)
             instance._lock = Lock()

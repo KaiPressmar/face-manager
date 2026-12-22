@@ -18,9 +18,16 @@ _ADMISSION_WAIT_SECONDS = 0.125
 _WORKER_STATUS_SECONDS = 5.0
 _IMPORT_READ_YIELD_SECONDS = 1.0
 _MIB = 1024 * 1024
-_WAITABLE_BLOCKERS = frozenset({
-    "fair_turn", "worker_capacity", "cpu_capacity", "source_io", "gpu_capacity", "memory_capacity",
-})
+_WAITABLE_BLOCKERS = frozenset(
+    {
+        "fair_turn",
+        "worker_capacity",
+        "cpu_capacity",
+        "source_io",
+        "gpu_capacity",
+        "memory_capacity",
+    }
+)
 _MEMORY_RESERVE_MIB = 256
 
 
@@ -31,8 +38,9 @@ def _read_file(path: Path) -> str:
         return ""
 
 
-def _cgroup_paths(controller: str, root: Path = Path("/sys/fs/cgroup"),
-                  membership: Path = Path("/proc/self/cgroup")) -> Iterator[tuple[Path, bool]]:
+def _cgroup_paths(
+    controller: str, root: Path = Path("/sys/fs/cgroup"), membership: Path = Path("/proc/self/cgroup")
+) -> Iterator[tuple[Path, bool]]:
     """Find limits at the current group and its visible ancestors."""
     if sys.platform != "linux":
         return
@@ -59,8 +67,11 @@ def _cgroup_paths(controller: str, root: Path = Path("/sys/fs/cgroup"),
 def _cgroup_cpu_limit() -> int | None:
     limits = []
     for path, unified in _cgroup_paths("cpu"):
-        fields = (_read_file(path / "cpu.max").split() if unified else
-                  _read_file(path / "cpu.cfs_quota_us").split() + _read_file(path / "cpu.cfs_period_us").split())
+        fields = (
+            _read_file(path / "cpu.max").split()
+            if unified
+            else _read_file(path / "cpu.cfs_quota_us").split() + _read_file(path / "cpu.cfs_period_us").split()
+        )
         if len(fields) == 2 and all(value.isdecimal() and len(value) <= 20 for value in fields):
             quota, period = map(int, fields)
             if quota and period:
@@ -113,9 +124,15 @@ def _memory_headroom() -> int | None:
 
         class MemoryStatus(ctypes.Structure):
             _fields_ = [("length", ctypes.c_uint32), ("load", ctypes.c_uint32)] + [
-                (name, ctypes.c_uint64) for name in (
-                    "total_phys", "available_phys", "total_page", "available_page",
-                    "total_virtual", "available_virtual", "available_extended",
+                (name, ctypes.c_uint64)
+                for name in (
+                    "total_phys",
+                    "available_phys",
+                    "total_page",
+                    "available_page",
+                    "total_virtual",
+                    "available_virtual",
+                    "available_extended",
                 )
             ]
 
@@ -193,8 +210,12 @@ class _Durations:
 
 class PhotoWork:
     def __init__(
-        self, *, clock: Callable[[], float] = monotonic, wall_time: Callable[[], float] = time,
-        boost_workers: int | None = None, boost_seconds: int = 7200,
+        self,
+        *,
+        clock: Callable[[], float] = monotonic,
+        wall_time: Callable[[], float] = time,
+        boost_workers: int | None = None,
+        boost_seconds: int = 7200,
         memory_headroom: Callable[[], int | None] = _memory_headroom,
         idle_seconds: int = IDLE_ACCELERATION_SECONDS,
     ) -> None:
@@ -291,13 +312,21 @@ class PhotoWork:
             self._mutations -= mutation
             if foreground:
                 self._last_foreground = self._clock()
-            if ((foreground and not self._foreground) or (mutation and not self._mutations)
-                    or (interactive_read and not self._interactive_reads)):
+            if (
+                (foreground and not self._foreground)
+                or (mutation and not self._mutations)
+                or (interactive_read and not self._interactive_reads)
+            ):
                 self._notify_change_locked()
 
     def _may_start_locked(self, now: float) -> bool:
-        return (not self._installing and not self._closing and not self._foreground and not self._mutations
-                and now - self._last_foreground >= 1.0)
+        return (
+            not self._installing
+            and not self._closing
+            and not self._foreground
+            and not self._mutations
+            and now - self._last_foreground >= 1.0
+        )
 
     def may_start(self) -> bool:
         with self._lock:
@@ -372,8 +401,12 @@ class PhotoWork:
             self._last_interaction = self._clock()
 
     def _idle_accelerated_locked(self, now: float) -> bool:
-        return (self._idle_acceleration and self._last_interaction is not None
-                and now - self._last_interaction >= self._idle_seconds and self._may_start_locked(now))
+        return (
+            self._idle_acceleration
+            and self._last_interaction is not None
+            and now - self._last_interaction >= self._idle_seconds
+            and self._may_start_locked(now)
+        )
 
     def _worker_capacity_locked(self, now: float) -> int:
         return self._boost_workers if now < self._boost_until or self._idle_accelerated_locked(now) else 1
@@ -383,12 +416,19 @@ class PhotoWork:
             return self._clock() < self._boost_until
 
     @contextmanager
-    def background_slot(self, eligible: Callable[[], bool], name: str = "photo-index", *,
-                        sharing_import: Callable[[], bool] = lambda: False) -> Iterator[bool]:
+    def background_slot(
+        self,
+        eligible: Callable[[], bool],
+        name: str = "photo-index",
+        *,
+        sharing_import: Callable[[], bool] = lambda: False,
+    ) -> Iterator[bool]:
         with self.slot(name, eligible, cost=_INDEX_COST, index=True, sharing_import=sharing_import) as admitted:
             yield admitted
 
-    def index_preparation_slot(self, eligible: Callable[[], bool], name: str = "photo-index") -> AbstractContextManager[bool]:
+    def index_preparation_slot(
+        self, eligible: Callable[[], bool], name: str = "photo-index"
+    ) -> AbstractContextManager[bool]:
         """Admit model setup with the normal index turn and CPU and I/O limits."""
         return self.slot(name, eligible, cost=_INDEX_PREPARATION_COST, index=True, prepare_index=True)
 
@@ -421,22 +461,26 @@ class PhotoWork:
             if headroom is not None:
                 # Reservations may not have been allocated yet. Account for
                 # them again conservatively rather than exhausting the host.
-                self._memory_limit = max(0, min(MAX_PHOTO_WORKERS * _INDEX_COST.memory_mib,
-                                                headroom - _MEMORY_RESERVE_MIB))
+                self._memory_limit = max(
+                    0, min(MAX_PHOTO_WORKERS * _INDEX_COST.memory_mib, headroom - _MEMORY_RESERVE_MIB)
+                )
             if (workers, self._memory_limit) != previous_limits:
                 self._notify_change_locked()
 
     def _normal_room_locked(self, name: str, index: bool) -> bool:
         # A long clustering calculation can share capacity with one index.
-        return self._automatic == 0 or self._automatic == 1 and (
-            (index and self._reclustering > 0) or (name == "recluster" and self._indexes > 0)
+        return (
+            self._automatic == 0
+            or self._automatic == 1
+            and ((index and self._reclustering > 0) or (name == "recluster" and self._indexes > 0))
         )
 
     def _import_turn_locked(self, name: str, now: float, accelerated: bool) -> bool:
         # A continuous stream of reads must still leave room for one import
         # quantum. Interactive mutations always take priority.
         return not self._mutations and (
-            not self._foreground or accelerated
+            not self._foreground
+            or accelerated
             or now - self._waiting_since.get(name, now) >= _IMPORT_READ_YIELD_SECONDS
         )
 
@@ -454,14 +498,21 @@ class PhotoWork:
                 return "foreground_read"
             if self._indexes >= self._index_capacity_locked(now, request.sharing_import):
                 return "worker_capacity"
-        elif not request.foreground_job and not self._may_start_locked(now) and not (
-            request.read_patience is not None
-            and self._read_patience_spent_locked(request.name, request.read_patience, now)
+        elif (
+            not request.foreground_job
+            and not self._may_start_locked(now)
+            and not (
+                request.read_patience is not None
+                and self._read_patience_spent_locked(request.name, request.read_patience, now)
+            )
         ):
             return "foreground_write" if self._mutations else "foreground_read"
         if not request.foreground_job:
-            room = (self._automatic < self._boost_workers if accelerated
-                    else self._normal_room_locked(request.name, request.index))
+            room = (
+                self._automatic < self._boost_workers
+                if accelerated
+                else self._normal_room_locked(request.name, request.index)
+            )
             if not room:
                 return "worker_capacity"
         if request.yield_to_foreground:
@@ -474,10 +525,14 @@ class PhotoWork:
             # Keep permits available for any import stage that has not acquired
             # its own permit yet. Active imports already count against the pool.
             reserve = (1, _INDEX_COST.memory_mib, 0, 1)
-            limits = tuple(limit - max(0, minimum - held)
-                           for limit, held, minimum in zip(limits, self._used_import, reserve))
+            limits = tuple(
+                limit - max(0, minimum - held) for limit, held, minimum in zip(limits, self._used_import, reserve)
+            )
         for used, units, limit, reason in zip(
-            self._used, request.units, limits, ("cpu_capacity", "memory", "gpu_capacity", "source_io"),
+            self._used,
+            request.units,
+            limits,
+            ("cpu_capacity", "memory", "gpu_capacity", "source_io"),
         ):
             if units and used + units > limit:
                 if reason == "memory" and units <= limit:
@@ -509,12 +564,20 @@ class PhotoWork:
         self._notify_change_locked()
 
     @contextmanager
-    def slot(self, name: str, eligible: Callable[[], bool] = lambda: True, *,
-             cost: WorkCost = WorkCost(), foreground_job: bool = False,
-             index: bool = False, prepare_index: bool = False,
-             sharing_import: Callable[[], bool] = lambda: False,
-             yield_to_foreground: bool = False, read_patience: float | None = None,
-             hold_turn: float = 0.0) -> Iterator[bool]:
+    def slot(
+        self,
+        name: str,
+        eligible: Callable[[], bool] = lambda: True,
+        *,
+        cost: WorkCost = WorkCost(),
+        foreground_job: bool = False,
+        index: bool = False,
+        prepare_index: bool = False,
+        sharing_import: Callable[[], bool] = lambda: False,
+        yield_to_foreground: bool = False,
+        read_patience: float | None = None,
+        hold_turn: float = 0.0,
+    ) -> Iterator[bool]:
         """Reserve one quantum, leaving a queue entry only during an actual wait.
 
         With ``read_patience``, background work that only foreground reads kept
@@ -538,8 +601,16 @@ class PhotoWork:
             while True:
                 # Domain checks can take their own locks, never the scheduler lock.
                 external_gate_open = eligible()
-                request = _WorkRequest(name, units, foreground_job, index, prepare_index,
-                                       index and sharing_import(), yield_to_foreground, read_patience)
+                request = _WorkRequest(
+                    name,
+                    units,
+                    foreground_job,
+                    index,
+                    prepare_index,
+                    index and sharing_import(),
+                    yield_to_foreground,
+                    read_patience,
+                )
                 with self._lock:
                     now = self._clock()
                     real_now = monotonic()
@@ -615,7 +686,9 @@ class PhotoWork:
             with self._lock:
                 now = self._clock()
                 admitted = (
-                    not self._installing and not self._closing and not self._import_writer
+                    not self._installing
+                    and not self._closing
+                    and not self._import_writer
                     and self._import_turn_locked("import-write", now, now < self._boost_until)
                 )
                 if admitted:
@@ -623,7 +696,13 @@ class PhotoWork:
                     self._background += 1
                     self._start_worker_locked("import-write", now)
                 else:
-                    reason = "foreground_write" if self._mutations else "worker_capacity" if self._import_writer else "foreground_read"
+                    reason = (
+                        "foreground_write"
+                        if self._mutations
+                        else "worker_capacity"
+                        if self._import_writer
+                        else "foreground_read"
+                    )
                     self._record_denial_locked("import-write", now, reason)
         try:
             yield admitted
@@ -687,8 +766,11 @@ class PhotoWork:
             remaining = max(0.0, self._boost_until - now)
             quiet = self._may_start_locked(now)
             workers = self._worker_capacity_locked(now)
-            denials = {name: reason for name, (seen, reason) in self._worker_denials.items()
-                       if now - seen < _WORKER_STATUS_SECONDS}
+            denials = {
+                name: reason
+                for name, (seen, reason) in self._worker_denials.items()
+                if now - seen < _WORKER_STATUS_SECONDS
+            }
             return {
                 "boosted": remaining > 0,
                 "automatic_boost": remaining == 0 and self._idle_accelerated_locked(now),

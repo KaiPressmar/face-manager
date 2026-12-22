@@ -36,34 +36,48 @@ class WeakPairReviewTest(unittest.TestCase):
 
     def face(self, cluster_id, number, similarity, *, visual=None):
         filename = f"image-{number}.jpg"
-        image_id = self.conn.execute("""
+        image_id = self.conn.execute(
+            """
             INSERT INTO image(path, directory, filename, visual_hash) VALUES (?, '.', ?, ?)
-        """, (filename, filename, visual)).lastrowid
+        """,
+            (filename, filename, visual),
+        ).lastrowid
         vector = np.zeros(512, dtype=np.float32)
         vector[0] = similarity
-        vector[1] = np.sqrt(1 - similarity ** 2)
-        return self.conn.execute("""
+        vector[1] = np.sqrt(1 - similarity**2)
+        return self.conn.execute(
+            """
             INSERT INTO face(cluster_id, image_id, embedding, bbox_x, bbox_y, bbox_w, bbox_h)
             VALUES (?, ?, ?, 0, 0, 40, 40)
-        """, (cluster_id, image_id, vector.tobytes())).lastrowid
+        """,
+            (cluster_id, image_id, vector.tobytes()),
+        ).lastrowid
 
-    def pair(self, number, similarity=.58, *, duplicate=False):
+    def pair(self, number, similarity=0.58, *, duplicate=False):
         cluster_id = self.conn.execute("INSERT INTO cluster DEFAULT VALUES").lastrowid
         visual = f"copy-{number}" if duplicate else None
-        ids = [self.face(cluster_id, number, 1, visual=visual),
-               self.face(cluster_id, number + 1, similarity, visual=visual)]
+        ids = [
+            self.face(cluster_id, number, 1, visual=visual),
+            self.face(cluster_id, number + 1, similarity, visual=visual),
+        ]
         self.conn.commit()
         return cluster_id, ids
 
     def state(self, face_ids):
         with closing(schema.get_conn()) as conn:
-            return [conn.execute("SELECT cluster_id FROM face WHERE id = ?", (face_id,)).fetchone()[0]
-                    for face_id in face_ids]
+            return [
+                conn.execute("SELECT cluster_id FROM face WHERE id = ?", (face_id,)).fetchone()[0]
+                for face_id in face_ids
+            ]
 
     def split(self, case_id, ids):
-        return app.api_split_weak_pair(app._WeakPairSplit(
-            library_id=self.epoch, case_id=case_id, face_ids=ids,
-        ))
+        return app.api_split_weak_pair(
+            app._WeakPairSplit(
+                library_id=self.epoch,
+                case_id=case_id,
+                face_ids=ids,
+            )
+        )
 
     def replay(self, action_id, *, redo=False):
         version = face_action_history(self.epoch)["revision"]
@@ -73,8 +87,8 @@ class WeakPairReviewTest(unittest.TestCase):
         cluster_id, ids = self.pair(1)
         self.conn.execute("UPDATE cluster SET label = 'Cluster 1' WHERE id = ?", (cluster_id,))
         self.conn.commit()
-        self.pair(3, .9)
-        self.pair(5, .4)
+        self.pair(3, 0.9)
+        self.pair(5, 0.4)
         self.pair(7, duplicate=True)
         second_cluster, second_ids = self.pair(9)
         self.assertEqual(api_assignment_review()["items"], [])
@@ -132,9 +146,15 @@ class WeakPairReviewTest(unittest.TestCase):
     def test_affirming_exact_pair_is_distinct_from_dismissal_and_can_be_replayed(self):
         group, ids = self.pair(1)
         [hint] = review.list_weak_pair_review()["items"]
-        saved = app.api_resolve_assignment_review(app._AssignmentReviewResolve(
-            library_id=self.epoch, case_id=hint["id"], kind="weak_pair", action="confirm_group", face_ids=ids,
-        ))
+        saved = app.api_resolve_assignment_review(
+            app._AssignmentReviewResolve(
+                library_id=self.epoch,
+                case_id=hint["id"],
+                kind="weak_pair",
+                action="confirm_group",
+                face_ids=ids,
+            )
+        )
         self.assertEqual(saved["history_action"]["action"], "confirm_weak_pair")
         self.assertEqual(self.state(ids), [group, group])
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM assignment_review_dismissal").fetchone()[0], 0)

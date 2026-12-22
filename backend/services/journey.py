@@ -72,8 +72,9 @@ def _distance_km(first: Observation, second: Observation) -> float:
 
 def _ordered_observations(observations: list[_TimedCapture]) -> list[_TimedCapture]:
     wall_order = sorted(observations, key=lambda photo: (photo.wall_time, photo.image_id))
-    utc_order = iter(sorted((photo for photo in observations if photo.utc_time),
-                            key=lambda photo: (photo.utc_time, photo.image_id)))
+    utc_order = iter(
+        sorted((photo for photo in observations if photo.utc_time), key=lambda photo: (photo.utc_time, photo.image_id))
+    )
     # Preserve the trustworthy UTC ordering. Unverified local times retain
     # their approximate display positions and provide no evidence for a connection.
     return [next(utc_order) if photo.utc_time else photo for photo in wall_order]
@@ -91,7 +92,10 @@ def _ambiguous_ties(observations: list[Observation], radius_km: float) -> set[in
 
 
 def _group_stops(
-    photos: Iterable[Observation], uncertain: set[int], radius_km: float, window: timedelta,
+    photos: Iterable[Observation],
+    uncertain: set[int],
+    radius_km: float,
+    window: timedelta,
 ) -> list[list[Observation]]:
     stops: list[list[Observation]] = []
     for photo in photos:
@@ -99,8 +103,12 @@ def _group_stops(
             anchor, previous = stops[-1][0], stops[-1][-1]
             same_clock = bool(previous.utc_time) == bool(photo.utc_time)
             same_certainty = (previous.image_id in uncertain) == (photo.image_id in uncertain)
-            if (same_clock and same_certainty and timedelta(0) <= photo.order_time - previous.order_time <= window
-                    and _distance_km(anchor, photo) <= radius_km):
+            if (
+                same_clock
+                and same_certainty
+                and timedelta(0) <= photo.order_time - previous.order_time <= window
+                and _distance_km(anchor, photo) <= radius_km
+            ):
                 stops[-1].append(photo)
                 continue
         stops.append([photo])
@@ -108,7 +116,10 @@ def _group_stops(
 
 
 def _visible_stops(
-    photos: list[Observation], uncertain: set[int], radius_km: float, window: timedelta,
+    photos: list[Observation],
+    uncertain: set[int],
+    radius_km: float,
+    window: timedelta,
 ) -> Iterator[tuple[list[Observation], bool]]:
     # Group contiguous runs in the complete chronology. Removing outside
     # observations before grouping would join visits across a known detour.
@@ -135,31 +146,53 @@ def build_journey(observations: list[Observation], detail: JourneyDetail = "trip
         if previous and not starts_run and bool(previous.utc_time) == bool(first.utc_time):
             duration = first.order_time - previous.order_time
         implausible = False
-        if (previous_anchor and previous_anchor.utc_time and first.utc_time and not previous_uncertain and not stop_uncertain
-                and duration and timedelta(0) < duration <= JOURNEY_GAP):
+        if (
+            previous_anchor
+            and previous_anchor.utc_time
+            and first.utc_time
+            and not previous_uncertain
+            and not stop_uncertain
+            and duration
+            and timedelta(0) < duration <= JOURNEY_GAP
+        ):
             distance = _distance_km(previous_anchor, first)
-            implausible = distance > _LONG_LEG_KM and distance > _MAX_LONG_LEG_SPEED_KMH * (duration.total_seconds() / 3600)
+            implausible = distance > _LONG_LEG_KM and distance > _MAX_LONG_LEG_SPEED_KMH * (
+                duration.total_seconds() / 3600
+            )
         if previous and (starts_run or implausible or (duration and duration > JOURNEY_GAP)):
             section += 1
-        stops.append({
-            "id": str(first.image_id),
-            "number": number,
-            "section": section,
-            **first.location(),
-            "start": first.wall_time.isoformat(),
-            "end": last.wall_time.isoformat(),
-            "start_utc": first.utc_time.isoformat() if first.utc_time else None,
-            "end_utc": last.utc_time.isoformat() if last.utc_time else None,
-            "image_ids": [photo.image_id for photo in group],
-            "inferred_image_ids": [],
-            "uncertain": stop_uncertain,
-        })
-        if (previous_anchor and not previous_uncertain and not stop_uncertain and not implausible and duration
-                and timedelta(0) < duration <= JOURNEY_GAP and first.location() != previous_anchor.location()):
-            connections.append({
-                "from": previous_anchor.location(), "to": first.location(),
-                "from_stop_id": str(previous_anchor.image_id), "to_stop_id": str(first.image_id),
-            })
+        stops.append(
+            {
+                "id": str(first.image_id),
+                "number": number,
+                "section": section,
+                **first.location(),
+                "start": first.wall_time.isoformat(),
+                "end": last.wall_time.isoformat(),
+                "start_utc": first.utc_time.isoformat() if first.utc_time else None,
+                "end_utc": last.utc_time.isoformat() if last.utc_time else None,
+                "image_ids": [photo.image_id for photo in group],
+                "inferred_image_ids": [],
+                "uncertain": stop_uncertain,
+            }
+        )
+        if (
+            previous_anchor
+            and not previous_uncertain
+            and not stop_uncertain
+            and not implausible
+            and duration
+            and timedelta(0) < duration <= JOURNEY_GAP
+            and first.location() != previous_anchor.location()
+        ):
+            connections.append(
+                {
+                    "from": previous_anchor.location(),
+                    "to": first.location(),
+                    "from_stop_id": str(previous_anchor.image_id),
+                    "to_stop_id": str(first.image_id),
+                }
+            )
         previous, previous_anchor, previous_uncertain = last, first, stop_uncertain
     return {
         "stops": stops,
@@ -171,16 +204,17 @@ def build_journey(observations: list[Observation], detail: JourneyDetail = "trip
 
 
 def _infer_stop_membership(
-    journey: dict, observations: list[Observation], unlocated: list[_UnlocatedCapture],
-    *, has_hidden_observation: Callable[[datetime, datetime], bool] | None = None,
+    journey: dict,
+    observations: list[Observation],
+    unlocated: list[_UnlocatedCapture],
+    *,
+    has_hidden_observation: Callable[[datetime, datetime], bool] | None = None,
 ) -> None:
     if not any(photo.eligible for photo in unlocated):
         return
     chronology = _ordered_observations([*observations, *unlocated])
     counts = Counter(photo.utc_time for photo in chronology if photo.utc_time is not None)
-    stops_by_image = {
-        photo_id: stop["id"] for stop in journey["stops"] for photo_id in stop["image_ids"]
-    }
+    stops_by_image = {photo_id: stop["id"] for stop in journey["stops"] for photo_id in stop["image_ids"]}
     after_image: dict[int, int] = {}
     for index in range(1, len(chronology) - 1):
         photo = chronology[index]
@@ -196,9 +230,11 @@ def _infer_stop_membership(
             continue
         if any(counts[instant] != 1 for instant in (before.utc_time, photo.utc_time, after.utc_time)):
             continue
-        if (timedelta(0) < photo.utc_time - before.utc_time <= _INFERENCE_WINDOW
-                and timedelta(0) < after.utc_time - photo.utc_time <= _INFERENCE_WINDOW
-                and _distance_km(before, after) <= _INFERENCE_RADIUS_KM):
+        if (
+            timedelta(0) < photo.utc_time - before.utc_time <= _INFERENCE_WINDOW
+            and timedelta(0) < after.utc_time - photo.utc_time <= _INFERENCE_WINDOW
+            and _distance_km(before, after) <= _INFERENCE_RADIUS_KM
+        ):
             if has_hidden_observation and has_hidden_observation(before.utc_time, after.utc_time):
                 continue
             after_image[before.image_id] = photo.image_id
@@ -240,16 +276,30 @@ def _capture_clock(row) -> tuple[datetime | None, bool]:
 
 
 def list_journey(
-    from_date: date | None, to_date: date | None, bounds: GeoBounds | None = None, detail: JourneyDetail = "trip",
-    *, album_id: str | None = None, favorites_only: bool = False,
+    from_date: date | None,
+    to_date: date | None,
+    bounds: GeoBounds | None = None,
+    detail: JourneyDetail = "trip",
+    *,
+    album_id: str | None = None,
+    favorites_only: bool = False,
 ) -> dict:
-    scope_filter, parameters = photo_selection_sql(GeoPhotoSelection(
-        from_date=from_date, to_date=to_date, album_id=album_id, favorites_only=favorites_only,
-    ))
+    scope_filter, parameters = photo_selection_sql(
+        GeoPhotoSelection(
+            from_date=from_date,
+            to_date=to_date,
+            album_id=album_id,
+            favorites_only=favorites_only,
+        )
+    )
     area_filter, area_parameters = photo_selection_sql(GeoPhotoSelection(bounds=bounds))
-    undated_filter, undated_parameters = photo_selection_sql(GeoPhotoSelection(
-        bounds=bounds, album_id=album_id, favorites_only=favorites_only,
-    ))
+    undated_filter, undated_parameters = photo_selection_sql(
+        GeoPhotoSelection(
+            bounds=bounds,
+            album_id=album_id,
+            favorites_only=favorites_only,
+        )
+    )
 
     with closing(get_conn()) as connection:
         connection.execute("BEGIN")
@@ -286,10 +336,17 @@ def list_journey(
                     # but it can still interrupt inference between its neighbours.
                     unlocated.append(_UnlocatedCapture(row["id"], utc.replace(tzinfo=None), utc, False))
                 continue
-            observations.append(Observation(
-                row["id"], row["latitude"], row["longitude"], wall.replace(tzinfo=None), utc, bool(row["in_area"]),
-                verified,
-            ))
+            observations.append(
+                Observation(
+                    row["id"],
+                    row["latitude"],
+                    row["longitude"],
+                    wall.replace(tzinfo=None),
+                    utc,
+                    bool(row["in_area"]),
+                    verified,
+                )
+            )
         if can_infer and len(observations) >= 2:
             rows = connection.execute(
                 f"""SELECT id, latitude, longitude, captured_at, captured_at_utc, capture_time_source
@@ -304,23 +361,31 @@ def list_journey(
                 if display_time is not None:
                     eligible = wall is not None and verified and row["latitude"] is None and row["longitude"] is None
                     unlocated.append(_UnlocatedCapture(row["id"], display_time.replace(tzinfo=None), utc, eligible))
+
         def has_hidden_observation(start, end):
             # Album, date and favorite filters can hide a genuine intervening observation.
             start_text, end_text = start.isoformat(), end.isoformat()
-            return connection.execute(
-                f"""SELECT 1 FROM image i
+            return (
+                connection.execute(
+                    f"""SELECT 1 FROM image i
                     WHERE captured_at_utc IS NOT NULL AND {_VALID_LOCATION}
                     AND substr(captured_at_utc, 1, 10) BETWEEN COALESCE(date(?, '-1 day'), '0000-01-01')
                         AND COALESCE(date(?, '+1 day'), '9999-12-31')
                     AND julianday(captured_at_utc) BETWEEN julianday(?) AND julianday(?)
                     AND NOT COALESCE(({scope_filter}), 0) LIMIT 1""",
-                [start_text, end_text, start_text, end_text, *parameters],
-            ).fetchone() is not None
+                    [start_text, end_text, start_text, end_text, *parameters],
+                ).fetchone()
+                is not None
+            )
 
         journey = build_journey(observations, detail)
         _infer_stop_membership(
-            journey, observations, unlocated,
-            has_hidden_observation=has_hidden_observation if from_date or to_date or album_id or favorites_only else None,
+            journey,
+            observations,
+            unlocated,
+            has_hidden_observation=has_hidden_observation
+            if from_date or to_date or album_id or favorites_only
+            else None,
         )
     return {
         **journey,
@@ -331,14 +396,24 @@ def list_journey(
 
 
 def get_journey(
-    from_date: date | None = None, to_date: date | None = None,
-    bounds: GeoBounds | None = None, detail: JourneyDetail = "trip", *,
-    album_id: str | None = None, favorites_only: bool = False,
+    from_date: date | None = None,
+    to_date: date | None = None,
+    bounds: GeoBounds | None = None,
+    detail: JourneyDetail = "trip",
+    *,
+    album_id: str | None = None,
+    favorites_only: bool = False,
 ):
     try:
-        validate_photo_selection(GeoPhotoSelection(
-            bounds=bounds, from_date=from_date, to_date=to_date, album_id=album_id, favorites_only=favorites_only,
-        ))
+        validate_photo_selection(
+            GeoPhotoSelection(
+                bounds=bounds,
+                from_date=from_date,
+                to_date=to_date,
+                album_id=album_id,
+                favorites_only=favorites_only,
+            )
+        )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return list_journey(from_date, to_date, bounds, detail, album_id=album_id, favorites_only=favorites_only)

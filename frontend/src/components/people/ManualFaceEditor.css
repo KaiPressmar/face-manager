@@ -90,14 +90,19 @@
   pointer-events: none;
 }
 
-.manual-face-canvas .manual-face-image--loading { position: absolute; visibility: hidden; }
+.manual-face-canvas .manual-face-image--loading {
+  position: absolute;
+  visibility: hidden;
+}
 
 .manual-face-rectangle {
   position: absolute;
   z-index: 2;
   box-sizing: border-box;
   border: 2px solid #ffd975;
-  box-shadow: 0 0 0 1px #13202a, inset 0 0 0 1px #13202a;
+  box-shadow:
+    0 0 0 1px #13202a,
+    inset 0 0 0 1px #13202a;
   cursor: move;
 }
 
@@ -108,7 +113,7 @@
   pointer-events: none;
   border: 1px solid #fff;
   box-shadow: 0 0 0 1px #20272a;
-  opacity: .66;
+  opacity: 0.66;
 }
 
 .manual-face-rectangle > span {
@@ -131,17 +136,33 @@
   background: #ffd975;
 }
 
-.manual-face-rectangle > [data-corner="nw"] { left: 0; top: 0; cursor: nwse-resize; }
-.manual-face-rectangle > [data-corner="ne"] { left: 100%; top: 0; cursor: nesw-resize; }
-.manual-face-rectangle > [data-corner="sw"] { left: 0; top: 100%; cursor: nesw-resize; }
-.manual-face-rectangle > [data-corner="se"] { left: 100%; top: 100%; cursor: nwse-resize; }
+.manual-face-rectangle > [data-corner="nw"] {
+  left: 0;
+  top: 0;
+  cursor: nwse-resize;
+}
+.manual-face-rectangle > [data-corner="ne"] {
+  left: 100%;
+  top: 0;
+  cursor: nesw-resize;
+}
+.manual-face-rectangle > [data-corner="sw"] {
+  left: 0;
+  top: 100%;
+  cursor: nesw-resize;
+}
+.manual-face-rectangle > [data-corner="se"] {
+  left: 100%;
+  top: 100%;
+  cursor: nwse-resize;
+}
 
 .manual-face-suggestion {
   position: absolute;
   z-index: 3;
   padding: 0;
   border: 2px dashed #8aedff;
-  background: rgb(14 27 35 / .2);
+  background: rgb(14 27 35 / 0.2);
   color: #fff;
 }
 
@@ -198,16 +219,22 @@
 }
 
 .manual-face-coordinates {
-  font-size: .875rem;
+  font-size: 0.875rem;
   color: var(--text-muted);
 }
 
 @media (pointer: coarse) {
-  .manual-face-rectangle > span { width: 44px; height: 44px; }
+  .manual-face-rectangle > span {
+    width: 44px;
+    height: 44px;
+  }
 }
 
 @media (max-width: 600px) {
-  .manual-face-dialog .cluster-assign-bar { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .manual-face-dialog .cluster-assign-bar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .manual-face-content > h3 {
@@ -234,5 +261,8 @@
 }
 
 @media (pointer: coarse) {
-  .manual-face-rectangle > span { width: 32px; height: 32px; }
+  .manual-face-rectangle > span {
+    width: 32px;
+    height: 32px;
+  }
 }

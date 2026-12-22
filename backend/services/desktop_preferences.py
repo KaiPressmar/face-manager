@@ -61,9 +61,13 @@ def load_window_preferences() -> WindowPreferences:
     if not isinstance(saved, dict):
         return WindowPreferences()
     width, height, maximized = (saved.get(key) for key in ("width", "height", "maximized"))
-    if (type(width) is int and MIN_WINDOW_SIZE[0] <= width <= 32768
-            and type(height) is int and MIN_WINDOW_SIZE[1] <= height <= 32768
-            and type(maximized) is bool):
+    if (
+        type(width) is int
+        and MIN_WINDOW_SIZE[0] <= width <= 32768
+        and type(height) is int
+        and MIN_WINDOW_SIZE[1] <= height <= 32768
+        and type(maximized) is bool
+    ):
         return WindowPreferences(width, height, maximized)
     return WindowPreferences()
 

@@ -1,4 +1,3 @@
-import ast
 import re
 import sqlite3
 import tempfile
@@ -16,9 +15,12 @@ from backend.services import filename_rename, import_sources, storage
 from backend.services.photo_identity import file_identity
 from backend.services.pipeline import ImagePreparer, ImportProcessor
 from backend.services.search_keys import (
-    location_search_keys, path_search_key, photo_search_key, register_search_key_functions,
+    location_search_keys,
+    path_search_key,
+    photo_search_key,
+    register_search_key_functions,
 )
-from backend.services.source_reconciliation import Location, ObservedFile
+from backend.services.source_reconciliation import ObservedFile
 
 # NFC "ü", decomposed "u" + U+0308, sharp s (casefolds to "ss"), uppercase, Windows paths.
 MIXED_LOCATIONS = (
@@ -33,8 +35,21 @@ MIXED_LOCATIONS = (
     "/photos/100%_sure/under_score.jpg",
 )
 SEARCHES = (
-    "müller", "MÜLLER", "Mu\u0308ller", "strasse", "Straße", "urlaub", "pictures\\müller", "Pictures/Mu\u0308ller",
-    "C:\\Users\\Anna", "/photos/plain", "2020/kind", "100%", "_", "nothing-matches", "jpg",
+    "müller",
+    "MÜLLER",
+    "Mu\u0308ller",
+    "strasse",
+    "Straße",
+    "urlaub",
+    "pictures\\müller",
+    "Pictures/Mu\u0308ller",
+    "C:\\Users\\Anna",
+    "/photos/plain",
+    "2020/kind",
+    "100%",
+    "_",
+    "nothing-matches",
+    "jpg",
 )
 
 
@@ -65,7 +80,9 @@ class MigrationTest(unittest.TestCase):
         )
         for number, path in enumerate(MIXED_LOCATIONS, start=1):
             directory, filename = split_windows_or_posix(path)
-            conn.execute("INSERT INTO image_location VALUES (?, ?, ?, ?, ?)", (number, number, path, directory, filename))
+            conn.execute(
+                "INSERT INTO image_location VALUES (?, ?, ?, ?, ?)", (number, number, path, directory, filename)
+            )
         conn.commit()
         return conn
 
@@ -77,13 +94,17 @@ class MigrationTest(unittest.TestCase):
         conn = self._legacy_connection()
         with patch.object(migrations, "SEARCH_KEY_BACKFILL_BATCH", 2):
             migrations._add_photo_search_keys(conn)
-        rows = conn.execute("SELECT path, filename, search_filename_key, search_path_key FROM image_location").fetchall()
+        rows = conn.execute(
+            "SELECT path, filename, search_filename_key, search_path_key FROM image_location"
+        ).fetchall()
         self.assertEqual(len(rows), len(MIXED_LOCATIONS))
         for path, filename, filename_key, path_key in rows:
             self.assertEqual(filename_key, photo_search_key(filename))
             self.assertEqual(path_key, photo_search_key(path.replace("\\", "/")))
         by_path = {row[0]: row for row in rows}
-        self.assertEqual(by_path["C:\\Users\\Anna\\Pictures\\Müller\\Urlaub.jpg"][3], "c:/users/anna/pictures/müller/urlaub.jpg")
+        self.assertEqual(
+            by_path["C:\\Users\\Anna\\Pictures\\Müller\\Urlaub.jpg"][3], "c:/users/anna/pictures/müller/urlaub.jpg"
+        )
         self.assertEqual(by_path["/photos/Mu\u0308ller/IMG_2.jpg"][3], "/photos/müller/img_2.jpg")
         self.assertEqual(by_path["/photos/MÜLLER Familie/Straße.jpg"][2], "strasse.jpg")
 
@@ -95,7 +116,8 @@ class MigrationTest(unittest.TestCase):
         migrations._add_photo_search_keys(conn)
         self.assertEqual(conn.execute("SELECT search_path_key FROM image_location WHERE id = 1").fetchone()[0], "kept")
         self.assertEqual(
-            conn.execute("SELECT search_filename_key FROM image_location WHERE id = 2").fetchone()[0], "img_2.jpg",
+            conn.execute("SELECT search_filename_key FROM image_location WHERE id = 2").fetchone()[0],
+            "img_2.jpg",
         )
 
     def test_library_at_version_three_is_upgraded_with_keys(self):
@@ -117,7 +139,9 @@ class MigrationTest(unittest.TestCase):
             schema.init_db(scan_sources=False)
             with closing(schema.get_conn()) as conn:
                 self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], migrations.SCHEMA_VERSION)
-                rows = conn.execute("SELECT path, filename, search_filename_key, search_path_key FROM image_location").fetchall()
+                rows = conn.execute(
+                    "SELECT path, filename, search_filename_key, search_path_key FROM image_location"
+                ).fetchall()
                 self.assertEqual(len(rows), len(MIXED_LOCATIONS))
                 for row in rows:
                     self.assertEqual(row["search_filename_key"], photo_search_key(row["filename"]))
@@ -140,22 +164,28 @@ class LibraryTestCase(unittest.TestCase):
         return {
             row["path"]: (row["search_filename_key"], row["search_path_key"])
             for row in conn.execute(
-                f"SELECT path, search_filename_key, search_path_key FROM image_location WHERE {where}", params,
+                f"SELECT path, search_filename_key, search_path_key FROM image_location WHERE {where}",
+                params,
             )
         }
 
     def assert_keys_current(self, conn):
-        rows = conn.execute("SELECT path, filename, search_filename_key, search_path_key FROM image_location").fetchall()
+        rows = conn.execute(
+            "SELECT path, filename, search_filename_key, search_path_key FROM image_location"
+        ).fetchall()
         self.assertTrue(rows)
         for row in rows:
             self.assertEqual(
                 (row["search_filename_key"], row["search_path_key"]),
-                location_search_keys(row["path"], row["filename"]), row["path"],
+                location_search_keys(row["path"], row["filename"]),
+                row["path"],
             )
 
     def add_photo(self, conn, path, *, with_keys, active_face=True):
         folder, name = split_windows_or_posix(path)
-        image_id = conn.execute("INSERT INTO image(path, directory, filename) VALUES (?, ?, ?)", (path, folder, name)).lastrowid
+        image_id = conn.execute(
+            "INSERT INTO image(path, directory, filename) VALUES (?, ?, ?)", (path, folder, name)
+        ).lastrowid
         if active_face:
             conn.execute("INSERT INTO face(image_id) VALUES (?)", (image_id,))
         keys = location_search_keys(path, name) if with_keys else (None, None)
@@ -189,7 +219,8 @@ class WritePathKeyTest(LibraryTestCase):
         with closing(schema.get_conn()) as conn:
             keys = self.keys(conn)
             self.assertEqual(
-                keys[str(alternate)], ("strasse.jpg", path_search_key(str(alternate))),
+                keys[str(alternate)],
+                ("strasse.jpg", path_search_key(str(alternate))),
             )
             self.assertIn("mu\u0308ller".replace("u\u0308", "ü"), keys[str(alternate)][1])
             self.assert_keys_current(conn)
@@ -207,9 +238,10 @@ class WritePathKeyTest(LibraryTestCase):
         with closing(schema.get_conn()) as conn, conn:
             conn.execute(
                 "UPDATE image_location SET file_device = ?, file_inode = ?, file_size = ?, modified_at_ns = ?, "
-                "file_changed_at_ns = ?", tuple(import_sources.database_file_identity(identity)),
+                "file_changed_at_ns = ?",
+                tuple(import_sources.database_file_identity(identity)),
             )
-            location, = import_sources._locations(conn, str(self.directory))
+            (location,) = import_sources._locations(conn, str(self.directory))
             self.assertEqual(location.image_id, image_id)
             observed = ObservedFile(str(moved), identity, "abc")
             self.assertTrue(import_sources._move_location(conn, location, observed))
@@ -225,8 +257,11 @@ class WritePathKeyTest(LibraryTestCase):
         source.rename(destination)
         info = destination.stat()
         file_info = SimpleNamespace(
-            st_dev=info.st_dev, st_ino=info.st_ino, st_size=info.st_size,
-            st_mtime_ns=info.st_mtime_ns, st_ctime_ns=info.st_ctime_ns,
+            st_dev=info.st_dev,
+            st_ino=info.st_ino,
+            st_size=info.st_size,
+            st_mtime_ns=info.st_mtime_ns,
+            st_ctime_ns=info.st_ctime_ns,
         )
         intent = {"location_id": location_id, "image_id": image_id, "source_path": str(source)}
         filename_rename._publish_registered_rename(intent, str(destination), file_info)
@@ -286,7 +321,9 @@ class SearchEquivalenceTest(LibraryTestCase):
         """The expression every row was evaluated with before precomputed keys."""
         register_search_key_functions(conn)
         path_keys = image_listing._photo_search_path_keys(search)
-        path_sql = " OR ".join("instr(photo_search_key(replace(location.path, char(92), '/')), ?) > 0" for _ in path_keys)
+        path_sql = " OR ".join(
+            "instr(photo_search_key(replace(location.path, char(92), '/')), ?) > 0" for _ in path_keys
+        )
         rows = conn.execute(
             f"""SELECT DISTINCT location.path FROM image_location location
                 WHERE instr(photo_search_key(location.filename), ?) > 0 OR {path_sql}""",

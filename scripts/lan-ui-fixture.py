@@ -23,7 +23,9 @@ from backend.lan_access import LanAccess, LanConfig
 
 def main() -> None:
     ready_file = Path(sys.argv[1])
-    dist = Path(os.environ.get("FACE_MANAGER_LAN_DIST") or Path(__file__).resolve().parents[1] / "frontend" / "dist-lan")
+    dist = Path(
+        os.environ.get("FACE_MANAGER_LAN_DIST") or Path(__file__).resolve().parents[1] / "frontend" / "dist-lan"
+    )
     root_mode = os.environ.get("FACE_MANAGER_LAN_FIXTURE_ROOT") == "1"
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         # A fixed port is reused by the next run right away.

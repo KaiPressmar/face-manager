@@ -66,8 +66,12 @@ def get_cached_image_thumbnail(image_id: int, content_hash: str, *, touch: bool 
 
 
 def write_image_thumbnail(
-    image_id: int, content_hash: str, image: Image.Image, orientation: int,
-    *, before_publish: Callable[[], None] | None = None,
+    image_id: int,
+    content_hash: str,
+    image: Image.Image,
+    orientation: int,
+    *,
+    before_publish: Callable[[], None] | None = None,
 ) -> Path:
     """Write a preview from already verified raw image pixels."""
     with _image_locks[image_id % len(_image_locks)]:
@@ -76,9 +80,7 @@ def write_image_thumbnail(
             return destination
         thumbnail = image
         if max(image.size) > IMAGE_THUMBNAIL_MAX_SIZE:
-            thumbnail = ImageOps.contain(
-                image, (IMAGE_THUMBNAIL_MAX_SIZE,) * 2, Image.Resampling.LANCZOS
-            )
+            thumbnail = ImageOps.contain(image, (IMAGE_THUMBNAIL_MAX_SIZE,) * 2, Image.Resampling.LANCZOS)
         thumbnail = orient_image(thumbnail, orientation)
         return write_preview_jpeg(thumbnail, destination, IMAGE_THUMBNAIL_QUALITY, before_publish=before_publish)
 
@@ -129,9 +131,12 @@ def warm_missing_image_thumbnails(
             if not can_continue():
                 raise OSError("Preview work is no longer admitted")
             with closing(get_conn()) as conn:
-                if conn.execute(
-                    "SELECT 1 FROM image WHERE id = ? AND content_hash = ?", (image_id, content_hash)
-                ).fetchone() is None:
+                if (
+                    conn.execute(
+                        "SELECT 1 FROM image WHERE id = ? AND content_hash = ?", (image_id, content_hash)
+                    ).fetchone()
+                    is None
+                ):
                     raise OSError("The registered preview source changed")
 
         for path, digest in sources:
@@ -143,7 +148,11 @@ def warm_missing_image_thumbnails(
                 image, geometry = decode_verified_thumbnail(path, digest, IMAGE_THUMBNAIL_MAX_SIZE)
                 with image:
                     write_image_thumbnail(
-                        image_id, content_hash, image, geometry[0], before_publish=before_publish,
+                        image_id,
+                        content_hash,
+                        image,
+                        geometry[0],
+                        before_publish=before_publish,
                     )
                 break
             except (OSError, ValueError, Image.DecompressionBombError):
@@ -169,8 +178,7 @@ def prune_image_thumbnails() -> int:
             return 0
         with os.scandir(root) as entries:
             shards = sorted(
-                Path(entry.path) for entry in islice(entries, _MAX_SCAN_ENTRIES)
-                if _SHARD_NAME.fullmatch(entry.name)
+                Path(entry.path) for entry in islice(entries, _MAX_SCAN_ENTRIES) if _SHARD_NAME.fullmatch(entry.name)
             )
     except OSError:
         return 0
@@ -198,8 +206,11 @@ def prune_image_thumbnails() -> int:
                     try:
                         with _image_locks[image_id % len(_image_locks)]:
                             info = entry.stat(follow_symlinks=False)
-                            if (stat.S_ISREG(info.st_mode) and info.st_nlink == 1
-                                    and info.st_mtime < now - _MAX_CACHE_AGE):
+                            if (
+                                stat.S_ISREG(info.st_mode)
+                                and info.st_nlink == 1
+                                and info.st_mtime < now - _MAX_CACHE_AGE
+                            ):
                                 os.unlink(entry.path)
                                 removed += 1
                                 if removed == _MAX_PRUNED_ENTRIES:
@@ -231,7 +242,10 @@ def read_legacy_preview_geometry(image_id: int, path: str) -> tuple[int, int, in
 
 
 def _ensure_image_thumbnail(
-    image_id: int, path: str, *, include_geometry: bool,
+    image_id: int,
+    path: str,
+    *,
+    include_geometry: bool,
 ) -> tuple[Path, tuple[int, int, int] | None]:
     image_id = int(image_id)
     with _image_locks[image_id % len(_image_locks)]:
@@ -263,8 +277,6 @@ def _ensure_image_thumbnail(
                     Image.Resampling.LANCZOS,
                 )
 
-            write_preview_jpeg(
-                thumbnail, thumbnail_path, IMAGE_THUMBNAIL_QUALITY, before_publish=verify_source
-            )
+            write_preview_jpeg(thumbnail, thumbnail_path, IMAGE_THUMBNAIL_QUALITY, before_publish=verify_source)
 
     return thumbnail_path, geometry

@@ -34,8 +34,10 @@ class PhotoMetadataActivityTest(unittest.TestCase):
                 path = self.folder / f"photo-{index}.jpg"
                 if exists:
                     Image.new("RGB", (8, 8)).save(path)
-                conn.execute("INSERT INTO image (path, directory, filename) VALUES (?, ?, ?)",
-                             (str(path), str(self.folder), path.name))
+                conn.execute(
+                    "INSERT INTO image (path, directory, filename) VALUES (?, ?, ?)",
+                    (str(path), str(self.folder), path.name),
+                )
             conn.commit()
 
     def test_empty_scan_does_not_publish_an_activity(self):
@@ -62,13 +64,18 @@ class PhotoMetadataActivityTest(unittest.TestCase):
             self.assertEqual(topic, "background-activities")
             wire_events.append(payload)
             with closing(schema.get_conn()) as conn:
-                persisted_counts.append(conn.execute(
-                    "SELECT COUNT(*) FROM image WHERE metadata_scanned_at IS NOT NULL"
-                ).fetchone()[0])
+                persisted_counts.append(
+                    conn.execute("SELECT COUNT(*) FROM image WHERE metadata_scanned_at IS NOT NULL").fetchone()[0]
+                )
             real_publish(topic, payload)
 
-        with patch.object(geo, "_save_capture_metadata", side_effect=save), patch.object(
-            self.hub, "publish", side_effect=observe,
+        with (
+            patch.object(geo, "_save_capture_metadata", side_effect=save),
+            patch.object(
+                self.hub,
+                "publish",
+                side_effect=observe,
+            ),
         ):
             self.worker._run()
         states = [event["activities"][0] for event in wire_events]
@@ -77,10 +84,18 @@ class PhotoMetadataActivityTest(unittest.TestCase):
         self.assertEqual([state["processed"] for state in states], persisted_counts)
         self.assertEqual([state["status"] for state in states], ["running", "running", "running", "completed"])
         self.assertEqual({state["id"] for state in states}, {states[0]["id"]})
-        self.assertEqual(states[-1], {
-            "id": states[0]["id"], "kind": "photo-metadata", "status": "completed", "processed": 2,
-            "total": 2, "unavailable": 1, "finished_at": states[-1]["finished_at"],
-        })
+        self.assertEqual(
+            states[-1],
+            {
+                "id": states[0]["id"],
+                "kind": "photo-metadata",
+                "status": "completed",
+                "processed": 2,
+                "total": 2,
+                "unavailable": 1,
+                "finished_at": states[-1]["finished_at"],
+            },
+        )
         self.assertIsNone(states[0]["finished_at"])
         self.assertEqual(datetime.fromisoformat(states[-1]["finished_at"]).tzinfo, timezone.utc)
 
@@ -106,9 +121,15 @@ class PhotoMetadataActivityTest(unittest.TestCase):
 
     def test_unrecoverable_scan_error_publishes_failure(self):
         self._seed(True)
-        with patch.object(self.hub, "publish", wraps=self.hub.publish) as publish, patch.object(
-            self.worker, "_scan_batch", side_effect=sqlite3.OperationalError("disk I/O error"),
-        ), self.assertLogs("face_manager.geo", level="ERROR"):
+        with (
+            patch.object(self.hub, "publish", wraps=self.hub.publish) as publish,
+            patch.object(
+                self.worker,
+                "_scan_batch",
+                side_effect=sqlite3.OperationalError("disk I/O error"),
+            ),
+            self.assertLogs("face_manager.geo", level="ERROR"),
+        ):
             self.worker._run()
         failure = publish.call_args.args[1]["activities"][0]
         self.assertEqual((failure["status"], failure["processed"], failure["total"]), ("failed", 0, 1))

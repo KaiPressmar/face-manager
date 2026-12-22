@@ -141,7 +141,10 @@ def _error_reply(exc: BaseException) -> dict:
         return {"error": "decode", "message": str(exc)}
     if isinstance(exc, OSError):
         return {
-            "error": "os", "message": str(exc), "errno": exc.errno, "strerror": exc.strerror,
+            "error": "os",
+            "message": str(exc),
+            "errno": exc.errno,
+            "strerror": exc.strerror,
             "filename": exc.filename if isinstance(exc.filename, str) else None,
             "winerror": getattr(exc, "winerror", None),
         }
@@ -193,7 +196,9 @@ def _attach_buffer(name: str) -> shared_memory.SharedMemory:
 def _serve(request: dict, reader, writer) -> None:
     try:
         pixels, geometry, visual_hash = decode_file(
-            request["path"], request.get("identity"), describe=bool(request.get("describe")),
+            request["path"],
+            request.get("identity"),
+            describe=bool(request.get("describe")),
         )
     except Exception as exc:
         _send(writer, _error_reply(exc))
@@ -209,10 +214,15 @@ def _serve(request: dict, reader, writer) -> None:
         del target
     finally:
         buffer.close()
-    _send(writer, {
-        "shape": list(pixels.shape), "dtype": pixels.dtype.str,
-        "geometry": list(geometry) if geometry is not None else None, "visual_hash": visual_hash,
-    })
+    _send(
+        writer,
+        {
+            "shape": list(pixels.shape),
+            "dtype": pixels.dtype.str,
+            "geometry": list(geometry) if geometry is not None else None,
+            "visual_hash": visual_hash,
+        },
+    )
 
 
 def _binary_stream(fd: int, mode: str):
@@ -296,8 +306,13 @@ class _Worker:
         self.timed_out = False
         self.generation = generation
         self.process = subprocess.Popen(
-            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            close_fds=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), **options,
+            command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            close_fds=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            **options,
         )
         try:
             with self._deadline(start_timeout):
@@ -335,10 +350,15 @@ class _Worker:
         block = None
         try:
             with self._deadline(timeout):
-                _send(stdin, {
-                    "op": "decode", "path": path, "describe": describe,
-                    "identity": list(identity) if identity is not None else None,
-                })
+                _send(
+                    stdin,
+                    {
+                        "op": "decode",
+                        "path": path,
+                        "describe": describe,
+                        "identity": list(identity) if identity is not None else None,
+                    },
+                )
                 reply = _receive(stdout)
                 if "need" in reply:
                     try:
@@ -383,9 +403,12 @@ class DecodeWorkerPool:
     """Lazily started helpers shared by concurrent imports."""
 
     def __init__(
-        self, *, max_workers: int = 2,
+        self,
+        *,
+        max_workers: int = 2,
         command: Callable[[], tuple[list[str], dict]] = _worker_command,
-        timeout: float = DECODE_TIMEOUT_SECONDS, start_timeout: float = START_TIMEOUT_SECONDS,
+        timeout: float = DECODE_TIMEOUT_SECONDS,
+        start_timeout: float = START_TIMEOUT_SECONDS,
     ):
         self._command = command
         self._timeout = timeout

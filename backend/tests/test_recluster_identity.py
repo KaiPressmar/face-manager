@@ -81,10 +81,12 @@ class ReclusterIdentityTest(unittest.TestCase):
                 ).lastrowid
                 vector = np.zeros(512, dtype=np.float32)
                 vector[:2] = point
-                ids.append(conn.execute(
-                    "INSERT INTO face(image_id,cluster_id,embedding,review_status) VALUES (?,?,?,?)",
-                    (image_id, cluster_id, (vector / np.linalg.norm(vector)).tobytes(), review_status),
-                ).lastrowid)
+                ids.append(
+                    conn.execute(
+                        "INSERT INTO face(image_id,cluster_id,embedding,review_status) VALUES (?,?,?,?)",
+                        (image_id, cluster_id, (vector / np.linalg.norm(vector)).tobytes(), review_status),
+                    ).lastrowid
+                )
         return ids
 
     def _membership(self):
@@ -110,8 +112,9 @@ class ReclusterIdentityTest(unittest.TestCase):
         self.assertEqual(self._membership(), before)
 
         with closing(schema.get_conn()) as conn, conn:
-            conn.execute("INSERT INTO recluster_dirty_person(person_id) VALUES (?), (?)",
-                         (anna, UNASSIGNED_DIRTY_SENTINEL))
+            conn.execute(
+                "INSERT INTO recluster_dirty_person(person_id) VALUES (?), (?)", (anna, UNASSIGNED_DIRTY_SENTINEL)
+            )
         reclustering.recluster_all_active_faces(scoped=True)
         self.assertEqual(self._membership(), before)
 
@@ -164,8 +167,9 @@ class ReclusterIdentityTest(unittest.TestCase):
         self.assertEqual(person_suggestions.list_person_suggestions(), [])
         with closing(schema.get_conn()) as conn:
             self.assertEqual(
-                conn.execute("SELECT status FROM cluster_person_suggestion WHERE cluster_id = ?",
-                             (open_group,)).fetchone()["status"],
+                conn.execute(
+                    "SELECT status FROM cluster_person_suggestion WHERE cluster_id = ?", (open_group,)
+                ).fetchone()["status"],
                 "dismissed",
             )
 

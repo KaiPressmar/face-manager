@@ -70,26 +70,25 @@ def _registered_thumbnail_target(face_id: int, content_hash: str, bbox: FaceBox)
     return _shard(face_id) / f"{face_id}-{digest}.jpg"
 
 
-def get_cached_face_thumbnail(
-    face_id: int, content_hash: str, bbox: FaceBox, *, touch: bool = True
-) -> Path | None:
+def get_cached_face_thumbnail(face_id: int, content_hash: str, bbox: FaceBox, *, touch: bool = True) -> Path | None:
     """Look up a crop of registered content without touching the original."""
     destination = _registered_thumbnail_target(face_id, content_hash, bbox)
     return destination if preview_exists(destination, touch=touch) else None
 
 
-def write_face_thumbnail(
-    face_id: int, content_hash: str, bbox: FaceBox, image: Image.Image, orientation: int
-) -> Path:
+def write_face_thumbnail(face_id: int, content_hash: str, bbox: FaceBox, image: Image.Image, orientation: int) -> Path:
     """Write an oriented crop from already verified raw image pixels."""
-    return write_oriented_face_thumbnail(
-        face_id, content_hash, bbox, orient_image(image, orientation), orientation
-    )
+    return write_oriented_face_thumbnail(face_id, content_hash, bbox, orient_image(image, orientation), orientation)
 
 
 def write_oriented_face_thumbnail(
-    face_id: int, content_hash: str, bbox: FaceBox, oriented: Image.Image, orientation: int,
-    *, before_publish: Callable[[], None] | None = None,
+    face_id: int,
+    content_hash: str,
+    bbox: FaceBox,
+    oriented: Image.Image,
+    orientation: int,
+    *,
+    before_publish: Callable[[], None] | None = None,
 ) -> Path:
     """Write a registered crop while sharing an upright raster with sibling crops."""
     with _face_locks[face_id % len(_face_locks)]:
@@ -160,12 +159,8 @@ def _transform_bbox(
     return x, y, w, h
 
 
-def _crop_thumbnail(
-    oriented_image: Image.Image, orientation: int, face_id: int, bbox: FaceBox
-) -> Image.Image:
-    x, y, w, h = _transform_bbox(
-        orientation, oriented_image.width, oriented_image.height, *bbox
-    )
+def _crop_thumbnail(oriented_image: Image.Image, orientation: int, face_id: int, bbox: FaceBox) -> Image.Image:
+    x, y, w, h = _transform_bbox(orientation, oriented_image.width, oriented_image.height, *bbox)
     left = max(0, x)
     top = max(0, y)
     right = min(oriented_image.width, x + max(1, w))
@@ -191,13 +186,12 @@ def _render_face_thumbnail(
     identity: FileIdentity,
 ) -> Path:
     crop = _crop_thumbnail(oriented_image, orientation, face_id, bbox)
+
     def verify_source():
         if _file_identity(os.stat(source)) != identity:
             raise OSError("Source image changed while rendering face thumbnail")
 
-    return write_preview_jpeg(
-        crop, thumbnail_path, FACE_THUMBNAIL_QUALITY, before_publish=verify_source
-    )
+    return write_preview_jpeg(crop, thumbnail_path, FACE_THUMBNAIL_QUALITY, before_publish=verify_source)
 
 
 def _decode_oriented(source: str, identity: FileIdentity) -> tuple[Image.Image, int]:
@@ -236,10 +230,7 @@ def create_face_thumbnails_for_image(
     source = filesystem_path(image_path)
     try:
         identity = _file_identity(os.stat(source))
-        pending = [
-            (face_id, bbox, _thumbnail_target(face_id, source, identity, bbox))
-            for face_id, bbox in faces
-        ]
+        pending = [(face_id, bbox, _thumbnail_target(face_id, source, identity, bbox)) for face_id, bbox in faces]
         pending = [entry for entry in pending if not preview_exists(entry[2], touch=False)]
         if not pending:
             return
@@ -249,9 +240,7 @@ def create_face_thumbnails_for_image(
             try:
                 with _face_locks[face_id % len(_face_locks)]:
                     if not preview_exists(destination, touch=False):
-                        _render_face_thumbnail(
-                            image, orientation, face_id, bbox, destination, source, identity
-                        )
+                        _render_face_thumbnail(image, orientation, face_id, bbox, destination, source, identity)
             except Exception:
                 logger.exception("Could not create face thumbnail for face %s", face_id)
     except Exception:
@@ -267,9 +256,7 @@ def get_face_library_signature() -> Tuple[int, int]:
     """
     conn = get_conn()
     try:
-        row = conn.execute(
-            "SELECT COUNT(*) AS count, COALESCE(MAX(id), 0) AS max_id FROM face"
-        ).fetchone()
+        row = conn.execute("SELECT COUNT(*) AS count, COALESCE(MAX(id), 0) AS max_id FROM face").fetchone()
     finally:
         conn.close()
     return (int(row["count"]), int(row["max_id"]))
@@ -367,9 +354,7 @@ def warm_missing_face_thumbnails(
     conn = get_conn()
     try:
         conn.execute("BEGIN")
-        total_faces = int(
-            conn.execute("SELECT COUNT(*) AS count FROM face").fetchone()["count"]
-        )
+        total_faces = int(conn.execute("SELECT COUNT(*) AS count FROM face").fetchone()["count"])
         rows = conn.execute(
             """
             SELECT
@@ -441,16 +426,18 @@ def warm_missing_face_thumbnails(
             registered_groups[(content_hash, accessible)].append((face_id, bbox))
         else:
             image_path = next(
-                (path for path, _ in image_locations if source_available(path) and os.path.isfile(filesystem_path(path))),
+                (
+                    path
+                    for path, _ in image_locations
+                    if source_available(path) and os.path.isfile(filesystem_path(path))
+                ),
                 None,
             )
             if image_path is None:
                 skipped_missing_source += 1
                 continue
             try:
-                if preview_exists(
-                    get_face_thumbnail_path(face_id, image_path, bbox), touch=False
-                ):
+                if preview_exists(get_face_thumbnail_path(face_id, image_path, bbox), touch=False):
                     skipped_existing += 1
                     continue
             except OSError:
@@ -463,12 +450,8 @@ def warm_missing_face_thumbnails(
             stopped_early = True
             break
 
-    created_thumbnails, failed_faces = _create_thumbnails_in_parallel(
-        pending, stop_event
-    )
-    registered_created, registered_missing, registered_failed = _warm_registered_groups(
-        registered_groups, stop_event
-    )
+    created_thumbnails, failed_faces = _create_thumbnails_in_parallel(pending, stop_event)
+    registered_created, registered_missing, registered_failed = _warm_registered_groups(registered_groups, stop_event)
 
     return FaceThumbnailWarmupResult(
         total_faces=total_faces,

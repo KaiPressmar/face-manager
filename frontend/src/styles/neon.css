@@ -155,12 +155,14 @@
   background: var(--panel-solid);
   color: var(--text-strong);
   box-shadow: var(--shadow-card);
-  font-size: .875rem;
+  font-size: 0.875rem;
   font-weight: 650;
   pointer-events: none;
 }
 
-.topbar-import-notice button { pointer-events: auto; }
+.topbar-import-notice button {
+  pointer-events: auto;
+}
 
 .theme-toggle {
   display: inline-flex;
@@ -397,9 +399,7 @@ button.sidebar__version:hover {
 }
 
 .sidebar__nav .neon-card--active {
-  background:
-    linear-gradient(180deg, var(--card-grad-top), var(--card-grad-top)),
-    var(--surface-1);
+  background: linear-gradient(180deg, var(--card-grad-top), var(--card-grad-top)), var(--surface-1);
   color: var(--text-strong);
 }
 
@@ -464,8 +464,13 @@ button.sidebar__version:hover {
 }
 
 @keyframes activity-center-pulse {
-  0%, 100% { opacity: 0.45; }
-  50% { opacity: 1; }
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
 }
 
 .activity-center__trigger-copy {
@@ -840,7 +845,6 @@ button.sidebar__version:hover {
     justify-content: center;
     padding: 0;
   }
-
 }
 
 @media (max-width: 650px) {
@@ -954,7 +958,12 @@ img {
 .skeleton-card {
   width: 100%;
   border-radius: 6px;
-  background: linear-gradient(90deg, var(--surface-1) 25%, var(--surface-raise) 50%, var(--surface-1) 75%);
+  background: linear-gradient(
+    90deg,
+    var(--surface-1) 25%,
+    var(--surface-raise) 50%,
+    var(--surface-1) 75%
+  );
   background-size: 200% 100%;
   border: 1px solid var(--surface-raise);
   animation: skeletonLoading 1.5s infinite linear;
@@ -971,7 +980,9 @@ img {
 
 /* Animationen für das Gesichter-Grid */
 .face-grid-tile {
-  transition: border-color 0.2s ease-in-out, transform 0.15s ease-in-out;
+  transition:
+    border-color 0.2s ease-in-out,
+    transform 0.15s ease-in-out;
   /* Skip layout/paint for off-screen tiles so a large cluster's grid does not
      block the initial render. The intrinsic size matches the fixed tile box so
      scroll height stays correct while tiles are unrendered. */
@@ -1054,7 +1065,9 @@ img {
 }
 
 @media (pointer: coarse) {
-  .selected-folder-strip button { min-height: 44px; }
+  .selected-folder-strip button {
+    min-height: 44px;
+  }
 }
 
 .modal-backdrop {
@@ -1093,7 +1106,7 @@ img {
 .folder-browser-header h2 {
   margin: 0 0 6px;
   font-size: 1.5rem;
-  letter-spacing: -.025em;
+  letter-spacing: -0.025em;
 }
 
 .folder-browser-header p {
@@ -1226,15 +1239,19 @@ img {
 
 button.folder-expand-button::before {
   content: "";
-  width: .44rem;
-  height: .44rem;
+  width: 0.44rem;
+  height: 0.44rem;
   border-inline-end: 2px solid currentColor;
   border-block-end: 2px solid currentColor;
   transform: rotate(-45deg);
 }
 
-button.folder-expand-button[aria-expanded="true"]::before { transform: rotate(45deg); }
-button.folder-expand-button:hover:not(:disabled) { background: var(--wash-5); }
+button.folder-expand-button[aria-expanded="true"]::before {
+  transform: rotate(45deg);
+}
+button.folder-expand-button:hover:not(:disabled) {
+  background: var(--wash-5);
+}
 
 .folder-tree-row--selected:hover {
   background: color-mix(in srgb, var(--theme-selected) 85%, var(--theme-group));
@@ -1375,7 +1392,7 @@ button.folder-expand-button:hover:not(:disabled) { background: var(--wash-5); }
   z-index: 2;
   padding: 4px 8px;
   border-radius: var(--radius-sm);
-  background: rgb(17 19 24 / .9);
+  background: rgb(17 19 24 / 0.9);
   color: #fff;
   font-size: 0.72rem;
   line-height: 1;
@@ -1403,9 +1420,9 @@ button.folder-expand-button:hover:not(:disabled) { background: var(--wash-5); }
   gap: 8px;
   padding: 8px 12px;
   border-radius: var(--radius-sm);
-  background: rgb(17 19 24 / .92);
+  background: rgb(17 19 24 / 0.92);
   color: #fff;
-  font-size: .75rem;
+  font-size: 0.75rem;
   font-weight: 650;
   opacity: 0;
   pointer-events: none;
@@ -1432,7 +1449,9 @@ button.folder-expand-button:hover:not(:disabled) { background: var(--wash-5); }
   /* Invisible chips must not swallow clicks meant for the face labels below. */
   pointer-events: none;
   transform: translateY(-4px);
-  transition: opacity 0.18s ease, transform 0.18s ease;
+  transition:
+    opacity 0.18s ease,
+    transform 0.18s ease;
 }
 
 .image-gallery-card:hover .image-file-actions,
@@ -1444,7 +1463,9 @@ button.folder-expand-button:hover:not(:disabled) { background: var(--wash-5); }
 
 /* Face labels are the main content of a card: they stay readable above the file chips,
    which step aside while a label is hovered or focused. */
-.image-gallery-card .hologram-label { z-index: 75; }
+.image-gallery-card .hologram-label {
+  z-index: 75;
+}
 
 .image-gallery-card:has(.hologram-label:hover, .hologram-label:focus-visible) .image-file-actions {
   opacity: 0;
@@ -1464,14 +1485,16 @@ button.folder-expand-button:hover:not(:disabled) { background: var(--wash-5); }
   padding: 5px 7px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
-  background: rgb(17 19 24 / .9);
+  background: rgb(17 19 24 / 0.9);
   color: #fff;
-  font-size: .75rem;
+  font-size: 0.75rem;
   font-weight: 650;
   cursor: pointer;
 }
 
-.image-file-actions button:hover { background: #323746; }
+.image-file-actions button:hover {
+  background: #323746;
+}
 
 .image-file-actions button:focus-visible {
   outline: 2px solid #fff;
@@ -1654,7 +1677,10 @@ button.folder-expand-button:hover:not(:disabled) { background: var(--wash-5); }
 
 @media (forced-colors: active) {
   .gallery-actions button:focus-visible,
-  .gallery-nav:focus-visible { outline-color: Highlight; box-shadow: none; }
+  .gallery-nav:focus-visible {
+    outline-color: Highlight;
+    box-shadow: none;
+  }
 }
 
 .gallery-actions .gallery-close {
@@ -2073,22 +2099,37 @@ button.folder-expand-button:hover:not(:disabled) { background: var(--wash-5); }
 }
 
 @keyframes modal-fade-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 @keyframes modal-rise-in {
-  from { opacity: 0; transform: translateY(8px) scale(0.99); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 @keyframes gallery-toast-in {
-  from { opacity: 0; transform: translate(-50%, 6px); }
-  to { opacity: 1; transform: translate(-50%, 0); }
+  from {
+    opacity: 0;
+    transform: translate(-50%, 6px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
 }
 
 @media (max-width: 850px) {
-
   .modal-backdrop {
     padding: 10px;
   }

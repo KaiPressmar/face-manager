@@ -52,9 +52,12 @@ def bcubed(truth, labels):
             majority[label] = (count, ident)
     false = sum(1 for ident, label in zip(truth.tolist(), labels.tolist()) if majority[label][1] != ident)
     return {
-        "faces": n, "identities": len(per_truth), "groups": len(per_label),
+        "faces": n,
+        "identities": len(per_truth),
+        "groups": len(per_label),
         "singleton_groups": sum(1 for count in per_label.values() if count == 1),
-        "bcubed_precision": round(precision, 4), "bcubed_recall": round(recall, 4),
+        "bcubed_precision": round(precision, 4),
+        "bcubed_recall": round(recall, 4),
         "bcubed_f1": round(2 * precision * recall / (precision + recall), 4) if precision + recall else 0.0,
         "false_assignment_rate": round(false / n, 4),
     }
@@ -104,8 +107,10 @@ class Truth:
 
 def copy_library(source: Path, work: Path) -> None:
     work.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(f"file:{source / 'database.sqlite'}?mode=ro", uri=True) as src, \
-            sqlite3.connect(work / "database.sqlite") as dst:
+    with (
+        sqlite3.connect(f"file:{source / 'database.sqlite'}?mode=ro", uri=True) as src,
+        sqlite3.connect(work / "database.sqlite") as dst,
+    ):
         src.backup(dst)
     for name in ("ui-preferences.sqlite",):
         if (source / name).exists():
@@ -115,12 +120,16 @@ def copy_library(source: Path, work: Path) -> None:
 def face_rows(conn):
     return conn.execute(
         """SELECT face.id, face.cluster_id, cluster.person_id, face.review_status
-           FROM face LEFT JOIN cluster ON cluster.id = face.cluster_id ORDER BY face.id""").fetchall()
+           FROM face LEFT JOIN cluster ON cluster.id = face.cluster_id ORDER BY face.id"""
+    ).fetchall()
 
 
 def evaluate_pool(rows, truth: Truth) -> dict:
-    pool = [(face_id, cluster_id) for face_id, cluster_id, person_id, status in rows
-            if status == "active" and person_id is None and face_id in truth.ident_of]
+    pool = [
+        (face_id, cluster_id)
+        for face_id, cluster_id, person_id, status in rows
+        if status == "active" and person_id is None and face_id in truth.ident_of
+    ]
     if not pool:
         return {"faces": 0}
     ids = np.array([truth.ident_of[face_id] for face_id, _ in pool])
@@ -134,7 +143,7 @@ def evaluate_pool(rows, truth: Truth) -> dict:
     for counts in members.values():
         strong = [ident for ident, count in counts.items() if count >= 2]
         for index, first in enumerate(strong):
-            for second in strong[index + 1:]:
+            for second in strong[index + 1 :]:
                 persons = (int(truth.ident_person[first]), int(truth.ident_person[second]))
                 if persons[0] > 0 and persons[1] > 0 and persons in truth.relatives:
                     merges[truth.relatives[persons]] += 1
@@ -144,8 +153,9 @@ def evaluate_pool(rows, truth: Truth) -> dict:
                     merges["unrelated"] += 1
     largest = sorted(members.values(), key=lambda counts: -sum(counts.values()))[:5]
     result["merged_identity_pairs"] = dict(merges)
-    result["largest_groups"] = [{"faces": sum(c.values()), "purity": round(max(c.values()) / sum(c.values()), 3)}
-                                for c in largest]
+    result["largest_groups"] = [
+        {"faces": sum(c.values()), "purity": round(max(c.values()) / sum(c.values()), 3)} for c in largest
+    ]
     low = [index for index, (face_id, _) in enumerate(pool) if face_id in truth.low_quality]
     if low:
         purity = [members[labels[i]][ids[i]] / sum(members[labels[i]].values()) for i in low]
@@ -168,7 +178,9 @@ def evaluate_proposals(snapshot, truth: Truth, rows, named_by_person) -> dict:
     for face_id, _cluster, person_id, status in rows:
         if status == "active" and person_id is None and face_id in truth.ident_of:
             person = truth.person(face_id)
-            if person > 0 and (named_by_person.get(person, 0) or named_by_person.get(truth.duplicate_of.get(person, -1), 0)):
+            if person > 0 and (
+                named_by_person.get(person, 0) or named_by_person.get(truth.duplicate_of.get(person, -1), 0)
+            ):
                 reachable[person] += 1
     found = Counter(person_id for person_id, face_id in proposals if truth.is_person(face_id, person_id))
     # By how many named faces a person has: few references are the hard case.
@@ -179,14 +191,17 @@ def evaluate_proposals(snapshot, truth: Truth, rows, named_by_person) -> dict:
         buckets[label][0] += count
         buckets[label][1] += min(count, found.get(person, 0))
     return {
-        "proposals": len(proposals), "correct": correct,
+        "proposals": len(proposals),
+        "correct": correct,
         "precision": round(correct / len(proposals), 4) if proposals else None,
         "wrong_by_cause": dict(wrong.most_common()),
         "reachable_faces": sum(reachable.values()),
         "recall": round(sum(min(c, found.get(p, 0)) for p, c in reachable.items()) / sum(reachable.values()), 4)
-        if reachable else None,
-        "recall_by_named_faces": {label: round(hit / total, 4) if total else None
-                                  for label, (total, hit) in sorted(buckets.items())},
+        if reachable
+        else None,
+        "recall_by_named_faces": {
+            label: round(hit / total, 4) if total else None for label, (total, hit) in sorted(buckets.items())
+        },
     }
 
 
@@ -207,13 +222,22 @@ def evaluate_outliers(snapshot, truth: Truth, rows) -> dict:
         if person_id in merged_holders:
             # Two people under one name: neither side is "the wrong one" for the app. It succeeds when a
             # flagged group holds mostly one of the two identities, whichever side that is.
-            flagged = [[truth.ident_of[face] for face, _image in group.faces if face in truth.ident_of]
-                       for group in snapshot.foreign_groups.get(person_id, [])]
+            flagged = [
+                [truth.ident_of[face] for face, _image in group.faces if face in truth.ident_of]
+                for group in snapshot.foreign_groups.get(person_id, [])
+            ]
             pure = any(len(ids) >= 3 and Counter(ids).most_common(1)[0][1] >= 0.8 * len(ids) for ids in flagged)
             split_found += pure
-            per_person.append({"person_id": person_id, "two_people_under_one_name": True,
-                               "named_faces": named_faces[person_id], "other_identity_faces": len(faces),
-                               "split_flagged": bool(pure), "flagged_groups": len(flagged)})
+            per_person.append(
+                {
+                    "person_id": person_id,
+                    "two_people_under_one_name": True,
+                    "named_faces": named_faces[person_id],
+                    "other_identity_faces": len(faces),
+                    "split_flagged": bool(pure),
+                    "flagged_groups": len(flagged),
+                }
+            )
             continue
         ranked = [item.face_id for item in (snapshot.outliers or {}).get(person_id, [])]
         top = ranked[: len(faces)]
@@ -222,22 +246,35 @@ def evaluate_outliers(snapshot, truth: Truth, rows) -> dict:
         flagged_in_groups += len(foreign & faces)
         hits += hit
         total += len(faces)
-        per_person.append({"person_id": person_id, "named_faces": named_faces[person_id], "wrong_faces": len(faces),
-                           "wrong_in_top": hit, "precision_at_wrong": round(hit / len(faces), 3),
-                           "found_as_foreign_group": len(foreign & faces),
-                           "foreign_group_false_faces": len(foreign - faces)})
+        per_person.append(
+            {
+                "person_id": person_id,
+                "named_faces": named_faces[person_id],
+                "wrong_faces": len(faces),
+                "wrong_in_top": hit,
+                "precision_at_wrong": round(hit / len(faces), 3),
+                "found_as_foreign_group": len(foreign & faces),
+                "foreign_group_false_faces": len(foreign - faces),
+            }
+        )
     merged_total = sum(1 for person_id in wrong_faces if person_id in merged_holders)
-    return {"persons_with_wrong_faces": len(wrong_faces) - merged_total, "wrong_faces": total,
-            "two_people_under_one_name": merged_total, "two_people_split_flagged": split_found,
-            "precision_at_wrong": round(hits / total, 4) if total else None,
-            "wrong_faces_in_foreign_groups": flagged_in_groups, "persons": per_person}
+    return {
+        "persons_with_wrong_faces": len(wrong_faces) - merged_total,
+        "wrong_faces": total,
+        "two_people_under_one_name": merged_total,
+        "two_people_split_flagged": split_found,
+        "precision_at_wrong": round(hits / total, 4) if total else None,
+        "wrong_faces_in_foreign_groups": flagged_in_groups,
+        "persons": per_person,
+    }
 
 
 def evaluate_group_suggestions(conn, truth: Truth) -> dict:
     """The faces a group suggestion offers (its eligible faces, not the whole group) against the truth."""
     rows = conn.execute(
         """SELECT cluster_id, person_id, eligible_face_ids, proposal_kind FROM cluster_person_suggestion
-           WHERE status = 'pending' AND eligible_face_ids IS NOT NULL""").fetchall()
+           WHERE status = 'pending' AND eligible_face_ids IS NOT NULL"""
+    ).fetchall()
     groups = {}
     for cluster_id, person_id, eligible, _kind in rows:
         faces = [face_id for face_id in json.loads(eligible) if face_id in truth.ident_of]
@@ -246,9 +283,12 @@ def evaluate_group_suggestions(conn, truth: Truth) -> dict:
     if not groups:
         return {"suggested_groups": 0}
     faces = sum(len(v) for v in groups.values())
-    return {"suggested_groups": len(groups),
-            "groups_mostly_right": sum(1 for v in groups.values() if sum(v) * 2 > len(v)),
-            "face_precision": round(sum(sum(v) for v in groups.values()) / faces, 4), "faces": faces}
+    return {
+        "suggested_groups": len(groups),
+        "groups_mostly_right": sum(1 for v in groups.values() if sum(v) * 2 > len(v)),
+        "face_precision": round(sum(sum(v) for v in groups.values()) / faces, 4),
+        "faces": faces,
+    }
 
 
 def evaluate_import(conn, truth: Truth, share: float, seed: int) -> dict:
@@ -265,13 +305,16 @@ def evaluate_import(conn, truth: Truth, share: float, seed: int) -> dict:
     from backend.services.face_geometry import face_boxes_overlap
     from backend.services.storage import get_clustering_profile
 
-    rows = conn.execute(f"""
+    rows = conn.execute(
+        f"""
         SELECT f.id, f.embedding, f.cluster_id, f.image_id, f.bbox_x, f.bbox_y, f.bbox_w, f.bbox_h,
                i.content_hash, i.visual_hash, i.directory, i.captured_at, i.captured_at_utc, i.capture_time_source
         FROM face f JOIN cluster c ON c.id = f.cluster_id JOIN image i ON i.id = f.image_id
         WHERE c.person_id IS NULL AND f.review_status = ? AND length(f.embedding) = 2048
           AND {comparable_embedding_condition()}
-        ORDER BY f.id""", (FACE_REVIEW_STATUS_ACTIVE,)).fetchall()
+        ORDER BY f.id""",
+        (FACE_REVIEW_STATUS_ACTIVE,),
+    ).fetchall()
     rows = [row for row in rows if row["id"] in truth.ident_of]
     images = sorted({row["image_id"] for row in rows})
     rng = np.random.default_rng(seed)
@@ -281,13 +324,18 @@ def evaluate_import(conn, truth: Truth, share: float, seed: int) -> dict:
 
     def metadata(items):
         boxes = [tuple(row[key] for key in ("bbox_x", "bbox_y", "bbox_w", "bbox_h")) for row in items]
-        return dict(capture_ids=[capture_evidence(row) for row in items],
-                    photo_ids=[row["image_id"] if face_boxes_overlap(box, box) else None
-                               for row, box in zip(items, boxes)], boxes=boxes)
+        return dict(
+            capture_ids=[capture_evidence(row) for row in items],
+            photo_ids=[row["image_id"] if face_boxes_overlap(box, box) else None for row, box in zip(items, boxes)],
+            boxes=boxes,
+        )
 
     clusterer = FaceClustering(capacity=len(rows) + 16)
-    clusterer.load_existing(np.vstack([np.frombuffer(row["embedding"], dtype=np.float32) for row in loaded]),
-                            np.array([row["cluster_id"] for row in loaded]), **metadata(loaded))
+    clusterer.load_existing(
+        np.vstack([np.frombuffer(row["embedding"], dtype=np.float32) for row in loaded]),
+        np.array([row["cluster_id"] for row in loaded]),
+        **metadata(loaded),
+    )
     majority = defaultdict(Counter)
     for row in loaded:
         majority[row["cluster_id"]][truth.ident_of[row["id"]]] += 1
@@ -298,8 +346,12 @@ def evaluate_import(conn, truth: Truth, share: float, seed: int) -> dict:
     for image_id in sorted({row["image_id"] for row in arriving}):
         faces = [row for row in arriving if row["image_id"] == image_id]
         for row in faces:
-            ids, _ = clusterer.add_and_assign(np.frombuffer(row["embedding"], dtype=np.float32)[None, :], threshold,
-                                              allow_person_matches=False, **metadata([row]))
+            ids, _ = clusterer.add_and_assign(
+                np.frombuffer(row["embedding"], dtype=np.float32)[None, :],
+                threshold,
+                allow_person_matches=False,
+                **metadata([row]),
+            )
             cluster_id, ident = int(ids[0]), truth.ident_of[row["id"]]
             if cluster_id in majority:
                 if majority[cluster_id].most_common(1)[0][0] == ident:
@@ -320,9 +372,14 @@ def evaluate_import(conn, truth: Truth, share: float, seed: int) -> dict:
                 outcome["new_group_identity_known" if ident in present else "new_group_new_identity"] += 1
     total = sum(outcome.values())
     joined = outcome["joined_right_group"] + outcome["joined_wrong_group"]
-    return {"held_back_photos": len(held), "arriving_faces": total, **dict(outcome),
-            "join_precision": round(outcome["joined_right_group"] / joined, 4) if joined else None,
-            "wrong_by_cause": dict(wrong.most_common()), "seconds": round(perf_counter() - started, 1)}
+    return {
+        "held_back_photos": len(held),
+        "arriving_faces": total,
+        **dict(outcome),
+        "join_precision": round(outcome["joined_right_group"] / joined, 4) if joined else None,
+        "wrong_by_cause": dict(wrong.most_common()),
+        "seconds": round(perf_counter() - started, 1),
+    }
 
 
 def main() -> int:
@@ -330,8 +387,12 @@ def main() -> int:
     parser.add_argument("data_dir", type=Path)
     parser.add_argument("--json", type=Path, help="also write the result here")
     parser.add_argument("--no-regroup", action="store_true", help="score the stored grouping without regrouping first")
-    parser.add_argument("--import-share", type=float, default=0.1,
-                        help="share of photos held back and added like an import (0 skips that part)")
+    parser.add_argument(
+        "--import-share",
+        type=float,
+        default=0.1,
+        help="share of photos held back and added like an import (0 skips that part)",
+    )
     parser.add_argument("--keep", type=Path, help="work in this folder and keep it (default: a temporary folder)")
     args = parser.parse_args()
     source = args.data_dir.expanduser().resolve()
@@ -344,6 +405,7 @@ def main() -> int:
     sys.path.insert(0, str(ROOT))
     from contextlib import closing
     from backend.db import schema
+
     schema.init_db(scan_sources=False)
     from backend.services import person_face_scoring as scoring
     from backend.services import person_suggestions
@@ -362,7 +424,9 @@ def main() -> int:
     with closing(schema.get_conn()) as conn:
         rows = face_rows(conn)
     after = {face_id: person_id for face_id, _c, person_id, status in rows if status == "active"}
-    changed = sum(1 for face_id, person_id in before.items() if person_id is not None and after.get(face_id) != person_id)
+    changed = sum(
+        1 for face_id, person_id in before.items() if person_id is not None and after.get(face_id) != person_id
+    )
     result["named_faces_moved_by_regroup"] = changed
     result["pool"] = evaluate_pool(rows, truth)
     if args.import_share > 0:
@@ -374,8 +438,7 @@ def main() -> int:
     invalidate_library_epoch()
     with closing(schema.get_conn()) as conn:
         conn.execute("BEGIN")
-        snapshot = scoring._compute(conn, lambda: True, scoring._generation(conn),
-                                    get_library_epoch(), monotonic)
+        snapshot = scoring._compute(conn, lambda: True, scoring._generation(conn), get_library_epoch(), monotonic)
     scoring._complete(snapshot, lambda: True)
     timings["scoring_seconds"] = round(perf_counter() - started, 1)
     result["pro_person"] = evaluate_proposals(snapshot, truth, rows, named_by_person)

@@ -1,14 +1,14 @@
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const load = require('./load-typescript.cjs');
-const {
-  REVEAL_STEP, nextRevealCount, currentReveal, revealMore, revealedCountLabel,
-} = load('src/components/visual-search/useRevealedMatches.ts');
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const load = require("./load-typescript.cjs");
+const { REVEAL_STEP, nextRevealCount, currentReveal, revealMore, revealedCountLabel } = load(
+  "src/components/visual-search/useRevealedMatches.ts",
+);
 
 const ids = (count) => Array.from({ length: count }, (_, index) => ({ id: index + 1 }));
 const fresh = (key) => ({ key, count: REVEAL_STEP });
 
-test('matches are revealed in steps of 24 and never beyond the total', () => {
+test("matches are revealed in steps of 24 and never beyond the total", () => {
   assert.equal(REVEAL_STEP, 24);
   assert.equal(nextRevealCount(24, 60), 48);
   assert.equal(nextRevealCount(48, 60), 60);
@@ -19,7 +19,7 @@ test('matches are revealed in steps of 24 and never beyond the total', () => {
   assert.equal(nextRevealCount(10, 100, 5), 15);
 });
 
-test('boundaries at exactly one and two steps need no further reveal', () => {
+test("boundaries at exactly one and two steps need no further reveal", () => {
   for (const total of [REVEAL_STEP, REVEAL_STEP * 2]) {
     const key = {};
     let state = fresh(key);
@@ -27,11 +27,11 @@ test('boundaries at exactly one and two steps need no further reveal', () => {
     assert.equal(currentReveal(state, key, total).count, total);
   }
   assert.equal(currentReveal(fresh({}), undefined, 24).count, 24);
-  assert.equal(currentReveal(fresh('a'), 'a', 25).count, 24);
-  assert.equal(currentReveal(fresh('a'), 'a', 48).count, 24);
+  assert.equal(currentReveal(fresh("a"), "a", 25).count, 24);
+  assert.equal(currentReveal(fresh("a"), "a", 48).count, 24);
 });
 
-test('fewer matches than one step are all visible at once', () => {
+test("fewer matches than one step are all visible at once", () => {
   const key = {};
   assert.equal(currentReveal(fresh(key), key, 7).count, 7);
   assert.equal(currentReveal(fresh(key), key, 0).count, 0);
@@ -40,7 +40,7 @@ test('fewer matches than one step are all visible at once', () => {
   assert.equal(currentReveal(next, key, 7).from, undefined);
 });
 
-test('the first newly revealed match is reported by index', () => {
+test("the first newly revealed match is reported by index", () => {
   const key = {};
   const list = ids(60);
   let state = revealMore(fresh(key), key, list.length);
@@ -51,7 +51,7 @@ test('the first newly revealed match is reported by index', () => {
   assert.deepEqual([count, from, list[from].id], [60, 48, 49]);
 });
 
-test('only a different reset key starts over', () => {
+test("only a different reset key starts over", () => {
   const first = {};
   const second = {};
   const state = revealMore(revealMore(fresh(first), first, 200), first, 200);
@@ -64,7 +64,7 @@ test('only a different reset key starts over', () => {
   assert.deepEqual(currentReveal(restarted, second, 200), { count: 48, from: 24 });
 });
 
-test('a longer list continues after the revealed matches without a reset', () => {
+test("a longer list continues after the revealed matches without a reset", () => {
   const key = {};
   const state = revealMore(fresh(key), key, 30);
   assert.equal(currentReveal(state, key, 30).count, 30);
@@ -73,13 +73,13 @@ test('a longer list continues after the revealed matches without a reset', () =>
   assert.deepEqual(currentReveal(more, key, 80), { count: 54, from: 30 });
 });
 
-test('adding weaker matches starts after the shown strong matches, even below one step', () => {
+test("adding weaker matches starts after the shown strong matches, even below one step", () => {
   const key = {};
   const more = revealMore(fresh(key), key, 53, REVEAL_STEP, 3);
   assert.deepEqual(currentReveal(more, key, 53), { count: 27, from: 3 });
 });
 
-test('the count label uses German number formatting', () => {
-  assert.equal(revealedCountLabel(24, 60), '24 von 60 Treffern angezeigt');
-  assert.equal(revealedCountLabel(1200, 2400), '1.200 von 2.400 Treffern angezeigt');
+test("the count label uses German number formatting", () => {
+  assert.equal(revealedCountLabel(24, 60), "24 von 60 Treffern angezeigt");
+  assert.equal(revealedCountLabel(1200, 2400), "1.200 von 2.400 Treffern angezeigt");
 });

@@ -23,8 +23,11 @@ from backend.services.update_manager import (
 
 def release_payload(version="1.2.0", variant="cpu", content=b"installer", ubuntu_suffix=""):
     suffix = "-GPU" if variant == "gpu" else ""
-    installer = (f"face-manager_{version}{ubuntu_suffix}_amd64.deb" if variant == "linux"
-                 else f"FaceManager-Setup{suffix}-{version}.exe")
+    installer = (
+        f"face-manager_{version}{ubuntu_suffix}_amd64.deb"
+        if variant == "linux"
+        else f"FaceManager-Setup{suffix}-{version}.exe"
+    )
     checksum = hashlib.sha256(content).hexdigest()
     base = f"https://github.com/KaiPressmar/face-manager/releases/download/v{version}"
     return {
@@ -73,9 +76,7 @@ class UpdateMetadataTest(unittest.TestCase):
         self.assertGreater(parse_semver("v1.10.0"), parse_semver("1.9.9"))
 
     def test_release_selects_exact_gpu_installer_and_high_level_notes(self):
-        result, candidate = parse_latest_release(
-            release_payload(variant="gpu"), "1.1.9", "gpu"
-        )
+        result, candidate = parse_latest_release(release_payload(variant="gpu"), "1.1.9", "gpu")
 
         self.assertTrue(result["update_available"])
         self.assertTrue(result["download_available"])
@@ -157,9 +158,12 @@ class UpdateMetadataTest(unittest.TestCase):
             json.dumps(release_payload()).encode("utf-8"),
             "https://api.github.com/repos/KaiPressmar/face-manager/releases/latest",
         )
-        with patch.object(manager, "_request", return_value=response) as request, patch(
-            "backend.services.update_manager.time.monotonic",
-            side_effect=[100.0, 3699.0],
+        with (
+            patch.object(manager, "_request", return_value=response) as request,
+            patch(
+                "backend.services.update_manager.time.monotonic",
+                side_effect=[100.0, 3699.0],
+            ),
         ):
             first = manager.check("1.1.0", "cpu")
             second = manager.check("1.1.0", "cpu")
@@ -180,7 +184,10 @@ class UpdateMetadataTest(unittest.TestCase):
                 raise TimeoutError("Test did not finish the release fetch")
             return FakeResponse(json.dumps(release_payload("1.3.0")).encode(), url)
 
-        with patch.object(manager, "_request", side_effect=delayed_request) as request, ThreadPoolExecutor(2) as workers:
+        with (
+            patch.object(manager, "_request", side_effect=delayed_request) as request,
+            ThreadPoolExecutor(2) as workers,
+        ):
             refresh = workers.submit(manager.check, "1.1.0", "cpu", force=True)
             try:
                 self.assertTrue(started.wait(5))
@@ -249,15 +256,25 @@ class UpdateDownloadTest(unittest.TestCase):
 
             return Worker()
 
-        with tempfile.TemporaryDirectory() as folder, patch(
-            "backend.services.update_manager.threading.Thread", side_effect=immediate_worker
-        ), patch.object(manager, "_fetch_checksum", return_value=checksum), patch.object(
-            manager, "_request", return_value=FakeResponse(content, "https://objects.githubusercontent.com/installer")
-        ), patch("backend.services.update_manager.time.monotonic", side_effect=[10.0, 10.1, 10.8, 10.9, 11.0]):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch("backend.services.update_manager.threading.Thread", side_effect=immediate_worker),
+            patch.object(manager, "_fetch_checksum", return_value=checksum),
+            patch.object(
+                manager,
+                "_request",
+                return_value=FakeResponse(content, "https://objects.githubusercontent.com/installer"),
+            ),
+            patch("backend.services.update_manager.time.monotonic", side_effect=[10.0, 10.1, 10.8, 10.9, 11.0]),
+        ):
             self.assertEqual(manager.start_download("1.2.0", Path(folder))["status"], "ready")
 
-        self.assertEqual([snapshot["status"] for snapshot in snapshots], ["downloading", "downloading", "downloading", "ready"])
-        self.assertEqual([snapshot["downloaded_bytes"] for snapshot in snapshots], [0, 0, len(content) // 2, len(content)])
+        self.assertEqual(
+            [snapshot["status"] for snapshot in snapshots], ["downloading", "downloading", "downloading", "ready"]
+        )
+        self.assertEqual(
+            [snapshot["downloaded_bytes"] for snapshot in snapshots], [0, 0, len(content) // 2, len(content)]
+        )
         self.assertEqual(snapshots[-1]["total_bytes"], len(content))
         self.assertNotIn("path", snapshots[-1])
         self.assertNotIn("sha256", snapshots[-1])
@@ -289,11 +306,12 @@ class UpdateDownloadTest(unittest.TestCase):
         response = FakeResponse(b"installer", "https://objects.githubusercontent.com/installer")
         response.read = unittest.mock.Mock(side_effect=OSError("Connection interrupted"))
 
-        with tempfile.TemporaryDirectory() as temporary_directory, patch.object(
-            manager, "_fetch_checksum", return_value="unused"
-        ), patch.object(
-            manager, "_request", return_value=response
-        ), patch.object(Path, "unlink", side_effect=PermissionError("Partial file locked")):
+        with (
+            tempfile.TemporaryDirectory() as temporary_directory,
+            patch.object(manager, "_fetch_checksum", return_value="unused"),
+            patch.object(manager, "_request", return_value=response),
+            patch.object(Path, "unlink", side_effect=PermissionError("Partial file locked")),
+        ):
             manager._download_state = {"status": "downloading"}
             manager._download(candidate, Path(temporary_directory), "1.1.0")
 
@@ -302,14 +320,13 @@ class UpdateDownloadTest(unittest.TestCase):
 
     def test_thread_start_failure_allows_retry(self):
         manager = UpdateManager()
-        manager._cached_result, manager._candidate = parse_latest_release(
-            release_payload(), "1.1.0", "cpu"
-        )
+        manager._cached_result, manager._candidate = parse_latest_release(release_payload(), "1.1.0", "cpu")
         version = str(manager._cached_result["latest_version"])
 
-        with tempfile.TemporaryDirectory() as temporary_directory, patch(
-            "backend.services.update_manager.threading.Thread"
-        ) as worker:
+        with (
+            tempfile.TemporaryDirectory() as temporary_directory,
+            patch("backend.services.update_manager.threading.Thread") as worker,
+        ):
             worker.return_value.start.side_effect = [RuntimeError("Cannot start worker"), None]
             target = Path(temporary_directory)
             failed = manager.start_download(version, target)
@@ -338,8 +355,9 @@ class UpdateDownloadTest(unittest.TestCase):
                 "https://objects.githubusercontent.com/installer",
             ),
         ]
-        with tempfile.TemporaryDirectory() as temporary_directory, patch.object(
-            manager, "_request", side_effect=responses
+        with (
+            tempfile.TemporaryDirectory() as temporary_directory,
+            patch.object(manager, "_request", side_effect=responses),
         ):
             manager._download_state = {"status": "downloading"}
             manager._download(candidate, Path(temporary_directory), "1.1.0")
@@ -368,25 +386,30 @@ class UpdateDownloadTest(unittest.TestCase):
             FakeResponse(content, "https://objects.githubusercontent.com/installer"),
         ]
 
-        with tempfile.TemporaryDirectory() as temporary_directory, patch.object(
-            manager, "_request", side_effect=responses
+        with (
+            tempfile.TemporaryDirectory() as temporary_directory,
+            patch.object(manager, "_request", side_effect=responses),
         ):
             manager._download_state = {"status": "downloading"}
             manager._download(candidate, Path(temporary_directory), "1.1.0")
 
             self.assertEqual(manager.download_state()["status"], "error")
-            self.assertFalse(
-                (Path(temporary_directory) / candidate["installer_name"]).exists()
-            )
+            self.assertFalse((Path(temporary_directory) / candidate["installer_name"]).exists())
 
     def test_cached_installer_is_reused_only_if_it_matches_the_published_hash(self):
         manager = UpdateManager()
         content = b"installer"
         _, candidate = parse_latest_release(release_payload(content=content), "1.1.0", "cpu")
         expected = hashlib.sha256(content).hexdigest()
-        with tempfile.TemporaryDirectory() as temporary_directory, patch.object(
-            manager, "_fetch_checksum", return_value=expected,
-        ), patch.object(manager, "_request") as request:
+        with (
+            tempfile.TemporaryDirectory() as temporary_directory,
+            patch.object(
+                manager,
+                "_fetch_checksum",
+                return_value=expected,
+            ),
+            patch.object(manager, "_request") as request,
+        ):
             directory = Path(temporary_directory)
             installer = directory / candidate["installer_name"]
             installer.write_bytes(content)
@@ -413,13 +436,21 @@ class UpdateDownloadTest(unittest.TestCase):
         manager = UpdateManager()
         content = b"installer"
         manager._cached_result, candidate = parse_latest_release(
-            release_payload(content=content), "1.1.0", "cpu",
+            release_payload(content=content),
+            "1.1.0",
+            "cpu",
         )
         manager._candidate = candidate
         expected = hashlib.sha256(content).hexdigest()
-        with tempfile.TemporaryDirectory() as temporary_directory, patch.object(
-            manager, "can_install", return_value=True,
-        ), patch("backend.services.update_manager.subprocess.Popen") as launch:
+        with (
+            tempfile.TemporaryDirectory() as temporary_directory,
+            patch.object(
+                manager,
+                "can_install",
+                return_value=True,
+            ),
+            patch("backend.services.update_manager.subprocess.Popen") as launch,
+        ):
             installer = Path(temporary_directory) / candidate["installer_name"]
             installer.write_bytes(b"tampered!")
             manager._set_download_ready(candidate, installer, len(content), expected)
@@ -447,7 +478,9 @@ class UpdateSignatureTest(unittest.TestCase):
     def responses(self, signature):
         name = self.candidate["installer_name"]
         return [
-            FakeResponse(f"{self.checksum}  {name}\n".encode("ascii"), "https://objects.githubusercontent.com/checksum"),
+            FakeResponse(
+                f"{self.checksum}  {name}\n".encode("ascii"), "https://objects.githubusercontent.com/checksum"
+            ),
             FakeResponse(f"{signature}\n".encode("ascii"), "https://objects.githubusercontent.com/signature"),
             FakeResponse(self.content, "https://objects.githubusercontent.com/installer"),
         ]
@@ -459,17 +492,18 @@ class UpdateSignatureTest(unittest.TestCase):
         return self.manager.download_state()
 
     def test_valid_signature_is_downloaded_and_launched(self):
-        signature = update_signing.sign_update(
-            self.private_key, self.candidate["installer_name"], self.checksum
-        )
-        self.assertTrue(self.candidate["signature_url"].endswith(
-            f"/v1.2.0/{self.candidate['installer_name']}.sig"
-        ))
-        with tempfile.TemporaryDirectory() as folder, patch.object(
-            self.manager, "can_install", return_value=True,
-        ), patch("backend.services.update_manager.sys.platform", "win32"), patch(
-            "backend.services.update_manager.subprocess.Popen"
-        ) as launch:
+        signature = update_signing.sign_update(self.private_key, self.candidate["installer_name"], self.checksum)
+        self.assertTrue(self.candidate["signature_url"].endswith(f"/v1.2.0/{self.candidate['installer_name']}.sig"))
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(
+                self.manager,
+                "can_install",
+                return_value=True,
+            ),
+            patch("backend.services.update_manager.sys.platform", "win32"),
+            patch("backend.services.update_manager.subprocess.Popen") as launch,
+        ):
             state = self.download(signature, Path(folder))
             self.assertEqual(state["status"], "ready")
             self.assertNotIn("signature", state)
@@ -481,9 +515,10 @@ class UpdateSignatureTest(unittest.TestCase):
         other_key = update_signing.generate_private_key()
         for label, signature in (
             ("tampered digest", update_signing.sign_update(self.private_key, name, "0" * 64)),
-            ("older asset name", update_signing.sign_update(
-                self.private_key, "FaceManager-Setup-1.1.0.exe", self.checksum
-            )),
+            (
+                "older asset name",
+                update_signing.sign_update(self.private_key, "FaceManager-Setup-1.1.0.exe", self.checksum),
+            ),
             ("untrusted key", update_signing.sign_update(other_key, name, self.checksum)),
             ("malformed", "not base64"),
         ):
@@ -511,17 +546,19 @@ class UpdateSignatureTest(unittest.TestCase):
             parse_latest_release(payload, "1.1.0", "cpu")
 
     def test_launch_rechecks_the_signature_of_the_ready_installer(self):
-        with tempfile.TemporaryDirectory() as folder, patch.object(
-            self.manager, "can_install", return_value=True,
-        ), patch("backend.services.update_manager.subprocess.Popen") as launch:
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(
+                self.manager,
+                "can_install",
+                return_value=True,
+            ),
+            patch("backend.services.update_manager.subprocess.Popen") as launch,
+        ):
             installer = Path(folder) / self.candidate["installer_name"]
             installer.write_bytes(self.content)
-            forged = update_signing.sign_update(
-                update_signing.generate_private_key(), installer.name, self.checksum
-            )
-            self.manager._set_download_ready(
-                self.candidate, installer, len(self.content), self.checksum, forged
-            )
+            forged = update_signing.sign_update(update_signing.generate_private_key(), installer.name, self.checksum)
+            self.manager._set_download_ready(self.candidate, installer, len(self.content), self.checksum, forged)
             with self.assertRaisesRegex(UpdateError, "Signatur"):
                 self.manager.launch_downloaded_installer("1.2.0")
             launch.assert_not_called()
@@ -536,9 +573,10 @@ class UpdateSignatureTest(unittest.TestCase):
             self.assertNotIn("signature_url", candidate)
             responses = self.responses("unused")
             del responses[1]
-            with tempfile.TemporaryDirectory() as folder, patch.object(
-                self.manager, "_request", side_effect=responses
-            ) as request:
+            with (
+                tempfile.TemporaryDirectory() as folder,
+                patch.object(self.manager, "_request", side_effect=responses) as request,
+            ):
                 self.manager._download_state = {"status": "downloading"}
                 self.manager._download(candidate, Path(folder), "1.1.0")
             self.assertEqual(self.manager.download_state()["status"], "ready")

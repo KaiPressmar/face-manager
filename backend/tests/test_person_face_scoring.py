@@ -35,16 +35,17 @@ class FaceSuggestionActivityTest(unittest.TestCase):
             with scoring._face_work_phase("previous", "scoring"):
                 self.assertEqual(scoring.read_face_suggestion_work("current", 2), waiting)
             with scoring._face_work_phase("current", "scoring"):
-                self.assertEqual(scoring.read_face_suggestion_work("current", 2),
-                                 {"batch": "running", "outliers": "idle"})
+                self.assertEqual(
+                    scoring.read_face_suggestion_work("current", 2), {"batch": "running", "outliers": "idle"}
+                )
             self.assertEqual(scoring.read_face_suggestion_work("current", 2), waiting)
         snapshot = Mock(epoch="current", generation=2, outliers=None)
         with patch.object(scoring, "_snapshot", snapshot):
-            self.assertEqual(scoring.read_face_suggestion_work("current", 2),
-                             {"batch": "idle", "outliers": "waiting"})
+            self.assertEqual(scoring.read_face_suggestion_work("current", 2), {"batch": "idle", "outliers": "waiting"})
             with scoring._face_work_phase("current", "ranking"):
-                self.assertEqual(scoring.read_face_suggestion_work("current", 2),
-                                 {"batch": "idle", "outliers": "running"})
+                self.assertEqual(
+                    scoring.read_face_suggestion_work("current", 2), {"batch": "idle", "outliers": "running"}
+                )
 
 
 class VoteTest(unittest.TestCase):
@@ -116,7 +117,8 @@ class PersonFaceScoringTest(unittest.TestCase):
         self.single = self._faces(self.single_cluster, [_vector(0, self.rng)])
         self.open_ben = self._faces(self.ben_cluster_open, [_vector(1, self.rng)])
         self.ambiguous, self.stranger = self._faces(
-            self.other_cluster, [_vector(0, self.rng, mix=1), _vector(9, self.rng)],
+            self.other_cluster,
+            [_vector(0, self.rng, mix=1), _vector(9, self.rng)],
         )
 
     def _group(self, name=None):
@@ -133,11 +135,13 @@ class PersonFaceScoringTest(unittest.TestCase):
                     "INSERT INTO image(path, directory, filename) VALUES (?, '/pictures', ?)",
                     (f"/pictures/{self.image_number}.jpg", f"{self.image_number}.jpg"),
                 ).lastrowid
-                ids.append(conn.execute(
-                    "INSERT INTO face(image_id, cluster_id, embedding, bbox_x, bbox_y, bbox_w, bbox_h)"
-                    " VALUES (?, ?, ?, 10, 10, 50, 50)",
-                    (image_id, cluster_id, vector.astype(np.float32).tobytes()),
-                ).lastrowid)
+                ids.append(
+                    conn.execute(
+                        "INSERT INTO face(image_id, cluster_id, embedding, bbox_x, bbox_y, bbox_w, bbox_h)"
+                        " VALUES (?, ?, ?, 10, 10, 50, 50)",
+                        (image_id, cluster_id, vector.astype(np.float32).tobytes()),
+                    ).lastrowid
+                )
         return ids
 
     def _sql(self, statement, parameters=()):
@@ -153,7 +157,8 @@ class PersonFaceScoringTest(unittest.TestCase):
 
     def _owner(self, face_id):
         return self._sql(
-            "SELECT c.person_id FROM face f LEFT JOIN cluster c ON c.id = f.cluster_id WHERE f.id = ?", (face_id,),
+            "SELECT c.person_id FROM face f LEFT JOIN cluster c ON c.id = f.cluster_id WHERE f.id = ?",
+            (face_id,),
         )[0][0]
 
     def test_scoring_proposes_singletons_and_pairs_but_not_ambiguous_or_far_faces(self):
@@ -165,13 +170,15 @@ class PersonFaceScoringTest(unittest.TestCase):
         self.assertEqual(anna["face_count"], 3)
         self.assertEqual(anna["group_count"], 2)
         self.assertEqual({group["cluster_id"] for group in anna["groups"]}, {self.pair_cluster, self.single_cluster})
-        self.assertEqual(sorted(face for group in anna["groups"] for face in group["face_ids"]), sorted(self.pair + self.single))
+        self.assertEqual(
+            sorted(face for group in anna["groups"] for face in group["face_ids"]), sorted(self.pair + self.single)
+        )
         confidences = [group["confidence"] for group in anna["groups"]]
         self.assertEqual(confidences, sorted(confidences, reverse=True))
         for group in anna["groups"]:
             self.assertGreaterEqual(group["min_votes"], scoring.MIN_VOTES)
             self.assertLessEqual(group["best_distance"], scoring.MAX_DISTANCE)
-            self.assertEqual(group["preview_face_ids"], group["face_ids"][:scoring.PREVIEW_LIMIT])
+            self.assertEqual(group["preview_face_ids"], group["face_ids"][: scoring.PREVIEW_LIMIT])
         self.assertEqual(self._entry(result, self.ben)["face_count"], 1)
         proposed = {face for item in result["items"] for group in item["groups"] for face in group["face_ids"]}
         self.assertNotIn(self.ambiguous, proposed)
@@ -187,7 +194,8 @@ class PersonFaceScoringTest(unittest.TestCase):
         self._sql("INSERT INTO face_pair_separation VALUES (?, ?)", tuple(sorted((self.anna_faces[0], self.pair[0]))))
         result = self._refresh()
         self.assertEqual(
-            [face for group in self._entry(result, self.anna)["groups"] for face in group["face_ids"]], [self.pair[1]],
+            [face for group in self._entry(result, self.anna)["groups"] for face in group["face_ids"]],
+            [self.pair[1]],
         )
         # A dismissal applies immediately, without a new scoring pass.
         self.assertEqual(scoring.dismiss_person_batch(self.ben, self.open_ben), 1)
@@ -203,9 +211,14 @@ class PersonFaceScoringTest(unittest.TestCase):
         return person_batch_endpoints()
 
     def _accept(self, endpoints, entry, face_ids, **extra):
-        return endpoints["api_accept_person_batch_suggestions"]({
-            "person_id": entry["person_id"], "token": entry["token"], "face_ids": face_ids, **extra,
-        })
+        return endpoints["api_accept_person_batch_suggestions"](
+            {
+                "person_id": entry["person_id"],
+                "token": entry["token"],
+                "face_ids": face_ids,
+                **extra,
+            }
+        )
 
     def test_accept_is_atomic_undoable_and_rejects_stale_tokens(self):
         result = self._refresh()
@@ -230,17 +243,28 @@ class PersonFaceScoringTest(unittest.TestCase):
             self.notify.assert_called_once_with("accept_person_batch_suggestions")
         self.assertEqual({self._owner(face) for face in self.pair + self.single}, {self.anna})
         self.assertEqual(
-            {row[0] for row in self._sql("SELECT person_id FROM recluster_dirty_person")}, {self.anna},
+            {row[0] for row in self._sql("SELECT person_id FROM recluster_dirty_person")},
+            {self.anna},
         )
-        self.assertEqual({row[0] for row in self._sql(
-            "SELECT provenance FROM face_assignment_metadata WHERE face_id IN (?, ?, ?)", (*self.pair, *self.single),
-        )}, {"accepted"})
+        self.assertEqual(
+            {
+                row[0]
+                for row in self._sql(
+                    "SELECT provenance FROM face_assignment_metadata WHERE face_id IN (?, ?, ?)",
+                    (*self.pair, *self.single),
+                )
+            },
+            {"accepted"},
+        )
 
         library = get_library_epoch()
         snapshot = history.face_action_history(library)
         history.replay_face_action(accepted["history_action"]["id"], snapshot["revision"], library)
         self.assertEqual(
-            {face: self._sql("SELECT cluster_id FROM face WHERE id = ?", (face,))[0][0] for face in self.pair + self.single},
+            {
+                face: self._sql("SELECT cluster_id FROM face WHERE id = ?", (face,))[0][0]
+                for face in self.pair + self.single
+            },
             {**{face: self.pair_cluster for face in self.pair}, self.single[0]: self.single_cluster},
         )
         self.assertEqual({self._owner(face) for face in self.pair + self.single}, {None})
@@ -255,8 +279,9 @@ class PersonFaceScoringTest(unittest.TestCase):
                 self.assertEqual(error.exception.status_code, 400)
             first = self._accept(endpoints, anna, self.pair[:1], record_history=True)
             self.assertFalse(first["history_continued"])
-            second = self._accept(endpoints, anna, self.pair[1:], record_history=True,
-                                  continue_history=first["history_action"]["id"])
+            second = self._accept(
+                endpoints, anna, self.pair[1:], record_history=True, continue_history=first["history_action"]["id"]
+            )
         self.assertTrue(second["history_continued"])
         self.assertEqual(second["history_action"]["id"], first["history_action"]["id"])
         self.assertEqual({self._owner(face) for face in self.pair}, {self.anna})
@@ -326,8 +351,9 @@ class PersonFaceScoringTest(unittest.TestCase):
         with ExitStack() as stack:
             endpoints = self._endpoints(stack)
             # A reviewer rules Anna out for one of her own faces: it no longer votes for her.
-            self._sql("INSERT INTO face_person_rejection(face_id, person_id) VALUES (?, ?)",
-                      (self.anna_faces[0], self.anna))
+            self._sql(
+                "INSERT INTO face_person_rejection(face_id, person_id) VALUES (?, ?)", (self.anna_faces[0], self.anna)
+            )
             with self.assertRaises(HTTPException) as error:
                 self._accept(endpoints, anna, near_anna[:1])
             self.assertEqual(error.exception.detail, scoring.OUTDATED_MESSAGE)
@@ -342,7 +368,9 @@ class PersonFaceScoringTest(unittest.TestCase):
         anna = self._entry(self._refresh(), self.anna)
         with ExitStack() as stack:
             endpoints = self._endpoints(stack)
-            dismissed = endpoints["api_dismiss_person_batch_suggestions"]({"person_id": self.anna, "face_ids": self.single})
+            dismissed = endpoints["api_dismiss_person_batch_suggestions"](
+                {"person_id": self.anna, "face_ids": self.single}
+            )
             self.assertEqual(dismissed, {"status": "ok", "dismissed_count": 1})
             self.notify.assert_called_once_with("dismiss_person_batch_suggestions")
             with self.assertRaises(HTTPException) as error:
@@ -352,7 +380,9 @@ class PersonFaceScoringTest(unittest.TestCase):
         reclustering.recluster_all_active_faces()
         after = {face: self._sql("SELECT cluster_id FROM face WHERE id = ?", (face,))[0][0] for face in self.single}
         self.assertNotEqual(before, after)
-        self.assertEqual(self._sql("SELECT face_id, person_id FROM person_batch_dismissal"), [(self.single[0], self.anna)])
+        self.assertEqual(
+            self._sql("SELECT face_id, person_id FROM person_batch_dismissal"), [(self.single[0], self.anna)]
+        )
         refreshed = self._refresh()
         proposed = {face for group in self._entry(refreshed, self.anna)["groups"] for face in group["face_ids"]}
         self.assertNotIn(self.single[0], proposed)
@@ -375,8 +405,10 @@ class PersonFaceScoringTest(unittest.TestCase):
             scoring.restore_person_batch_dismissals(self.anna, [])
         # Only the dismissal of the asked person and faces goes; the rejection and Ben's dismissal stay.
         self.assertEqual(scoring.restore_person_batch_dismissals(self.anna, [self.single[0], self.open_ben[0]]), 1)
-        self.assertEqual(self._sql("SELECT face_id, person_id FROM person_batch_dismissal ORDER BY face_id"),
-                         sorted([(self.pair[1], self.anna), (self.open_ben[0], self.ben)]))
+        self.assertEqual(
+            self._sql("SELECT face_id, person_id FROM person_batch_dismissal ORDER BY face_id"),
+            sorted([(self.pair[1], self.anna), (self.open_ben[0], self.ben)]),
+        )
         self.assertEqual(self._sql("SELECT face_id, person_id FROM face_person_rejection"), [(self.pair[0], self.anna)])
         self.assertEqual(scoring.restore_person_batch_dismissals(self.anna, [self.single[0]]), 0)
         # The restored face is proposed again after the next pass.
@@ -394,7 +426,9 @@ class PersonFaceScoringTest(unittest.TestCase):
             with self.assertRaises(HTTPException) as error:
                 endpoints["api_person_batch_dismissals"](Response(), person_id=999, limit=100, offset=0)
             self.assertEqual(error.exception.status_code, 404)
-            restored = endpoints["api_restore_person_batch_dismissals"]({"person_id": self.anna, "face_ids": self.single})
+            restored = endpoints["api_restore_person_batch_dismissals"](
+                {"person_id": self.anna, "face_ids": self.single}
+            )
             self.assertEqual(restored, {"status": "ok", "restored_count": 1})
             self.notify.assert_called_with("restore_person_batch_dismissals")
             for body, status in (({"person_id": 999, "face_ids": self.single}, 404), ({"person_id": self.anna}, 400)):
@@ -421,9 +455,13 @@ class PersonFaceScoringTest(unittest.TestCase):
     def test_scoped_response_counts_independent_reference_captures(self):
         dora, cluster = self._group("Dora")
         faces = self._faces(cluster, [_vector(4, self.rng) for _ in range(7)])
-        images = [row[0] for row in self._sql(
-            "SELECT image_id FROM face WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id", (json.dumps(faces),),
-        )]
+        images = [
+            row[0]
+            for row in self._sql(
+                "SELECT image_id FROM face WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id",
+                (json.dumps(faces),),
+            )
+        ]
         # Faces 0 and 1 are copies, 2 and 3 a burst (same folder, one second apart), 4 is rejected.
         self._sql("UPDATE image SET visual_hash = 'same' WHERE id IN (?, ?)", (images[0], images[1]))
         self._sql("UPDATE image SET captured_at_utc = '2024-05-01T12:00:00Z' WHERE id = ?", (images[2],))
@@ -475,7 +513,7 @@ class PersonFaceScoringTest(unittest.TestCase):
         [group] = groups["items"]
         self.assertEqual(group["cluster_ids"], [block])
         self.assertEqual(sorted(group["face_ids"]), sorted(strangers))
-        self.assertEqual(group["preview_face_ids"], group["face_ids"][:scoring.PREVIEW_LIMIT])
+        self.assertEqual(group["preview_face_ids"], group["face_ids"][: scoring.PREVIEW_LIMIT])
         self.assertGreaterEqual(group["distance_to_core"], scoring.FOREIGN_GROUP_DISTANCE)
         self.assertEqual(group["core_face_count"], 21)
         self.assertEqual((group["contains_confirmed"], group["confirmed_face_count"]), (True, 1))
@@ -494,8 +532,10 @@ class PersonFaceScoringTest(unittest.TestCase):
 
     def test_foreign_block_close_to_another_person_is_suggested_for_them(self):
         clara, block, _, strangers = self._clara_with_foreign_block()
-        self._sql("UPDATE face SET embedding = ? WHERE id IN (SELECT value FROM json_each(?))",
-                  (_vector(1, self.rng, 0.0).tobytes(), json.dumps(strangers)))
+        self._sql(
+            "UPDATE face SET embedding = ? WHERE id IN (SELECT value FROM json_each(?))",
+            (_vector(1, self.rng, 0.0).tobytes(), json.dumps(strangers)),
+        )
         self._refresh()
         [group] = scoring.get_person_outlier_groups(clara)["items"]
         self.assertEqual((group["suggested_person_id"], group["suggested_person_name"]), (self.ben, "Ben"))
@@ -506,7 +546,7 @@ class PersonFaceScoringTest(unittest.TestCase):
         self._sql("UPDATE cluster SET person_id = ? WHERE id = ?", (clara, second))
         # Centres about 0.45 apart: farther than one group, closer than another person.
         other_look = np.zeros(512, dtype=np.float32)
-        other_look[3], other_look[4] = 0.55, np.sqrt(1 - 0.55 ** 2)
+        other_look[3], other_look[4] = 0.55, np.sqrt(1 - 0.55**2)
         self._faces(first, [_vector(3, self.rng) for _ in range(14)])
         looks = []
         for _ in range(10):
@@ -527,12 +567,15 @@ class PersonFaceScoringTest(unittest.TestCase):
         [group] = scoring.get_person_outlier_groups(clara)["items"]
         self.assertEqual(sorted(group["face_ids"]), strangers)
         self.assertEqual(group["group_id"], -(min(strangers) + 1))
-        self.assertEqual((group["cluster_ids"], group["core_face_count"], group["larger_than_core"]), ([cluster], 16, False))
+        self.assertEqual(
+            (group["cluster_ids"], group["core_face_count"], group["larger_than_core"]), ([cluster], 16, False)
+        )
         ranked = scoring.get_person_outliers(clara, limit=50)
         self.assertEqual((ranked["foreign_group_count"], ranked["foreign_face_count"]), (1, 4))
         self.assertEqual({item["face_id"] for item in ranked["items"][:4]}, set(strangers))
-        self.assertTrue(all(item["group_id"] == group["group_id"] and item["group_face_count"] == 4
-                            for item in ranked["items"][:4]))
+        self.assertTrue(
+            all(item["group_id"] == group["group_id"] and item["group_face_count"] == 4 for item in ranked["items"][:4])
+        )
         self.assertTrue(all(item["reason_code"] != "foreign_group" for item in ranked["items"][4:]))
         # Only shown: every face still belongs to Clara in its group.
         self.assertEqual({self._owner(face) for face in own + strangers}, {clara})
@@ -605,9 +648,12 @@ class PersonFaceScoringTest(unittest.TestCase):
 
         with patch.object(background_pass, "CHECK_SECONDS", 0), patch.object(background_pass, "sleep") as sleep:
             with patch.object(scoring, "_QUERY_CHUNK", 1):
-                self.assertFalse(scoring.refresh_person_face_scores(
-                    Mock(side_effect=[True, False]), may_continue=lambda: False,
-                ))
+                self.assertFalse(
+                    scoring.refresh_person_face_scores(
+                        Mock(side_effect=[True, False]),
+                        may_continue=lambda: False,
+                    )
+                )
                 self.assertIsNone(scoring._current_snapshot())
                 # Nothing is published yet: the first pass does not wait for reads.
                 self.assertTrue(scoring.refresh_person_face_scores(lambda: False, may_continue=lambda: True))
@@ -675,8 +721,9 @@ class PersonFaceScoringTest(unittest.TestCase):
         changes = [
             lambda: self._sql("UPDATE face SET bbox_x = 11 WHERE id = ?", (self.anna_faces[0],)),
             lambda: self._sql("INSERT INTO app_settings(key, value) VALUES ('cluster_cohesion_threshold', '0.31')"),
-            lambda: self._sql("INSERT INTO person_batch_dismissal(face_id, person_id) VALUES (?, ?)",
-                              (self.single[0], self.anna)),
+            lambda: self._sql(
+                "INSERT INTO person_batch_dismissal(face_id, person_id) VALUES (?, ?)", (self.single[0], self.anna)
+            ),
         ]
         for change in changes:
             change()
@@ -685,8 +732,10 @@ class PersonFaceScoringTest(unittest.TestCase):
                 self._refresh()
             compute.assert_called_once()
         # Another app version or scoring parameter makes the stored scores unusable as well.
-        for patched in (patch.object(score_store, "APP_VERSION", "0.0.0-other"),
-                        patch.object(scoring, "MIN_VOTES", scoring.MIN_VOTES - 1)):
+        for patched in (
+            patch.object(score_store, "APP_VERSION", "0.0.0-other"),
+            patch.object(scoring, "MIN_VOTES", scoring.MIN_VOTES - 1),
+        ):
             self._restart()
             with patched, patch.object(scoring, "_compute", wraps=scoring._compute) as compute:
                 self._refresh()
@@ -741,8 +790,9 @@ class PersonFaceScoringTest(unittest.TestCase):
         told.assert_called_once_with()
         self.assertIsNone(seen["outliers"])
         self.assertEqual(seen["anna"], 3)
-        self.assertEqual((seen["ranked"]["outliers_pending"], seen["ranked"]["items"], seen["ranked"]["total"]),
-                         (True, [], 0))
+        self.assertEqual(
+            (seen["ranked"]["outliers_pending"], seen["ranked"]["items"], seen["ranked"]["total"]), (True, [], 0)
+        )
         self.assertTrue(seen["groups"]["outliers_pending"])
         self.assertFalse(seen["stored"])
         completed = scoring._current_snapshot()
@@ -781,7 +831,9 @@ class PersonFaceScoringTest(unittest.TestCase):
 
         def newer_meanwhile(*args):
             current = scoring._current_snapshot()
-            scoring._snapshot = scoring.replace(current, generation=current.generation + 1, outliers={}, outlier_job=None)
+            scoring._snapshot = scoring.replace(
+                current, generation=current.generation + 1, outliers={}, outlier_job=None
+            )
             return rank(*args)
 
         with patch.object(scoring, "_rank_outliers", side_effect=newer_meanwhile):

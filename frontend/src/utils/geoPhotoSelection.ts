@@ -11,6 +11,17 @@ export interface GeoPhotoSelection {
   import_job_id?: string;
 }
 
-export function hasGeoPhotoSelection(selection?: GeoPhotoSelection): selection is GeoPhotoSelection {
-  return Boolean(selection && (selection.bounds || selection.from_date || selection.to_date || selection.image_ids || selection.album_id || selection.favorites_only || selection.import_job_id));
+export function hasGeoPhotoSelection(
+  selection?: GeoPhotoSelection,
+): selection is GeoPhotoSelection {
+  return Boolean(
+    selection &&
+    (selection.bounds ||
+      selection.from_date ||
+      selection.to_date ||
+      selection.image_ids ||
+      selection.album_id ||
+      selection.favorites_only ||
+      selection.import_job_id),
+  );
 }

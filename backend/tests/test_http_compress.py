@@ -9,7 +9,11 @@ from fastapi.testclient import TestClient
 
 from backend.api.face_review_groups import create_face_review_groups_router
 from backend.services.http_compress import (
-    GZIP_MIN_BYTES, accepts_gzip, encode_json, gzip_etag, json_response,
+    GZIP_MIN_BYTES,
+    accepts_gzip,
+    encode_json,
+    gzip_etag,
+    json_response,
 )
 
 
@@ -51,8 +55,13 @@ class HttpCompressTest(unittest.TestCase):
         for tag in (encoded.etag, gzip_etag(encoded.etag), f"W/{encoded.etag}", f'"other", {encoded.etag}'):
             for accept in (None, "gzip"):
                 response = json_response(
-                    Request({"type": "http", "headers": [(b"if-none-match", tag.encode())]
-                             + ([(b"accept-encoding", accept.encode())] if accept else [])}),
+                    Request(
+                        {
+                            "type": "http",
+                            "headers": [(b"if-none-match", tag.encode())]
+                            + ([(b"accept-encoding", accept.encode())] if accept else []),
+                        }
+                    ),
                     encoded,
                 )
                 self.assertEqual((response.status_code, response.body), (304, b""))
@@ -70,13 +79,21 @@ class FaceReviewGroupFacesTest(unittest.TestCase):
             return key
 
         def faces_for(key):
-            return {"group_key": key, "label": "L", "face_count": len(self.faces), "cluster_count": 60,
-                    "faces": list(self.faces)}
+            return {
+                "group_key": key,
+                "label": "L",
+                "face_count": len(self.faces),
+                "cluster_count": 60,
+                "faces": list(self.faces),
+            }
 
-        app.include_router(create_face_review_groups_router(
-            assignment_snapshot=lambda read: {**read(), "assignment_library_id": "lib"},
-            get_faces_for_review_group=faces_for, normalize_face_review_group=normalize,
-        ))
+        app.include_router(
+            create_face_review_groups_router(
+                assignment_snapshot=lambda read: {**read(), "assignment_library_id": "lib"},
+                get_faces_for_review_group=faces_for,
+                normalize_face_review_group=normalize,
+            )
+        )
         self.client = TestClient(app)
         self.path = "/api/face-review-groups/unknown_person/faces"
 
@@ -85,10 +102,21 @@ class FaceReviewGroupFacesTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers["vary"], "Accept-Encoding")
         self.assertNotIn("x-total-count", response.headers)
-        self.assertEqual(response.content, json.dumps(
-            {"group_key": "unknown_person", "label": "L", "face_count": 60, "cluster_count": 60,
-             "faces": self.faces, "assignment_library_id": "lib"},
-            ensure_ascii=False, separators=(",", ":")).encode())
+        self.assertEqual(
+            response.content,
+            json.dumps(
+                {
+                    "group_key": "unknown_person",
+                    "label": "L",
+                    "face_count": 60,
+                    "cluster_count": 60,
+                    "faces": self.faces,
+                    "assignment_library_id": "lib",
+                },
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode(),
+        )
 
     def test_gzip_decodes_to_identity_body(self):
         plain = self.client.get(self.path, headers={"Accept-Encoding": "identity"})

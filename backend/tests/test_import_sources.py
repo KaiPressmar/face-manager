@@ -30,7 +30,10 @@ from backend.services.photo_identity import file_identity
 from backend.services.pipeline import ImagePreparer, ImportProcessor, ImportResources
 from backend.services.shared_sync_worker import run_request
 from backend.services.source_availability import (
-    SOURCE_WITNESS_LIMIT, VerifiedSourcePhoto, load_photo_source_expectation, probe_photo_source,
+    SOURCE_WITNESS_LIMIT,
+    VerifiedSourcePhoto,
+    load_photo_source_expectation,
+    probe_photo_source,
 )
 from backend.services.source_reconciliation import ObservedFile
 from backend.services.storage import get_image_detail_rows
@@ -53,9 +56,14 @@ class ImportSourcesTest(unittest.TestCase):
         self.publish = Mock()
         self.changed = Mock()
         self.sources = ImportSources(
-            library_lock=RLock(), generation=self.get_generation, is_idle=lambda: True,
-            enqueue=self.enqueue, relocate=self.queue.relocate_source,
-            suffixes={".jpg", ".jpeg", ".png"}, publish=self.publish, changed=self.changed,
+            library_lock=RLock(),
+            generation=self.get_generation,
+            is_idle=lambda: True,
+            enqueue=self.enqueue,
+            relocate=self.queue.relocate_source,
+            suffixes={".jpg", ".jpeg", ".png"},
+            publish=self.publish,
+            changed=self.changed,
         )
         self.source_id = self.sources.register(str(self.root))["id"]
 
@@ -112,8 +120,10 @@ class ImportSourcesTest(unittest.TestCase):
         self.assertEqual(updated["excluded_folders"], [])
         rows, total = list_images_page(all_photos=True, selection=picked)
         self.assertEqual(total, 2)
-        self.assertEqual({row["image_id"]: row["image_path"] for row in rows},
-                         {shared: str(other_file), sibling: str(self.root / "Trips" / "neighbor.jpg")})
+        self.assertEqual(
+            {row["image_id"]: row["image_path"] for row in rows},
+            {shared: str(other_file), sibling: str(self.root / "Trips" / "neighbor.jpg")},
+        )
         self.assertEqual(get_image_detail_rows(private), [])
         self.assertEqual(get_image_detail_rows(shared)[0]["image_path"], str(other_file))
         self.assertEqual(get_album(album_id)["photo_count"], 1)
@@ -174,9 +184,12 @@ class ImportSourcesTest(unittest.TestCase):
         self.sources.schedule(self.source_id, import_new=True)
         result = self.run_next()
         self.assertEqual((result["scanned_files"], result["unavailable_files"]), (1, 0))
-        self.assertEqual(self.enqueue.call_args.kwargs["retry_paths"], [
-            {"path": str(included_photo), "kind": "image_unavailable"},
-        ])
+        self.assertEqual(
+            self.enqueue.call_args.kwargs["retry_paths"],
+            [
+                {"path": str(included_photo), "kind": "image_unavailable"},
+            ],
+        )
         with closing(schema.get_conn()) as conn:
             self.assertEqual(conn.execute("SELECT id FROM image").fetchone()[0], image_id)
             self.assertEqual(conn.execute("SELECT path FROM image_location").fetchone()[0], str(original))
@@ -209,12 +222,19 @@ class ImportSourcesTest(unittest.TestCase):
         with closing(schema.get_conn()) as conn:
             excluded = FolderExclusions.load(conn).at_root(str(nested_root))
         self.assertEqual(ImportProcessor._find_images(nested_root, excluded=excluded), [included_photo])
-        self.assertEqual(ImportProcessor._retry_images(
-            nested_root, [
-                {"path": str(excluded_photo), "kind": "image_unavailable"},
-                {"path": str(nested_root), "kind": "directory_unavailable"},
-            ], Mock(), Event(), excluded=excluded,
-        ), [included_photo])
+        self.assertEqual(
+            ImportProcessor._retry_images(
+                nested_root,
+                [
+                    {"path": str(excluded_photo), "kind": "image_unavailable"},
+                    {"path": str(nested_root), "kind": "directory_unavailable"},
+                ],
+                Mock(),
+                Event(),
+                excluded=excluded,
+            ),
+            [included_photo],
+        )
 
     def test_import_through_symlink_applies_real_sources_exclusion(self):
         excluded_photo = self.root / "Trip" / "blocked.jpg"
@@ -258,19 +278,23 @@ class ImportSourcesTest(unittest.TestCase):
         self.publish.reset_mock(side_effect=True)
         self.publish.side_effect = stop_after_scan
         worker = Thread(target=self.sources._run, daemon=True)
-        with (closing(schema.get_conn()) as writer,
-              patch.object(self.sources, "_scan", wraps=self.sources._scan) as scan,
-              patch.object(self.sources._wake, "wait", side_effect=wait_to_retry),
-              patch.object(import_sources.logger, "exception") as dispatch_error):
+        with (
+            closing(schema.get_conn()) as writer,
+            patch.object(self.sources, "_scan", wraps=self.sources._scan) as scan,
+            patch.object(self.sources._wake, "wait", side_effect=wait_to_retry),
+            patch.object(import_sources.logger, "exception") as dispatch_error,
+        ):
             writer.execute("BEGIN IMMEDIATE")
             worker.start()
             try:
                 self.assertTrue(retry.wait(2), "Dispatch waited too long for the SQLite writer")
-                acquired = self.sources._library_lock.acquire(timeout=.15)
+                acquired = self.sources._library_lock.acquire(timeout=0.15)
                 self.assertTrue(acquired)
                 if acquired:
                     self.sources._library_lock.release()
-                row = writer.execute("SELECT status, last_scan_at FROM import_source WHERE id = ?", (self.source_id,)).fetchone()
+                row = writer.execute(
+                    "SELECT status, last_scan_at FROM import_source WHERE id = ?", (self.source_id,)
+                ).fetchone()
                 self.assertEqual(tuple(row), ("queued", None))
             finally:
                 writer.rollback()
@@ -283,9 +307,11 @@ class ImportSourcesTest(unittest.TestCase):
         self.assertEqual(self.sources.list()[0]["status"], "completed")
 
     def test_scan_dispatch_logs_unexpected_database_errors(self):
-        with (patch.object(self.sources, "_next", side_effect=sqlite3.OperationalError("no such table")),
-              patch.object(self.sources._wake, "wait", side_effect=lambda _: self.sources._stop.set()),
-              self.assertLogs(import_sources.logger, level="ERROR") as errors):
+        with (
+            patch.object(self.sources, "_next", side_effect=sqlite3.OperationalError("no such table")),
+            patch.object(self.sources._wake, "wait", side_effect=lambda _: self.sources._stop.set()),
+            self.assertLogs(import_sources.logger, level="ERROR") as errors,
+        ):
             self.sources._run()
         self.assertIn("Could not dispatch a source scan", errors.output[0])
         self.assertIn("no such table", errors.output[0])
@@ -299,10 +325,14 @@ class ImportSourcesTest(unittest.TestCase):
             self.assertEqual(self.run_next()["status"], "completed")
             with closing(schema.get_conn()) as conn, conn:
                 # When a block device is reattached Linux can assign a new st_dev.
-                conn.execute("UPDATE import_source SET device = ? WHERE id = ?",
-                             (str(self.root.stat().st_dev + 1), self.source_id))
-                conn.execute("UPDATE image_location SET file_device = ? WHERE image_id = ?",
-                             (self.root.stat().st_dev + 1, image_id))
+                conn.execute(
+                    "UPDATE import_source SET device = ? WHERE id = ?",
+                    (str(self.root.stat().st_dev + 1), self.source_id),
+                )
+                conn.execute(
+                    "UPDATE image_location SET file_device = ? WHERE image_id = ?",
+                    (self.root.stat().st_dev + 1, image_id),
+                )
                 expected = load_photo_source_expectation(conn, str(self.root))
             self.assertEqual(expected.mountpoint, mountpoint)
             original = self.root.rename(self.directory / "detached")
@@ -326,10 +356,13 @@ class ImportSourcesTest(unittest.TestCase):
             self.assertEqual(self.run_next()["status"], "completed")
             self.enqueue.assert_not_called()
             with closing(schema.get_conn()) as conn:
-                self.assertEqual(tuple(conn.execute("SELECT id, path FROM image").fetchone()),
-                                 (image_id, str(self.root / "known.jpg")))
-                row = conn.execute("SELECT file_device, file_inode FROM image_location WHERE image_id = ?",
-                                   (image_id,)).fetchone()
+                self.assertEqual(
+                    tuple(conn.execute("SELECT id, path FROM image").fetchone()),
+                    (image_id, str(self.root / "known.jpg")),
+                )
+                row = conn.execute(
+                    "SELECT file_device, file_inode FROM image_location WHERE image_id = ?", (image_id,)
+                ).fetchone()
                 self.assertEqual(tuple(row), file_identity((self.root / "known.jpg").stat())[:2])
 
     def test_lost_nested_bind_mount_blocks_import_after_reopening_database(self):
@@ -377,8 +410,10 @@ class ImportSourcesTest(unittest.TestCase):
         stat = self.root.stat()
         mountpoint = str(self.root)
         with closing(schema.get_conn()) as conn, conn:
-            conn.execute("UPDATE import_source SET device = ?, inode = ?, mountpoint = ? WHERE id = ?",
-                         (str(stat.st_dev + 1), str(stat.st_ino), mountpoint, self.source_id))
+            conn.execute(
+                "UPDATE import_source SET device = ?, inode = ?, mountpoint = ? WHERE id = ?",
+                (str(stat.st_dev + 1), str(stat.st_ino), mountpoint, self.source_id),
+            )
             expected = load_photo_source_expectation(conn, self.root)
 
         with patch("backend.services.source_availability._linux_mountpoints", return_value={mountpoint}):
@@ -438,15 +473,23 @@ class ImportSourcesTest(unittest.TestCase):
             without_evidence = load_photo_source_expectation(conn, self.root, for_monitor=True)
             monitored = load_photo_source_expectation(conn, self.root, for_monitor=True, verified_photo=verified)
             unregistered_evidence = load_photo_source_expectation(
-                conn, self.root, for_monitor=True,
+                conn,
+                self.root,
+                for_monitor=True,
                 verified_photo=VerifiedSourcePhoto(str(unregistered), file_identity(unregistered.stat())),
             )
         self.assertIsNone(unregistered_evidence.verified_photo)
         with patch("backend.services.source_availability._linux_mountpoints", return_value={mountpoint}):
             self.assertFalse(probe_photo_source(self.root, expected=without_evidence).available)
-            request = json.loads(json.dumps({
-                "action": "photo_source_probe", "path": str(self.root), "expected": asdict(monitored),
-            }))
+            request = json.loads(
+                json.dumps(
+                    {
+                        "action": "photo_source_probe",
+                        "path": str(self.root),
+                        "expected": asdict(monitored),
+                    }
+                )
+            )
             result = run_request(request)
             self.assertTrue(result["available"])
             self.assertTrue(result["verified_original"])
@@ -498,7 +541,9 @@ class ImportSourcesTest(unittest.TestCase):
                 (str(root_info.st_dev + 1), str(root_info.st_ino), str(self.root), self.source_id),
             )
             expected = load_photo_source_expectation(conn, self.root, for_monitor=True, verified_photo=verified)
-        with patch("backend.services.source_availability._linux_mountpoints", return_value={str(self.root), str(child)}):
+        with patch(
+            "backend.services.source_availability._linux_mountpoints", return_value={str(self.root), str(child)}
+        ):
             probe = probe_photo_source(self.root, expected=expected)
         self.assertFalse(probe.available)
         self.assertFalse(probe.verified_original)
@@ -515,11 +560,16 @@ class ImportSourcesTest(unittest.TestCase):
         self.assertEqual((result["scanned_files"], result["new_files"], result["new_folders"]), (3, 1, 1))
         self.enqueue.assert_not_called()
         self.sources.schedule(self.source_id, import_new=True)
-        with patch("backend.services.source_reconciliation._read_digest", side_effect=AssertionError("unchanged file was rehashed")):
+        with patch(
+            "backend.services.source_reconciliation._read_digest",
+            side_effect=AssertionError("unchanged file was rehashed"),
+        ):
             result = self.run_next()
         self.assertEqual(result["status"], "completed")
         self.assertEqual(result["new_folders"], 0)
-        self.enqueue.assert_called_once_with(str(self.root), retry_paths=[{"path": str(new), "kind": "image_unavailable"}])
+        self.enqueue.assert_called_once_with(
+            str(self.root), retry_paths=[{"path": str(new), "kind": "image_unavailable"}]
+        )
 
     def test_detect_move_between_subdirectories_with_face_and_album_retained(self):
         original = self.root / "A" / "photo.jpg"
@@ -537,7 +587,9 @@ class ImportSourcesTest(unittest.TestCase):
         self.assertEqual((result["status"], result["relinked_files"], result["unavailable_files"]), ("completed", 1, 0))
         self.changed.assert_called_once()
         with closing(schema.get_conn()) as conn:
-            self.assertEqual(tuple(conn.execute("SELECT image_id,path FROM image_location").fetchone()), (image_id, str(moved)))
+            self.assertEqual(
+                tuple(conn.execute("SELECT image_id,path FROM image_location").fetchone()), (image_id, str(moved))
+            )
             self.assertEqual(conn.execute("SELECT path FROM image WHERE id = ?", (image_id,)).fetchone()[0], str(moved))
             self.assertEqual(conn.execute("SELECT image_id FROM face").fetchone()[0], image_id)
             self.assertEqual(conn.execute("SELECT image_id FROM album_photo").fetchone()[0], image_id)
@@ -549,7 +601,7 @@ class ImportSourcesTest(unittest.TestCase):
         original.rename(moved)
         _, _, size, modified, changed = file_identity(moved.stat())
         with closing(schema.get_conn()) as conn, conn:
-            old, = import_sources._locations(conn, str(self.root))
+            (old,) = import_sources._locations(conn, str(self.root))
             observed = ObservedFile(str(moved), (2**127, 2**63, size, modified, changed), old.digest)
             self.assertTrue(import_sources._move_location(conn, old, observed))
             location = conn.execute(
@@ -586,7 +638,9 @@ class ImportSourcesTest(unittest.TestCase):
         self.root.rename(destination)
         self.sources.relink(self.source_id, str(destination), confirm=False)
         preview = self.run_next()
-        self.assertEqual((preview["status"], preview["folder_path"], preview["relinked_files"]), ("preview_ready", str(self.root), 1))
+        self.assertEqual(
+            (preview["status"], preview["folder_path"], preview["relinked_files"]), ("preview_ready", str(self.root), 1)
+        )
         for import_new in (False, True):
             with self.assertRaisesRegex(ValueError, "Vorschau des neuen Speicherorts"):
                 self.sources.schedule(self.source_id, import_new=import_new)
@@ -595,11 +649,15 @@ class ImportSourcesTest(unittest.TestCase):
             self.sources.relink(self.source_id, str(self.directory / "wrong"), confirm=True)
         self.sources.relink(self.source_id, str(destination), confirm=True)
         result = self.run_next()
-        self.assertEqual((result["status"], result["folder_path"], result["pending_path"]), ("completed", str(destination), None))
+        self.assertEqual(
+            (result["status"], result["folder_path"], result["pending_path"]), ("completed", str(destination), None)
+        )
         self.assertEqual(self.queue.snapshot()["jobs"][0]["id"], job["id"])
         self.assertEqual(self.queue.snapshot()["jobs"][0]["folder_path"], str(destination))
         with closing(schema.get_conn()) as conn:
-            self.assertEqual(conn.execute("SELECT path FROM image_location").fetchone()[0], str(destination / "A" / "photo.jpg"))
+            self.assertEqual(
+                conn.execute("SELECT path FROM image_location").fetchone()[0], str(destination / "A" / "photo.jpg")
+            )
 
     def _wait_for_import_status(self, job_id, status):
         deadline = time.monotonic() + 8
@@ -607,7 +665,7 @@ class ImportSourcesTest(unittest.TestCase):
             job = next(item for item in self.queue.snapshot()["jobs"] if item["id"] == job_id)
             if job["status"] == status:
                 return job
-            time.sleep(.025)
+            time.sleep(0.025)
         self.fail(f"Expected {status!r}, got {job['status']!r}: {job['last_error']}")
 
     def _import_with_missing_model(self):
@@ -653,10 +711,13 @@ class ImportSourcesTest(unittest.TestCase):
         self.assertEqual(owner["folder_path"], str(destination))
         self.assertEqual(owner["pending_face_analysis"], 1)
         with closing(schema.get_conn()) as conn:
-            self.assertEqual(dict(conn.execute("SELECT image_id,path FROM image_location")), {
-                image_id: str(destination / original.name),
-                legacy_id: str(legacy),
-            })
+            self.assertEqual(
+                dict(conn.execute("SELECT image_id,path FROM image_location")),
+                {
+                    image_id: str(destination / original.name),
+                    legacy_id: str(legacy),
+                },
+            )
 
         model = Mock()
         model.detect_and_embed.return_value = []
@@ -768,8 +829,10 @@ class ImportSourcesTest(unittest.TestCase):
         self.sources._scan(*job)
         self.assertEqual(self.sources.list()[0]["status"], "offline")
         result = self.sources.cancel_preview(self.source_id)
-        self.assertEqual((result["status"], result["folder_path"], result["pending_path"], result["error"]),
-                         ("idle", str(self.root), None, None))
+        self.assertEqual(
+            (result["status"], result["folder_path"], result["pending_path"], result["error"]),
+            ("idle", str(self.root), None, None),
+        )
         self.sources.schedule(self.source_id)
         self.assertEqual(self.run_next()["status"], "completed")
         self.assertTrue(original.is_file())
@@ -788,10 +851,14 @@ class ImportSourcesTest(unittest.TestCase):
                     "INSERT INTO image(path,directory,filename,processed_at) VALUES (?,?,?,'processed')",
                     (path, directory, filename),
                 ).lastrowid
-                conn.execute("INSERT INTO image_location(image_id,path,directory,filename) VALUES (?,?,?,?)",
-                             (image_id, path, directory, filename))
-            with (patch.object(import_sources, "os", SimpleNamespace(name="nt", sep="\\")),
-                  patch.object(import_sources, "path_key", lambda path: ntpath.normcase(ntpath.normpath(path)))):
+                conn.execute(
+                    "INSERT INTO image_location(image_id,path,directory,filename) VALUES (?,?,?,?)",
+                    (image_id, path, directory, filename),
+                )
+            with (
+                patch.object(import_sources, "os", SimpleNamespace(name="nt", sep="\\")),
+                patch.object(import_sources, "path_key", lambda path: ntpath.normcase(ntpath.normpath(path))),
+            ):
                 matches = import_sources._locations(conn, r"D:\fotos\übung")
                 self.assertEqual({item.path for item in matches}, set(paths[:2]))
                 matches = import_sources._locations(conn, r"D:\Fotos\kunst")

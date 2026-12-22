@@ -6,10 +6,13 @@
   border: 1px solid var(--theme-control-border, var(--border-strong));
   border-radius: var(--radius-pill, 999px);
   color: var(--text-muted);
-  font-size: .75rem;
+  font-size: 0.75rem;
   font-weight: 600;
   line-height: 1.5;
   white-space: nowrap;
 }
 
-.settings-group__header > .settings-advanced-tag { margin-inline-start: 0; justify-self: start; }
+.settings-group__header > .settings-advanced-tag {
+  margin-inline-start: 0;
+  justify-self: start;
+}

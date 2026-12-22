@@ -55,8 +55,10 @@ def portable_relative_path(value: str) -> tuple[str, ...]:
     parts = value.split("/")
     for part in parts:
         if (
-            part in ("", ".", "..") or part.casefold() == ".fm"
-            or PureWindowsPath(part).is_reserved() or part.endswith((".", " "))
+            part in ("", ".", "..")
+            or part.casefold() == ".fm"
+            or PureWindowsPath(part).is_reserved()
+            or part.endswith((".", " "))
             or any(char in '<>:"|?*' or ord(char) < 32 for char in part)
         ):
             raise ValueError("Invalid relative source path")
@@ -65,8 +67,11 @@ def portable_relative_path(value: str) -> tuple[str, ...]:
 
 def _identity(information: os.stat_result) -> tuple[int, int, int, int, int]:
     return (
-        information.st_dev, information.st_ino, information.st_size,
-        information.st_mtime_ns, information.st_ctime_ns,
+        information.st_dev,
+        information.st_ino,
+        information.st_size,
+        information.st_mtime_ns,
+        information.st_ctime_ns,
     )
 
 
@@ -121,7 +126,10 @@ def _open_source(root: str, parts: tuple[str, ...]):
 
         with os.fdopen(fd, "rb") as source:
             info = os.fstat(source.fileno())
-            if not stat.S_ISREG(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            if (
+                not stat.S_ISREG(info.st_mode)
+                or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            ):
                 raise ValueError("Source contains a redirect or an unsupported file type")
             yield source, info, stat_entry
 
@@ -207,7 +215,9 @@ def _conflict_preview(request: dict) -> dict:
         x1, y1, x2, y2 = box
         if not (0 <= x1 < x2 <= 1 and 0 <= y1 < y2 <= 1):
             raise ValueError("Invalid conflict preview region")
-        crop = original.crop((math.floor(x1 * width), math.floor(y1 * height), math.ceil(x2 * width), math.ceil(y2 * height)))
+        crop = original.crop(
+            (math.floor(x1 * width), math.floor(y1 * height), math.ceil(x2 * width), math.ceil(y2 * height))
+        )
         fields[side] = jpeg(orient_image(crop, orientation), 200)
     return {"status": "ready", "photo_sha256": result["photo_sha256"], "images": fields}
 
@@ -302,13 +312,18 @@ def _job_request(transport: ShareTransport, request: dict) -> dict:
         value = scheduler.get_result(job)
     elif operation == "observe":
         observed = request.get("observation")
-        value = asdict(scheduler.observe(
-            job, request["attempt"], None if observed is None else _observation(observed),
-            server_fresh=request.get("server_fresh") is True,
-        ))
+        value = asdict(
+            scheduler.observe(
+                job,
+                request["attempt"],
+                None if observed is None else _observation(observed),
+                server_fresh=request.get("server_fresh") is True,
+            )
+        )
     elif operation == "expire":
         value = scheduler.expire(
-            job, _observation(request["observation"]),
+            job,
+            _observation(request["observation"]),
             server_fresh=request.get("server_fresh") is True,
             lease_seconds=request.get("lease_seconds", 60),
         )
@@ -332,10 +347,7 @@ def _exchange(transport: ShareTransport, request: dict, manifest: dict) -> dict:
         batch = transport.get_event_batch(request["producer_id"], outgoing["batch"])
         if batch is None:
             return {"status": "unpublished", "manifest": manifest}
-        if (
-            batch["first_sequence"] != first_sequence
-            or _json_digest(batch["events"]) != _json_digest(events)
-        ):
+        if batch["first_sequence"] != first_sequence or _json_digest(batch["events"]) != _json_digest(events):
             raise PublishConflictError("Published event batch differs from the local intent")
         return {"status": "published", "manifest": manifest, "batch": batch, "digest": _json_digest(batch)}
 
@@ -360,7 +372,10 @@ def _exchange(transport: ShareTransport, request: dict, manifest: dict) -> dict:
 
         try:
             batch = transport.append_events(
-                request["producer_id"], outgoing["batch"], outgoing["first_sequence"], outgoing["events"],
+                request["producer_id"],
+                outgoing["batch"],
+                outgoing["first_sequence"],
+                outgoing["events"],
                 verify_publication=verify_publication if guard else None,
             )
         except PublicationDeferred:
@@ -376,8 +391,11 @@ def _exchange(transport: ShareTransport, request: dict, manifest: dict) -> dict:
         batch = transport.get_event_batch(producer, cursor.get(producer, 0) + 1)
         if batch is not None:
             return {
-                "status": "received", "manifest": manifest, "producer": producer,
-                "batch": batch, "digest": _json_digest(batch),
+                "status": "received",
+                "manifest": manifest,
+                "producer": producer,
+                "batch": batch,
+                "digest": _json_digest(batch),
             }
         # A freshly joined device must distinguish an empty stream from missing
         # early history, and established readers periodically check old slots.
@@ -428,18 +446,22 @@ def run_request(request: dict, *, staging_root: Path | None = None) -> dict:
     action = request["action"]
     if action == "photo_source_probe":
         from .source_availability import SourceExpectation, SourceWitness, VerifiedSourcePhoto, probe_photo_source
+
         raw = request["expected"]
         photo = raw.get("verified_photo")
         expected = SourceExpectation(
             tuple(raw["root_identity"]) if raw["root_identity"] is not None else None,
-            raw["mountpoint"], tuple(SourceWitness(**item) for item in raw["witnesses"]),
+            raw["mountpoint"],
+            tuple(SourceWitness(**item) for item in raw["witnesses"]),
             tuple(raw["known_mounts"]),
             VerifiedSourcePhoto(photo["path"], tuple(photo["identity"])) if photo is not None else None,
         )
         result = probe_photo_source(request["path"], expected=expected)
         return {
-            "available": result.available, "root_identity": result.root_identity,
-            "mountpoint": result.mountpoint, "reason": result.reason,
+            "available": result.available,
+            "root_identity": result.root_identity,
+            "mountpoint": result.mountpoint,
+            "reason": result.reason,
             "observed_mounts": result.observed_mounts,
             "verified_original": result.verified_original,
         }

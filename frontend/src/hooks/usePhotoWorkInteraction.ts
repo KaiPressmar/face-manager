@@ -13,7 +13,9 @@ export function usePhotoWorkInteraction(enabled: boolean) {
       window.clearTimeout(timer);
       timer = undefined;
       lastSent = performance.now();
-      void fetch(`${API_BASE}/photo-work/interaction`, { method: "POST", keepalive: true }).catch(() => {});
+      void fetch(`${API_BASE}/photo-work/interaction`, { method: "POST", keepalive: true }).catch(
+        () => {},
+      );
     }
 
     function onInteraction(event: Event) {
@@ -29,7 +31,8 @@ export function usePhotoWorkInteraction(enabled: boolean) {
 
     const events = ["pointerdown", "pointermove", "keydown", "wheel"] as const;
     send();
-    for (const event of events) window.addEventListener(event, onInteraction, { capture: true, passive: true });
+    for (const event of events)
+      window.addEventListener(event, onInteraction, { capture: true, passive: true });
     window.addEventListener("focus", send);
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {

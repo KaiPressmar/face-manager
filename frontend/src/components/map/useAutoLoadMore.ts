@@ -18,16 +18,21 @@ export function useAutoLoadMore(enabled: boolean, onLoadMore: () => void) {
   const sentinel = useRef<HTMLElement | null>(null);
   const callback = useRef(onLoadMore);
   callback.current = onLoadMore;
-  const ref = useCallback((element: HTMLElement | null) => { sentinel.current = element; }, []);
+  const ref = useCallback((element: HTMLElement | null) => {
+    sentinel.current = element;
+  }, []);
   useEffect(() => {
     const element = sentinel.current;
     if (!enabled || !element || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) {
-        observer.disconnect();
-        callback.current();
-      }
-    }, { root: scrollParent(element), rootMargin: "600px 0px" });
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          observer.disconnect();
+          callback.current();
+        }
+      },
+      { root: scrollParent(element), rootMargin: "600px 0px" },
+    );
     observer.observe(element);
     return () => observer.disconnect();
   }, [enabled]);

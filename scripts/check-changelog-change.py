@@ -34,10 +34,7 @@ def classify_pr_body(body: str) -> str:
     user_visible = checked(body, USER_VISIBLE_MARKER)
     internal_only = checked(body, INTERNAL_ONLY_MARKER)
     if user_visible == internal_only:
-        raise ValueError(
-            "Check exactly one PR classification: "
-            f"'{USER_VISIBLE_MARKER}' or '{INTERNAL_ONLY_MARKER}'."
-        )
+        raise ValueError(f"Check exactly one PR classification: '{USER_VISIBLE_MARKER}' or '{INTERNAL_ONLY_MARKER}'.")
     return "user-visible" if user_visible else "internal-only"
 
 
@@ -57,9 +54,7 @@ def requires_classification(path: str) -> bool:
         return True
     if normalized.startswith("packaging/"):
         return True
-    if normalized.startswith("backend/") and not normalized.startswith(
-        "backend/tests/"
-    ):
+    if normalized.startswith("backend/") and not normalized.startswith("backend/tests/"):
         return True
     return False
 
@@ -73,10 +68,7 @@ def validate_coverage(
     if classification != "user-visible" or "CHANGELOG.md" in changed_paths:
         return
     examples = "\n  - ".join(relevant_paths[:10])
-    raise ValueError(
-        "This PR is classified as user-visible but does not update "
-        "CHANGELOG.md:\n  - " + examples
-    )
+    raise ValueError("This PR is classified as user-visible but does not update CHANGELOG.md:\n  - " + examples)
 
 
 def main() -> None:
@@ -97,9 +89,7 @@ def main() -> None:
         text=True,
     )
     changed_paths = {line.strip() for line in result.stdout.splitlines() if line.strip()}
-    relevant_paths = sorted(
-        path for path in changed_paths if requires_classification(path)
-    )
+    relevant_paths = sorted(path for path in changed_paths if requires_classification(path))
     if not relevant_paths:
         print("Pull request has no application or release-workflow changes to classify.")
         return
@@ -124,10 +114,7 @@ def main() -> None:
         raise SystemExit(str(exc)) from exc
 
     if classification == "internal-only":
-        print(
-            "Internal-only PR classification accepted; "
-            "no in-app release note is required."
-        )
+        print("Internal-only PR classification accepted; no in-app release note is required.")
     else:
         print("User-visible PR classification and changelog coverage passed.")
 

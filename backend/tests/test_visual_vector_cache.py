@@ -5,7 +5,10 @@ import numpy as np
 
 from backend.services import visual_vector_cache
 from backend.services.visual_vector_cache import (
-    MatrixTooLarge, VisualVectorCache, build_matrix, rank_matrix,
+    MatrixTooLarge,
+    VisualVectorCache,
+    build_matrix,
+    rank_matrix,
 )
 
 DTYPE = np.dtype("<f2")
@@ -22,8 +25,11 @@ def reference_rank(ids, rows, query, limit, allowed=None, exclude=None):
     """The ranking of ``VisualSearchService._rank_batches``: 256-row batches and a heap."""
     top, counted = [], 0
     for start in range(0, len(ids), 256):
-        batch = [(int(image_id), raw) for image_id, raw in zip(ids[start:start + 256], rows[start:start + 256])
-                 if image_id != exclude and (allowed is None or image_id in allowed)]
+        batch = [
+            (int(image_id), raw)
+            for image_id, raw in zip(ids[start : start + 256], rows[start : start + 256])
+            if image_id != exclude and (allowed is None or image_id in allowed)
+        ]
         if not batch:
             continue
         vectors = np.frombuffer(b"".join(raw for _, raw in batch), dtype=DTYPE).reshape(len(batch), query.size)
@@ -60,7 +66,11 @@ class VectorMatrixRankingTest(unittest.TestCase):
                     with self.subTest(dimensions=dimensions, limit=limit, options=list(options)):
                         expected, counted = reference_rank(ids, raw, query, limit, **options)
                         ranked = rank_matrix(
-                            matrix, query, limit, allowed_ids=options.get("allowed"), exclude_id=options.get("exclude"),
+                            matrix,
+                            query,
+                            limit,
+                            allowed_ids=options.get("allowed"),
+                            exclude_id=options.get("exclude"),
                         )
                         self.assertEqual(ranked.top, expected)
                         self.assertEqual(ranked.counted, counted)
@@ -69,8 +79,8 @@ class VectorMatrixRankingTest(unittest.TestCase):
     def test_unusable_rows_are_marked_and_never_ranked(self):
         rows = unit_rows(6, 16, 3).astype(DTYPE)
         raw = [row.tobytes() for row in rows]
-        raw[1] = None                      # Wrong stored size.
-        raw[2] = (rows[2] * 2).astype(DTYPE).tobytes()    # Not unit length.
+        raw[1] = None  # Wrong stored size.
+        raw[2] = (rows[2] * 2).astype(DTYPE).tobytes()  # Not unit length.
         raw[3] = np.full(16, np.nan, dtype=DTYPE).tobytes()
         matrix = build_matrix(enumerate(raw, start=1), 16, DTYPE)
         self.assertEqual(matrix.valid.tolist(), [True, False, False, False, True, True])
@@ -93,8 +103,12 @@ class VectorMatrixRankingTest(unittest.TestCase):
             build_matrix(enumerate((row.tobytes() for row in raw), start=1), 8, DTYPE, check=lambda: checks.append(1))
         self.assertEqual(len(checks), 2)
         with patch_chunk(2), self.assertRaises(RuntimeError):
-            build_matrix(enumerate((row.tobytes() for row in raw), start=1), 8, DTYPE,
-                         check=lambda: (_ for _ in ()).throw(RuntimeError("stale request")))
+            build_matrix(
+                enumerate((row.tobytes() for row in raw), start=1),
+                8,
+                DTYPE,
+                check=lambda: (_ for _ in ()).throw(RuntimeError("stale request")),
+            )
 
 
 class patch_chunk:

@@ -17,13 +17,13 @@ unabhängigen Reviews gegen den Code überarbeitet (Abschnitt „Review-Ergebnis
 
 ## Begriffe
 
-| Begriff | Bedeutung | Gespeichert |
-| --- | --- | --- |
-| Vorname | Vorname einschließlich Zweitnamen („Anna Maria“). Angezeigt wird nur das erste Wort, der Rufname („Anna“) | `person.first_name` |
-| Nachname | Familienname einschließlich Namenszusatz und Doppelname („von Berg“, „Müller-Schmidt“, „Müller Schmidt“) | `person.last_name` |
-| Spitzname | Wird statt des Vornamens angezeigt („Hanni“, „Oma Gerda“) | `person.nickname` |
-| Vollständiger Name | Eindeutige Kennung der Person, bisher „Name“ | `person.name` (unverändert) |
-| Anzeigename | Kurzer, eindeutiger Name für alle Ansichten | nie, wird berechnet |
+| Begriff            | Bedeutung                                                                                                 | Gespeichert                 |
+| ------------------ | --------------------------------------------------------------------------------------------------------- | --------------------------- |
+| Vorname            | Vorname einschließlich Zweitnamen („Anna Maria“). Angezeigt wird nur das erste Wort, der Rufname („Anna“) | `person.first_name`         |
+| Nachname           | Familienname einschließlich Namenszusatz und Doppelname („von Berg“, „Müller-Schmidt“, „Müller Schmidt“)  | `person.last_name`          |
+| Spitzname          | Wird statt des Vornamens angezeigt („Hanni“, „Oma Gerda“)                                                 | `person.nickname`           |
+| Vollständiger Name | Eindeutige Kennung der Person, bisher „Name“                                                              | `person.name` (unverändert) |
+| Anzeigename        | Kurzer, eindeutiger Name für alle Ansichten                                                               | nie, wird berechnet         |
 
 ## Grundsätze
 
@@ -44,6 +44,7 @@ unabhängigen Reviews gegen den Code überarbeitet (Abschnitt „Review-Ergebnis
    Slack trennt ebenso den änderbaren Anzeigenamen von der stabilen Kennung.
    [Slack Anzeigename](https://slack.com/help/articles/216360827-Change-your-display-name) ·
    [Slack: Erwähnungen über IDs](https://docs.slack.dev/changelog/2017-09-the-one-about-usernames)
+
 3. **Nur so viel Nachname wie nötig.** Ein eindeutiger Vorname steht allein.
    Bei gleichen Vornamen kommt der kürzeste unterscheidende Anfang des Nachnamens
    dazu: „Anna M.“, bei Bedarf „Anna Mü.“.
@@ -69,13 +70,13 @@ unabhängigen Reviews gegen den Code überarbeitet (Abschnitt „Review-Ergebnis
 Neue Spalten in `person`, angelegt nach dem Muster `PRAGMA table_info` und
 `ALTER TABLE ADD COLUMN` in `_initialize_schema`:
 
-| Spalte | Typ | Zweck |
-| --- | --- | --- |
-| `first_name` | `TEXT NULL` | Vorname |
-| `last_name` | `TEXT NULL` | Nachname |
-| `nickname` | `TEXT NULL` | Spitzname |
-| `name_parts_basis` | `TEXT NULL` | Der `name`, aus dem die Teile stammen. Weicht er von `name` ab, werden die Teile neu ermittelt |
-| `name_needs_review` | `INTEGER NOT NULL DEFAULT 0` | Aufteilung war nicht sicher |
+| Spalte              | Typ                          | Zweck                                                                                          |
+| ------------------- | ---------------------------- | ---------------------------------------------------------------------------------------------- |
+| `first_name`        | `TEXT NULL`                  | Vorname                                                                                        |
+| `last_name`         | `TEXT NULL`                  | Nachname                                                                                       |
+| `nickname`          | `TEXT NULL`                  | Spitzname                                                                                      |
+| `name_parts_basis`  | `TEXT NULL`                  | Der `name`, aus dem die Teile stammen. Weicht er von `name` ab, werden die Teile neu ermittelt |
+| `name_needs_review` | `INTEGER NOT NULL DEFAULT 0` | Aufteilung war nicht sicher                                                                    |
 
 - Werte werden bereinigt: NFC, keine Leerzeichen am Rand, keine mehrfachen
   Leerzeichen. Leere Werte werden `NULL`. Höchstens 255 Zeichen je Feld und für
@@ -151,6 +152,7 @@ Die Regeln gelten in dieser Reihenfolge:
 
    Dann wird der ganze Text zum Spitznamen, die übrigen Felder bleiben leer.
    Die Anzeige bleibt wie bisher. Prüfen.
+
 3. **Spitzname in Anführungszeichen:** Aus `Johanna "Hanni" Müller` und
    `Johanna „Hanni“ Müller` wird der Spitzname „Hanni“. Der Rest wird weiter
    aufgeteilt. Sicher.
@@ -196,29 +198,29 @@ Die Regeln gelten in dieser Reihenfolge:
 
 Die Testvektoren liegen in `backend/tests/fixtures/person_name_split_cases.json`:
 
-| Eingabe | Vorname | Nachname | Spitzname | Prüfen |
-| --- | --- | --- | --- | --- |
-| Anna | Anna | – | – | nein |
-| Anna Müller | Anna | Müller | – | nein |
-| anna müller | anna | müller | – | nein |
-| Kai P. | Kai | P. | – | nein |
-| Hans-Peter Müller-Schmidt | Hans-Peter | Müller-Schmidt | – | nein |
-| Anna Maria Müller | Anna Maria | Müller | – | ja |
-| Anna Müller Schmidt | Anna Müller | Schmidt | – | ja |
-| Ludwig van Beethoven | Ludwig | van Beethoven | – | nein |
-| Maria de la Cruz | Maria | de la Cruz | – | nein |
-| Anna De Luca | Anna | De Luca | – | ja |
-| Juan García y López | Juan García y | López | – | ja |
-| Müller, Anna | Anna | Müller | – | ja |
-| Johanna „Hanni“ Müller | Johanna | Müller | Hanni | nein |
-| Dr. Anna Müller | Anna | Müller | – | nein |
-| Frau Müller | – | Müller | Frau Müller | ja |
-| Oma Gerda | Gerda | – | Oma Gerda | ja |
-| Oma | – | – | Oma | ja |
-| Anna Müller (Schule) | Anna | Müller | – | ja |
-| Familie Müller | – | – | Familie Müller | ja |
-| Anna & Tom | – | – | Anna & Tom | ja |
-| Anna 🌸 | – | – | Anna 🌸 | ja |
+| Eingabe                   | Vorname       | Nachname       | Spitzname      | Prüfen |
+| ------------------------- | ------------- | -------------- | -------------- | ------ |
+| Anna                      | Anna          | –              | –              | nein   |
+| Anna Müller               | Anna          | Müller         | –              | nein   |
+| anna müller               | anna          | müller         | –              | nein   |
+| Kai P.                    | Kai           | P.             | –              | nein   |
+| Hans-Peter Müller-Schmidt | Hans-Peter    | Müller-Schmidt | –              | nein   |
+| Anna Maria Müller         | Anna Maria    | Müller         | –              | ja     |
+| Anna Müller Schmidt       | Anna Müller   | Schmidt        | –              | ja     |
+| Ludwig van Beethoven      | Ludwig        | van Beethoven  | –              | nein   |
+| Maria de la Cruz          | Maria         | de la Cruz     | –              | nein   |
+| Anna De Luca              | Anna          | De Luca        | –              | ja     |
+| Juan García y López       | Juan García y | López          | –              | ja     |
+| Müller, Anna              | Anna          | Müller         | –              | ja     |
+| Johanna „Hanni“ Müller    | Johanna       | Müller         | Hanni          | nein   |
+| Dr. Anna Müller           | Anna          | Müller         | –              | nein   |
+| Frau Müller               | –             | Müller         | Frau Müller    | ja     |
+| Oma Gerda                 | Gerda         | –              | Oma Gerda      | ja     |
+| Oma                       | –             | –              | Oma            | ja     |
+| Anna Müller (Schule)      | Anna          | Müller         | –              | ja     |
+| Familie Müller            | –             | –              | Familie Müller | ja     |
+| Anna & Tom                | –             | –              | Anna & Tom     | ja     |
+| Anna 🌸                   | –             | –              | Anna 🌸        | ja     |
 
 Bei allen Beispielen bleibt der vollständige Name die ursprüngliche Eingabe.
 
@@ -284,18 +286,18 @@ Millisekunden.
   jüngere Person (höhere ID) „ (2)“ angehängt. Das Ergebnis ist damit immer
   eindeutig.
 
-| Personen (Vorname Nachname „Spitzname“) | Anzeigenamen |
-| --- | --- |
-| Anna Müller, Tom Schmidt | Anna, Tom |
-| Anna Müller, Anna Schmidt | Anna M., Anna S. |
-| Anna Müller, Anna Maier, Anna Schmidt | Anna Mü., Anna Ma., Anna S. |
-| Anna Müller, Anna | Anna M., Anna |
-| Anna Müller, Anna Müller-Schmidt | Anna Müller, Anna Müller-S. |
-| Anna von Berg, Anna Becker | Anna von Berg, Anna Bec. |
-| Johanna Müller „Anna“, Anna Müller | Anna (Johanna Müller), Anna Müller |
-| Max Mustermann „Mäx“, Max Meyer | Mäx, Max |
-| Anna Müller (vollständiger Name „Anna Müller (Oma)“), Anna Müller | Anna Müller (Oma), Anna Müller |
-| „Oma Gerda“ (nur Spitzname) | Oma Gerda |
+| Personen (Vorname Nachname „Spitzname“)                           | Anzeigenamen                       |
+| ----------------------------------------------------------------- | ---------------------------------- |
+| Anna Müller, Tom Schmidt                                          | Anna, Tom                          |
+| Anna Müller, Anna Schmidt                                         | Anna M., Anna S.                   |
+| Anna Müller, Anna Maier, Anna Schmidt                             | Anna Mü., Anna Ma., Anna S.        |
+| Anna Müller, Anna                                                 | Anna M., Anna                      |
+| Anna Müller, Anna Müller-Schmidt                                  | Anna Müller, Anna Müller-S.        |
+| Anna von Berg, Anna Becker                                        | Anna von Berg, Anna Bec.           |
+| Johanna Müller „Anna“, Anna Müller                                | Anna (Johanna Müller), Anna Müller |
+| Max Mustermann „Mäx“, Max Meyer                                   | Mäx, Max                           |
+| Anna Müller (vollständiger Name „Anna Müller (Oma)“), Anna Müller | Anna Müller (Oma), Anna Müller     |
+| „Oma Gerda“ (nur Spitzname)                                       | Oma Gerda                          |
 
 Zur Zeile „Anna von Berg, Anna Becker“: Die Kerne „Berg“ und „Becker“ teilen
 „Be“, also k = 3. „Ber“ ist nur ein Graphem kürzer als „Berg“, daher erscheint
@@ -314,11 +316,11 @@ Neue Einstellung `filename_person_name_form` in den App-Einstellungen, neben
 `filename_person_joiner` und `filename_person_block_separator`. Sie gilt für
 Liste, Zählung, Vorschau und Umbenennen:
 
-| Wert | Beschriftung | Beispiel für Anna Maria Müller „Anni“ | Rückfall ohne den Teil |
-| --- | --- | --- | --- |
-| `full` (Standard) | Vollständiger Name | Anna Maria Müller | – |
-| `first` | Vorname (Rufname) | Anna | Spitzname, Nachname, vollständiger Name |
-| `nickname` | Spitzname, sonst Vorname | Anni | Vorname, Nachname, vollständiger Name |
+| Wert              | Beschriftung             | Beispiel für Anna Maria Müller „Anni“ | Rückfall ohne den Teil                  |
+| ----------------- | ------------------------ | ------------------------------------- | --------------------------------------- |
+| `full` (Standard) | Vollständiger Name       | Anna Maria Müller                     | –                                       |
+| `first`           | Vorname (Rufname)        | Anna                                  | Spitzname, Nachname, vollständiger Name |
+| `nickname`        | Spitzname, sonst Vorname | Anni                                  | Vorname, Nachname, vollständiger Name   |
 
 - **Standard und bisheriges Verhalten:** `full` ist Standard und benennt exakt
   wie bisher, mit denselben Vorschlägen und derselben Erkennung. Unbekannte
@@ -353,7 +355,7 @@ Standard Wörter wie „Oma“ in „Besuch bei Oma.jpg“ fälschlich als Namen
 und frühere Formen trotzdem verfehlen. Deshalb gilt:
 
 1. **Gespeicherter Block:** Neue Spalte `image_location.person_name_suffix
-   TEXT NULL`. Beim Umbenennen speichert Face Manager in derselben Transaktion
+TEXT NULL`. Beim Umbenennen speichert Face Manager in derselben Transaktion
    wie den neuen Pfad (`_publish_registered_rename`) den exakt angehängten Text
    einschließlich Trennzeichen, etwa `" Anna, Tom"`. Endet der aktuelle
    Dateistamm später genau auf diesen Text und bleibt davor Text übrig, wird
@@ -389,6 +391,7 @@ und frühere Formen trotzdem verfehlen. Deshalb gilt:
    denn Face Manager speichert keine Namenshistorie. Solche Dateien erhalten
    einen zusätzlichen Block, den die Vorschau vor dem Umbenennen zeigt. Nach
    der ersten Umbenennung mit dieser Version greift Regel 1.
+
 3. „Nichts zu tun“ bleibt der Textvergleich `proposed == current`.
 4. Wird der Dateiname außerhalb von Face Manager geändert, passt der
    gespeicherte Block nicht mehr und Regel 2 greift.
@@ -418,22 +421,22 @@ und frühere Formen trotzdem verfehlen. Deshalb gilt:
 
 ## Schnittstellen (Backend)
 
-| Route | Änderung |
-| --- | --- |
-| `GET /api/persons` | Bleibt eine Liste. Je Eintrag zusätzlich `first_name`, `last_name`, `nickname`, `name_needs_review`, `label`. |
-| `POST /api/persons/name-preview` (neu) | Nimmt `person_id` (optional) mit `first_name`, `last_name`, `nickname` und optional `name` an. Liefert ohne Schreibzugriff: `label`, `name_conflict` (`{id, name}` einer anderen Person mit gleichem vollständigem Namen) und `affected` (`[{id, name, label_before, label_after}]`). |
-| `GET/PATCH /api/settings` | Neues Feld `filename_person_name_form` mit `_default` und den erlaubten Werten. Ungültige Werte ergeben 400. |
-| `GET /api/person-directory`, `/{id}` | Einträge mit denselben Feldern einschließlich `label`. Neuer Parameter `needs_review`. |
-| Dateinamen: `/api/image-renames`, `/count`, `/preview`, `/apply` | Nutzen die Namensform und den gespeicherten Block. `detected_person_names` enthält die geschriebenen Formen, neu `detected_person_full_names`. |
-| Suche im Verzeichnis | Jedes Wort der Suche muss als Teilzeichenfolge in Vorname, Nachname, Spitzname oder `name` vorkommen. Groß- und Kleinschreibung sowie Akzente zählen nicht, so wie bisher bei der Teilzeichenfolgensuche. „ller“ findet Müller weiterhin, „an mü“ findet Anna Müller. Neue SQLite-Funktion `person_search_text(first, last, nickname, name)`. |
-| Sortierung im Verzeichnis | Bleibt nach `name` (`person_name_sort_key`), damit die Paginierung in SQL bleibt. Bei fast allen Personen beginnt `name` mit dem Anzeigenamen. Listen im Frontend wie Filterchips und Auswahllisten sortieren nach dem Anzeigenamen. |
-| `PATCH /api/persons/{id}` | Neu: `first_name`, `last_name`, `nickname`, `name_needs_review`, `expected_name` (Pflicht mit Teilen). Ein `name` ist nur dabei, wenn der vollständige Name sich ändern soll. |
-| `PATCH` ohne `name` | Schreibt nur Teile, `name_parts_basis` bleibt gleich. Kein Trigger. Ereignis `clusters` mit `reason: "person_names"`. |
-| `PATCH` mit `name` | Bestehender Weg `rename_person` mit den Guards `expected_target_person_id` und `expected_source_name`. Teile und `name_parts_basis = name` in derselben Transaktion. Ereignis `clusters` wie bisher. |
-| `PATCH` mit kollidierendem `name` | 409 mit `{id, name}` der anderen Person. Der Anwender führt zusammen (bestehender Ablauf) oder ändert den vollständigen Namen, etwa in „Anna Müller (Oma)“. |
-| `PATCH` nur mit `name` (ältere Clients, Tests) | Wie bisher. `sync_person_name_parts` teilt danach neu auf. |
-| Zuordnen per `person_name` (Gruppen, Gesichterstapel, manuelle Gesichter, Prüfziele) | Unverändert. Eine neu angelegte Person wird mit `split_person_name` aufgeteilt. Unsichere Fälle werden zur Prüfung markiert. |
-| Antworten mit `person_name` | Unverändert. Das Frontend übersetzt über den Personenspeicher. |
+| Route                                                                                | Änderung                                                                                                                                                                                                                                                                                                                                      |
+| ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/persons`                                                                   | Bleibt eine Liste. Je Eintrag zusätzlich `first_name`, `last_name`, `nickname`, `name_needs_review`, `label`.                                                                                                                                                                                                                                 |
+| `POST /api/persons/name-preview` (neu)                                               | Nimmt `person_id` (optional) mit `first_name`, `last_name`, `nickname` und optional `name` an. Liefert ohne Schreibzugriff: `label`, `name_conflict` (`{id, name}` einer anderen Person mit gleichem vollständigem Namen) und `affected` (`[{id, name, label_before, label_after}]`).                                                         |
+| `GET/PATCH /api/settings`                                                            | Neues Feld `filename_person_name_form` mit `_default` und den erlaubten Werten. Ungültige Werte ergeben 400.                                                                                                                                                                                                                                  |
+| `GET /api/person-directory`, `/{id}`                                                 | Einträge mit denselben Feldern einschließlich `label`. Neuer Parameter `needs_review`.                                                                                                                                                                                                                                                        |
+| Dateinamen: `/api/image-renames`, `/count`, `/preview`, `/apply`                     | Nutzen die Namensform und den gespeicherten Block. `detected_person_names` enthält die geschriebenen Formen, neu `detected_person_full_names`.                                                                                                                                                                                                |
+| Suche im Verzeichnis                                                                 | Jedes Wort der Suche muss als Teilzeichenfolge in Vorname, Nachname, Spitzname oder `name` vorkommen. Groß- und Kleinschreibung sowie Akzente zählen nicht, so wie bisher bei der Teilzeichenfolgensuche. „ller“ findet Müller weiterhin, „an mü“ findet Anna Müller. Neue SQLite-Funktion `person_search_text(first, last, nickname, name)`. |
+| Sortierung im Verzeichnis                                                            | Bleibt nach `name` (`person_name_sort_key`), damit die Paginierung in SQL bleibt. Bei fast allen Personen beginnt `name` mit dem Anzeigenamen. Listen im Frontend wie Filterchips und Auswahllisten sortieren nach dem Anzeigenamen.                                                                                                          |
+| `PATCH /api/persons/{id}`                                                            | Neu: `first_name`, `last_name`, `nickname`, `name_needs_review`, `expected_name` (Pflicht mit Teilen). Ein `name` ist nur dabei, wenn der vollständige Name sich ändern soll.                                                                                                                                                                 |
+| `PATCH` ohne `name`                                                                  | Schreibt nur Teile, `name_parts_basis` bleibt gleich. Kein Trigger. Ereignis `clusters` mit `reason: "person_names"`.                                                                                                                                                                                                                         |
+| `PATCH` mit `name`                                                                   | Bestehender Weg `rename_person` mit den Guards `expected_target_person_id` und `expected_source_name`. Teile und `name_parts_basis = name` in derselben Transaktion. Ereignis `clusters` wie bisher.                                                                                                                                          |
+| `PATCH` mit kollidierendem `name`                                                    | 409 mit `{id, name}` der anderen Person. Der Anwender führt zusammen (bestehender Ablauf) oder ändert den vollständigen Namen, etwa in „Anna Müller (Oma)“.                                                                                                                                                                                   |
+| `PATCH` nur mit `name` (ältere Clients, Tests)                                       | Wie bisher. `sync_person_name_parts` teilt danach neu auf.                                                                                                                                                                                                                                                                                    |
+| Zuordnen per `person_name` (Gruppen, Gesichterstapel, manuelle Gesichter, Prüfziele) | Unverändert. Eine neu angelegte Person wird mit `split_person_name` aufgeteilt. Unsichere Fälle werden zur Prüfung markiert.                                                                                                                                                                                                                  |
+| Antworten mit `person_name`                                                          | Unverändert. Das Frontend übersetzt über den Personenspeicher.                                                                                                                                                                                                                                                                                |
 
 **Ereignisse:**
 
@@ -545,24 +548,24 @@ und frühere Formen trotzdem verfehlen. Deshalb gilt:
 
 ### Anzeige in allen Ansichten
 
-| Ansicht | Anzeige | Vollständiger Name | Suche und Sortierung |
-| --- | --- | --- | --- |
-| Personenübersicht (`PersonDirectory`) | Anzeigename auf der Karte | Zweite Zeile bei Abweichung. Markierung „Namen prüfen“ | Serversuche über alle Teile, Sortierung entspricht dem Anzeigenamen, Filter „Namen prüfen“ |
-| Profil: Fotos, Prüfhinweise, Korrigieren | Überschrift | Untertitel | – |
-| Filter in Bilder und Dateinamen (`LibraryFilterBar`) | Auswahl- und aktive Chips | `title`. Zugänglicher Name „Personenfilter entfernen: Anna M., Anna Müller“ | `matchesPerson`, `comparePersons`. Der Filterwert bleibt `name` |
-| Gespeicherte Filter | Zusammenfassung mit Anzeigenamen | – | Gespeichert bleibt `name` |
-| Gesichtsmarken (`FaceOverlay`, `ImageGrid`) | Anzeigename | `title`, zugänglicher Name | – |
-| Galerie „Gesichtszuordnungen“ | Anzeigename. Der Zusatz „(Gesicht N)“ bleibt wie bisher für dieselbe Person mehrfach im Foto | `title` | – |
-| Gruppenbaum (`ClusterList`), Gruppenansicht (`ClusterPage`) | Anzeigename | `title` | `matchesPerson`. Gruppiert und aufgeklappt wird weiter über `name` |
-| Auswahllisten (`PersonCombobox`) | Zeile 1: Anzeigename | Zeile 2 grau: vollständiger Name und Spitzname, falls abweichend | `matchesPerson`. Exakter Treffer auf Anzeigename, `name` oder Spitzname zuerst |
-| Vorschläge (`ReviewInbox`), Zuordnungsprüfung, Importprüfung | „Zuordnung zu Anna M.“ | `title` | Stapel weiter über `name` |
-| „Ähnlicher Name“ in der Prüfung | Vollständige Namen, weil es um die Namen selbst geht | – | – |
-| Aktionsverlauf, Archivreparatur | Anzeigename, wenn die Person lokal existiert, sonst der gespeicherte Name | `title` | – |
-| Abgleichsprüfung | Name der Gegenstelle unverändert. Bei verknüpfter lokaler Person deren Anzeigename | – | – |
-| Meldungen und Toasts | Anzeigename | – | – |
-| Karte, Inhalts- und Ähnlichkeitssuche | „Person ‚Anna M.‘“ als Bereich | – | – |
-| Dateinamen umbenennen | Filter mit Anzeigenamen. Liste und Vorschau zeigen die Namen in der gewählten Namensform, also so, wie sie geschrieben werden | Tooltip | – |
-| Einstellungen → Dateinamen | Neue Auswahl „Welcher Name?“ (siehe Dateinamen) | – | – |
+| Ansicht                                                      | Anzeige                                                                                                                       | Vollständiger Name                                                          | Suche und Sortierung                                                                       |
+| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| Personenübersicht (`PersonDirectory`)                        | Anzeigename auf der Karte                                                                                                     | Zweite Zeile bei Abweichung. Markierung „Namen prüfen“                      | Serversuche über alle Teile, Sortierung entspricht dem Anzeigenamen, Filter „Namen prüfen“ |
+| Profil: Fotos, Prüfhinweise, Korrigieren                     | Überschrift                                                                                                                   | Untertitel                                                                  | –                                                                                          |
+| Filter in Bilder und Dateinamen (`LibraryFilterBar`)         | Auswahl- und aktive Chips                                                                                                     | `title`. Zugänglicher Name „Personenfilter entfernen: Anna M., Anna Müller“ | `matchesPerson`, `comparePersons`. Der Filterwert bleibt `name`                            |
+| Gespeicherte Filter                                          | Zusammenfassung mit Anzeigenamen                                                                                              | –                                                                           | Gespeichert bleibt `name`                                                                  |
+| Gesichtsmarken (`FaceOverlay`, `ImageGrid`)                  | Anzeigename                                                                                                                   | `title`, zugänglicher Name                                                  | –                                                                                          |
+| Galerie „Gesichtszuordnungen“                                | Anzeigename. Der Zusatz „(Gesicht N)“ bleibt wie bisher für dieselbe Person mehrfach im Foto                                  | `title`                                                                     | –                                                                                          |
+| Gruppenbaum (`ClusterList`), Gruppenansicht (`ClusterPage`)  | Anzeigename                                                                                                                   | `title`                                                                     | `matchesPerson`. Gruppiert und aufgeklappt wird weiter über `name`                         |
+| Auswahllisten (`PersonCombobox`)                             | Zeile 1: Anzeigename                                                                                                          | Zeile 2 grau: vollständiger Name und Spitzname, falls abweichend            | `matchesPerson`. Exakter Treffer auf Anzeigename, `name` oder Spitzname zuerst             |
+| Vorschläge (`ReviewInbox`), Zuordnungsprüfung, Importprüfung | „Zuordnung zu Anna M.“                                                                                                        | `title`                                                                     | Stapel weiter über `name`                                                                  |
+| „Ähnlicher Name“ in der Prüfung                              | Vollständige Namen, weil es um die Namen selbst geht                                                                          | –                                                                           | –                                                                                          |
+| Aktionsverlauf, Archivreparatur                              | Anzeigename, wenn die Person lokal existiert, sonst der gespeicherte Name                                                     | `title`                                                                     | –                                                                                          |
+| Abgleichsprüfung                                             | Name der Gegenstelle unverändert. Bei verknüpfter lokaler Person deren Anzeigename                                            | –                                                                           | –                                                                                          |
+| Meldungen und Toasts                                         | Anzeigename                                                                                                                   | –                                                                           | –                                                                                          |
+| Karte, Inhalts- und Ähnlichkeitssuche                        | „Person ‚Anna M.‘“ als Bereich                                                                                                | –                                                                           | –                                                                                          |
+| Dateinamen umbenennen                                        | Filter mit Anzeigenamen. Liste und Vorschau zeigen die Namen in der gewählten Namensform, also so, wie sie geschrieben werden | Tooltip                                                                     | –                                                                                          |
+| Einstellungen → Dateinamen                                   | Neue Auswahl „Welcher Name?“ (siehe Dateinamen)                                                                               | –                                                                           | –                                                                                          |
 
 In schmalen Fenstern bleibt die bestehende Kürzung mit Auslassungspunkten als
 Sicherung. Durch die kürzeren Anzeigenamen greift sie seltener.

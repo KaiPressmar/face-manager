@@ -61,7 +61,8 @@ class PersonBatchScaleTest(unittest.TestCase):
             ).lastrowid
             conn.execute(
                 "INSERT INTO face(image_id, cluster_id, embedding, bbox_x, bbox_y, bbox_w, bbox_h)"
-                " VALUES (?, ?, ?, 10, 10, 50, 50)", (image, cluster, vector.tobytes()),
+                " VALUES (?, ?, ?, 10, 10, 50, 50)",
+                (image, cluster, vector.tobytes()),
             )
 
     def _anna_entry(self):
@@ -113,9 +114,13 @@ class PersonBatchScaleTest(unittest.TestCase):
             time.sleep(0.02)
         started = time.monotonic()
         with patch.object(scoring, "_QUERY_CHUNK", 64):
-            self.assertTrue(scoring.refresh_person_face_scores(
-                work.may_start, may_continue=lambda: True, may_progress=work.writes_idle,
-            ))
+            self.assertTrue(
+                scoring.refresh_person_face_scores(
+                    work.may_start,
+                    may_continue=lambda: True,
+                    may_progress=work.writes_idle,
+                )
+            )
         self.assertLess(time.monotonic() - started, 30)
         self.assertFalse(scoring.get_person_batch_suggestions()["pending"])
 
@@ -139,11 +144,14 @@ class MergedHistoryScaleTest(unittest.TestCase):
         with closing(schema.get_conn()) as conn, conn:
             conn.execute("INSERT INTO person(id, name) VALUES (1, 'Anna')")
             conn.execute("INSERT INTO cluster(id, person_id) VALUES (1, 1)")
-            conn.executemany("INSERT INTO image(id, path, directory, filename) VALUES (?, ?, '', ?)",
-                             [(i, f"{i}.jpg", f"{i}.jpg") for i in range(1, total + 1)])
+            conn.executemany(
+                "INSERT INTO image(id, path, directory, filename) VALUES (?, ?, '', ?)",
+                [(i, f"{i}.jpg", f"{i}.jpg") for i in range(1, total + 1)],
+            )
             conn.executemany(
                 "INSERT INTO face(id, image_id, review_status, bbox_x, bbox_y, bbox_w, bbox_h) VALUES (?, ?, 'active', 1, 1, 5, 5)",
-                [(i, i) for i in range(1, total + 1)])
+                [(i, i) for i in range(1, total + 1)],
+            )
         entry = None
         for part in range(self.PARTS):
             first, last = part * self.PART_FACES + 1, (part + 1) * self.PART_FACES
@@ -152,7 +160,9 @@ class MergedHistoryScaleTest(unittest.TestCase):
                 cur.execute("BEGIN IMMEDIATE")
                 started = time.perf_counter()
                 _, entry = history.record_face_action(
-                    cur, list(range(first, last + 1)), "accept_person_batch",
+                    cur,
+                    list(range(first, last + 1)),
+                    "accept_person_batch",
                     lambda: cur.execute("UPDATE face SET cluster_id = 1 WHERE id BETWEEN ? AND ?", (first, last)),
                     continue_entry=entry and entry["id"],
                 )

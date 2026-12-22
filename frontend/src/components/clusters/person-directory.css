@@ -56,7 +56,15 @@
 }
 
 .person-directory > p,
-.person-directory :is(.person-directory__heading, .person-directory__identity, .person-directory__profile-meta, .person-directory__photos, .person-directory__paging) > :is(h1, p) {
+.person-directory
+  :is(
+    .person-directory__heading,
+    .person-directory__identity,
+    .person-directory__profile-meta,
+    .person-directory__photos,
+    .person-directory__paging
+  )
+  > :is(h1, p) {
   margin: 0;
   overflow-wrap: anywhere;
 }
@@ -68,7 +76,7 @@
 .person-directory :is(.person-directory__heading, .person-directory__identity) > h1 {
   font-size: var(--font-title);
   line-height: 1.15;
-  letter-spacing: -.025em;
+  letter-spacing: -0.025em;
 }
 
 .person-directory__profile {
@@ -79,9 +87,11 @@
   border-block-end: 1px solid var(--theme-border);
 }
 
-.person-directory__identity { min-width: 0; }
+.person-directory__identity {
+  min-width: 0;
+}
 .person-directory .person-directory__identity > h1 {
-  font-size: clamp(1.35rem, calc(1.15rem + .8vw), 2rem);
+  font-size: clamp(1.35rem, calc(1.15rem + 0.8vw), 2rem);
 }
 
 .person-directory__profile-meta {
@@ -90,7 +100,7 @@
   align-items: center;
   column-gap: 12px;
   color: var(--theme-text-secondary);
-  font-size: .875rem;
+  font-size: 0.875rem;
 }
 
 .person-directory__manage {
@@ -110,7 +120,9 @@
   color: var(--theme-text);
 }
 
-.person-directory :is(.person-directory__search, .person-directory__paging) :is(.primary-button, .secondary-button) {
+.person-directory
+  :is(.person-directory__search, .person-directory__paging)
+  :is(.primary-button, .secondary-button) {
   min-height: 44px;
   max-inline-size: 100%;
 }
@@ -141,7 +153,7 @@
 }
 
 .person-directory__search label {
-  font-size: .875rem;
+  font-size: 0.875rem;
   color: var(--text-muted);
 }
 
@@ -202,14 +214,16 @@
 }
 
 .person-directory__grid:not(.person-directory__grid--photos) .person-directory__preview-fallback {
-  font-size: .95rem;
+  font-size: 0.95rem;
 }
 
 .person-directory__grid:not(.person-directory__grid--photos) .person-directory__tile > strong {
   align-self: end;
 }
 
-.person-directory__grid:not(.person-directory__grid--photos) .person-directory__tile > span:not(.person-directory__preview) {
+.person-directory__grid:not(.person-directory__grid--photos)
+  .person-directory__tile
+  > span:not(.person-directory__preview) {
   align-self: start;
 }
 
@@ -243,7 +257,9 @@
   background: var(--theme-group);
 }
 
-.person-directory :is(.person-directory__identity, .person-directory__search, .person-directory__paging) :is(button, input):focus-visible,
+.person-directory
+  :is(.person-directory__identity, .person-directory__search, .person-directory__paging)
+  :is(button, input):focus-visible,
 .person-directory__tile:focus-visible {
   outline: 2px solid var(--theme-focus);
   outline-offset: 3px;
@@ -251,7 +267,7 @@
 
 .person-directory__tile > span:not(.person-directory__preview) {
   color: var(--text-muted);
-  font-size: .82rem;
+  font-size: 0.82rem;
 }
 
 .person-directory__grid--photos .person-directory__tile {
@@ -282,14 +298,14 @@
 
 .person-directory__preview-fallback {
   color: var(--text-muted);
-  font-size: clamp(.85rem, 2.7vw, 1.6rem);
+  font-size: clamp(0.85rem, 2.7vw, 1.6rem);
   font-weight: 650;
   padding: 6px;
   text-align: center;
 }
 
 .person-directory__grid--photos .person-directory__preview-fallback {
-  font-size: .85rem;
+  font-size: 0.85rem;
 }
 
 .person-directory__profile .person-directory__preview {
@@ -327,7 +343,9 @@
   color: var(--theme-favorite);
 }
 
-.person-directory__grid--photos > li { position: relative; }
+.person-directory__grid--photos > li {
+  position: relative;
+}
 
 /* Heart at the bottom-right of a photo tile; sibling of the tile button, never nested in it. */
 .person-directory__favorite {
@@ -338,7 +356,7 @@
 
 .person-directory__favorite.favorite-toggle--overlay:not(.favorite-toggle--active) {
   opacity: 0;
-  transition: opacity .18s ease;
+  transition: opacity 0.18s ease;
 }
 
 .person-directory__grid--photos > li:hover .person-directory__favorite,
@@ -347,7 +365,9 @@
 }
 
 @media (hover: none) {
-  .person-directory__favorite.favorite-toggle--overlay:not(.favorite-toggle--active) { opacity: 1; }
+  .person-directory__favorite.favorite-toggle--overlay:not(.favorite-toggle--active) {
+    opacity: 1;
+  }
 }
 
 .person-directory__grid--photos .favorite-toggle__error {
@@ -360,13 +380,15 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .person-directory__favorite.favorite-toggle--overlay:not(.favorite-toggle--active) { transition: none; }
+  .person-directory__favorite.favorite-toggle--overlay:not(.favorite-toggle--active) {
+    transition: none;
+  }
 }
 
 .person-directory__full-name {
   grid-column: 2;
   color: var(--text-muted);
-  font-size: .8rem;
+  font-size: 0.8rem;
   font-weight: 400;
   margin: 0;
 }
@@ -375,7 +397,7 @@
   grid-column: 2;
   justify-self: start;
   color: var(--accent-text, var(--accent));
-  font-size: .72rem;
+  font-size: 0.72rem;
   font-style: normal;
   font-weight: 700;
 }
@@ -387,7 +409,7 @@
   gap: 8px;
   margin: 0 0 12px;
   color: var(--text-muted);
-  font-size: .85rem;
+  font-size: 0.85rem;
 }
 
 /* A portrait keeps its initials underneath until the image has loaded, then fades in over them. */
@@ -523,7 +545,7 @@
 
   .person-directory__profile-meta {
     column-gap: 2px;
-    font-size: .8125rem;
+    font-size: 0.8125rem;
   }
 
   .person-directory__profile-meta :is(.person-directory__manage, .person-directory__show-photos) {

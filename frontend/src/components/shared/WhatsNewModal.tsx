@@ -49,17 +49,16 @@ const WhatsNewModal: React.FC<Props> = ({
     : multiple
       ? "Das ist neu seit deiner letzten Version"
       : `Neu in Face Manager ${latest?.version ?? ""}`.trim();
-  const subtitle =
-    isHistory
-      ? "Alle veröffentlichten Neuerungen im Überblick."
-      : multiple
-        ? `Neuerungen aus ${releases.length} Versionen – keine wird übersprungen.`
-        : latest
-          ? (() => {
-              const releaseDate = formatReleaseDate(latest.date);
-              return releaseDate ? `Veröffentlicht am ${releaseDate}` : null;
-            })()
-          : null;
+  const subtitle = isHistory
+    ? "Alle veröffentlichten Neuerungen im Überblick."
+    : multiple
+      ? `Neuerungen aus ${releases.length} Versionen – keine wird übersprungen.`
+      : latest
+        ? (() => {
+            const releaseDate = formatReleaseDate(latest.date);
+            return releaseDate ? `Veröffentlicht am ${releaseDate}` : null;
+          })()
+        : null;
 
   return (
     <div
@@ -97,7 +96,11 @@ const WhatsNewModal: React.FC<Props> = ({
           {error && (
             <div role="alert">
               <p>{error}</p>
-              {onRetry && <button type="button" className="secondary-button" onClick={onRetry}>Erneut versuchen</button>}
+              {onRetry && (
+                <button type="button" className="secondary-button" onClick={onRetry}>
+                  Erneut versuchen
+                </button>
+              )}
             </div>
           )}
           {!loading && !error && releases.length === 0 && (
@@ -122,9 +125,7 @@ const WhatsNewModal: React.FC<Props> = ({
                 {release.sections.map((section) => (
                   <section className="whats-new-section" key={section.title}>
                     <h4>
-                      <span aria-hidden="true">
-                        {CATEGORY_ICONS[section.title] ?? "•"}
-                      </span>
+                      <span aria-hidden="true">{CATEGORY_ICONS[section.title] ?? "•"}</span>
                       {section.title}
                     </h4>
                     <ul>

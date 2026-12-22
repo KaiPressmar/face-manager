@@ -23,7 +23,9 @@ class RecipeSuggestionHoldOffTest(unittest.TestCase):
         self.started = threading.Event()
         self.addCleanup(self.release.set)
         self.queue = AutoClusterQueue(
-            count_callable=lambda: 5, repair_callable=self._repair, ready_gate=lambda: True,
+            count_callable=lambda: 5,
+            repair_callable=self._repair,
+            ready_gate=lambda: True,
         )
         self.addCleanup(self._join_queue)
         self.scheduler = IdleReclusterScheduler(lambda: False, lambda _reason: None, debounce_seconds=3600)

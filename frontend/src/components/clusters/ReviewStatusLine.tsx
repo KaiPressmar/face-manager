@@ -21,12 +21,18 @@ interface Props {
 export default function ReviewStatusLine({ message, messageId, actions }: Props) {
   const error = message?.kind === "error";
   return (
-    <div className={message ? "review-status-line review-workflow-feedback" : "review-status-line"}
-      data-kind={message?.kind}>
+    <div
+      className={message ? "review-status-line review-workflow-feedback" : "review-status-line"}
+      data-kind={message?.kind}
+    >
       <span id={error ? undefined : messageId} role="status" className="review-status-line__text">
         {!error && message?.text}
       </span>
-      {error && <span id={messageId} role="alert" className="review-status-line__text">{message.text}</span>}
+      {error && (
+        <span id={messageId} role="alert" className="review-status-line__text">
+          {message.text}
+        </span>
+      )}
       {message && actions}
     </div>
   );

@@ -29,7 +29,7 @@
   background: var(--surface-raise, transparent);
   color: var(--text-muted);
   font: inherit;
-  font-size: var(--font-meta, .85em);
+  font-size: var(--font-meta, 0.85em);
   font-weight: 600;
   line-height: 1;
   cursor: pointer;

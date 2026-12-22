@@ -9,7 +9,11 @@ export interface WorkflowFallback {
 }
 
 /** Whether a hint still applies at `now`. Pure, so expiry can be tested without timers. */
-export function isLiveWorkflowFallback(fallback: WorkflowFallback | null, now: number, maxAge = WORKFLOW_FALLBACK_MS) {
+export function isLiveWorkflowFallback(
+  fallback: WorkflowFallback | null,
+  now: number,
+  maxAge = WORKFLOW_FALLBACK_MS,
+) {
   return Boolean(fallback && fallback.ids.length > 0 && now - fallback.at <= maxAge);
 }
 
@@ -17,7 +21,10 @@ export function isLiveWorkflowFallback(fallback: WorkflowFallback | null, now: n
  * The first of `ids` that still exists in `available`, or null. Consumes nothing; the caller clears
  * the hint once it has used it.
  */
-export function continuationIn(fallback: WorkflowFallback | null, available: ReadonlyArray<{ cluster_id: number }>) {
+export function continuationIn(
+  fallback: WorkflowFallback | null,
+  available: ReadonlyArray<{ cluster_id: number }>,
+) {
   if (!fallback) return null;
   const present = new Set(available.map((cluster) => cluster.cluster_id));
   return fallback.ids.find((id) => present.has(id)) ?? null;

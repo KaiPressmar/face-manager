@@ -7,7 +7,8 @@ import { REVIEW_TERMS } from "../shared/reviewTerms";
 import "./review-navigation.css";
 
 /** The review areas the tab bar can open. */
-export type ReviewNavigationTarget = "directory" | "suggestions" | "open" | "assignments" | "people" | "archive";
+export type ReviewNavigationTarget =
+  "directory" | "suggestions" | "open" | "assignments" | "people" | "archive";
 
 /** A tab count: a number, `null` while it is loading, or left out to show no count at all. */
 export type ReviewNavigationCount = number | null;
@@ -27,7 +28,12 @@ interface Props {
 const NARROW_WIDTH = 600;
 
 /** Count placeholder while loading: screen readers hear „wird geladen“, not the glyph (it stays out of the tab name). */
-export const loadingCount = <><b aria-hidden="true">…</b><span className="review-nav-busy">wird geladen</span></>;
+export const loadingCount = (
+  <>
+    <b aria-hidden="true">…</b>
+    <span className="review-nav-busy">wird geladen</span>
+  </>
+);
 
 /** Areas behind „Mehr“: fewer tabs for beginners (#321), the addresses stay the same. */
 type MoreTarget = "assignments" | "people" | "shared";
@@ -36,7 +42,14 @@ type MoreTarget = "assignments" | "people" | "shared";
  * Tab bar of „Gesichter prüfen“ („Prüfbereiche“). Shared by the review page and „Mögliche Fehler“, so
  * every area can be reached from every other one with one click (or two, behind „Mehr“).
  */
-export default function ReviewNavigation({ current, counts, sharedLibraryConfigured, narrow, extra, onSelect }: Props) {
+export default function ReviewNavigation({
+  current,
+  counts,
+  sharedLibraryConfigured,
+  narrow,
+  extra,
+  onSelect,
+}: Props) {
   const navRef = useRef<HTMLElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
   const moreId = useId();
@@ -66,56 +79,100 @@ export default function ReviewNavigation({ current, counts, sharedLibraryConfigu
     const hasCount = counts !== undefined && target in counts;
     const count = counts?.[target as keyof typeof counts];
     const loading = hasCount && count === null;
-    return <button type="button" key={target} data-help-anchor={helpAnchor}
-      aria-current={current === target ? "page" : undefined}
-      aria-busy={loading || undefined} onClick={() => select(target)}>
-      {label}{hasCount && <> {loading ? loadingCount : <b>{formatCount(count ?? 0)}</b>}</>}
-    </button>;
+    return (
+      <button
+        type="button"
+        key={target}
+        data-help-anchor={helpAnchor}
+        aria-current={current === target ? "page" : undefined}
+        aria-busy={loading || undefined}
+        onClick={() => select(target)}
+      >
+        {label}
+        {hasCount && <> {loading ? loadingCount : <b>{formatCount(count ?? 0)}</b>}</>}
+      </button>
+    );
   };
 
   const more: [MoreTarget, ReactNode][] = [
     ["assignments", tab("assignments", REVIEW_TERMS.possibleErrors.label)],
     ["people", tab("people", "Alle Zuordnungen")],
   ];
-  if (sharedLibraryConfigured) more.push(["shared", <a key="shared" aria-current={current === "shared" ? "page" : undefined}
-    href={navigationHash({ page: "review", reviewView: "shared" })} onClick={() => setMoreOpen(false)}>Abgleich prüfen</a>]);
+  if (sharedLibraryConfigured)
+    more.push([
+      "shared",
+      <a
+        key="shared"
+        aria-current={current === "shared" ? "page" : undefined}
+        href={navigationHash({ page: "review", reviewView: "shared" })}
+        onClick={() => setMoreOpen(false)}
+      >
+        Abgleich prüfen
+      </a>,
+    ]);
   // The area shown now stays visible next to „Mehr“, so the reviewer sees where they are. On a phone there is
   // no room for it beside the tabs: „Mehr“ is marked instead and lists it as the current area.
   const currentMore = more.find(([target]) => target === current);
   const shownMore = isNarrow ? undefined : currentMore?.[1];
   const menu = more.filter(([target]) => isNarrow || target !== current).map(([, item]) => item);
-  const moreLabel = isNarrow && currentMore
-    ? `Mehr Prüfbereiche, geöffnet: ${currentMore[0] === "assignments" ? REVIEW_TERMS.possibleErrors.label
-      : currentMore[0] === "people" ? "Alle Zuordnungen" : "Abgleich prüfen"}`
-    : "Mehr Prüfbereiche";
+  const moreLabel =
+    isNarrow && currentMore
+      ? `Mehr Prüfbereiche, geöffnet: ${
+          currentMore[0] === "assignments"
+            ? REVIEW_TERMS.possibleErrors.label
+            : currentMore[0] === "people"
+              ? "Alle Zuordnungen"
+              : "Abgleich prüfen"
+        }`
+      : "Mehr Prüfbereiche";
 
   return (
-    <nav ref={navRef} className="person-review-navigation" data-narrow={isNarrow || undefined} aria-label="Prüfbereiche">
+    <nav
+      ref={navRef}
+      className="person-review-navigation"
+      data-narrow={isNarrow || undefined}
+      aria-label="Prüfbereiche"
+    >
       <div className="person-review-navigation__primary">
         {tab("directory", "Personenverzeichnis")}
         <span className="person-review-navigation__tab">
-          {tab("suggestions", REVIEW_TERMS.suggestions.label, "suggestions")}<GlossaryHint term="suggestions" />
+          {tab("suggestions", REVIEW_TERMS.suggestions.label, "suggestions")}
+          <GlossaryHint term="suggestions" />
         </span>
         {tab("open", "Ohne Namen", "unnamed")}
         <span className="person-review-navigation__tab">
-          {tab("archive", REVIEW_TERMS.archive.label)}<GlossaryHint term="archive" />
+          {tab("archive", REVIEW_TERMS.archive.label)}
+          <GlossaryHint term="archive" />
         </span>
       </div>
-      <div className="person-review-navigation__more"
+      <div
+        className="person-review-navigation__more"
         onKeyDown={(event) => {
           if (event.key !== "Escape" || !moreOpen || event.defaultPrevented) return;
           event.preventDefault();
           setMoreOpen(false);
           moreRef.current?.focus();
-        }}>
+        }}
+      >
         {shownMore}
-        {menu.length > 0 && <button ref={moreRef} type="button" className="person-review-navigation__more-toggle"
-          aria-label={moreLabel} data-current={(isNarrow && currentMore) ? true : undefined}
-          aria-expanded={moreOpen} aria-controls={moreId}
-          onClick={() => setMoreOpen((open) => !open)}>
-          Mehr<span aria-hidden="true" className="person-review-navigation__chevron" />
-        </button>}
-        <div id={moreId} className="person-review-navigation__secondary" hidden={!moreOpen}>{menu}</div>
+        {menu.length > 0 && (
+          <button
+            ref={moreRef}
+            type="button"
+            className="person-review-navigation__more-toggle"
+            aria-label={moreLabel}
+            data-current={isNarrow && currentMore ? true : undefined}
+            aria-expanded={moreOpen}
+            aria-controls={moreId}
+            onClick={() => setMoreOpen((open) => !open)}
+          >
+            Mehr
+            <span aria-hidden="true" className="person-review-navigation__chevron" />
+          </button>
+        )}
+        <div id={moreId} className="person-review-navigation__secondary" hidden={!moreOpen}>
+          {menu}
+        </div>
       </div>
       {extra}
     </nav>

@@ -78,9 +78,12 @@ class ImportDiscoveryTest(unittest.TestCase):
                 found = ImportProcessor._find_images(root, updates.append, threading.Event())
 
             self.assertEqual(found, [available])
-            self.assertEqual([event["issue"] for event in updates if "issue" in event], [
-                {"path": str(unreadable), "kind": "directory_unavailable"},
-            ])
+            self.assertEqual(
+                [event["issue"] for event in updates if "issue" in event],
+                [
+                    {"path": str(unreadable), "kind": "directory_unavailable"},
+                ],
+            )
 
     def test_retry_only_discovers_recorded_files_and_directories_within_source(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -98,8 +101,10 @@ class ImportDiscoveryTest(unittest.TestCase):
             for photo in [restored_photo, retry_photo, other_photo, external_photo, restored_webp, root / "old.heic"]:
                 photo.touch()
             issues = [
-                {"path": str(path), "kind": kind} for path, kind in [
-                    (restored, "directory_unavailable"), (nested, "directory_unavailable"),
+                {"path": str(path), "kind": kind}
+                for path, kind in [
+                    (restored, "directory_unavailable"),
+                    (nested, "directory_unavailable"),
                     (retry_photo, "image_unreadable"),
                     (external_photo, "image_unavailable"),
                 ]
@@ -108,7 +113,11 @@ class ImportDiscoveryTest(unittest.TestCase):
             skipped_paths = []
 
             found = ImportProcessor._retry_images(
-                root, issues, updates.append, threading.Event(), on_unsupported=skipped_paths.append,
+                root,
+                issues,
+                updates.append,
+                threading.Event(),
+                on_unsupported=skipped_paths.append,
             )
 
             self.assertEqual(found, [restored_photo, retry_photo])
@@ -135,9 +144,14 @@ class ImportDiscoveryTest(unittest.TestCase):
                 with self.assertRaises(ImportCancelled):
                     ImportProcessor().process(str(root), progress, cancel_event)
 
-            self.assertEqual(result["unsupported_format_scan"], {
-                "counts": {"webp": 1}, "scope": "folder", "complete": False,
-            })
+            self.assertEqual(
+                result["unsupported_format_scan"],
+                {
+                    "counts": {"webp": 1},
+                    "scope": "folder",
+                    "complete": False,
+                },
+            )
 
 
 class ImportWorkerCountTest(unittest.TestCase):
@@ -174,8 +188,11 @@ class WindowsFilesystemPathTest(unittest.TestCase):
             photo.write_bytes(b"photo")
             original = photo.stat()
             changed = SimpleNamespace(
-                st_dev=original.st_dev, st_ino=original.st_ino, st_size=original.st_size,
-                st_mtime_ns=original.st_mtime_ns, st_ctime_ns=original.st_ctime_ns + 100,
+                st_dev=original.st_dev,
+                st_ino=original.st_ino,
+                st_size=original.st_size,
+                st_mtime_ns=original.st_mtime_ns,
+                st_ctime_ns=original.st_ctime_ns + 100,
             )
             identity = _file_identity(original)
             with (
@@ -215,10 +232,7 @@ class HashedImageIteratorTest(unittest.TestCase):
             Path("third.jpg"),
         ]
 
-        results = [
-            (path.name, future.result())
-            for path, future in ImagePreparer(2).iter_hashed(paths)
-        ]
+        results = [(path.name, future.result()) for path, future in ImagePreparer(2).iter_hashed(paths)]
 
         self.assertEqual(
             results,
@@ -268,7 +282,6 @@ class HashedImageIteratorTest(unittest.TestCase):
                 ("second.jpg", "second.jpg"),
             ],
         )
-
 
     def test_hash_submission_only_recovers_executor_shutdown_errors(self):
         executor = Mock()
@@ -335,8 +348,10 @@ class ParallelImportIntegrationTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             with patch.object(schema, "DB_PATH", str(Path(directory) / "library.sqlite")):
                 schema.init_db(scan_sources=False)
-                with (patch("backend.services.pipeline.get_conn", side_effect=delayed_connection),
-                      ThreadPoolExecutor(max_workers=2) as executor):
+                with (
+                    patch("backend.services.pipeline.get_conn", side_effect=delayed_connection),
+                    ThreadPoolExecutor(max_workers=2) as executor,
+                ):
                     load = executor.submit(resources.get_clusterer)
                     try:
                         self.assertTrue(loading.wait(3))
@@ -360,9 +375,12 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                 Image.new("RGB", (32, 32), color).save(photos / filename)
             resources = ImportResources()
             model = Mock()
-            model.detect_and_embed.return_value = [{
-                "bbox": (4, 4, 20, 20), "embedding": np.eye(1, 512, dtype=np.float32)[0],
-            }]
+            model.detect_and_embed.return_value = [
+                {
+                    "bbox": (4, 4, 20, 20),
+                    "embedding": np.eye(1, 512, dtype=np.float32)[0],
+                }
+            ]
             failed_submit = threading.Event()
 
             class InterruptExecutor(ThreadPoolExecutor):
@@ -386,7 +404,7 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                     job = next(item for item in snapshot["jobs"] if item["id"] == job_id)
                     if job["status"] == status and job_id not in snapshot["active_job_ids"]:
                         return job
-                    time.sleep(.02)
+                    time.sleep(0.02)
                 self.fail(f"Expected {status} for {job_id}, found {snapshot}")
 
             with (
@@ -407,8 +425,13 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                         queue.start()
                         self.assertTrue(failed_submit.wait(5))
                         state = wait_for_status(job_id, expected)
-                        self.assertTrue(any("cannot schedule new futures after shutdown" in entry and
-                                            f"shutdown={interruption == 'shutdown'}" in entry for entry in logs.output))
+                        self.assertTrue(
+                            any(
+                                "cannot schedule new futures after shutdown" in entry
+                                and f"shutdown={interruption == 'shutdown'}" in entry
+                                for entry in logs.output
+                            )
+                        )
                     self.assertIsNone(state["finished_at"])
                     if interruption in {"unexpected", "cancel"}:
                         self.assertIn("Setze den Import fort", state["last_error"])
@@ -417,8 +440,10 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                     self.assertTrue(queue.stop())
 
                     with closing(schema.get_conn()) as conn:
-                        self.assertEqual(conn.execute("SELECT status FROM import_job WHERE id = ?", (job_id,)).fetchone()[0],
-                                         expected)
+                        self.assertEqual(
+                            conn.execute("SELECT status FROM import_job WHERE id = ?", (job_id,)).fetchone()[0],
+                            expected,
+                        )
                         self.assertEqual(conn.execute("SELECT COUNT(*) FROM image").fetchone()[0], 1)
                         self.assertEqual(conn.execute("SELECT COUNT(*) FROM face").fetchone()[0], 1)
 
@@ -439,9 +464,13 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                     with closing(schema.get_conn()) as conn:
                         self.assertEqual(conn.execute("SELECT COUNT(*) FROM image").fetchone()[0], 2)
                         self.assertEqual(conn.execute("SELECT COUNT(*) FROM face").fetchone()[0], 2)
-                        self.assertEqual(conn.execute(
-                            "SELECT COUNT(*) FROM import_photo WHERE job_id = ?", (job_id,),
-                        ).fetchone()[0], 2)
+                        self.assertEqual(
+                            conn.execute(
+                                "SELECT COUNT(*) FROM import_photo WHERE job_id = ?",
+                                (job_id,),
+                            ).fetchone()[0],
+                            2,
+                        )
                 finally:
                     self.assertTrue(queue.stop())
 
@@ -474,7 +503,7 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                     job = next(item for item in snapshot["jobs"] if item["id"] == job_id)
                     if job["status"] == status and job_id not in snapshot["active_job_ids"]:
                         return
-                    time.sleep(.02)
+                    time.sleep(0.02)
                 self.fail(f"Expected {status} for {job_id}, found {snapshot}")
 
             def foreground_can_write(message):
@@ -499,9 +528,12 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                 return real_get_clusterer()
 
             model = Mock()
-            model.detect_and_embed.return_value = [{
-                "bbox": (4, 4, 20, 20), "embedding": np.eye(1, 512, dtype=np.float32)[0],
-            }]
+            model.detect_and_embed.return_value = [
+                {
+                    "bbox": (4, 4, 20, 20),
+                    "embedding": np.eye(1, 512, dtype=np.float32)[0],
+                }
+            ]
             with (
                 patch.object(schema, "DB_PATH", str(root / "library.sqlite")),
                 patch.object(resources, "get_model", return_value=model),
@@ -573,14 +605,15 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                     job = next(item for item in queue.snapshot()["jobs"] if item["id"] == job_id)
                     if job["status"] == status:
                         return
-                    time.sleep(.025)
+                    time.sleep(0.025)
                 self.fail(f"Expected {status} for {job_id}, found {job['status']}")
 
-            with (patch.object(schema, "DB_PATH", str(root / "db.sqlite")),
-                  patch.object(resources, "get_model", return_value=model),
-                  patch("backend.services.source_availability._linux_mountpoints", side_effect=lambda: mounts),
-                  patch("backend.services.pipeline.probe_photo_source_isolated",
-                        side_effect=probe_photo_source)):
+            with (
+                patch.object(schema, "DB_PATH", str(root / "db.sqlite")),
+                patch.object(resources, "get_model", return_value=model),
+                patch("backend.services.source_availability._linux_mountpoints", side_effect=lambda: mounts),
+                patch("backend.services.pipeline.probe_photo_source_isolated", side_effect=probe_photo_source),
+            ):
                 schema.init_db(scan_sources=False)
                 processor = ImportProcessor(resources)
                 processor.process(str(volume), lambda _updates: None, threading.Event())
@@ -630,8 +663,10 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                     wait_for_status(missing_job, "completed")
                     self.assertEqual(model.detect_and_embed.call_count, 2)
                     with closing(schema.get_conn()) as conn:
-                        self.assertEqual(conn.execute("SELECT id FROM image WHERE path = ?",
-                                                      (str(original),)).fetchone()[0], image_id)
+                        self.assertEqual(
+                            conn.execute("SELECT id FROM image WHERE path = ?", (str(original),)).fetchone()[0],
+                            image_id,
+                        )
                         self.assertEqual(conn.execute("SELECT COUNT(*) FROM image").fetchone()[0], 2)
                 finally:
                     self.assertTrue(queue.stop())
@@ -648,19 +683,25 @@ class ParallelImportIntegrationTest(unittest.TestCase):
             model = Mock()
             model.detect_and_embed.return_value = []
             resources = ImportResources()
-            with (patch.object(schema, "DB_PATH", str(root / "db.sqlite")),
-                  patch.object(resources, "get_model", return_value=model)):
+            with (
+                patch.object(schema, "DB_PATH", str(root / "db.sqlite")),
+                patch.object(resources, "get_model", return_value=model),
+            ):
                 schema.init_db(scan_sources=False)
                 processor = ImportProcessor(resources)
                 processor.process(str(volume), lambda _updates: None, threading.Event())
                 with closing(schema.get_conn()) as conn, conn:
-                    conn.execute("UPDATE image_location SET file_device = ? WHERE path = ?",
-                                 (original.stat().st_dev + 1, str(original)))
+                    conn.execute(
+                        "UPDATE image_location SET file_device = ? WHERE path = ?",
+                        (original.stat().st_dev + 1, str(original)),
+                    )
                 Image.new("RGB", (20, 20), "green").save(original)
                 processor.process(str(other), lambda _updates: None, threading.Event())
                 with closing(schema.get_conn()) as conn:
-                    self.assertEqual({row[0] for row in conn.execute("SELECT path FROM image_location")},
-                                     {str(original), str(duplicate)})
+                    self.assertEqual(
+                        {row[0] for row in conn.execute("SELECT path FROM image_location")},
+                        {str(original), str(duplicate)},
+                    )
                     self.assertEqual(conn.execute("SELECT COUNT(*) FROM image").fetchone()[0], 1)
 
     def test_paused_import_releases_worker_and_permit_then_resumes_review(self):
@@ -704,15 +745,17 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                     job = next(item for item in snapshot["jobs"] if item["id"] == job_id)
                     if job["status"] == status and job_id not in snapshot["active_job_ids"]:
                         return job
-                    time.sleep(.02)
+                    time.sleep(0.02)
                 self.fail(f"Expected {status} for {job_id}, found {snapshot}")
 
             model = Mock()
             model.detect_and_embed.side_effect = detect
             resources = ImportResources()
-            with (patch.object(schema, "DB_PATH", str(root / "db.sqlite")),
-                  patch.object(resources, "get_model", return_value=model),
-                  patch("backend.services.pipeline.get_import_worker_count", return_value=1)):
+            with (
+                patch.object(schema, "DB_PATH", str(root / "db.sqlite")),
+                patch.object(resources, "get_model", return_value=model),
+                patch("backend.services.pipeline.get_import_worker_count", return_value=1),
+            ):
                 schema.init_db(scan_sources=False)
                 processor = ImportProcessor(resources, work_slot=work_slot)
                 queue = ImportQueue(processor, max_concurrent_jobs=1, processing_slots=1)
@@ -739,12 +782,20 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                     self.assertEqual(calls, [50, 150, 100])
                     with closing(schema.get_conn()) as conn:
                         self.assertEqual(conn.execute("SELECT COUNT(*) FROM image").fetchone()[0], 3)
-                        self.assertEqual(conn.execute(
-                            "SELECT COUNT(*) FROM import_photo WHERE job_id = ?", (first_id,),
-                        ).fetchone()[0], 2)
-                        self.assertEqual(conn.execute(
-                            "SELECT ready FROM import_review_run WHERE job_id = ?", (first_id,),
-                        ).fetchone()[0], 1)
+                        self.assertEqual(
+                            conn.execute(
+                                "SELECT COUNT(*) FROM import_photo WHERE job_id = ?",
+                                (first_id,),
+                            ).fetchone()[0],
+                            2,
+                        )
+                        self.assertEqual(
+                            conn.execute(
+                                "SELECT ready FROM import_review_run WHERE job_id = ?",
+                                (first_id,),
+                            ).fetchone()[0],
+                            1,
+                        )
                 finally:
                     release.set()
                     self.assertTrue(queue.stop())
@@ -762,7 +813,10 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                 [{"bbox": (60, 60, 30, 30), "embedding": embedding}],
             ]
             resources = ImportResources()
-            with patch.object(schema, "DB_PATH", str(root / "db.sqlite")), patch.object(resources, "get_model", return_value=model):
+            with (
+                patch.object(schema, "DB_PATH", str(root / "db.sqlite")),
+                patch.object(resources, "get_model", return_value=model),
+            ):
                 schema.init_db(scan_sources=False)
                 processor = ImportProcessor(resources)
                 processor.process(str(root), lambda _: None, threading.Event())
@@ -779,7 +833,9 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                 image.save(root / "c.png", pnginfo=metadata)
                 processor.process(str(root), lambda _: None, threading.Event())
                 with closing(schema.get_conn()) as conn:
-                    pairs = conn.execute("SELECT i.visual_hash, f.cluster_id FROM face f JOIN image i ON i.id = f.image_id").fetchall()
+                    pairs = conn.execute(
+                        "SELECT i.visual_hash, f.cluster_id FROM face f JOIN image i ON i.id = f.image_id"
+                    ).fetchall()
                 self.assertEqual(len(pairs), 2)
                 self.assertTrue(pairs[0][0])
                 self.assertEqual(pairs[0][0], pairs[1][0])
@@ -793,7 +849,9 @@ class ParallelImportIntegrationTest(unittest.TestCase):
             shared = Mock()
             shared.available_for.return_value = True
             shared.analyze.return_value = SimpleNamespace(
-                state="reused", faces=[{"bbox": (15, 15, 20, 20), "embedding": embedding}], geometry=(1, 64, 64),
+                state="reused",
+                faces=[{"bbox": (15, 15, 20, 20), "embedding": embedding}],
+                geometry=(1, 64, 64),
             )
             resources = ImportResources()
             slot_state = threading.local()
@@ -818,11 +876,15 @@ class ParallelImportIntegrationTest(unittest.TestCase):
             ):
                 schema.init_db(scan_sources=False)
                 ImportProcessor(resources, shared_analysis=shared, input_slot=input_slot).process(
-                    str(root), lambda _: None, threading.Event(),
+                    str(root),
+                    lambda _: None,
+                    threading.Event(),
                 )
                 decoder.assert_called_once()
                 with closing(schema.get_conn()) as conn:
-                    result = conn.execute("SELECT visual_hash, comparison_quality FROM image JOIN face ON image.id = face.image_id").fetchone()
+                    result = conn.execute(
+                        "SELECT visual_hash, comparison_quality FROM image JOIN face ON image.id = face.image_id"
+                    ).fetchone()
             self.assertTrue(result[0])
             self.assertEqual(result[1], LIMITED_COMPARISON_QUALITY)
             model.return_value.detect_and_embed.assert_not_called()
@@ -850,8 +912,9 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                         "INSERT INTO image(id, path, filename, directory) VALUES (1, ?, 'reference.png', ?)",
                         (str(root / "reference.png"), str(root)),
                     )
-                    conn.execute("INSERT INTO face(image_id, cluster_id, embedding) VALUES (1, 1, ?)",
-                                 (embedding.tobytes(),))
+                    conn.execute(
+                        "INSERT INTO face(image_id, cluster_id, embedding) VALUES (1, 1, ?)", (embedding.tobytes(),)
+                    )
                 self.assertTrue(person_suggestions.refresh_pending_person_suggestions())
                 self.assertEqual(person_suggestions.list_person_suggestions(), [])
 
@@ -875,9 +938,7 @@ class ParallelImportIntegrationTest(unittest.TestCase):
             root = Path(temp_dir)
             photo_dir = root / "photos"
             photo_dir.mkdir()
-            Image.new("RGB", (16, 16), color=(20, 40, 60)).save(
-                photo_dir / "valid.jpg"
-            )
+            Image.new("RGB", (16, 16), color=(20, 40, 60)).save(photo_dir / "valid.jpg")
             (photo_dir / "cache.jpg").write_text("not an image", encoding="utf-8")
             (photo_dir / "other.png").write_bytes(b"not a PNG")
             (photo_dir / "disconnected.jpg").touch()
@@ -918,10 +979,7 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                         threading.Event(),
                     )
                 conn = schema.get_conn()
-                stored_paths = [
-                    row["path"]
-                    for row in conn.execute("SELECT path FROM image").fetchall()
-                ]
+                stored_paths = [row["path"] for row in conn.execute("SELECT path FROM image").fetchall()]
                 conn.close()
 
             self.assertEqual(model.detect_and_embed.call_count, 2)
@@ -1084,7 +1142,9 @@ class ParallelImportIntegrationTest(unittest.TestCase):
             shared = Mock()
             shared.available_for.return_value = True
             shared.analyze.return_value = SimpleNamespace(
-                state="reused", faces=[{"bbox": (1, 2, 10, 12), "embedding": embedding}], geometry=(1, 32, 32),
+                state="reused",
+                faces=[{"bbox": (1, 2, 10, 12), "embedding": embedding}],
+                geometry=(1, 32, 32),
             )
 
             def replace_source_during_index_update(*_args, **_kwargs):
@@ -1117,7 +1177,9 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                 Image.new("RGB", (32, 32), "blue").save(photo)
                 analyzed_hash = ImagePreparer.hash_image(photo).content_hash
                 with self.assertRaisesRegex(ImportFailed, "während des Imports geändert"):
-                    ImportProcessor(resources, shared_analysis=shared).process(str(photos), lambda _: None, threading.Event())
+                    ImportProcessor(resources, shared_analysis=shared).process(
+                        str(photos), lambda _: None, threading.Event()
+                    )
 
                 with closing(schema.get_conn()) as conn:
                     images = conn.execute("SELECT id, content_hash, raw_width FROM image").fetchall()
@@ -1176,7 +1238,10 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                 with patch.object(resources, "get_model", side_effect=FaceModelUnavailable()) as load_model:
                     with self.assertRaises(ImportFaceAnalysisPending):
                         ImportProcessor(resources).process(
-                            str(photos), lambda _progress: None, threading.Event(), import_job_id=job_id,
+                            str(photos),
+                            lambda _progress: None,
+                            threading.Event(),
+                            import_job_id=job_id,
                         )
                 load_model.assert_called_once()
 
@@ -1191,10 +1256,12 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                 self.assertEqual([row["raw_width"] for row in saved], [42, 32])
                 self.assertTrue(all(row["processed_at"] is None and row[4] == row[5] for row in saved))
                 self.assertTrue(storage.get_image_detail_rows(saved[0]["id"])[0]["face_analysis_pending"])
-                self.assertTrue(all(
-                    row["face_analysis_pending"]
-                    for row in image_listing.list_images_page(all_photos=True, import_job_id=job_id)[0]
-                ))
+                self.assertTrue(
+                    all(
+                        row["face_analysis_pending"]
+                        for row in image_listing.list_images_page(all_photos=True, import_job_id=job_id)[0]
+                    )
+                )
 
                 # Another process can reopen this library. A new file in the
                 # folder and changed bytes at the old path are not this job.
@@ -1204,7 +1271,10 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                 with patch.object(resources, "get_model", return_value=model) as restored_model:
                     with self.assertRaises(ImportFaceAnalysisPending):
                         ImportProcessor(resources).process(
-                            str(photos), lambda _progress: None, threading.Event(), import_job_id=job_id,
+                            str(photos),
+                            lambda _progress: None,
+                            threading.Event(),
+                            import_job_id=job_id,
                         )
                     restored_model.assert_not_called()
                 Image.new("RGB", (32, 40), "green").save(two)
@@ -1212,28 +1282,39 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                 with patch.object(resources, "get_model", return_value=model):
                     with self.assertRaises(ImportFaceAnalysisPending):
                         ImportProcessor(resources).process(
-                            str(photos), lambda _progress: None, threading.Event(),
-                            import_job_id=job_id, pending_analysis_only=True,
+                            str(photos),
+                            lambda _progress: None,
+                            threading.Event(),
+                            import_job_id=job_id,
+                            pending_analysis_only=True,
                         )
                     model.detect_and_embed.assert_called_once()
                     with closing(schema.get_conn()) as conn:
                         self.assertEqual(conn.execute("SELECT COUNT(*) FROM image").fetchone()[0], 2)
-                        self.assertEqual(conn.execute("SELECT image_id FROM pending_face_analysis").fetchone()[0], saved[1]["id"])
+                        self.assertEqual(
+                            conn.execute("SELECT image_id FROM pending_face_analysis").fetchone()[0], saved[1]["id"]
+                        )
                     self.assertFalse(storage.get_image_detail_rows(saved[0]["id"])[0]["face_analysis_pending"])
 
                     two.write_bytes(original_two)
                     ImportProcessor(resources).process(
-                        str(photos), lambda _progress: None, threading.Event(),
-                        import_job_id=job_id, pending_analysis_only=True,
+                        str(photos),
+                        lambda _progress: None,
+                        threading.Event(),
+                        import_job_id=job_id,
+                        pending_analysis_only=True,
                     )
 
                 self.assertEqual(model.detect_and_embed.call_count, 2)
                 with closing(schema.get_conn()) as conn:
                     self.assertEqual(conn.execute("SELECT COUNT(*) FROM pending_face_analysis").fetchone()[0], 0)
                     self.assertEqual(
-                        [row[0] for row in conn.execute(
-                            "SELECT id FROM image WHERE processed_at IS NOT NULL ORDER BY filename"
-                        )],
+                        [
+                            row[0]
+                            for row in conn.execute(
+                                "SELECT id FROM image WHERE processed_at IS NOT NULL ORDER BY filename"
+                            )
+                        ],
                         [row["id"] for row in saved],
                     )
 
@@ -1266,9 +1347,7 @@ class ParallelImportIntegrationTest(unittest.TestCase):
             photo_dir = root / "photos"
             photo_dir.mkdir()
             for index in range(3):
-                Image.new("RGB", (32, 32), color=(index * 100, 0, 0)).save(
-                    photo_dir / f"photo-{index}.jpg"
-                )
+                Image.new("RGB", (32, 32), color=(index * 100, 0, 0)).save(photo_dir / f"photo-{index}.jpg")
 
             model = Mock(compute_mode="gpu")
             model.detect_and_embed.return_value = []
@@ -1299,9 +1378,9 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                 )
 
                 conn = schema.get_conn()
-                processed_count = conn.execute(
-                    "SELECT COUNT(*) FROM image WHERE processed_at IS NOT NULL"
-                ).fetchone()[0]
+                processed_count = conn.execute("SELECT COUNT(*) FROM image WHERE processed_at IS NOT NULL").fetchone()[
+                    0
+                ]
                 conn.close()
 
             self.assertEqual(processed_count, 3)
@@ -1346,9 +1425,7 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                 schema.init_db()
                 conn = schema.get_conn()
                 conn.execute("INSERT INTO person(id, name) VALUES (1, 'Anna')")
-                conn.execute(
-                    "INSERT INTO cluster(id, label, person_id) VALUES (7, 'Anna', 1)"
-                )
+                conn.execute("INSERT INTO cluster(id, label, person_id) VALUES (7, 'Anna', 1)")
                 image_id = conn.execute(
                     "INSERT INTO image(path, directory, filename) VALUES (?, ?, ?)",
                     (str(image_path), str(root), image_path.name),
@@ -1447,9 +1524,7 @@ class ParallelImportIntegrationTest(unittest.TestCase):
             photo_dir = root / "photos"
             photo_dir.mkdir()
             for index in range(3):
-                Image.new("RGB", (32, 32), color=(index * 100, 0, 0)).save(
-                    photo_dir / f"photo-{index}.jpg"
-                )
+                Image.new("RGB", (32, 32), color=(index * 100, 0, 0)).save(photo_dir / f"photo-{index}.jpg")
 
             cancel_event = threading.Event()
             model = Mock(compute_mode="gpu")
@@ -1480,9 +1555,9 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                     )
 
                 conn = schema.get_conn()
-                processed_count = conn.execute(
-                    "SELECT COUNT(*) FROM image WHERE processed_at IS NOT NULL"
-                ).fetchone()[0]
+                processed_count = conn.execute("SELECT COUNT(*) FROM image WHERE processed_at IS NOT NULL").fetchone()[
+                    0
+                ]
                 conn.close()
 
             self.assertEqual(processed_count, 1)
@@ -1552,9 +1627,9 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                 self.assertFalse(thread.is_alive())
 
                 conn = schema.get_conn()
-                processed_count = conn.execute(
-                    "SELECT COUNT(*) FROM image WHERE processed_at IS NOT NULL"
-                ).fetchone()[0]
+                processed_count = conn.execute("SELECT COUNT(*) FROM image WHERE processed_at IS NOT NULL").fetchone()[
+                    0
+                ]
                 conn.close()
 
                 self.assertEqual(processed_count, 2)
@@ -1578,9 +1653,7 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                     threading.Event(),
                 )
                 conn = schema.get_conn()
-                resumed_count = conn.execute(
-                    "SELECT COUNT(*) FROM image WHERE processed_at IS NOT NULL"
-                ).fetchone()[0]
+                resumed_count = conn.execute("SELECT COUNT(*) FROM image WHERE processed_at IS NOT NULL").fetchone()[0]
                 conn.close()
 
             self.assertEqual(resumed_count, 2)
@@ -1592,9 +1665,7 @@ class ParallelImportIntegrationTest(unittest.TestCase):
             photo_dir = root / "photos"
             photo_dir.mkdir()
             for index in range(3):
-                Image.new("RGB", (32, 32), color=(index * 100, 0, 0)).save(
-                    photo_dir / f"photo-{index}.jpg"
-                )
+                Image.new("RGB", (32, 32), color=(index * 100, 0, 0)).save(photo_dir / f"photo-{index}.jpg")
             webp = photo_dir / "unsupported.WebP"
             webp.touch()
             (photo_dir / "phone.HEIC").touch()
@@ -1631,9 +1702,14 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                     threading.Event(),
                 )
                 self.assertEqual((result["added_images"], result["known_images"]), (3, 0))
-                self.assertEqual(result["unsupported_format_scan"], {
-                    "counts": {"heic": 1, "webp": 1}, "scope": "folder", "complete": True,
-                })
+                self.assertEqual(
+                    result["unsupported_format_scan"],
+                    {
+                        "counts": {"heic": 1, "webp": 1},
+                        "scope": "folder",
+                        "complete": True,
+                    },
+                )
                 first_inference_count = model.detect_and_embed.call_count
                 result.clear()
                 webp.unlink()
@@ -1643,9 +1719,14 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                     threading.Event(),
                 )
                 self.assertEqual((result["added_images"], result["known_images"]), (0, 3))
-                self.assertEqual(result["unsupported_format_scan"], {
-                    "counts": {"heic": 1}, "scope": "folder", "complete": True,
-                })
+                self.assertEqual(
+                    result["unsupported_format_scan"],
+                    {
+                        "counts": {"heic": 1},
+                        "scope": "folder",
+                        "complete": True,
+                    },
+                )
 
             self.assertEqual(first_inference_count, 3)
             self.assertEqual(model.detect_and_embed.call_count, 3)
@@ -1685,9 +1766,7 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                 )
                 conn = schema.get_conn()
                 image_count = conn.execute("SELECT COUNT(*) FROM image").fetchone()[0]
-                location_count = conn.execute(
-                    "SELECT COUNT(*) FROM image_location"
-                ).fetchone()[0]
+                location_count = conn.execute("SELECT COUNT(*) FROM image_location").fetchone()[0]
                 conn.close()
 
             self.assertEqual(model.detect_and_embed.call_count, 1)
@@ -1735,9 +1814,7 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                 )
                 conn = schema.get_conn()
                 image_count = conn.execute("SELECT COUNT(*) FROM image").fetchone()[0]
-                location_count = conn.execute(
-                    "SELECT COUNT(*) FROM image_location"
-                ).fetchone()[0]
+                location_count = conn.execute("SELECT COUNT(*) FROM image_location").fetchone()[0]
                 conn.close()
 
             self.assertEqual(model.detect_and_embed.call_count, 1)
@@ -1785,14 +1862,9 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                 )
                 conn = schema.get_conn()
                 locations = [
-                    row["path"]
-                    for row in conn.execute(
-                        "SELECT path FROM image_location ORDER BY path"
-                    ).fetchall()
+                    row["path"] for row in conn.execute("SELECT path FROM image_location ORDER BY path").fetchall()
                 ]
-                canonical_path = conn.execute("SELECT path FROM image").fetchone()[
-                    "path"
-                ]
+                canonical_path = conn.execute("SELECT path FROM image").fetchone()["path"]
                 conn.close()
 
             self.assertEqual(model.detect_and_embed.call_count, 1)
@@ -1814,9 +1886,7 @@ class ParallelImportIntegrationTest(unittest.TestCase):
             raw_box = (5, 18, 12, 10)
             resources = Mock()
             model = resources.get_model.return_value
-            model.detect_and_embed.return_value = [
-                {"bbox": upright_box, "embedding": np.zeros(512, dtype=np.float32)}
-            ]
+            model.detect_and_embed.return_value = [{"bbox": upright_box, "embedding": np.zeros(512, dtype=np.float32)}]
             resources.get_clusterer.return_value.add_and_assign.return_value = (np.array([1]), None)
             processor = ImportProcessor(resources)
             with (
@@ -1917,10 +1987,7 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                 )
                 conn = schema.get_conn()
                 locations = [
-                    row["path"]
-                    for row in conn.execute(
-                        "SELECT path FROM image_location ORDER BY path"
-                    ).fetchall()
+                    row["path"] for row in conn.execute("SELECT path FROM image_location ORDER BY path").fetchall()
                 ]
                 conn.close()
 
@@ -1970,9 +2037,7 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                     processor.process(str(photo_dir), lambda _: None, threading.Event())
                 conn = schema.get_conn()
                 hashes = [row[0] for row in conn.execute("SELECT content_hash FROM image")]
-                location_count = conn.execute(
-                    "SELECT COUNT(*) FROM image_location"
-                ).fetchone()[0]
+                location_count = conn.execute("SELECT COUNT(*) FROM image_location").fetchone()[0]
                 conn.close()
 
             self.assertEqual(model.detect_and_embed.call_count, 1)

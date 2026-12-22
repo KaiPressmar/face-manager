@@ -20,7 +20,7 @@
 
 .library-maintenance-dialog > h2 {
   font-size: clamp(1.25rem, 3vw, 1.55rem);
-  letter-spacing: -.025em;
+  letter-spacing: -0.025em;
 }
 
 .library-maintenance-dialog > .settings-actions {

@@ -31,7 +31,14 @@ from urllib.parse import quote
 PROFILE_VERSION = 1
 ACTIVE = "active"
 CLUSTER_BUCKETS = (("1", 1, 1), ("2", 2, 2), ("3", 3, 3), ("4-10", 4, 10), ("11-100", 11, 100), (">100", 101, None))
-SUBGROUP_BUCKETS = (("1", 1, 1), ("2-5", 2, 5), ("6-20", 6, 20), ("21-100", 21, 100), ("101-500", 101, 500), (">500", 501, None))
+SUBGROUP_BUCKETS = (
+    ("1", 1, 1),
+    ("2-5", 2, 5),
+    ("6-20", 6, 20),
+    ("21-100", 21, 100),
+    ("101-500", 101, 500),
+    (">500", 501, None),
+)
 PHOTO_FACE_BUCKETS = (("0", 0, 0), ("1", 1, 1), ("2", 2, 2), ("3", 3, 3), ("4", 4, 4), ("5-8", 5, 8), (">8", 9, None))
 
 
@@ -54,8 +61,12 @@ def quantile(sorted_values, fraction):
 
 def summary(values) -> dict[str, int]:
     ordered = sorted(values)
-    return {"min": ordered[0] if ordered else 0, "median": quantile(ordered, 0.5),
-            "p90": quantile(ordered, 0.9), "max": ordered[-1] if ordered else 0}
+    return {
+        "min": ordered[0] if ordered else 0,
+        "median": quantile(ordered, 0.5),
+        "p90": quantile(ordered, 0.9),
+        "max": ordered[-1] if ordered else 0,
+    }
 
 
 def scalar(conn, sql, default=0):
@@ -84,29 +95,49 @@ def profile(conn) -> dict:
             archived[str(status)] = int(count)
     except sqlite3.OperationalError:
         pass
-    named_faces = scalar(conn, f"""SELECT COUNT(*) FROM face WHERE review_status = '{ACTIVE}'
-                                   AND cluster_id IN ({named_clusters_sql})""")
-    unnamed_active = scalar(conn, f"""SELECT COUNT(*) FROM face WHERE review_status = '{ACTIVE}'
-                                      AND (cluster_id IS NULL OR cluster_id NOT IN ({named_clusters_sql}))""")
-    unnamed_sizes = column(conn, f"""
+    named_faces = scalar(
+        conn,
+        f"""SELECT COUNT(*) FROM face WHERE review_status = '{ACTIVE}'
+                                   AND cluster_id IN ({named_clusters_sql})""",
+    )
+    unnamed_active = scalar(
+        conn,
+        f"""SELECT COUNT(*) FROM face WHERE review_status = '{ACTIVE}'
+                                      AND (cluster_id IS NULL OR cluster_id NOT IN ({named_clusters_sql}))""",
+    )
+    unnamed_sizes = column(
+        conn,
+        f"""
         SELECT COUNT(*) FROM face f JOIN cluster c ON c.id = f.cluster_id
-        WHERE f.review_status = '{ACTIVE}' AND c.person_id IS NULL GROUP BY f.cluster_id""")
-    per_person_clusters = column(conn, """
+        WHERE f.review_status = '{ACTIVE}' AND c.person_id IS NULL GROUP BY f.cluster_id""",
+    )
+    per_person_clusters = column(
+        conn,
+        """
         SELECT COUNT(*) FROM cluster c
         WHERE c.person_id IS NOT NULL AND EXISTS (SELECT 1 FROM face f WHERE f.cluster_id = c.id)
-        GROUP BY c.person_id""")
-    per_person_faces = column(conn, f"""
+        GROUP BY c.person_id""",
+    )
+    per_person_faces = column(
+        conn,
+        f"""
         SELECT COUNT(*) FROM face f JOIN cluster c ON c.id = f.cluster_id
-        WHERE c.person_id IS NOT NULL AND f.review_status = '{ACTIVE}' GROUP BY c.person_id""")
+        WHERE c.person_id IS NOT NULL AND f.review_status = '{ACTIVE}' GROUP BY c.person_id""",
+    )
     photos = scalar(conn, "SELECT COUNT(*) FROM image")
-    faces_per_photo = column(conn, "SELECT COUNT(f.id) FROM image i LEFT JOIN face f ON f.image_id = i.id GROUP BY i.id")
+    faces_per_photo = column(
+        conn, "SELECT COUNT(f.id) FROM image i LEFT JOIN face f ON f.image_id = i.id GROUP BY i.id"
+    )
     # Locations of photos with a named face whose filename has not been renamed by Face Manager yet.
     # The application also requires the file to exist, so this is an estimate (usually a slight upper bound).
-    rename_estimate = scalar(conn, f"""
+    rename_estimate = scalar(
+        conn,
+        f"""
         SELECT COUNT(*) FROM image_location l
         WHERE l.person_name_suffix IS NULL AND EXISTS (
             SELECT 1 FROM face f JOIN cluster c ON c.id = f.cluster_id
-            WHERE f.image_id = l.image_id AND f.review_status = '{ACTIVE}' AND c.person_id IS NOT NULL)""")
+            WHERE f.image_id = l.image_id AND f.review_status = '{ACTIVE}' AND c.person_id IS NOT NULL)""",
+    )
     return {
         "profile_version": PROFILE_VERSION,
         "counts": {
@@ -120,7 +151,9 @@ def profile(conn) -> dict:
             "photos": photos,
             "photos_with_faces": sum(1 for count in faces_per_photo if count),
             "photo_locations": scalar(conn, "SELECT COUNT(*) FROM image_location"),
-            "photos_with_gps": scalar(conn, "SELECT COUNT(*) FROM image WHERE latitude IS NOT NULL AND longitude IS NOT NULL"),
+            "photos_with_gps": scalar(
+                conn, "SELECT COUNT(*) FROM image WHERE latitude IS NOT NULL AND longitude IS NOT NULL"
+            ),
             "photos_with_capture_date": scalar(conn, "SELECT COUNT(*) FROM image WHERE captured_at IS NOT NULL"),
             "manual_faces": scalar(conn, "SELECT COUNT(*) FROM face WHERE is_manual = 1"),
             "rename_candidates_estimate": rename_estimate,
@@ -130,7 +163,10 @@ def profile(conn) -> dict:
         },
         "archived_faces_by_review_status": archived,
         "unnamed_cluster_size_histogram": bucketed(unnamed_sizes, CLUSTER_BUCKETS),
-        "subgroups_per_person": {**summary(per_person_clusters), "histogram": bucketed(per_person_clusters, SUBGROUP_BUCKETS)},
+        "subgroups_per_person": {
+            **summary(per_person_clusters),
+            "histogram": bucketed(per_person_clusters, SUBGROUP_BUCKETS),
+        },
         "named_faces_per_person": summary(per_person_faces),
         "faces_per_photo_histogram": bucketed(faces_per_photo, PHOTO_FACE_BUCKETS),
     }

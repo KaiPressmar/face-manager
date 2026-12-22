@@ -31,9 +31,7 @@ class ProofUnavailable(Exception):
 
 
 def git(*arguments):
-    return subprocess.check_output(
-        ["git", *arguments], text=True, stderr=subprocess.DEVNULL, timeout=5
-    ).strip()
+    return subprocess.check_output(["git", *arguments], text=True, stderr=subprocess.DEVNULL, timeout=5).strip()
 
 
 def api(repository, path, **parameters):
@@ -60,7 +58,8 @@ def matching_release_pr(repository, sha, source):
     if not isinstance(pulls, list) or len(pulls) >= PAGE_SIZE:
         raise ProofUnavailable("the merged pull request list is incomplete")
     matches = [
-        pull for pull in pulls
+        pull
+        for pull in pulls
         if pull["merged_at"]
         and pull["merge_commit_sha"] == sha
         and pull["head"]["sha"] == source
@@ -76,17 +75,17 @@ def matching_release_pr(repository, sha, source):
 
 def latest_pr_ci(repository, source, pull_number):
     response = api(
-        repository, "actions/workflows/ci.yml/runs",
-        branch="develop", event="pull_request", head_sha=source,
+        repository,
+        "actions/workflows/ci.yml/runs",
+        branch="develop",
+        event="pull_request",
+        head_sha=source,
     )
     runs = response["workflow_runs"]
     if response["total_count"] != len(runs):
         raise ProofUnavailable("the matching CI run list is incomplete")
     numbers = [run["run_number"] for run in runs]
-    if (
-        any(type(number) is not int or number < 1 for number in numbers)
-        or len(set(numbers)) != len(runs)
-    ):
+    if any(type(number) is not int or number < 1 for number in numbers) or len(set(numbers)) != len(runs):
         raise ProofUnavailable("CI run ordering is ambiguous")
 
     for run in sorted(runs, key=lambda run: run["run_number"], reverse=True):
@@ -124,14 +123,9 @@ def verify_jobs(repository, run, tree):
         verified[name] = matches[0]
 
     tree_steps = [
-        step for step in verified["Metadata and scripts"]["steps"]
-        if step["name"].startswith(TREE_STEP_PREFIX)
+        step for step in verified["Metadata and scripts"]["steps"] if step["name"].startswith(TREE_STEP_PREFIX)
     ]
-    if (
-        len(tree_steps) != 1
-        or tree_steps[0]["name"] != f"{TREE_STEP_PREFIX}{tree}"
-        or not successful(tree_steps[0])
-    ):
+    if len(tree_steps) != 1 or tree_steps[0]["name"] != f"{TREE_STEP_PREFIX}{tree}" or not successful(tree_steps[0]):
         raise ProofUnavailable("the CI checkout step does not prove the exact main tree")
 
     for name in BROWSER_STEPS:

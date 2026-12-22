@@ -9,7 +9,7 @@ function storageKey(): string {
 
 function storage(): Storage | null {
   try {
-    return typeof window === "undefined" ? null : window.localStorage ?? null;
+    return typeof window === "undefined" ? null : (window.localStorage ?? null);
   } catch {
     return null;
   }
@@ -28,7 +28,10 @@ export function recentPersonIds(): number[] {
 export function rememberPerson(personId: number): void {
   if (!Number.isInteger(personId)) return;
   try {
-    storage()?.setItem(storageKey(), JSON.stringify(pushRecentPersonId(recentPersonIds(), personId)));
+    storage()?.setItem(
+      storageKey(),
+      JSON.stringify(pushRecentPersonId(recentPersonIds(), personId)),
+    );
   } catch {
     // Storage may be full or blocked; the list then simply stays unsorted.
   }

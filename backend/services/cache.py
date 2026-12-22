@@ -359,9 +359,7 @@ class AppCache:
             return 0
         with self._lock:
             self._generation += 1
-            matching_keys = [
-                key for key, entry in self._entries.items() if entry.tags.intersection(wanted)
-            ]
+            matching_keys = [key for key, entry in self._entries.items() if entry.tags.intersection(wanted)]
             for key in matching_keys:
                 entry = self._entries.pop(key)
                 self._total_bytes -= entry.size_bytes
@@ -398,20 +396,14 @@ class AppCache:
 
     def _prune_expired_locked(self, now: float) -> int:
         removed = 0
-        expired = [
-            (key, entry)
-            for key, entry in self._entries.items()
-            if entry.expires_at <= now
-        ]
+        expired = [(key, entry) for key, entry in self._entries.items() if entry.expires_at <= now]
         for key, entry in expired:
             self._delete_key(key, entry, reason="expired")
             removed += 1
         return removed
 
     def _evict_if_needed_locked(self) -> None:
-        while self._entries and (
-            self._total_bytes > self.max_bytes or len(self._entries) > self.max_entries
-        ):
+        while self._entries and (self._total_bytes > self.max_bytes or len(self._entries) > self.max_entries):
             key, entry = max(
                 self._entries.items(),
                 key=lambda item: self._eviction_score(item[1]),
@@ -476,9 +468,7 @@ class AppCache:
 
 
 app_cache = AppCache(
-    default_ttl_seconds=float(
-        os.getenv("FACE_MANAGER_CACHE_TTL_SECONDS", str(DEFAULT_CACHE_TTL_SECONDS))
-    ),
+    default_ttl_seconds=float(os.getenv("FACE_MANAGER_CACHE_TTL_SECONDS", str(DEFAULT_CACHE_TTL_SECONDS))),
     max_bytes=_read_int_env("FACE_MANAGER_CACHE_MAX_BYTES", DEFAULT_CACHE_MAX_BYTES),
     max_entries=_read_int_env("FACE_MANAGER_CACHE_MAX_ENTRIES", DEFAULT_CACHE_MAX_ENTRIES),
     max_entry_bytes=_read_int_env(

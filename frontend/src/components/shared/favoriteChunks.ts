@@ -18,22 +18,32 @@ export async function updateFavoritesChunked(imageIds: number[], favorite: boole
   }
   let confirmed = 0;
   for (let start = 0; start < ids.length; start += FAVORITES_REQUEST_LIMIT) {
-    if (getVerifiedWorkspaceLibraryId() !== libraryId) return { confirmed, unsent: [], changedLibrary: true };
+    if (getVerifiedWorkspaceLibraryId() !== libraryId)
+      return { confirmed, unsent: [], changedLibrary: true };
     const end = start + FAVORITES_REQUEST_LIMIT;
     try {
       confirmed += (await updateFavorites(ids.slice(start, end), favorite, libraryId)).length;
     } catch (error) {
-      if (getVerifiedWorkspaceLibraryId() !== libraryId) return { confirmed, unsent: [], changedLibrary: true };
+      if (getVerifiedWorkspaceLibraryId() !== libraryId)
+        return { confirmed, unsent: [], changedLibrary: true };
       return { confirmed, unsent: ids.slice(end), error };
     }
   }
   return { confirmed, unsent: [], changedLibrary: getVerifiedWorkspaceLibraryId() !== libraryId };
 }
 
-export function favoriteResultMessage(result: Awaited<ReturnType<typeof updateFavoritesChunked>>, total: number) {
+export function favoriteResultMessage(
+  result: Awaited<ReturnType<typeof updateFavoritesChunked>>,
+  total: number,
+) {
   const unconfirmed = total - result.confirmed - result.unsent.length;
   const detail = result.error instanceof Error ? ` ${result.error.message}` : "";
-  const remaining = result.unsent.length ? ` ${countWithLabel(result.unsent.length, "Foto noch offen", "Fotos noch offen")}.` : "";
-  return `${countWithLabel(result.confirmed, "Foto bestätigt", "Fotos bestätigt")}. ${countWithLabel(unconfirmed,
-    "Foto nicht bestätigt", "Fotos nicht bestätigt")}.${remaining}${detail}`;
+  const remaining = result.unsent.length
+    ? ` ${countWithLabel(result.unsent.length, "Foto noch offen", "Fotos noch offen")}.`
+    : "";
+  return `${countWithLabel(result.confirmed, "Foto bestätigt", "Fotos bestätigt")}. ${countWithLabel(
+    unconfirmed,
+    "Foto nicht bestätigt",
+    "Fotos nicht bestätigt",
+  )}.${remaining}${detail}`;
 }

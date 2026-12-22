@@ -59,8 +59,12 @@ class FaceInputs:
     def build(cls, face_ids, hashes, cluster_ids, person_ids) -> "FaceInputs":
         face_ids = np.asarray(face_ids, dtype=np.int64)
         order = np.argsort(face_ids, kind="stable")
-        return cls(face_ids[order], np.asarray(hashes, dtype=np.int64)[order],
-                   np.asarray(cluster_ids, dtype=np.int64)[order], np.asarray(person_ids, dtype=np.int64)[order])
+        return cls(
+            face_ids[order],
+            np.asarray(hashes, dtype=np.int64)[order],
+            np.asarray(cluster_ids, dtype=np.int64)[order],
+            np.asarray(person_ids, dtype=np.int64)[order],
+        )
 
 
 @dataclass(frozen=True)
@@ -91,7 +95,9 @@ def _face_query(conn, *, named: bool) -> str:
     return _FACE_INPUTS.format(
         trust="m.trusted_person_id" if metadata else "NULL",
         rejects="""EXISTS(SELECT 1 FROM face_person_rejection r
-                          WHERE r.face_id = f.id AND r.person_id = c.person_id)""" if metadata else "0",
+                          WHERE r.face_id = f.id AND r.person_id = c.person_id)"""
+        if metadata
+        else "0",
         source=_NAMED_FACES if named else _ALL_FACES,
         join="LEFT JOIN face_assignment_metadata m ON m.face_id = f.id" if metadata else "",
         named="AND c.person_id IS NOT NULL" if named else "",
@@ -146,12 +152,19 @@ def read_suggestion_inputs(conn, epoch: str, generation: int, can_continue=None)
         tuple(sorted(rejections)),
         _table_rows(conn, "face_pair_separation", "first_face_id, second_face_id"),
         _table_rows(conn, "person_batch_dismissal", "face_id, person_id"),
-        _table_rows(conn, "cluster_person_suggestion", "cluster_id, person_id, eligible_face_ids",
-                    "WHERE status = 'dismissed'"),
+        _table_rows(
+            conn, "cluster_person_suggestion", "cluster_id, person_id, eligible_face_ids", "WHERE status = 'dismissed'"
+        ),
     )
     digest.update(repr((settings, decisions)).encode())
     inputs = SuggestionInputs(
-        schema.DB_PATH, epoch, generation, int.from_bytes(digest.digest(), "big"), settings, named, rejections,
+        schema.DB_PATH,
+        epoch,
+        generation,
+        int.from_bytes(digest.digest(), "big"),
+        settings,
+        named,
+        rejections,
         FaceInputs.build(face_ids, hashes, cluster_ids, person_ids),
     )
     _cache = inputs
@@ -178,7 +191,8 @@ def current_named_inputs(conn) -> dict[int, tuple[int, int, int]]:
 def changed_named_faces(published: SuggestionInputs, current: dict) -> dict[int, tuple[tuple | None, tuple | None]]:
     """Named faces that were added, removed or changed: face id -> (published, current)."""
     before = published.named
-    changed = {face_id: (value, current.get(face_id)) for face_id, value in before.items()
-               if current.get(face_id) != value}
+    changed = {
+        face_id: (value, current.get(face_id)) for face_id, value in before.items() if current.get(face_id) != value
+    }
     changed.update((face_id, (None, value)) for face_id, value in current.items() if face_id not in before)
     return changed

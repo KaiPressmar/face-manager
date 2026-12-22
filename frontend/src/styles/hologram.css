@@ -148,9 +148,14 @@
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
 }
 
-.hologram-count-chip:hover:not(:disabled) { filter: brightness(1.15); }
+.hologram-count-chip:hover:not(:disabled) {
+  filter: brightness(1.15);
+}
 
-.hologram-count-chip:disabled { opacity: 0.8; cursor: default; }
+.hologram-count-chip:disabled {
+  opacity: 0.8;
+  cursor: default;
+}
 
 .hologram-count-chip:focus-visible {
   outline: 2px solid var(--media-focus-light);

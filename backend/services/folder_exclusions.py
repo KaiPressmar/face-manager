@@ -12,8 +12,13 @@ def normalize_relative_folder(path: str) -> str:
     """Validate a relative directory without requiring it to exist."""
     relative = path.replace(os.sep, "/")
     parts = relative.split("/")
-    if (not path.strip() or "\0" in path or ntpath.splitdrive(path)[0] or path.startswith("\\")
-            or any(part in {"", ".", ".."} for part in parts)):
+    if (
+        not path.strip()
+        or "\0" in path
+        or ntpath.splitdrive(path)[0]
+        or path.startswith("\\")
+        or any(part in {"", ".", ".."} for part in parts)
+    ):
         raise ValueError("Gib einen Unterordner innerhalb des Bilderordners an, etwa Jahr/Urlaub.")
     if os.name == "nt" and any(part.rstrip(" .") != part or ":" in part for part in parts):
         raise ValueError("Der Unterordner enthält einen ungültigen Windows-Pfad.")
@@ -86,6 +91,8 @@ class FolderExclusions:
 
 def without_excluded_expectations(expectation, excluded):
     """A missing excluded mount or witness must not block included siblings."""
-    return replace(expectation,
-                   known_mounts=tuple(path for path in expectation.known_mounts if not excluded(path)),
-                   witnesses=tuple(witness for witness in expectation.witnesses if not excluded(witness.path)))
+    return replace(
+        expectation,
+        known_mounts=tuple(path for path in expectation.known_mounts if not excluded(path)),
+        witnesses=tuple(witness for witness in expectation.witnesses if not excluded(witness.path)),
+    )

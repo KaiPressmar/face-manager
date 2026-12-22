@@ -225,12 +225,14 @@ class SettingsApiTest(unittest.TestCase):
 
     def test_appearance_accent_is_normalized_and_can_be_reset(self):
         library_id = app.api_get_settings()["library_id"]
-        saved = app.api_update_settings({"ui_theme": "dark", "ui_accent_color": "#00AAFF"},
-                                        expected_library_id=library_id)
+        saved = app.api_update_settings(
+            {"ui_theme": "dark", "ui_accent_color": "#00AAFF"}, expected_library_id=library_id
+        )
         self.assertEqual((saved["ui_theme"], saved["ui_accent_color"]), ("dark", "#00aaff"))
         self.assertEqual(app.api_get_settings()["ui_accent_color"], "#00aaff")
-        self.assertIsNone(app.api_update_settings({"ui_accent_color": None},
-                                                  expected_library_id=library_id)["ui_accent_color"])
+        self.assertIsNone(
+            app.api_update_settings({"ui_accent_color": None}, expected_library_id=library_id)["ui_accent_color"]
+        )
 
     def test_appearance_rejects_invalid_accent_and_rolls_back_theme(self):
         initial = app.api_get_settings()
@@ -239,8 +241,9 @@ class SettingsApiTest(unittest.TestCase):
                 app.api_update_settings({"ui_theme": "dark", "ui_accent_color": value})
             self.assertEqual(raised.exception.status_code, 400)
         after = app.api_get_settings()
-        self.assertEqual((after["ui_theme"], after["ui_accent_color"]),
-                         (initial["ui_theme"], initial["ui_accent_color"]))
+        self.assertEqual(
+            (after["ui_theme"], after["ui_accent_color"]), (initial["ui_theme"], initial["ui_accent_color"])
+        )
 
     def test_update_settings_rejects_invalid_threshold(self):
         with self.assertRaises(HTTPException) as raised:
@@ -420,9 +423,11 @@ class SettingsApiTest(unittest.TestCase):
         import_queue.snapshot.return_value = {"running_count": 0, "queued_count": 0}
         mkstemp.return_value = (12, "/tmp/import.sqlite")
 
-        with patch.object(app.Path, "write_bytes") as write_bytes, patch.object(
-            app.Path, "exists", return_value=False
-        ), patch.object(app.Path, "unlink"):
+        with (
+            patch.object(app.Path, "write_bytes") as write_bytes,
+            patch.object(app.Path, "exists", return_value=False),
+            patch.object(app.Path, "unlink"),
+        ):
             result = app.api_import_database(b"sqlite")
 
         write_bytes.assert_called_once_with(b"sqlite")
@@ -462,8 +467,14 @@ class SettingsAtomicityTest(unittest.TestCase):
             patch("backend.error_logging.set_runtime_file_log_level") as runtime_level,
             self.assertRaises(HTTPException) as raised,
         ):
-            app.api_update_settings({"filename_person_joiner": "-", "file_log_level": "debug",
-                                     "ui_theme": "dark", "automatic_update_checks": "invalid"})
+            app.api_update_settings(
+                {
+                    "filename_person_joiner": "-",
+                    "file_log_level": "debug",
+                    "ui_theme": "dark",
+                    "automatic_update_checks": "invalid",
+                }
+            )
         self.assertEqual(raised.exception.status_code, 400)
         self.assertEqual(self.values(), {})
         invalidate.assert_not_called()
@@ -486,20 +497,35 @@ class SettingsAtomicityTest(unittest.TestCase):
 
     def test_runtime_and_cache_observe_committed_settings(self):
         observed = []
-        expected = {"filename_person_joiner": "-", "file_log_level": "DEBUG",
-                    "ui_theme": "dark", "automatic_update_checks": "0"}
+        expected = {
+            "filename_person_joiner": "-",
+            "file_log_level": "DEBUG",
+            "ui_theme": "dark",
+            "automatic_update_checks": "0",
+        }
         with (
-            patch.object(storage, "invalidate_query_cache_tags", side_effect=lambda *tags: observed.append((tags, self.values()))),
-            patch("backend.error_logging.set_runtime_file_log_level", side_effect=lambda level: observed.append((level, self.values()))),
+            patch.object(
+                storage, "invalidate_query_cache_tags", side_effect=lambda *tags: observed.append((tags, self.values()))
+            ),
+            patch(
+                "backend.error_logging.set_runtime_file_log_level",
+                side_effect=lambda level: observed.append((level, self.values())),
+            ),
         ):
-            result = app.api_update_settings({"filename_person_joiner": "-", "file_log_level": "debug",
-                                              "ui_theme": "dark", "automatic_update_checks": False})
+            result = app.api_update_settings(
+                {
+                    "filename_person_joiner": "-",
+                    "file_log_level": "debug",
+                    "ui_theme": "dark",
+                    "automatic_update_checks": False,
+                }
+            )
         self.assertEqual(self.values(), expected)
         self.assertEqual(observed, [(("settings", "renames"), expected), ("DEBUG", expected)])
         self.assertEqual(result["ui_theme"], "dark")
         self.assertFalse(result["automatic_update_checks"])
 
     def test_profile_and_legacy_threshold_preserve_strictness_precedence(self):
-        result = app.api_update_settings({"cluster_distance_threshold": .5, "clustering_strictness": .4})
-        self.assertAlmostEqual(result["cluster_distance_threshold"], .6)
-        self.assertAlmostEqual(float(self.values()["cluster_distance_threshold"]), .6)
+        result = app.api_update_settings({"cluster_distance_threshold": 0.5, "clustering_strictness": 0.4})
+        self.assertAlmostEqual(result["cluster_distance_threshold"], 0.6)
+        self.assertAlmostEqual(float(self.values()["cluster_distance_threshold"]), 0.6)

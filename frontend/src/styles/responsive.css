@@ -13,10 +13,21 @@
     border-bottom: 1px solid var(--border);
   }
 
-  .sidebar__header { gap: 8px; }
-  .sidebar__brand-mark { width: 28px; height: 28px; flex-basis: 28px; }
-  .sidebar__title { font-size: 16px; }
-  .sidebar__brand-meta, .sidebar__section-label { display: none; }
+  .sidebar__header {
+    gap: 8px;
+  }
+  .sidebar__brand-mark {
+    width: 28px;
+    height: 28px;
+    flex-basis: 28px;
+  }
+  .sidebar__title {
+    font-size: 16px;
+  }
+  .sidebar__brand-meta,
+  .sidebar__section-label {
+    display: none;
+  }
   .sidebar__nav {
     display: flex;
     flex-direction: row;
@@ -34,11 +45,23 @@
     padding: 9px 11px;
     margin: 0;
   }
-  .sidebar__nav .neon-card strong { font-size: 12px; }
-  .sidebar__nav .neon-card small { display: none; }
-  .app-main { min-height: 0; }
-  .topbar { flex: 0 0 52px; min-height: 52px; height: 52px; }
-  .topbar__actions { width: 100%; }
+  .sidebar__nav .neon-card strong {
+    font-size: 12px;
+  }
+  .sidebar__nav .neon-card small {
+    display: none;
+  }
+  .app-main {
+    min-height: 0;
+  }
+  .topbar {
+    flex: 0 0 52px;
+    min-height: 52px;
+    height: 52px;
+  }
+  .topbar__actions {
+    width: 100%;
+  }
 }
 
 /* Short windows (landscape phones, 200 % zoom on a laptop): the page itself never scrolls, only the inner
@@ -46,26 +69,55 @@
    more specific than the width-based compact rules in workflow.css and workspace-history.css. */
 @media (max-height: 500px) {
   /* 32 px still leaves every control well above the 24 px minimum target size (WCAG 2.5.8). */
-  :root:root .app-shell { --control-min-height: 32px; }
+  :root:root .app-shell {
+    --control-min-height: 32px;
+  }
 
-  :root:root .app-shell .workflow-sidebar { gap: 0; padding: 3px 8px; }
-  :root:root .app-shell .workflow-sidebar .sidebar__nav { padding-block: 0; }
+  :root:root .app-shell .workflow-sidebar {
+    gap: 0;
+    padding: 3px 8px;
+  }
+  :root:root .app-shell .workflow-sidebar .sidebar__nav {
+    padding-block: 0;
+  }
   :root:root .app-shell .workflow-sidebar .sidebar__nav .neon-card,
   :root:root .app-shell .workflow-sidebar .sidebar__nav .workflow-sidebar__more {
     min-height: 34px;
     padding-block: 3px;
   }
 
-  :root:root .app-shell .workspace-header > .topbar { min-height: 36px; padding-block: 0; }
-  :root:root .app-shell .workspace-location { padding-block: 0; }
+  :root:root .app-shell .workspace-header > .topbar {
+    min-height: 36px;
+    padding-block: 0;
+  }
+  :root:root .app-shell .workspace-location {
+    padding-block: 0;
+  }
   :root:root .app-shell .workspace-history button,
-  :root:root .app-shell :is(.topbar-import-button, .activity-center__trigger, .theme-toggle, .topbar-theme__trigger) {
+  :root:root
+    .app-shell
+    :is(.topbar-import-button, .activity-center__trigger, .theme-toggle, .topbar-theme__trigger) {
     min-height: 34px;
   }
 
-  :root:root .app-shell .page-content { padding-block: 4px; }
-  :root:root .app-shell .people-page-heading { gap: 12px; margin-bottom: 4px; }
-  :root:root .app-shell .people-page-heading h1 { font-size: 20px; margin: 0; }
-  :root:root .app-shell .people-page-heading button { min-height: 32px; padding-block: 3px; }
-  :root:root .app-shell .filter-bar { gap: 4px; margin-bottom: 4px; padding-block: 2px; }
+  :root:root .app-shell .page-content {
+    padding-block: 4px;
+  }
+  :root:root .app-shell .people-page-heading {
+    gap: 12px;
+    margin-bottom: 4px;
+  }
+  :root:root .app-shell .people-page-heading h1 {
+    font-size: 20px;
+    margin: 0;
+  }
+  :root:root .app-shell .people-page-heading button {
+    min-height: 32px;
+    padding-block: 3px;
+  }
+  :root:root .app-shell .filter-bar {
+    gap: 4px;
+    margin-bottom: 4px;
+    padding-block: 2px;
+  }
 }

@@ -32,11 +32,19 @@ class LinuxBundleTest(unittest.TestCase):
         self.write(f"{bundle.PREFIX}/vendor/onnxruntime_ep_openvino/provider.so", "")
         for name, filename in bundle.REQUIRED_THIRD_PARTY_LICENSES:
             self.write(f"{bundle.THIRD_PARTY_DIR}/{name}-1.0/{filename}", "license")
-        self.write(bundle.DESKTOP_FILE, "[Desktop Entry]\nName=Face Manager\nIcon=face-manager\nStartupWMClass=face-manager\n")
+        self.write(
+            bundle.DESKTOP_FILE, "[Desktop Entry]\nName=Face Manager\nIcon=face-manager\nStartupWMClass=face-manager\n"
+        )
         shutil.copyfile(bundle.DESKTOP_ICON_SOURCE, self.package / bundle.DESKTOP_ICON)
-        changelog = patch.object(bundle, "load_changelog", return_value={"releases": [
-            {"version": "1.2.3", "date": "2026-03-20", "sections": []},
-        ]})
+        changelog = patch.object(
+            bundle,
+            "load_changelog",
+            return_value={
+                "releases": [
+                    {"version": "1.2.3", "date": "2026-03-20", "sections": []},
+                ]
+            },
+        )
         self.addCleanup(changelog.stop)
         changelog.start()
         bundle.metainfo(self.package, "1.2.3")
@@ -56,20 +64,32 @@ class LinuxBundleTest(unittest.TestCase):
         path.write_text(content, encoding="utf-8")
 
     def write_target(self, target):
-        self.write(bundle.MANIFEST, json.dumps({
-            "format": bundle.MANIFEST_FORMAT, "version": "1.2.3", "target": target.label,
-            "python_abi": target.python_abi, "distributions": target.distributions,
-        }))
+        self.write(
+            bundle.MANIFEST,
+            json.dumps(
+                {
+                    "format": bundle.MANIFEST_FORMAT,
+                    "version": "1.2.3",
+                    "target": target.label,
+                    "python_abi": target.python_abi,
+                    "distributions": target.distributions,
+                }
+            ),
+        )
         for name, version in target.distributions.items():
             self.write(f"{bundle.PREFIX}/vendor/{name.replace('-', '_')}-{version}.dist-info/METADATA", "")
         self.write(target.onnxruntime_extension, "")
-        self.write("DEBIAN/control", "Package: face-manager\nVersion: 1.2.3\nArchitecture: amd64\n"
-                   "Maintainer: Test <test@example.com>\nDescription: Face Manager package inspection fixture\n"
-                   f"Depends: {', '.join(target.runtime_dependencies)}\n")
+        self.write(
+            "DEBIAN/control",
+            "Package: face-manager\nVersion: 1.2.3\nArchitecture: amd64\n"
+            "Maintainer: Test <test@example.com>\nDescription: Face Manager package inspection fixture\n"
+            f"Depends: {', '.join(target.runtime_dependencies)}\n",
+        )
 
     def check_package(self):
-        build = subprocess.run(["dpkg-deb", "--build", "--root-owner-group", self.package, self.artifact],
-                               capture_output=True, text=True)
+        build = subprocess.run(
+            ["dpkg-deb", "--build", "--root-owner-group", self.package, self.artifact], capture_output=True, text=True
+        )
         self.assertEqual(build.returncode, 0, build.stderr)
         bundle.check(self.artifact, "1.2.3")
 
@@ -119,16 +139,21 @@ class LinuxBundleTest(unittest.TestCase):
 
     def test_package_rejects_an_appstream_icon_mismatch(self):
         path = self.package / bundle.APPSTREAM_FILE
-        path.write_text(path.read_text(encoding="utf-8").replace(
-            '<icon type="stock">face-manager</icon>', '<icon type="stock">other</icon>',
-        ), encoding="utf-8")
+        path.write_text(
+            path.read_text(encoding="utf-8").replace(
+                '<icon type="stock">face-manager</icon>',
+                '<icon type="stock">other</icon>',
+            ),
+            encoding="utf-8",
+        )
         with self.assertRaisesRegex(SystemExit, "AppStream metainfo does not match"):
             self.check_package()
 
     def test_package_rejects_an_appstream_release_mismatch(self):
         path = self.package / bundle.APPSTREAM_FILE
-        path.write_text(path.read_text(encoding="utf-8").replace('version="1.2.3"', 'version="1.2.4"'),
-                        encoding="utf-8")
+        path.write_text(
+            path.read_text(encoding="utf-8").replace('version="1.2.3"', 'version="1.2.4"'), encoding="utf-8"
+        )
         with self.assertRaisesRegex(SystemExit, "AppStream release does not match"):
             self.check_package()
 

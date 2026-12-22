@@ -7,7 +7,6 @@ import json
 import math
 import os
 from pathlib import Path
-import runpy
 import sqlite3
 import struct
 import subprocess
@@ -55,13 +54,18 @@ def seed_library(data_dir):
                    VALUES (?, ?, 8, 8, 40, 40, ?, 'active', ?, ?)""",
                 (face_id, face_id, 1 if face_id == 1 else 2, vector, CANONICAL_EMBEDDING_SPACE),
             )
-        db.execute("INSERT INTO face_assignment_metadata(face_id, provenance, trusted_person_id) VALUES (1, 'manual', 1)")
+        db.execute(
+            "INSERT INTO face_assignment_metadata(face_id, provenance, trusted_person_id) VALUES (1, 'manual', 1)"
+        )
         db.execute("INSERT INTO face_person_rejection(face_id, person_id) VALUES (3, 1)")
         db.execute("INSERT INTO face_pair_separation(first_face_id, second_face_id) VALUES (3, 4)")
-        db.executemany("INSERT OR REPLACE INTO app_settings(key, value) VALUES (?, ?)", [
-            ("clustering_recipe", f"{CLUSTERING_RECIPE_VERSION - 1}:current"),
-            ("automatic_update_checks", "0"),
-        ])
+        db.executemany(
+            "INSERT OR REPLACE INTO app_settings(key, value) VALUES (?, ?)",
+            [
+                ("clustering_recipe", f"{CLUSTERING_RECIPE_VERSION - 1}:current"),
+                ("automatic_update_checks", "0"),
+            ],
+        )
         version = db.execute("PRAGMA user_version").fetchone()[0]
     print(f"Synthetic older library seeded (schema {version}).", flush=True)
 
@@ -84,8 +88,9 @@ def api(base, path, payload=None):
     if payload is None:
         request = Request(f"{base}/api/{path}")
     else:
-        request = Request(f"{base}/api/{path}", json.dumps(payload).encode(),
-                          headers={"Content-Type": "application/json"})
+        request = Request(
+            f"{base}/api/{path}", json.dumps(payload).encode(), headers={"Content-Type": "application/json"}
+        )
     with LOOPBACK.open(request, timeout=8) as response:
         return json.load(response)
 
@@ -127,18 +132,23 @@ def verify_library(data_dir, phase):
             (TESTED_FACE,),
         ).fetchall()
         # A manual assignment does not mark the face as a trusted reference.
-        assert manual_references == [(1, "manual", 1), (TESTED_FACE, "manual", None)], \
+        assert manual_references == [(1, "manual", 1), (TESTED_FACE, "manual", None)], (
             f"The original or newly reviewed manual reference was changed: {manual_references}"
-        assert db.execute("SELECT face_id, person_id FROM face_person_rejection").fetchall() == [(3, 1)], \
+        )
+        assert db.execute("SELECT face_id, person_id FROM face_person_rejection").fetchall() == [(3, 1)], (
             "The rejection was changed"
-        assert db.execute("SELECT first_face_id, second_face_id FROM face_pair_separation").fetchall() == [(3, 4)], \
+        )
+        assert db.execute("SELECT first_face_id, second_face_id FROM face_pair_separation").fetchall() == [(3, 4)], (
             "The separation was changed"
-        assert db.execute("SELECT id FROM image ORDER BY id").fetchall() == [(1,), (2,), (3,), (4,)], \
+        )
+        assert db.execute("SELECT id FROM image ORDER BY id").fetchall() == [(1,), (2,), (3,), (4,)], (
             "The photo list was changed"
+        )
         if phase == "current":
             groups = db.execute("SELECT cluster_id FROM face WHERE id IN (3, 4) ORDER BY id").fetchall()
-            assert len(groups) == 2 and all(row[0] is not None for row in groups) and groups[0] != groups[1], \
+            assert len(groups) == 2 and all(row[0] is not None for row in groups) and groups[0] != groups[1], (
                 "The resumed regroup did not honor the separation"
+            )
     return SCHEMA_VERSION
 
 
@@ -152,8 +162,9 @@ def cancel_during_review(data_dir):
     def hold_pool_plan(target_rows, *args, **kwargs):
         # The real planner is called after reading the group snapshot, outside
         # the writer transaction. Park the snapshot containing the review face.
-        if (threading.current_thread().name.startswith("autocluster-repair-")
-                and any(row["id"] == TESTED_FACE for row in target_rows)):
+        if threading.current_thread().name.startswith("autocluster-repair-") and any(
+            row["id"] == TESTED_FACE for row in target_rows
+        ):
             entered.set()
             if not proceed.wait(timeout=30):
                 raise TimeoutError("The test did not release the regroup planner.")
@@ -168,15 +179,24 @@ def cancel_during_review(data_dir):
                 assert task["reason"].startswith("clustering_recipe:") and task["status"] == "running", task
                 assert task["processed_faces"] > 0, "Cancellation must happen after regroup has made progress"
                 identity = api(base, "library-identity")["library_id"]
-                result = api(base, "faces/batch", {
-                    "action": "assign_person",
-                    "face_ids": [TESTED_FACE],
-                    "person_name": "Testperson B",
-                    "expected_library_id": identity,
-                    "expected_faces": [{
-                        "id": TESTED_FACE, "cluster_id": 2, "review_status": "active", "person_name": None,
-                    }],
-                })
+                result = api(
+                    base,
+                    "faces/batch",
+                    {
+                        "action": "assign_person",
+                        "face_ids": [TESTED_FACE],
+                        "person_name": "Testperson B",
+                        "expected_library_id": identity,
+                        "expected_faces": [
+                            {
+                                "id": TESTED_FACE,
+                                "cluster_id": 2,
+                                "review_status": "active",
+                                "person_name": None,
+                            }
+                        ],
+                    },
+                )
                 assert result["status"] == "ok", result
                 after_review = api(base, "autocluster-tasks")["task"]
                 assert after_review["id"] == task["id"] and after_review["status"] == "running", after_review
@@ -195,8 +215,11 @@ def resume_library(data_dir):
     with packaged_server() as base:
         wait_for_recipe_task(base, "completed")
     version = verify_library(data_dir, "current")
-    print(f"Fresh packaged process completed the regroup (schema {version}); "
-          "assignments, rejections and separations survived.", flush=True)
+    print(
+        f"Fresh packaged process completed the regroup (schema {version}); "
+        "assignments, rejections and separations survived.",
+        flush=True,
+    )
 
 
 def run_phase(bundle, data_dir, function):
@@ -224,18 +247,26 @@ assert get_data_root().resolve() == Path(data_dir).resolve(), "Backend did not s
 runpy.run_path(script)[function](Path(data_dir))
 """
     subprocess.run(
-        [sys.executable, "-IB", "-c", bootstrap, str(Path(__file__).resolve()),
-         str(bundle), str(data_dir), function],
-        env=env, check=True, timeout=120,
+        [sys.executable, "-IB", "-c", bootstrap, str(Path(__file__).resolve()), str(bundle), str(data_dir), function],
+        env=env,
+        check=True,
+        timeout=120,
     )
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bundle", type=Path, default=Path("/opt/face-manager"),
-                        help="installed or extracted candidate package's opt/face-manager directory")
-    parser.add_argument("--legacy-bundle", type=Path,
-                        help="previous package to create the schema; defaults to the candidate (recipe upgrade only)")
+    parser.add_argument(
+        "--bundle",
+        type=Path,
+        default=Path("/opt/face-manager"),
+        help="installed or extracted candidate package's opt/face-manager directory",
+    )
+    parser.add_argument(
+        "--legacy-bundle",
+        type=Path,
+        help="previous package to create the schema; defaults to the candidate (recipe upgrade only)",
+    )
     args = parser.parse_args()
     candidate = args.bundle.resolve()
     legacy = (args.legacy_bundle or candidate).resolve()
