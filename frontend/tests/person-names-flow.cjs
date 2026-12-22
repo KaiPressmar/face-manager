@@ -157,6 +157,7 @@ async function managePerson(browser, errors, newPage, webBase) {
               label: "Anna Mei.",
               name_conflict: null,
               affected: [
+                null,
                 { id: 2, name: "Anna Schmidt", label_before: "Anna S.", label_after: "Anna Sch." },
               ],
             },
@@ -216,7 +217,7 @@ async function managePerson(browser, errors, newPage, webBase) {
     await workspace.getByRole("status").filter({ hasText: "Rückgängig gemacht." }).waitFor();
     assert.deepEqual(undos, [{ library_id: libraryId, revision: 7, action_id: "name-change-1" }]);
 
-    // Changing the last name suggests a new full name and shows who else changes.
+    // The preview still shows valid affected people if another row is malformed.
     writes.length = 0;
     previews.length = 0;
     await workspace.getByRole("button", { name: "Person verwalten", exact: true }).click();

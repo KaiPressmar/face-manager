@@ -105,22 +105,22 @@ export async function apiFetch(input: string, init: RequestInit = {}) {
   const retryable = isBusyRetryable(method, requestPath(input), init.body);
   let attempt = 1;
   let response: Response;
-  for (;;) {
-    response = await fetch(input, { ...init, headers });
-    if (!retryable || response.status !== 503 || attempt >= MAX_BUSY_ATTEMPTS) break;
-    const retryAfter = parseRetryAfter(response.headers.get("Retry-After"), Date.now());
-    if (retryAfter === null || (await requiresLibraryRecovery(response))) break;
-    const delayMs = busyRetryDelay(attempt, retryAfter);
-    announceBusyRetry({ attempt, delayMs });
-    try {
+  let ok = false;
+  try {
+    for (;;) {
+      response = await fetch(input, { ...init, headers });
+      if (!retryable || response.status !== 503 || attempt >= MAX_BUSY_ATTEMPTS) break;
+      const retryAfter = parseRetryAfter(response.headers.get("Retry-After"), Date.now());
+      if (retryAfter === null || (await requiresLibraryRecovery(response))) break;
+      const delayMs = busyRetryDelay(attempt, retryAfter);
+      announceBusyRetry({ attempt, delayMs });
+      attempt += 1;
       await waitFor(delayMs, init.signal);
-    } catch (error) {
-      announceBusyRetry({ attempt: 0, delayMs: 0, settled: { ok: false } });
-      throw error;
     }
-    attempt += 1;
+    ok = response.ok;
+  } finally {
+    if (attempt > 1) announceBusyRetry({ attempt: 0, delayMs: 0, settled: { ok } });
   }
-  if (attempt > 1) announceBusyRetry({ attempt: 0, delayMs: 0, settled: { ok: response.ok } });
   learnMediaToken(response.headers?.get(MEDIA_REVISION_HEADER), mediaEpoch);
   if (method !== "GET" && method !== "HEAD" && response.ok) sharedReads.invalidate();
   if (response.status === 409) {
@@ -2553,6 +2553,29 @@ export interface PersonNamePreview {
   affected: Array<{ id: number; name: string; label_before: string; label_after: string }>;
 }
 
+function isNamePreviewPerson(value: unknown): value is PersonNameConflict {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "id" in value &&
+    typeof value.id === "number" &&
+    Number.isSafeInteger(value.id) &&
+    value.id > 0 &&
+    "name" in value &&
+    typeof value.name === "string"
+  );
+}
+
+function isNamePreviewAffected(value: unknown): value is PersonNamePreview["affected"][number] {
+  return (
+    isNamePreviewPerson(value) &&
+    "label_before" in value &&
+    typeof value.label_before === "string" &&
+    "label_after" in value &&
+    typeof value.label_after === "string"
+  );
+}
+
 export async function previewPersonName(
   input: {
     personId?: number | null;
@@ -2564,7 +2587,7 @@ export async function previewPersonName(
   signal?: AbortSignal,
 ): Promise<PersonNamePreview> {
   const { personId, ...rest } = input;
-  const data = await requestJson<any>(
+  const data = await requestJson<unknown>(
     `${API_BASE}/persons/name-preview`,
     {
       method: "POST",
@@ -2574,10 +2597,17 @@ export async function previewPersonName(
     },
     "Die Vorschau des Namens konnte nicht geladen werden.",
   );
+  const preview = data !== null && typeof data === "object" ? data : {};
   return {
-    label: typeof data?.label === "string" ? data.label : "",
-    name_conflict: data?.name_conflict ?? null,
-    affected: Array.isArray(data?.affected) ? data.affected : [],
+    label: "label" in preview && typeof preview.label === "string" ? preview.label : "",
+    name_conflict:
+      "name_conflict" in preview && isNamePreviewPerson(preview.name_conflict)
+        ? preview.name_conflict
+        : null,
+    affected:
+      "affected" in preview && Array.isArray(preview.affected)
+        ? preview.affected.filter(isNamePreviewAffected)
+        : [],
   };
 }
 

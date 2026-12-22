@@ -57,6 +57,9 @@ Requests, nicht in diese Versionshinweise.
 
 ### Behoben
 
+- Nach einem Bibliothekswechsel bleiben alte Prüfungsergebnisse ausgeblendet, bis die neue Bibliothek geladen ist.
+- Der Hinweis „Bibliothek ist kurz beschäftigt – wird wiederholt …“ verschwindet auch dann, wenn die Verbindung beim erneuten Versuch abbricht.
+- Die Namensvorschau bleibt bedienbar, wenn einzelne Angaben zu anderen betroffenen Personen fehlen.
 - Nach dem Löschen von Originalen kannst du fehlende Fotos gezielt je Bilderordner oder Unterordner prüfen und verwaiste Einträge nach einer Vorschau entfernen. Andere verfügbare Speicherorte und Originaldateien bleiben erhalten.
 - Eine aufgehobene Fotoauswahl bleibt leer, auch wenn gerade alle Treffer geladen werden. Die Zeitleiste springt auch bei erneuter Wahl desselben Monats zu dessen Anfang, und bei weiteren Suchtreffern landet der Tastaturfokus auf dem ersten neu angezeigten Foto.
 - „Abbrechen“ hält das Neuordnen unbenannter Gesichter auch dann an, wenn es gerade auf die Bibliothek wartet.

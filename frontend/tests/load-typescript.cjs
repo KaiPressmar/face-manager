@@ -4,8 +4,8 @@ const path = require("node:path");
 const Module = require("node:module");
 const ts = require("../node_modules/typescript");
 
-function compile(loaded, filename) {
-  const compiled = ts.transpileModule(fs.readFileSync(filename, "utf8"), {
+function compile(loaded, filename, transform = (source) => source) {
+  const compiled = ts.transpileModule(transform(fs.readFileSync(filename, "utf8")), {
     compilerOptions: {
       module: ts.ModuleKind.CommonJS,
       target: ts.ScriptTarget.ES2022,
@@ -17,7 +17,7 @@ function compile(loaded, filename) {
   loaded._compile(compiled.outputText, filename);
 }
 
-module.exports = function loadTypeScript(relativePath) {
+module.exports = function loadTypeScript(relativePath, transform) {
   const filename = path.resolve(__dirname, "..", relativePath);
   const loaded = new Module(filename, module);
   loaded.filename = filename;
@@ -26,7 +26,7 @@ module.exports = function loadTypeScript(relativePath) {
   const original = extensions.map((extension) => Module._extensions[extension]);
   try {
     for (const extension of extensions) Module._extensions[extension] = compile;
-    compile(loaded, filename);
+    compile(loaded, filename, transform);
   } finally {
     extensions.forEach((extension, index) => {
       if (original[index]) Module._extensions[extension] = original[index];
