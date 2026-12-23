@@ -273,8 +273,11 @@ async function personSuggestionDetailConflictFlow(
     const assign = (label) => detail.getByRole("button", { name: label, exact: true });
     const assignThree = assign("3 ausgewählte Gesichter zuordnen");
     await assignThree.waitFor();
-    assert.equal(await assignThree.isDisabled(), true);
-    await detail.getByRole("button", { name: "Geladene Gesichter auswählen", exact: true }).click();
+    assert.equal(
+      await detail.locator('[data-review-face="1103"] input').isDisabled(),
+      true,
+      "A candidate with no visible preview may not be assigned",
+    );
     await assignThree.click();
     await detail.getByText(conflictDetail, { exact: true }).waitFor();
     assert.equal(await assignThree.isDisabled(), true);

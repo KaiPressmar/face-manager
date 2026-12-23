@@ -119,6 +119,23 @@
   font-size: var(--font-control);
 }
 
+.activity-center .activity-task__actions .activity-task__action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.activity-task__action svg {
+  inline-size: 15px;
+  block-size: 15px;
+  flex: 0 0 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .activity-center .activity-task__actions button:not(.task-icon-button):not(.primary-button),
 .activity-center .activity-center__section-title button:not(.task-icon-button) {
   border-color: transparent;
@@ -271,11 +288,28 @@
     min-block-size: 44px;
   }
 
+  .activity-center__source-heading .activity-center__hide-warning {
+    min-inline-size: 44px;
+  }
+
   .activity-center :is(.activity-task__actions, .activity-center__section-title) .task-icon-button,
   .import-job .import-job__actions .task-icon-button {
     width: 44px;
     height: 44px;
     flex-basis: 44px;
+  }
+}
+
+@media (max-width: 400px) {
+  .activity-center .activity-center__sources .activity-task__actions {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(110px, 100%), 1fr));
+  }
+
+  .activity-center .activity-center__sources .activity-task__actions :is(button, a) {
+    justify-content: center;
+    padding-inline: 5px;
+    text-align: center;
   }
 }
 
@@ -320,6 +354,44 @@
 .activity-center__sources h3,
 .activity-center__sources p {
   margin: 0;
+}
+
+.activity-center__source-heading,
+.photo-index-activity__heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+}
+
+.activity-center__source-heading .activity-center__hide-warning {
+  flex: none;
+  min-inline-size: 36px;
+  padding: 2px 6px;
+  font-size: 18px;
+  line-height: 1;
+}
+
+.photo-index-activity__heading {
+  flex-wrap: wrap;
+}
+
+.photo-index-activity__options {
+  display: grid;
+  gap: 8px;
+  padding: 6px;
+  font-size: var(--font-control);
+}
+
+.photo-index-activity__options label {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.photo-index-activity__options p {
+  margin: 0;
+  color: var(--text-muted);
 }
 
 .activity-center__sources h3 {

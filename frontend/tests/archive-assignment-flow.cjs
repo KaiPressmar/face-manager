@@ -60,7 +60,8 @@ module.exports = async function archiveAssignmentFlow(browser, errors, newPage, 
     });
 
     await page.goto(`${webBase}/#/gesichter-pruefen/kategorie/unknown_person`);
-    const assignment = page.getByRole("combobox", {
+    const assignmentDialog = page.getByRole("dialog", { name: "Person zuweisen" });
+    const assignment = assignmentDialog.getByRole("combobox", {
       name: "Person suchen oder neuen Namen eingeben",
     });
     const section = page.locator('[data-section-key="cluster-4102"]');
@@ -70,30 +71,38 @@ module.exports = async function archiveAssignmentFlow(browser, errors, newPage, 
       0,
       "Archive initially allowed assigning a whole status queue",
     );
-    assert.ok(await page.getByRole("button", { name: "Erneut prüfen", exact: true }).isDisabled());
+    const restore = page.getByRole("button", { name: /^Erneut prüfen/ });
+    const assign = page.locator(".cluster-detail-topbar").getByRole("button", {
+      name: "Person zuweisen",
+      exact: true,
+    });
+    const selectFaces = page.getByRole("button", { name: "Gesichter auswählen", exact: true });
+    assert.equal(await restore.count(), 0);
 
     await page.getByRole("button", { name: /^Gruppe 4102\b/ }).click();
     const selectGroup = page.getByRole("button", {
       name: "Ganze Gruppe auswählen (1 Gesicht)",
       exact: true,
     });
-    await selectGroup.waitFor();
     assert.equal(await assignment.count(), 0, "Opening a group is not an action selection");
+    await selectFaces.click();
     await page.getByRole("checkbox", { name: "Gesicht 41103 auswählen" }).press("Space");
-    await assignment.waitFor();
+    await assign.waitFor();
     await page.getByRole("checkbox", { name: "Gesicht 41103 auswählen" }).press("Space");
-    await assignment.waitFor({ state: "hidden" });
-    assert.ok(await page.getByRole("button", { name: "Erneut prüfen", exact: true }).isDisabled());
+    await assign.waitFor({ state: "hidden" });
+    assert.equal(await restore.count(), 0);
     await selectGroup.click();
+    await assign.click();
     await page.getByText("Ganze Gruppe · 1 Gesicht", { exact: true }).waitFor();
     await assignment.fill("Andrea");
     const groupAssigned = page.waitForResponse("**/api/faces/batch");
-    await page.getByRole("button", { name: "1 Gesicht „Andrea“ zuordnen", exact: true }).click();
+    await assignmentDialog.getByRole("button", { name: "Person zuweisen", exact: true }).click();
     await groupAssigned;
     assert.deepEqual(postBodies[0], {
       action: "assign_person",
       face_ids: [41103],
       person_name: "Andrea",
+      expected_target_person_id: 1,
       expected_faces: [
         { id: 41103, cluster_id: 4102, review_status: "unknown_person", person_name: null },
       ],
@@ -109,15 +118,18 @@ module.exports = async function archiveAssignmentFlow(browser, errors, newPage, 
       0,
       "Ungrouped archive faces cannot be an implicit group",
     );
+    await selectFaces.click();
     await ungrouped.getByRole("button", { name: "Alle auswählen", exact: true }).click();
+    await assign.click();
     await assignment.fill("Zoe");
     const selectionAssigned = page.waitForResponse("**/api/faces/batch");
-    await page.getByRole("button", { name: "1 Gesicht „Zoe“ zuordnen", exact: true }).click();
+    await assignmentDialog.getByRole("button", { name: "Person zuweisen", exact: true }).click();
     await selectionAssigned;
     assert.deepEqual(postBodies[1], {
       action: "assign_person",
       face_ids: [41104],
       person_name: "Zoe",
+      expected_target_person_id: 2,
       expected_faces: [
         { id: 41104, cluster_id: null, review_status: "unknown_person", person_name: null },
       ],
@@ -128,6 +140,7 @@ module.exports = async function archiveAssignmentFlow(browser, errors, newPage, 
       [41101, 41102],
     );
     await page.getByRole("button", { name: /^Gruppe 4101\b/ }).click();
+    await selectFaces.click();
     await page
       .getByRole("button", { name: "Ganze Gruppe auswählen (2 Gesichter)", exact: true })
       .click();
@@ -210,6 +223,26 @@ async function pagedArchiveQueue(browser, errors, newPage, webBase) {
     });
 
     await page.goto(`${webBase}/#/gesichter-pruefen/kategorie/unknown_person`);
+    const categories = page.getByRole("group", { name: "Archivkategorien" });
+    const count = categories.getByText("1.200", { exact: true });
+    await count.waitFor();
+    const categoryGeometry = await categories.evaluate((section) => {
+      return [...section.querySelectorAll("button")].map((button) => {
+        const label = button.firstElementChild;
+        const count = button.lastElementChild;
+        const range = document.createRange();
+        range.selectNodeContents(count);
+        const labelEnd = label.getBoundingClientRect().right;
+        const countBox = count.getBoundingClientRect();
+        return {
+          lines: range.getClientRects().length,
+          countFollowsLabel: labelEnd < countBox.left,
+          rightEdge: Math.round(countBox.right),
+        };
+      });
+    });
+    assert.ok(categoryGeometry.every((row) => row.lines === 1 && row.countFollowsLabel));
+    assert.equal(new Set(categoryGeometry.map((row) => row.rightEdge)).size, 1);
     await page.getByText("500 von 1.200 Gesichtern geladen", { exact: true }).waitFor();
     const more = page.getByRole("button", { name: /^Weitere \d+ Gesichter laden$/ });
     while (await more.count()) {
@@ -288,22 +321,30 @@ async function mixedLibraryAssignment(browser, errors, newPage, webBase) {
     });
 
     await page.goto(`${webBase}/#/gesichter-pruefen/ohne-namen`);
+    await page.getByRole("button", { name: "Gruppen auswählen", exact: true }).click();
     for (const cluster of clusters) {
       await page
-        .locator(`[data-section-key="cluster-${cluster.cluster_id}"]`)
+        .locator(`.cluster-open-row[data-cluster-id="${cluster.cluster_id}"]`)
         .getByRole("checkbox")
         .check();
     }
-    await page.getByText("2 Gesichter markiert", { exact: true }).waitFor();
+    const selection = page.getByRole("region", { name: "Ausgewählte Gruppen" });
+    await selection.getByText("2 Gruppen ausgewählt · 2 Gesichter", { exact: true }).waitFor();
     await page
-      .locator(".cluster-detail-topbar")
+      .getByRole("region", { name: "Ausgewählte Gruppen" })
       .getByRole("button", { name: "Person zuweisen", exact: true })
       .click();
     await page
-      .getByRole("combobox", { name: "Person suchen oder neuen Namen eingeben" })
+      .getByRole("combobox", {
+        name: "Person für die ausgewählten Gruppen suchen oder neuen Namen eingeben",
+      })
       .fill("Andrea");
-    await page.getByRole("button", { name: "2 Gesichter „Andrea“ zuordnen", exact: true }).click();
     await page
+      .getByRole("dialog", { name: "Person zuweisen" })
+      .getByRole("button", { name: "Person zuweisen", exact: true })
+      .click();
+    await page
+      .getByRole("dialog", { name: "Person zuweisen" })
       .getByRole("alert")
       .filter({ hasText: "unterschiedlichen Bibliotheksständen" })
       .waitFor();
@@ -433,7 +474,7 @@ async function reviewRecoveryFlow(browser, errors, newPage, webBase) {
     const retryGroup = page.getByRole("button", { name: "Gesichter erneut laden", exact: true });
     await retryGroup.waitFor();
     await retry(retryGroup, "group");
-    await page.getByRole("checkbox", { name: "Gesicht 4302 auswählen" }).waitFor();
+    await page.getByRole("button", { name: "Originalfoto zu Gesicht 4302 öffnen" }).waitFor();
 
     await page.evaluate(() => {
       location.hash = "#/gesichter-pruefen/kategorie/not_face";
@@ -448,7 +489,7 @@ async function reviewRecoveryFlow(browser, errors, newPage, webBase) {
       0,
     );
     await retry(retryArchive, "archive");
-    await page.getByRole("checkbox", { name: "Gesicht 4309 auswählen" }).waitFor();
+    await page.getByRole("button", { name: "Originalfoto zu Gesicht 4309 öffnen" }).waitFor();
 
     await page.evaluate(() => {
       location.hash = "#/einstellungen/daten";
@@ -470,6 +511,7 @@ async function reviewRecoveryFlow(browser, errors, newPage, webBase) {
     await page.evaluate(() => {
       location.hash = "#/gesichter-pruefen/ohne-namen";
     });
+    await page.getByRole("button", { name: "Gesichter auswählen", exact: true }).click();
     await page.getByRole("checkbox", { name: "Gesicht 4303 auswählen" }).press("Space");
     assert.equal(await page.getByRole("checkbox", { name: "Gesicht 4302 auswählen" }).count(), 0);
     await page.getByRole("button", { name: "Weitere Gruppenaktionen", exact: true }).click();
@@ -489,6 +531,8 @@ async function reviewRecoveryFlow(browser, errors, newPage, webBase) {
       "PASS review recovery: list and detail errors are retriable, hidden review cache clears on restore",
     );
   } finally {
+    // Retry routes read page state; a background refresh can still be in flight on teardown.
+    await page.unrouteAll({ behavior: "ignoreErrors" });
     await page.close();
   }
 }

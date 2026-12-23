@@ -88,6 +88,7 @@ interface LibraryFilterBarProps {
   actions?: React.ReactNode;
   photoTools?: React.ReactNode;
   activeFilters?: React.ReactNode;
+  photoScopeFilterCount?: number;
   panelContext?: number;
 
   /** Optional extra compact control, e.g. the face-overlay toggle. */
@@ -117,6 +118,7 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
   actions,
   photoTools,
   activeFilters,
+  photoScopeFilterCount = 0,
   panelContext,
   children,
 }) => {
@@ -133,7 +135,7 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
 
   useEffect(() => {
     setFiltersOpen(false);
-  }, [panelContext]);
+  }, [panelContext, photoSelectionActive]);
 
   useEffect(() => {
     if (!filtersOpen) return;
@@ -255,7 +257,10 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
   const activeSortValue = `${sortBy}:${sortDirection}`;
   const selectedFolderCount = selectedFolders.length;
   const activeFilterCount =
-    selectedFolderCount + selectedPersons.length + (faceStatuses?.length ?? 0);
+    selectedFolderCount +
+    selectedPersons.length +
+    (faceStatuses?.length ?? 0) +
+    photoScopeFilterCount;
   const activeStatuses = STATUS_FILTERS.filter((status) => faceStatuses?.includes(status.value));
 
   const result = (
@@ -367,7 +372,9 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
       }
       onClick={() => setFiltersOpen((open) => !open)}
     >
-      <span className="filter-bar__toggle-label">Filter und Sortierung</span>
+      <span className="filter-bar__toggle-label">
+        {photoPanel ? "Filter" : "Filter und Sortierung"}
+      </span>
       <span className="filter-bar__toggle-label--compact">Filter</span>
       {activeFilterCount > 0 && <b aria-hidden="true">{activeFilterCount}</b>}
     </button>
@@ -375,12 +382,9 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
 
   return (
     <section
-      className={
-        photoPanel
-          ? `filter-bar filter-bar--photos${photoSelectionActive ? " filter-bar--selecting" : ""}`
-          : "filter-bar"
-      }
+      className={photoPanel ? "filter-bar filter-bar--photos" : "filter-bar"}
       aria-label="Suche und Filter"
+      hidden={photoPanel && photoSelectionActive}
       onKeyDown={
         filtersOpen
           ? (event) => {
@@ -410,9 +414,7 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
           {photoPanel ? (
             <>
               {filterToggle}
-              <div className="filter-bar__browse-actions" hidden={photoSelectionActive}>
-                {actions}
-              </div>
+              <div className="filter-bar__browse-actions">{actions}</div>
             </>
           ) : (
             <>

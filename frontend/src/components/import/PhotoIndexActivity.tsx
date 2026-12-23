@@ -13,6 +13,7 @@ import {
 } from "../visual-search/visualSearchApi";
 
 import { useVisualIndexStatus } from "../visual-search/VisualIndexStatus";
+import ReviewActionPopover from "../clusters/ReviewActionPopover";
 
 const number = new Intl.NumberFormat("de-DE");
 const timestamp = new Intl.DateTimeFormat("de-DE", { dateStyle: "short", timeStyle: "medium" });
@@ -155,7 +156,9 @@ export default function PhotoIndexActivity({ indexes }: { indexes: PhotoIndexEnt
     };
   }, [busy]);
 
-  const showIndexes = indexes.length > 0 || work?.boosted;
+  const activeIndexes = indexes.filter(({ state, stale }) => state || stale);
+  const idleIndexes = indexes.filter(({ state, stale }) => !state && !stale);
+  const showIndexes = activeIndexes.length > 0 || work?.boosted;
   if (!work && !showIndexes) return null;
   const pending = indexes.some(
     ({ index, state, stale }) =>
@@ -178,34 +181,79 @@ export default function PhotoIndexActivity({ indexes }: { indexes: PhotoIndexEnt
       ? work?.effective_workers
       : Math.min(work.index_lane_limit, work.effective_workers ?? work.index_lane_limit);
   const activeWorkers = work?.active_workers;
+  const toggleBoost = async () => {
+    if (!work || inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      setWork(await setPhotoWorkBoost(!work.boosted));
+    } catch (failure) {
+      setError(
+        failure instanceof Error
+          ? failure.message
+          : "Die Beschleunigung konnte nicht geändert werden.",
+      );
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  };
   return (
     <section className="activity-center__section photo-index-activity" aria-label={title}>
-      <div className="activity-center__section-title">{title}</div>
-      {indexes.length > 0 && (
+      <header className="photo-index-activity__heading">
+        {showIndexes && <h3 className="activity-center__section-title">{title}</h3>}
+        <ReviewActionPopover label="Hintergrundoptionen" closeOnAction={false}>
+          <div className="photo-index-activity__options">
+            <label>
+              <input
+                type="checkbox"
+                checked={values.photo_work_idle_acceleration}
+                disabled={loading}
+                onChange={(event) =>
+                  setPreference("photo_work_idle_acceleration", event.currentTarget.checked)
+                }
+              />
+              Bei Inaktivität automatisch beschleunigen
+            </label>
+            {pending && activeWorkers !== undefined && laneLimit !== undefined && (
+              <p>
+                Indexaufgaben · {number.format(activeWorkers)} aktiv · {number.format(laneLimit)}{" "}
+                gleichzeitig möglich
+              </p>
+            )}
+            {idleIndexes.length > 0 && (
+              <ul className="photo-index-activity__list">
+                {idleIndexes.map((entry) => (
+                  <IndexProgress key={entry.label} {...entry} />
+                ))}
+              </ul>
+            )}
+            {work && (pending || work.boosted) && (
+              <button
+                type="button"
+                className="secondary-button"
+                aria-disabled={busy}
+                aria-busy={busy}
+                onClick={() => void toggleBoost()}
+              >
+                {work.boosted
+                  ? "Beschleunigung beenden"
+                  : "Fotoindizes vorübergehend beschleunigen"}
+              </button>
+            )}
+            {error && <p role="alert">{error}</p>}
+          </div>
+        </ReviewActionPopover>
+      </header>
+      {activeIndexes.length > 0 && (
         <ul className="photo-index-activity__list">
-          {indexes.map((entry) => (
+          {activeIndexes.map((entry) => (
             <IndexProgress key={entry.label} {...entry} />
           ))}
         </ul>
       )}
       {pending && showSharedHint && <p>{sharedHint}</p>}
-      {pending && activeWorkers !== undefined && laneLimit !== undefined && (
-        <p>
-          Indexaufgaben · {number.format(activeWorkers)} aktiv · {number.format(laneLimit)}{" "}
-          gleichzeitig möglich
-        </p>
-      )}
-      <label>
-        <input
-          type="checkbox"
-          checked={values.photo_work_idle_acceleration}
-          disabled={loading}
-          onChange={(event) =>
-            setPreference("photo_work_idle_acceleration", event.currentTarget.checked)
-          }
-        />
-        Bei Inaktivität automatisch beschleunigen
-      </label>
       {work?.automatic_boost && values.photo_work_idle_acceleration && pending && (
         <p role="status">
           {work.effective_workers === 0
@@ -213,46 +261,15 @@ export default function PhotoIndexActivity({ indexes }: { indexes: PhotoIndexEnt
             : "Die Fotoindizes werden bei inaktiver App automatisch beschleunigt."}
         </p>
       )}
-      {work && (pending || work.boosted) && (
-        <div>
-          {work.boosted && (
-            <p role="status">
-              {work.admission_paused
-                ? "Die Beschleunigung wartet auf andere Aktivitäten."
-                : work.effective_workers === 0
-                  ? "Die Beschleunigung wartet auf freien Arbeitsspeicher."
-                  : "Die Beschleunigung ist eingeschaltet."}
-            </p>
-          )}
-          <button
-            type="button"
-            className="secondary-button"
-            aria-disabled={busy}
-            aria-busy={busy}
-            onClick={async () => {
-              if (inFlight.current) return;
-              inFlight.current = true;
-              setBusy(true);
-              setError("");
-              try {
-                setWork(await setPhotoWorkBoost(!work.boosted));
-              } catch (failure) {
-                setError(
-                  failure instanceof Error
-                    ? failure.message
-                    : "Die Beschleunigung konnte nicht geändert werden.",
-                );
-              } finally {
-                inFlight.current = false;
-                setBusy(false);
-              }
-            }}
-          >
-            {work.boosted ? "Beschleunigung beenden" : "Fotoindizes vorübergehend beschleunigen"}
-          </button>
-        </div>
+      {work?.boosted && (
+        <p role="status">
+          {work.admission_paused
+            ? "Die Beschleunigung wartet auf andere Aktivitäten."
+            : work.effective_workers === 0
+              ? "Die Beschleunigung wartet auf freien Arbeitsspeicher."
+              : "Die Beschleunigung ist eingeschaltet."}
+        </p>
       )}
-      {error && <p role="alert">{error}</p>}
     </section>
   );
 }

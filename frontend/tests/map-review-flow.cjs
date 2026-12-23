@@ -223,7 +223,7 @@ async function checkPhotobook(page) {
   await page.setViewportSize({ width: 390, height: 844 });
   const pane = page.getByRole("group", { name: "Kartenansicht" });
   await pane.getByRole("button", { name: "Stopps", exact: true }).click();
-  await page.getByRole("button", { name: "Auswahl", exact: true }).click();
+  await page.getByRole("button", { name: "Aktionen", exact: true }).click();
   const exportAction = page.getByRole("button", { name: "Fotobuchbild gestalten" });
   assert.ok(await exportAction.isVisible());
   await exportAction.click();

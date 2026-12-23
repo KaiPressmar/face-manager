@@ -1995,7 +1995,7 @@ const MapPage: React.FC<Props> = ({
                   ? trip
                     ? "Verlauf der Reise"
                     : "Verlauf in allen Regionen"
-                  : "Fotos im sichtbaren Kartenausschnitt"}
+                  : "Sichtbarer Kartenausschnitt"}
           </span>
           <span className="gps-page__selection-count" role="status">
             {selectionCount}
@@ -2186,7 +2186,7 @@ const MapPage: React.FC<Props> = ({
               clearDateDraft();
             }}
           >
-            Auswahl
+            Aktionen
           </button>
         )}
         {activeFilterCount > 0 && (
@@ -2475,7 +2475,7 @@ const MapPage: React.FC<Props> = ({
             Album wird geladen …
           </p>
         ))}
-      {selectionControls}
+      {(!compactLayout || !showResultsPane || isJourney) && selectionControls}
       {savedTrip && (
         <div className="gps-page__album-success">
           <p ref={savedTripRef} tabIndex={-1} role="status">

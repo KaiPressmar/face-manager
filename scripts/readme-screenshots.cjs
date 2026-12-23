@@ -220,9 +220,8 @@ async function openThemeMenu(page) {
 
 async function openProPerson(page) {
   await open(page, "#/gesichter-pruefen/vorschlaege");
-  const proPerson = page.getByRole("button", { name: /^Pro Person/ });
-  if (await proPerson.count()) await proPerson.first().click();
-  await page.locator(".person-batch-card__skiplink").first().waitFor();
+  await page.getByRole("button", { name: "Sammelprüfung nach Person" }).click();
+  await page.locator(".person-batch-card__header").first().waitFor();
 }
 
 async function assignmentCase(query, kind, match = () => true) {
@@ -289,7 +288,7 @@ async function openPortraitAlbum(page) {
 
 async function openPhoto(page, search, filename) {
   await open(page, "#/bilder");
-  await page.getByPlaceholder("Dateiname oder Ordner").fill(search);
+  await page.getByRole("searchbox", { name: "Fotos suchen", exact: true }).fill(search);
   const tile = page.getByRole("button", { name: `${filename} in Galerie öffnen` });
   await tile.click();
 }
@@ -313,7 +312,7 @@ async function openPhotobook(page) {
   // Narrow windows keep it under „Auswahl“.
   await design
     .waitFor({ timeout: 3000 })
-    .catch(() => page.getByRole("button", { name: "Auswahl", exact: true }).first().click());
+    .catch(() => page.getByRole("button", { name: "Aktionen", exact: true }).first().click());
   await design.click();
   const dialog = page.getByRole("dialog", { name: "Fotobuchbild erstellen" });
   await dialog.waitFor();
@@ -365,7 +364,7 @@ const scenes = {
   async "people-directory"(browser) {
     const page = await newPage(browser, DESKTOP);
     await open(page, "#/gesichter-pruefen/verzeichnis");
-    await page.getByText("Grace Brewster Hopper").first().waitFor();
+    await page.locator(".person-directory__tile").filter({ hasText: "Grace" }).first().waitFor();
     await capture(page, "people-directory");
   },
   async "people-profile"(browser) {
@@ -375,7 +374,10 @@ const scenes = {
     ]) {
       const page = await newPage(browser, viewport);
       await open(page, `#/gesichter-pruefen/person/${EILEEN}`);
-      await page.getByText("Passt das Gesicht?").first().waitFor();
+      await page
+        .locator(".person-directory__grid--photos .person-directory__tile")
+        .first()
+        .waitFor();
       await capture(page, name);
     }
   },
@@ -395,15 +397,13 @@ const scenes = {
     ]) {
       const page = await newPage(browser, viewport);
       await open(page, "#/gesichter-pruefen/vorschlaege");
-      await page
-        .getByRole("button", { name: /^Einzelne Gruppen/ })
-        .first()
-        .click();
       // Z–A lists Grace before Eileen, so both persons are in view.
+      await page.getByRole("button", { name: "Sortierung", exact: true }).click();
       await page
         .locator("select", { has: page.locator('option[value="desc"]') })
         .first()
         .selectOption("desc");
+      await page.keyboard.press("Escape");
       await page.getByText("Grace", { exact: true }).first().waitFor();
       await capture(page, name);
     }
@@ -414,18 +414,16 @@ const scenes = {
     await capture(page, "people-suggestion-batch");
   },
   async "people-suggestion-batch-confirm"(browser) {
-    // Assigning the whole person asks first, because many faces were never looked at; „Zurück“ leaves the library as it was.
+    // The full batch is explicit; canceling leaves the library as it was.
     const page = await newPage(browser, DESKTOP);
     await openProPerson(page);
-    await page
-      .getByRole("button", { name: /^Alle \d+ Gesichter „Eileen“ zuordnen/ })
-      .first()
-      .click();
-    const confirmation = page.getByRole("group", { name: "Zuordnung bestätigen" });
-    const unseen = confirmation.getByRole("button", { name: /^Alle \d+ zuordnen$/ });
+    await page.getByRole("button", { name: "Weitere Vorschlagsaktionen" }).click();
+    await page.getByRole("button", { name: /^Alle .* der Auswahl zuordnen/ }).click();
+    const confirmation = page.getByRole("dialog", { name: "Ganze Auswahl zuordnen?" });
+    const unseen = confirmation.getByRole("button", { name: /^Alle .* zuordnen$/ });
     await unseen.waitFor();
     await capture(page, "people-suggestion-batch-confirm");
-    await confirmation.getByRole("button", { name: "Zurück", exact: true }).click();
+    await confirmation.getByRole("button", { name: "Abbrechen", exact: true }).click();
   },
   async "people-suggestion-batch-compact"(browser) {
     const page = await newPage(browser, COMPACT);
@@ -456,6 +454,7 @@ const scenes = {
     await page.getByLabel("Reihenfolge").selectOption("largest");
     await page.getByLabel("Größe").selectOption("4-10");
     if ((await filter.getAttribute("aria-expanded")) === "true") await filter.click();
+    await queue.getByRole("button", { name: "Gruppen auswählen", exact: true }).click();
     const boxes = page.getByRole("checkbox", { name: /für eine gemeinsame Aktion auswählen/ });
     await boxes.nth(0).check();
     await boxes.nth(1).check();
@@ -479,10 +478,7 @@ const scenes = {
     ]) {
       const page = await newPage(browser, viewport);
       await open(page, `#/gesichter-pruefen/person/${EILEEN}/zuordnungen/auffaelligste`);
-      await page
-        .getByText(/nicht zu .*passen/)
-        .first()
-        .waitFor();
+      await page.getByRole("heading", { name: "Auffällige Gruppen", exact: true }).waitFor();
       await capture(page, name);
     }
   },
@@ -528,7 +524,10 @@ const scenes = {
   async "people-archive"(browser) {
     const compact = await newPage(browser, { width: 460, height: 900 });
     await open(compact, "#/gesichter-pruefen/archiv");
-    await compact.getByText("Keine Gesichter").first().waitFor();
+    await compact
+      .getByRole("button", { name: /^Fehlerkennungen/ })
+      .first()
+      .waitFor();
     await capture(compact, "people-archive", { clip: await contentClip(compact, 540) });
     for (const [key, name] of [
       ["unknown_person", "people-archive-unknown"],
@@ -671,7 +670,7 @@ const scenes = {
     ]) {
       const page = await newPage(browser, viewport);
       await open(page, "#/bilder");
-      await page.getByPlaceholder("Dateiname oder Ordner").fill("Porträt");
+      await page.getByRole("searchbox", { name: "Fotos suchen", exact: true }).fill("Porträt");
       await page.keyboard.press("Enter");
       await capture(page, name);
     }
@@ -1106,23 +1105,45 @@ const scenes = {
     await open(page, `#/gesichter-pruefen/gruppe/${fixture.clusters["eileen-open-0"]}`);
     await page
       .locator(".cluster-detail-topbar")
-      .getByRole("button", { name: "Person zuweisen", exact: true })
+      .getByRole("button", { name: /^(Person zuweisen|Andere Person zuweisen)$/ })
       .waitFor();
     await page.locator(".face-grid-tile__image[src]").first().waitFor();
     await capture(page, "people-unnamed");
+  },
+  async "people-original-assignment"(browser) {
+    const page = await newPage(browser, DESKTOP);
+    await open(page, `#/gesichter-pruefen/gruppe/${fixture.clusters["eileen-open-0"]}`);
+    await page
+      .getByRole("button", { name: /^Originalfoto zu Gesicht/ })
+      .first()
+      .click();
+    const viewer = page.getByRole("dialog", { name: "Bildansicht" });
+    await viewer.locator(".hologram-overlay--highlighted .hologram-box").waitFor();
+    await viewer.getByRole("button", { name: "Person zuweisen", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "Person zuweisen" })
+      .getByRole("combobox")
+      .fill("Eileen");
+    await capture(page, "people-original-assignment");
   },
   async "people-history"(browser) {
     // Three undoable changes: a Pro Person batch, a move to Grace and a face back to „Ohne Namen“.
     const page = await newPage(browser, DESKTOP);
     await openProPerson(page);
-    await page
-      .getByRole("button", { name: /^Alle \d+ Gesichter „Eileen“ zuordnen/ })
-      .first()
-      .click();
+    await page.getByRole("button", { name: "Weitere Vorschlagsaktionen" }).click();
+    await page.getByRole("button", { name: /^Alle .* der Auswahl zuordnen/ }).click();
     // Face Manager asks before it also assigns faces that are not loaded yet.
-    await page.getByRole("button", { name: /^Alle \d+ zuordnen$/ }).click();
+    await page
+      .getByRole("dialog", { name: "Ganze Auswahl zuordnen?" })
+      .getByRole("button", { name: /^Alle .* zuordnen$/ })
+      .click();
     await page.getByRole("button", { name: "Zuordnung rückgängig" }).first().waitFor();
     await open(page, `#/gesichter-pruefen/person/${EILEEN}/zuordnungen/auffaelligste`);
+    await page
+      .locator(".person-outliers__group[data-has-suggestion]")
+      .first()
+      .getByRole("button", { name: "Gesichter ansehen" })
+      .click();
     await page
       .getByRole("button", { name: /Zu „Grace“ verschieben/ })
       .first()
@@ -1131,6 +1152,8 @@ const scenes = {
       .getByText(/zu „Grace“ verschoben/)
       .first()
       .waitFor();
+    await page.locator(".person-outliers__card").first().getByRole("checkbox").check();
+    await page.getByRole("button", { name: "Weitere Aktionen für die Auswahl" }).click();
     await page.getByRole("button", { name: "Aus Person entfernen" }).first().click();
     await page
       .getByText(/„Ohne Namen“/)
@@ -1177,14 +1200,16 @@ const importReviewScenes = {
         .first()
         .waitFor();
       await settle(page);
-      const added = page.getByRole("checkbox", { name: /^Neues Gesicht/ });
+      const selectFaces = page.getByRole("button", { name: "Gesichter auswählen", exact: true });
       // Narrower windows list the groups first.
-      if (!(await added.count()))
+      if (!(await selectFaces.isVisible()))
         await page
           .getByRole("complementary", { name: "Gesichtsgruppen und Suche" })
           .getByRole("button", { name: /^Gruppe mit \d+ Gesichtern/ })
           .first()
           .click();
+      await selectFaces.click();
+      const added = page.getByRole("checkbox", { name: /^Neues Gesicht/ });
       await added.nth(1).waitFor();
       await added.nth(0).check();
       await added.nth(1).check();
@@ -1435,43 +1460,42 @@ const searchScenes = {
   },
 };
 
+// A stable view of local background work, independent of CPU speed and model installation.
 const indexingScenes = {
   async "photo-index-activities"(browser) {
-    // A wide and a narrow window watch the same run: both indexes start now, and both views are captured while the
-    // content index is about halfway through the library.
-    const views = [];
     for (const [name, viewport] of [
       ["photo-index-activities", { width: 1440, height: 920 }],
       ["photo-index-activities-compact", COMPACT],
     ]) {
       const page = await newPage(browser, viewport);
-      await open(page, "#/bilder");
-      views.push({ name, page, panel: await openActivities(page) });
-    }
-    for (const kind of ["visual", "semantic"])
-      await apiJson(`/${kind}-search/status`, jsonRequest("PATCH", { enabled: true }));
-    const share = (text) => {
-      const match = /Inhaltssuche · ([\d.]+) von ([\d.]+)/.exec(text);
-      return match && Number(match[1].replace(/\./g, "")) / Number(match[2].replace(/\./g, ""));
-    };
-    // The popovers poll every 4 s; wait until both show the content index between 35 % and 65 %.
-    await waitFor(
-      async () => {
-        const shares = await Promise.all(
-          views.map(async ({ panel }) => share(await panel.innerText())),
+      for (const [kind, indexed] of [
+        ["visual", 89],
+        ["semantic", 76],
+      ]) {
+        const status = await apiJson(`/${kind}-search/status`);
+        await page.route(`**/api/${kind}-search/status`, (route) =>
+          route.fulfill({
+            json: {
+              ...status,
+              enabled: true,
+              paused: false,
+              state: "indexing",
+              phase: "indexing",
+              indexed,
+              total: 155,
+              unavailable: 0,
+              blocked_reason: null,
+              last_commit_at: Date.parse("2026-12-13T15:43:00Z") / 1000,
+              model_operation: null,
+            },
+          }),
         );
-        if (shares.some((value) => value > 0.65))
-          throw new Error("The content index ran past the middle before the capture");
-        return shares.every((value) => value >= 0.35);
-      },
-      "the content index to run",
-      180000,
-    );
-    for (const { name, page, panel } of views)
-      await capture(page, name, { element: panel, live: true });
-    for (const kind of ["visual", "semantic"]) {
-      const { state, indexed, total } = await apiJson(`/${kind}-search/status`);
-      console.log(`  ${kind}: ${state} ${indexed}/${total}`);
+      }
+      await open(page, "#/bilder");
+      const panel = await openActivities(page);
+      await panel.getByText("Inhaltssuche", { exact: true }).waitFor();
+      await panel.getByText("Bildähnlichkeit", { exact: true }).waitFor();
+      await capture(page, name, { element: panel });
     }
   },
 };
@@ -1591,13 +1615,12 @@ const wlanScenes = {
 
 // Each later phase runs on a copy prepared by readme-screenshot-fixture.py --variant <phase>.
 const phases = {
-  main: scenes,
+  main: { ...scenes, ...indexingScenes },
   "import-review": importReviewScenes,
   "source-offline": sourceOfflineScenes,
   "shared-library": sharedLibraryScenes,
   recovery: recoveryScenes,
   search: searchScenes,
-  indexing: indexingScenes,
   wlan: wlanScenes,
 };
 const wanted = (sceneSet) => Object.keys(sceneSet).filter((name) => !only.size || only.has(name));

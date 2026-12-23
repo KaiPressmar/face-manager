@@ -125,7 +125,8 @@ module.exports = async function reviewPersonSearchFlow(browser, errors, newPage,
     await page.goto(`${webBase}/${reviewRoot}/vorschlaege`);
     const inbox = page.locator(".review-inbox");
     const suggestionSearch = inbox.getByLabel("Person suchen", { exact: true });
-    const suggestionSort = inbox.getByLabel("Sortierung", { exact: true });
+    const suggestionSort = inbox.getByRole("combobox", { name: "Sortierung", exact: true });
+    const sortToggle = inbox.getByRole("button", { name: /^Sortierung/ });
     const rows = inbox.getByRole("article", { name: /^Personenvorschlag/ });
     await rows.first().waitFor();
     assert.equal(await rows.count(), 18);
@@ -141,11 +142,17 @@ module.exports = async function reviewPersonSearchFlow(browser, errors, newPage,
     await rows.filter({ hasText: anna.name }).waitFor();
     assert.equal(await rows.count(), 1);
     await suggestionSearch.fill("");
+    await sortToggle.click();
     await suggestionSort.selectOption("asc");
+    await page.keyboard.press("Escape");
     await rows.first().filter({ hasText: anna.name }).waitFor();
+    await sortToggle.click();
     await suggestionSort.selectOption("desc");
+    await page.keyboard.press("Escape");
     await rows.first().filter({ hasText: latePerson.name }).waitFor();
+    await sortToggle.click();
     await suggestionSort.selectOption("default");
+    await page.keyboard.press("Escape");
     await rows.first().filter({ hasText: people[0].name }).waitFor();
 
     await page.goto(`${webBase}/${globalFindings}`);
@@ -163,6 +170,7 @@ module.exports = async function reviewPersonSearchFlow(browser, errors, newPage,
       .click();
     await caseRows.filter({ hasText: latePerson.name }).waitFor();
     assert.ok(findingReads.some(({ personId, offset }) => personId === 0 && offset === 2));
+    await assignmentReview.getByRole("button", { name: "Prüfoptionen", exact: true }).click();
     await findingSort.selectOption("desc");
     await caseRows.first().filter({ hasText: latePerson.name }).waitFor();
     assert.equal(await caseRows.count(), 2, "Sorting kept cases from the previous page");
@@ -204,9 +212,9 @@ module.exports = async function reviewPersonSearchFlow(browser, errors, newPage,
     const personNavigation = page.getByRole("navigation", { name: "Bereiche der Person" });
     assert.equal(
       await personNavigation
-        .getByRole("link", { name: "Zu prüfen", exact: true })
+        .getByRole("link", { name: "Zuordnungen prüfen", exact: true })
         .getAttribute("aria-current"),
-      "page",
+      "true",
     );
     assert.equal(
       await personNavigation.getByRole("link", { name: "Fotos", exact: true }).getAttribute("href"),
@@ -215,6 +223,7 @@ module.exports = async function reviewPersonSearchFlow(browser, errors, newPage,
     await page.goBack();
     await page.waitForURL(globalUrl);
     await caseRows.first().filter({ hasText: anna.name }).waitFor();
+    await assignmentReview.getByRole("button", { name: "Prüfoptionen", exact: true }).click();
     assert.equal(await findingSort.inputValue(), "asc");
     assert.deepEqual(findingReads.at(-1), {
       personId: 0,

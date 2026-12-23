@@ -73,6 +73,7 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
   const reads = [];
   const accepts = [];
   const dismissals = [];
+  let driftInRemainingAnnaPage = false;
   let dismissAttempts = 0;
   let readsWhenAnnaAccepted = -1;
   let releaseFirstChunk;
@@ -150,6 +151,10 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
         .filter(
           (item) => item.face_count > 0 && (personId === undefined || item.person_id === personId),
         );
+      if (driftInRemainingAnnaPage && personId === 1 && groupOffset === 40 && groupLimit === 200) {
+        driftInRemainingAnnaPage = false;
+        items[0].groups.pop();
+      }
       // The real server lists the persons with the most faces first.
       if (serverSortsByCount) items.sort((left, right) => right.face_count - left.face_count);
       return route.fulfill({
@@ -233,7 +238,8 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
     });
 
     // While the suggestions are computed the wait is explained honestly, and announced as a status.
-    await page.goto(`${webBase}/#/gesichter-pruefen`);
+    await page.goto(`${webBase}/#/gesichter-pruefen/vorschlaege`);
+    await page.getByRole("button", { name: "Sammelprüfung nach Person" }).click();
     const pending = page.locator(".person-batch-review__pending");
     await pending.getByRole("heading", { name: "Vorschläge sind noch nicht bereit" }).waitFor();
     await pending
@@ -305,27 +311,33 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
     await panel.getByRole("button", { name: "Aktivitäten schließen" }).click();
     batchReady = true;
     await pending.getByRole("button", { name: "Status erneut prüfen" }).click();
-    const modes = page.getByRole("group", { name: "Vorschläge anzeigen" });
-    await modes
-      .getByRole("button", { name: /Pro Person/ })
-      .and(page.locator('[aria-pressed="true"]'))
-      .waitFor();
     const card = page.locator('[data-person-batch="1"]');
     await card
-      .getByRole("heading", { name: "48 Gesichter in 45 Gruppen sehen aus wie Anna Beispiel" })
+      .getByRole("heading", { name: "Gehören diese Gesichter zu „Anna Beispiel“?" })
       .waitFor();
     const queue = page.getByRole("navigation", { name: "Personen mit Sammelvorschlägen" });
     assert.equal(await queue.getByRole("button").count(), 4);
-    await card
-      .getByRole("button", { name: "Alle 48 Gesichter „Anna Beispiel“ zuordnen" })
-      .waitFor();
-
     const tile = (faceId) => page.locator(`[data-batch-face="${faceId}"]`);
     const checked = async (faceId) => (await tile(faceId).getAttribute("aria-checked")) === "true";
-    for (const faceId of [2001, 2002, 2003, 2004, 2005, 2006])
-      assert.equal(await checked(faceId), true);
+    const seenFaces = (candidate) =>
+      candidate
+        .locator("[data-batch-face][data-seen]")
+        .evaluateAll((tiles) => tiles.map((face) => Number(face.dataset.batchFace)));
+    const fullConfirmation = page.getByRole("dialog", { name: "Ganze Auswahl zuordnen?" });
+    const fullChoice = async (candidate, count) => {
+      await candidate.getByRole("button", { name: "Weitere Vorschlagsaktionen" }).click();
+      return candidate.getByRole("button", {
+        name: `Alle ${count} der Auswahl zuordnen …`,
+        exact: true,
+      });
+    };
+    const confirmAll = async (candidate, count) => {
+      await (await fullChoice(candidate, count)).click();
+      await fullConfirmation.getByRole("button", { name: `Alle ${count} zuordnen` }).click();
+    };
+    const accept = (candidate) => candidate.locator(".person-batch-card__actions .primary-button");
 
-    // Click deselects one face; J moves to the next group, X excludes it.
+    await tile(2001).and(page.locator("[data-seen]")).waitFor();
     await tile(2001).click();
     assert.equal(await checked(2001), false);
     await page.keyboard.press("j");
@@ -333,78 +345,24 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
     await page.keyboard.press("x");
     assert.equal(await checked(2004), false);
     assert.equal(await checked(2005), false);
-    // The main action covers every proposed face but the excluded ones, also those not seen yet.
-    const acceptAnna = card.getByRole("button", {
-      name: "45 Gesichter „Anna Beispiel“ zuordnen",
-      exact: true,
-    });
-    await acceptAnna.waitFor();
-    await card
-      .getByText(/45 von 48 Gesichtern ausgewählt, davon 5 in Gruppen, die noch nicht geladen sind/)
-      .waitFor();
-    await card.getByRole("button", { name: "Nicht diese Person (3 Gesichter)" }).waitFor();
-    // „Nicht diese Person“ says it is permanent and where it can be undone.
-    await card.getByText(/Das gilt dauerhaft und steht nicht im Änderungsverlauf/).waitFor();
-    // „Seen“ means on screen for a moment: let the dwell time pass, then read what the page counted.
-    await page.waitForTimeout(800);
-    const seenFaces = () =>
-      card
-        .locator("[data-batch-face][data-seen]")
-        .evaluateAll((tiles) => tiles.map((tile) => Number(tile.dataset.batchFace)));
-    const viewedSelection = async () =>
-      (await seenFaces()).filter((id) => ![2001, 2004, 2005].includes(id));
-    const seenNow = await viewedSelection();
-    assert.ok(
-      seenNow.length >= 2 && seenNow.length < 40,
-      `${seenNow.length} faces counted as seen, not the 40 loaded ones`,
-    );
-    const onlySeen = card.getByRole("button", {
-      name: `Nur gesehene zuordnen (${seenNow.length} Gesichter)`,
-      exact: true,
-    });
-    await onlySeen.waitFor();
-    await card
-      .locator(".person-batch-card__long", {
-        hasText: `· ${45 - seenNow.length} noch nicht gesehen`,
-      })
-      .waitFor();
-    // Enter goes through the confirmation: far more than 10 % of the 45 faces are unseen.
-    await page.keyboard.press("Enter");
-    const confirm = card.getByRole("group", { name: "Zuordnung bestätigen" });
-    await confirm
-      .getByText(`${45 - seenNow.length} von 45 Gesichtern hast du noch nicht gesehen.`)
-      .waitFor();
-    const safe = confirm.getByRole("button", {
-      name: `Nur gesehene zuordnen (${seenNow.length} Gesichter)`,
-      exact: true,
-    });
-    await safe.and(page.locator(":focus")).waitFor();
-    assert.equal(accepts.length, 0, "Enter assigned before the confirmation");
-    // Esc cancels and returns to the main action.
-    await page.keyboard.press("Escape");
-    await confirm.waitFor({ state: "detached" });
-    await acceptAnna.and(page.locator(":focus")).waitFor();
-    assert.equal(accepts.length, 0);
-    // J/K/X work from the action bar too, and Enter on another button is not intercepted.
-    await card.getByRole("button", { name: "Zu den Gesichtern" }).click();
-    await page.locator("[data-batch-face]:focus").first().waitFor();
-    await card.getByRole("button", { name: "Überspringen" }).focus();
-    await page.keyboard.press("j");
-    await page.locator("[data-batch-face]:focus").first().waitFor();
-    await tile(2004).focus();
-    await page.keyboard.press("Home");
-    await tile(2001).and(page.locator(":focus")).waitFor();
-    await page.waitForTimeout(800);
-    const seenAtAccept = await viewedSelection();
-    await page.keyboard.press("Enter");
-    await confirm.waitFor();
-    await confirm
-      .getByRole("button", { name: /^Nur gesehene zuordnen \(/ })
+
+    // Explicit bulk confirmation lists the exact amount, and Escape makes no write.
+    await (await fullChoice(card, "45 Gesichter")).click();
+    await fullConfirmation.getByText(/^45 Gesichter werden/).waitFor();
+    await fullConfirmation
+      .getByRole("button", { name: "Abbrechen" })
       .and(page.locator(":focus"))
       .waitFor();
+    await page.keyboard.press("Escape");
+    await fullConfirmation.waitFor({ state: "hidden" });
+    assert.equal(accepts.length, 0);
+
+    // Enter submits only the previews actually reviewed and keeps explicit exclusions.
+    await tile(2001).focus();
+    await page.waitForTimeout(800);
+    const seenAtAccept = (await seenFaces(card)).filter((id) => ![2001, 2004, 2005].includes(id));
+    assert.ok(seenAtAccept.length >= 2 && seenAtAccept.length < 40);
     await page.keyboard.press("Enter");
-    // Only the faces that were on screen are assigned (the stale token answers 409 here).
-    // The stale batch reloads; the exclusions stay and the person keeps its card.
     await card.getByText(/Deine Abwahl bleibt erhalten\./).waitFor();
     assert.deepEqual(accepts[0], {
       person_id: 1,
@@ -412,16 +370,16 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
       face_ids: seenAtAccept,
       record_history: true,
     });
-    assert.ok(seenAtAccept.length < 40, "The faces below the screen were assigned as seen");
     assert.equal(await checked(2001), false);
-    assert.equal(await checked(2004), false, "Enter toggled the focused face");
-    assert.equal(await checked(2005), false);
-    // The main action asks again; "Alle 45 zuordnen" loads the unseen groups and covers everything.
-    await acceptAnna.click();
+    assert.equal(await checked(2004), false);
+    // Even an inconsistent later page of the same snapshot must not submit a different amount.
+    driftInRemainingAnnaPage = true;
+    await confirmAll(card, "45 Gesichter");
     await card
-      .getByRole("group", { name: "Zuordnung bestätigen" })
-      .getByRole("button", { name: "Alle 45 zuordnen" })
-      .click();
+      .getByText("Die Auswahl hat sich geändert. Prüfe den Umfang und bestätige erneut.")
+      .waitFor();
+    assert.equal(accepts.length, 1, "The changed subset was submitted without confirming it");
+    await confirmAll(card, "45 Gesichter");
     await page.getByText("45 Gesichter „Anna Beispiel“ zugeordnet.").waitFor();
     const annaSelection = [2002, 2003, 2006, ...range(2100, 42)];
     assert.ok(
@@ -437,7 +395,7 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
     // The queue moves on. Anna is still listed with the faces left out, but stays settled.
     const benCard = page.locator('[data-person-batch="2"]');
     await benCard
-      .getByRole("heading", { name: "2 Gesichter in 1 Gruppe sehen aus wie Ben Muster" })
+      .getByRole("heading", { name: "Gehören diese Gesichter zu „Ben Muster“?" })
       .waitFor();
     const reloaded = () =>
       reads.slice(readsWhenAnnaAccepted).some((read) => read.personId === undefined);
@@ -448,6 +406,7 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
     assert.equal(await queue.getByRole("button", { name: /Anna Beispiel/ }).count(), 0);
 
     await tile(3101).and(page.locator(":focus")).waitFor();
+    await tile(3101).and(page.locator("[data-seen]")).waitFor();
     await page.keyboard.press("Space");
     assert.equal(await checked(3101), false);
     await page.setViewportSize({ width: 390, height: 844 });
@@ -457,13 +416,18 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
     );
 
     // A busy library is retried once, with a visible notice.
-    await benCard.getByRole("button", { name: "Nicht diese Person (1 Gesicht)" }).click();
+    await benCard.getByRole("button", { name: "Weitere Vorschlagsaktionen" }).click();
+    await benCard.getByRole("button", { name: "1 Gesicht nicht mehr vorschlagen …" }).click();
+    await page
+      .getByRole("dialog", { name: "Vorschläge ablehnen?" })
+      .getByRole("button", { name: "1 Gesicht ablehnen" })
+      .click();
     await page
       .locator('.library-busy-notice[role="status"]')
       .getByText("Bibliothek ist kurz beschäftigt – wird wiederholt …")
       .waitFor();
-    await benCard
-      .getByRole("heading", { name: "1 Gesicht in 1 Gruppe sieht aus wie Ben Muster" })
+    await page
+      .getByText("Ein Gesicht wird dieser Person nicht mehr vorgeschlagen.", { exact: true })
       .waitFor();
     assert.equal(dismissAttempts, 2);
     assert.deepEqual(dismissals, [{ person_id: 2, face_ids: [3101] }]);
@@ -471,11 +435,12 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
 
     // Leaving Pro Person keeps the reviewer's place: marks and viewed faces survive „Einzelne Gruppen“
     // and another area (#321), while the hidden card holds no face images (#317).
+    await tile(3102).and(page.locator("[data-seen]")).waitFor();
     await tile(3102).click();
     assert.equal(await checked(3102), false);
     await page.waitForTimeout(800);
     await tile(3102).and(page.locator("[data-seen]")).waitFor();
-    await modes.getByRole("button", { name: /Einzelne Gruppen/ }).click();
+    await page.getByRole("button", { name: "Zur Vorschlagsliste", exact: true }).click();
     await page.locator(".person-batch-review").waitFor({ state: "hidden" });
     // Hidden, the review keeps its place but holds no face images (#317).
     assert.equal(
@@ -488,7 +453,7 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
     await reviewTabs.getByRole("button", { name: /^Ohne Namen/ }).click();
     await page.waitForURL("**/#/gesichter-pruefen/ohne-namen");
     await reviewTabs.getByRole("button", { name: /^Vorschläge/ }).click();
-    await modes.getByRole("button", { name: /Pro Person/ }).click();
+    await page.getByRole("button", { name: "Sammelprüfung nach Person" }).click();
     await benCard.waitFor();
     assert.equal(
       await tile(3102).getAttribute("data-seen"),
@@ -508,7 +473,7 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
     await queue.getByRole("button", { name: /Carla Test/ }).click();
     const carlaCard = page.locator('[data-person-batch="3"]');
     await carlaCard
-      .getByRole("heading", { name: "5.100 Gesichter in 51 Gruppen sehen aus wie Carla Test" })
+      .getByRole("heading", { name: "Gehören diese Gesichter zu „Carla Test“?" })
       .waitFor();
     // Only groups near the screen render their previews, so a long card stays light (24 shown faces x 51 groups = 1.224).
     await carlaCard.locator("img").first().waitFor();
@@ -523,11 +488,7 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
       true,
       "Tiles and selection stay for every shown face",
     );
-    await carlaCard
-      .getByRole("button", { name: "Alle 5.100 Gesichter „Carla Test“ zuordnen" })
-      .click();
-    await carlaCard.getByText(/Gesichtern hast du noch nicht gesehen\./).waitFor();
-    await carlaCard.getByRole("button", { name: "Alle 5.100 zuordnen" }).click();
+    await confirmAll(carlaCard, "5.100 Gesichter");
     await page
       .locator(".person-batch-progress")
       .getByText("0 von 5.100 Gesichtern „Carla Test“ zugeordnet …")
@@ -552,16 +513,9 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
     await carlaCard.getByRole("button", { name: "Ersten Widerspruch anzeigen" }).click();
     await tile(15050).and(page.locator(":focus")).waitFor();
     await tile(15050).locator("img").waitFor();
-    const acceptCarla = carlaCard.locator(".person-batch-card__actions .primary-button");
-    assert.equal(await acceptCarla.isDisabled(), true);
+    await tile(15050).and(page.locator("[data-seen]")).waitFor();
     await page.keyboard.press("Space");
-    await carlaCard
-      .getByRole("button", { name: "99 Gesichter „Carla Test“ zuordnen", exact: true })
-      .click();
-    await carlaCard
-      .getByRole("group", { name: "Zuordnung bestätigen" })
-      .getByRole("button", { name: "Alle 99 zuordnen" })
-      .click();
+    await confirmAll(carlaCard, "99 Gesichter");
     await page.getByText("99 Gesichter „Carla Test“ zugeordnet.").waitFor();
     assert.deepEqual(
       accepts.at(-1).face_ids,
@@ -573,7 +527,7 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
     await queue.getByRole("button", { name: /Dora Probe/ }).click();
     const doraCard = page.locator('[data-person-batch="4"]');
     await doraCard
-      .getByRole("heading", { name: "30 Gesichter in 30 Gruppen sehen aus wie Dora Probe" })
+      .getByRole("heading", { name: "Gehören diese Gesichter zu „Dora Probe“?" })
       .waitFor();
     const order = async () =>
       (await queue.getByRole("button").allInnerTexts()).map((text) =>
@@ -583,25 +537,20 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
     assert.deepEqual(orderBefore, ["Ben Muster", "Dora Probe"]);
     await page.waitForTimeout(800);
     // A held Enter on the main button asks once; the repeats must not answer the question.
-    const acceptDora = doraCard.getByRole("button", {
-      name: "Alle 30 Gesichter „Dora Probe“ zuordnen",
-      exact: true,
-    });
+    const acceptDora = await fullChoice(doraCard, "30 Gesichter");
     await acceptDora.focus();
     await page.keyboard.down("Enter");
     await page.keyboard.down("Enter");
     await page.keyboard.down("Enter");
     await page.keyboard.up("Enter");
-    await doraCard.getByRole("group", { name: "Zuordnung bestätigen" }).waitFor();
+    await fullConfirmation.waitFor();
     assert.equal(
       accepts.filter((item) => item.person_id === 4).length,
       0,
       "A held Enter assigned the faces",
     );
     await page.keyboard.press("Escape");
-    await doraCard
-      .getByRole("group", { name: "Zuordnung bestätigen" })
-      .waitFor({ state: "detached" });
+    await fullConfirmation.waitFor({ state: "detached" });
     const doraSeen = await doraCard
       .locator("[data-batch-face][data-seen]")
       .evaluateAll((tiles) => tiles.map((item) => Number(item.dataset.batchFace)));
@@ -609,20 +558,17 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
       doraSeen.length > 0 && doraSeen.length < 30,
       `${doraSeen.length} faces counted as seen`,
     );
-    const left = 30 - doraSeen.length;
     const viewedLabel = `${doraSeen.length} ${doraSeen.length === 1 ? "Gesicht" : "Gesichter"}`;
     // From now on the server lists Dora first. Earlier, unrelated reloads (background events) keep the
     // order, so the check below shows that the partial accept pins it, not that nothing reloaded.
     serverSortsByCount = true;
-    await doraCard
-      .getByRole("button", { name: `Nur gesehene zuordnen (${viewedLabel})`, exact: true })
-      .click();
+    await accept(doraCard).click();
     await doraCard
       .getByRole("heading", {
-        name: `${left} Gesichter in ${left} Gruppen sehen aus wie Dora Probe`,
+        name: `Gehören diese Gesichter zu „Dora Probe“?`,
       })
       .waitFor();
-    await doraCard.getByText("Die Zuordnung wird gespeichert …").waitFor();
+    await doraCard.getByText("Zuordnung wird gespeichert …").waitFor();
     assert.equal(
       await doraCard.locator(".person-batch-card__actions .primary-button").isDisabled(),
       true,
@@ -647,7 +593,7 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
     assert.deepEqual(await order(), orderBefore, "The reload moved the partly accepted person");
     await doraCard
       .getByRole("heading", {
-        name: `${left} Gesichter in ${left} Gruppen sehen aus wie Dora Probe`,
+        name: `Gehören diese Gesichter zu „Dora Probe“?`,
       })
       .waitFor();
     assert.equal(
@@ -663,10 +609,11 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
     const eva = person(5, "Eva Beispiel", "1.5.only", [[801, range(6000, 100)]]);
     people.push(eva);
     await page.reload();
+    await page.getByRole("button", { name: "Sammelprüfung nach Person" }).click();
     await page.setViewportSize({ width: 390, height: 640 });
     await queue.getByRole("button", { name: /Eva Beispiel/ }).click();
     const evaCard = page.locator('[data-person-batch="5"]');
-    const onlyViewed = evaCard.getByRole("button", { name: /^Nur gesehene zuordnen/ });
+    const onlyViewed = accept(evaCard);
     await evaCard.getByRole("button", { name: "+76 weitere anzeigen", exact: true }).click();
     const lastFace = tile(6099);
     assert.ok(
@@ -689,7 +636,7 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
     );
     await evaCard
       .getByRole("heading", {
-        name: `${100 - firstViewedIds.length} Gesichter in 1 Gruppe sehen aus wie Eva Beispiel`,
+        name: `Gehören diese Gesichter zu „Eva Beispiel“?`,
       })
       .waitFor();
     await lastFace.evaluate((element) => element.scrollIntoView({ block: "center" }));
@@ -714,7 +661,7 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
     );
 
     // The per-group view stays one click away.
-    await modes.getByRole("button", { name: /Einzelne Gruppen/ }).click();
+    await page.getByRole("button", { name: "Zur Vorschlagsliste", exact: true }).click();
     await page.locator(".person-batch-review").waitFor({ state: "hidden" });
   } finally {
     releaseEvaPreview();

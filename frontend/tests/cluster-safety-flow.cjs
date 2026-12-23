@@ -100,6 +100,7 @@ async function guardedLegacyManagement(browser, errors, newPage, webBase) {
     ]);
 
     await page.goto(webBase + "/#/gesichter-pruefen/gruppe/32");
+    await page.getByRole("button", { name: "Gesichter auswählen", exact: true }).click();
     const face = page.getByRole("checkbox", { name: "Gesicht 32 auswählen", exact: true });
     await face.check();
     await page.getByRole("button", { name: /^Ohne Namen / }).click();
@@ -113,14 +114,15 @@ async function guardedLegacyManagement(browser, errors, newPage, webBase) {
       exact: true,
     });
     await person.fill(ben.name);
-    await page.getByText("Vorhandenes Profil „Ben Beispiel“ verwenden.", { exact: true }).waitFor();
+    await page
+      .getByRole("dialog", { name: "Person zuweisen" })
+      .getByRole("button", { name: "Person zuweisen", exact: true })
+      .and(page.locator(":enabled"))
+      .waitFor();
     await person.fill("Neue Testperson");
     await page
-      .getByText("Kein vorhandenes Profil mit diesem Namen gefunden.", { exact: true })
-      .waitFor();
-    await page
       .getByRole("button", {
-        name: "„Neue Testperson“ anlegen und 1 Gesicht zuordnen",
+        name: "Neue Person anlegen und zuweisen",
         exact: true,
       })
       .click();
@@ -319,7 +321,7 @@ async function openStackFollowsSelection(browser, errors, newPage, webBase) {
           document.querySelector(".cluster-detail-topbar__entity strong")?.textContent ===
             expected &&
           active?.getAttribute("aria-label") === expected &&
-          active.querySelector('input[type="checkbox"]')
+          active.querySelector(".face-grid-tile__open")
         );
       }, label)
       .catch(async (error) => {
@@ -428,7 +430,11 @@ async function openStackFollowsSelection(browser, errors, newPage, webBase) {
     await person.fill("Ben");
     await page.getByText("1 passende Person – Enter übernimmt sie.", { exact: true }).waitFor();
     await person.press("Enter");
-    await page.getByText("Vorhandenes Profil „Ben Beispiel“ verwenden.", { exact: true }).waitFor();
+    await page
+      .getByRole("dialog", { name: "Person zuweisen" })
+      .getByRole("button", { name: "Person zuweisen", exact: true })
+      .and(page.locator(":enabled"))
+      .waitFor();
     assert.equal(await person.inputValue(), "Ben Beispiel");
     assert.equal(writes.length, 0, "Enter on a partial name assigned before the person was shown");
     await person.press("Enter");
@@ -610,20 +616,9 @@ async function suggestionModeStaysWhileInUse(browser, errors, newPage, webBase) 
       .getByRole("navigation", { name: "Prüfbereiche" })
       .getByRole("button", { name: "Ohne Namen 1", exact: true })
       .waitFor();
-    const modes = page.getByRole("group", { name: "Vorschläge anzeigen" });
-    const groupsMode = modes.getByRole("button", { name: /^Einzelne Gruppen/ });
-    await groupsMode.and(page.locator('[aria-pressed="true"]')).waitFor();
-    await modes
-      .getByRole("button", { name: "Pro Person noch nicht bereit", exact: true })
-      .waitFor();
     // Pending is not proof of running work; the individual group list remains usable.
-    await page
-      .getByRole("status")
-      .filter({
-        hasText:
-          "Die Vorschläge unter „Pro Person“ stehen zur Aktualisierung an. Einzelne Gruppen kannst du schon prüfen.",
-      })
-      .waitFor();
+    const batchMode = page.getByRole("button", { name: "Sammelprüfung nach Person", exact: true });
+    await batchMode.waitFor();
     const proposal = page.getByRole("button", {
       name: "Vorschlag für Anna Beispiel prüfen",
       exact: true,
@@ -633,20 +628,11 @@ async function suggestionModeStaysWhileInUse(browser, errors, newPage, webBase) 
 
     batchReady = true;
     announce = true;
-    const offer = page.getByRole("status").filter({ hasText: "Pro Person ist jetzt bereit (1)." });
-    await offer.waitFor();
-    assert.equal(
-      await groupsMode.getAttribute("aria-pressed"),
-      "true",
-      "The finished Pro Person view replaced the list in use",
-    );
+    await page.waitForResponse(/\/api\/person-batch-suggestions/);
     assert.equal(await proposal.isVisible(), true);
-    await offer.getByRole("button", { name: "Anzeigen", exact: true }).click();
-    await modes
-      .getByRole("button", { name: /^Pro Person 1$/ })
-      .and(page.locator('[aria-pressed="true"]'))
-      .waitFor();
-    await offer.waitFor({ state: "hidden" });
+    await batchMode.click();
+    await page.getByRole("button", { name: "Zur Vorschlagsliste", exact: true }).waitFor();
+    await proposal.waitFor({ state: "hidden" });
     console.log(
       "PASS clustering safety: finished Pro Person view waits while single groups are in use",
     );
@@ -817,27 +803,34 @@ async function wholeGroupNamingAndRecovery(browser, errors, newPage, webBase) {
     assert.equal(await title.getAttribute("title"), "Gruppe 71");
 
     // The name field is there without marking anything and names the whole group.
-    const openAssignment = page
-      .locator(".cluster-detail-topbar")
-      .getByRole("button", { name: "Person zuweisen", exact: true });
-    await openAssignment.click();
+    const toolbar = page.locator(".cluster-detail-topbar");
+    const openAssignment = toolbar.getByRole("button", { name: "Person zuweisen", exact: true });
+    const chip = toolbar.getByRole("button", { name: "Das ist Anna Beispiel", exact: true });
+    await chip.waitFor();
+    await toolbar.getByRole("button", { name: "Andere Person zuweisen", exact: true }).click();
     await person.waitFor();
     await page.getByText("Ganze Gruppe · 3 Gesichter", { exact: true }).waitFor();
-    const chip = page.getByRole("button", { name: "Das ist Anna Beispiel", exact: true });
-    await chip.waitFor();
     // Enter with a new name never creates a person; the button names the scope.
     await person.fill("Neue Person");
     await person.press("Enter");
     await page.waitForTimeout(300);
     assert.equal(writes.length, 0, "Enter created a new person");
-    assert.equal(await chip.count(), 0, "The suggestion stayed next to a typed name");
     assert.equal(
-      (await assign.textContent()).trim(),
-      "„Neue Person“ anlegen und alle 3 Gesichter zuordnen",
+      await page
+        .getByRole("dialog", { name: "Person zuweisen" })
+        .getByRole("button", { name: /^Das ist / })
+        .count(),
+      0,
+      "The manual dialog offered the suggestion after choosing a different person",
     );
+    assert.equal((await assign.textContent()).trim(), "Neue Person anlegen und zuweisen");
     await person.fill("Ben Beispiel");
-    await page.getByText("Vorhandenes Profil „Ben Beispiel“ verwenden.", { exact: true }).waitFor();
-    assert.equal((await assign.textContent()).trim(), "Alle 3 Gesichter „Ben Beispiel“ zuordnen");
+    await page
+      .getByRole("dialog", { name: "Person zuweisen" })
+      .getByRole("button", { name: "Person zuweisen", exact: true })
+      .and(page.locator(":enabled"))
+      .waitFor();
+    assert.equal((await assign.textContent()).trim(), "Person zuweisen");
 
     // The notice appears in the reserved status line: the list below does not move.
     const before = await listTop();
@@ -862,7 +855,9 @@ async function wholeGroupNamingAndRecovery(browser, errors, newPage, webBase) {
     await page.getByText("Ganze Gruppe · 2 Gesichter", { exact: true }).waitFor();
     await person.fill("Anna Beispiel");
     await page
-      .getByText("Vorhandenes Profil „Anna Beispiel“ verwenden.", { exact: true })
+      .getByRole("dialog", { name: "Person zuweisen" })
+      .getByRole("button", { name: "Person zuweisen", exact: true })
+      .and(page.locator(":enabled"))
       .waitFor();
     listDown = true;
     await assign.click();
@@ -890,7 +885,7 @@ async function wholeGroupNamingAndRecovery(browser, errors, newPage, webBase) {
 /**
  * The suggestion list is read in summary pages (#317): the tab counts every suggestion from the total
  * header, a person late in the alphabet is found by search, an opened proposal reads its faces on its
- * own, „Ohne Namen“ still names the proposed person and offers the chip, a hidden inbox renders nothing,
+ * own, „Ohne Namen“ offers the proposal in its toolbar, a hidden inbox renders nothing,
  * and naming a group of more than 200 faces without marks asks first (Enter cannot skip that).
  */
 async function pagedSuggestionsAndLargeGroups(browser, errors, newPage, webBase) {
@@ -1054,7 +1049,7 @@ async function pagedSuggestionsAndLargeGroups(browser, errors, newPage, webBase)
     });
     await navigation.getByRole("button", { name: "Vorschläge 129", exact: true }).waitFor();
 
-    // „Ohne Namen“ reads the whole summary list: the proposed person shows on the open group and in its name field.
+    // „Ohne Namen“ reads the whole summary list and offers the exact proposal directly.
     accepted.length = 0;
     await page.goto(webBase + "/#/gesichter-pruefen/gruppe/998");
     await page.reload();
@@ -1063,8 +1058,10 @@ async function pagedSuggestionsAndLargeGroups(browser, errors, newPage, webBase)
     const openAssignment = page
       .locator(".cluster-detail-topbar")
       .getByRole("button", { name: "Person zuweisen", exact: true });
-    await openAssignment.click();
-    await page.getByRole("button", { name: "Das ist Zora Zuletzt", exact: true }).waitFor();
+    await page
+      .locator(".cluster-detail-topbar")
+      .getByRole("button", { name: "Das ist Zora Zuletzt", exact: true })
+      .waitFor();
     // The inbox and its previews are not rendered while „Ohne Namen“ covers them.
     assert.equal(
       await page.locator(".review-inbox").count(),
@@ -1073,10 +1070,6 @@ async function pagedSuggestionsAndLargeGroups(browser, errors, newPage, webBase)
     );
 
     // Naming a group of 250 faces without marks asks first; Enter in the dialog cancels, it never confirms.
-    await page
-      .getByRole("dialog", { name: "Person zuweisen" })
-      .getByRole("button", { name: "Abbrechen" })
-      .click();
     await list.getByRole("button", { name: /^Gruppe mit 250 Gesichtern/ }).click();
     await openAssignment.click();
     await page.getByText("Ganze Gruppe · 250 Gesichter", { exact: true }).waitFor();
@@ -1086,7 +1079,9 @@ async function pagedSuggestionsAndLargeGroups(browser, errors, newPage, webBase)
     });
     await person.fill("Anna Beispiel");
     await page
-      .getByText("Vorhandenes Profil „Anna Beispiel“ verwenden.", { exact: true })
+      .getByRole("dialog", { name: "Person zuweisen" })
+      .getByRole("button", { name: "Person zuweisen", exact: true })
+      .and(page.locator(":enabled"))
       .waitFor();
     const before = writes.length;
     await person.press("Enter");
@@ -1146,7 +1141,7 @@ async function groupSelectionLimits(browser, errors, newPage, webBase) {
     );
 
     await page.goto(webBase + "/#/gesichter-pruefen/ohne-namen");
-    const selectionMenu = list.getByRole("button", { name: "Auswahl", exact: true });
+    const selectionMenu = list.getByRole("button", { name: "Gruppen auswählen", exact: true });
     await selectionMenu.click();
     const selectAll = list.getByRole("button", {
       name: "Die ersten 4 Gruppen auswählen",
@@ -1162,7 +1157,7 @@ async function groupSelectionLimits(browser, errors, newPage, webBase) {
     await status
       .filter({
         hasText:
-          "4 von 12 Gruppen ausgewählt (4.800 Gesichter) Eine gemeinsame Aktion umfasst höchstens 5.000 Gesichter.",
+          "4 Gruppen ausgewählt · 4.800 Gesichter Eine gemeinsame Aktion umfasst höchstens 5.000 Gesichter.",
       })
       .waitFor();
     const checks = list.locator('.cluster-open-row__check input[type="checkbox"]');
@@ -1176,12 +1171,10 @@ async function groupSelectionLimits(browser, errors, newPage, webBase) {
       await list.locator(".cluster-open-row__check").nth(4).getAttribute("title"),
       "Eine gemeinsame Aktion umfasst höchstens 5.000 Gesichter.",
     );
-    await selectionMenu.click();
     await list
       .getByRole("button", { name: "Keine weitere Gruppe auswählbar", exact: true })
       .and(page.locator(":disabled"))
       .waitFor();
-    await page.keyboard.press("Escape");
 
     // The size filter shows its whole choice in the list, also at 200 % zoom (half the CSS width).
     const size = list.getByRole("combobox", { name: "Größe", exact: true });
@@ -1314,8 +1307,7 @@ async function startTabWaitsForProPerson(browser, errors, newPage, webBase) {
           .waitFor({ timeout: 1_000 })
           .catch(() => assert.fail("A late start tab switched the area after the reviewer acted"));
         await page
-          .getByRole("group", { name: "Vorschläge anzeigen" })
-          .getByRole("button", { name: /^Pro Person 1$/ })
+          .getByRole("button", { name: "Sammelprüfung nach Person", exact: true })
           .waitFor();
         continue;
       }
@@ -1350,8 +1342,7 @@ async function startTabWaitsForProPerson(browser, errors, newPage, webBase) {
       if (expected === "Vorschläge") {
         assert.ok(answered, "The start tab was chosen before Pro Person answered");
         await page
-          .getByRole("group", { name: "Vorschläge anzeigen" })
-          .getByRole("button", { name: /^Pro Person 1$/ })
+          .getByRole("button", { name: "Sammelprüfung nach Person", exact: true })
           .waitFor();
       } else {
         assert.equal(answered, false);

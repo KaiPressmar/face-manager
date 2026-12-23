@@ -365,12 +365,22 @@ module.exports = async function assignmentReviewFlow(
 
     await page.goto(`${webBase}/${profile}`);
     const profileNav = page.getByRole("navigation", { name: "Bereiche der Person" });
-    const hints = profileNav.getByRole("link", { name: "Zu prüfen", exact: true });
+    const corrections = profileNav.getByRole("link", { name: "Zuordnungen prüfen", exact: true });
+    const reviewTools = profileNav.getByRole("button", { name: "Weitere Prüfungen", exact: true });
+    const openFindings = async () => {
+      await corrections.click();
+      await reviewTools.click();
+      await profileNav
+        .getByRole("group", { name: "Weitere Prüfungen" })
+        .getByRole("button", { name: "Mögliche Fehler", exact: true })
+        .click();
+    };
     const photos = profileNav.getByRole("link", { name: "Fotos", exact: true });
-    await hints.press("Enter");
+    await openFindings();
     await page.waitForURL(`**/${review}`);
     await page.getByRole("heading", { name: "Zuordnungen prüfen" }).waitFor();
-    assert.equal(await hints.getAttribute("aria-current"), "page");
+    await reviewTools.waitFor();
+    assert.equal(await corrections.getAttribute("aria-current"), "true");
     await photos.click();
     await page.waitForURL(`**/${profile}`);
     // The real server shortens a unique first name to its display name.
@@ -382,7 +392,8 @@ module.exports = async function assignmentReviewFlow(
     assert.equal(await photos.getAttribute("aria-current"), "page");
     await page.goBack();
     await page.waitForURL(`**/${review}`);
-    assert.equal(await hints.getAttribute("aria-current"), "page");
+    await reviewTools.waitFor();
+    assert.equal(await corrections.getAttribute("aria-current"), "true");
     assert.equal(await page.getByRole("button", { name: "Zur Person", exact: true }).count(), 0);
     assert.equal(
       await page.getByRole("checkbox", { name: "Unbenannte Gruppen prüfen" }).count(),
@@ -393,13 +404,33 @@ module.exports = async function assignmentReviewFlow(
       0,
       "Opening the review wrote an assignment",
     );
-    const archiveTab = page.getByRole("button", { name: /^Frühere Aussortierung\s+3$/ });
-    await archiveTab.click();
+    const assignmentReview = page.locator(".assignment-review");
+    const moreReviewTools = assignmentReview.getByRole("button", { name: "Prüfoptionen" });
+    const chooseReviewTool = async (name) => {
+      await moreReviewTools.click();
+      await assignmentReview
+        .getByRole("group", { name: "Prüfoptionen" })
+        .getByRole("button", { name })
+        .click();
+    };
+    const normalCase = assignmentReview.locator("[data-case-id]").first();
+    await normalCase.waitFor();
+    assert.equal(
+      await page.getByRole("heading", { name: "Frühere Aussortierung", exact: true }).count(),
+      0,
+      "Backup cases were shown before the current findings",
+    );
+    const firstCaseBefore = await normalCase.boundingBox();
+    await moreReviewTools.click();
+    assert.deepEqual(await normalCase.boundingBox(), firstCaseBefore);
+    await page.keyboard.press("Escape");
+    await moreReviewTools.and(page.locator(":focus")).waitFor();
+    await chooseReviewTool(/^Frühere Aussortierung\s+3$/);
     const conflictOpener = page.getByRole("button", {
       name: /^Widersprüchlicher Sicherungshinweis/,
     });
     await conflictOpener.press("Enter");
-    await page.getByRole("heading", { name: /^Widersprüchlicher Sicherungshinweis/ }).waitFor();
+    await page.getByRole("heading", { name: /^Früheren Archivstatus wiederherstellen/ }).waitFor();
     assert.equal(
       await page.getByRole("button", { name: "Früheren Archivstatus wiederherstellen" }).count(),
       0,
@@ -447,6 +478,7 @@ module.exports = async function assignmentReviewFlow(
       person_id: person.id,
     });
     await page.reload();
+    await chooseReviewTool(/^Frühere Aussortierung/);
     await page.getByRole("button", { name: "Letzte Archivkorrektur rückgängig machen" }).click();
     await page
       .getByRole("dialog")
@@ -455,8 +487,7 @@ module.exports = async function assignmentReviewFlow(
     await archivedFirst.waitFor();
     assert.deepEqual(archiveWrites[1], { batch_id: "archive-batch", library_id: libraryId });
 
-    const currentTab = page.getByRole("button", { name: /^Aktuelle Hinweise/ });
-    await currentTab.click();
+    await chooseReviewTool("Aktuelle Hinweise");
     const caseButton = page.getByRole("button", { name: /^Ungewöhnlich/ });
     await page.setViewportSize({ width: 320, height: 568 });
     await caseButton.press("Enter");
@@ -475,7 +506,7 @@ module.exports = async function assignmentReviewFlow(
       await firstCrop.elementHandle(),
     );
     await page.setViewportSize({ width: 390, height: 740 });
-    await page.getByText(/Der Ausschnitt öffnet das Originalfoto/).waitFor();
+    await page.getByRole("heading", { name: "Gesichter zum Prüfen", exact: true }).waitFor();
     const profileActions = page.getByRole("button", {
       name: "Gesamtes Personenprofil bearbeiten",
       exact: true,
@@ -655,7 +686,7 @@ module.exports = async function assignmentReviewFlow(
     await page
       .getByRole("button", { name: `Profil von ${person.name} öffnen`, exact: true })
       .click();
-    await hints.click();
+    await openFindings();
     await page.waitForURL(`**/${review}`);
     await page.getByRole("button", { name: "Zurück zum Foto", exact: true }).click();
     await page.waitForURL("**/#/bilder");
@@ -669,7 +700,7 @@ module.exports = async function assignmentReviewFlow(
     await original.waitFor({ state: "hidden" });
 
     await page.goto(`${webBase}/#/gesichter-pruefen/zuordnungen`);
-    await currentTab.click();
+    await caseButton.waitFor();
     const firstHint = await caseButton.boundingBox();
     assert.ok(firstHint && firstHint.y < 720, "The compact view hid all hints below the fold");
     await screenshot(page, "assignment-review");
@@ -686,15 +717,11 @@ module.exports = async function assignmentReviewFlow(
     await caseButton.waitFor();
 
     assert.equal(weakReads.some(Boolean), false, "Advisory pairs were requested without opting in");
-    const considerPairs = page.getByRole("checkbox", {
-      name: "Unbenannte Gruppen prüfen",
-      exact: true,
-    });
     const openPair = page.getByRole("button", {
       name: /^Zweiergruppe mit wenig Vergleichsmaterial/,
     });
     assert.equal(await openPair.count(), 0);
-    await considerPairs.check();
+    await chooseReviewTool("Unbenannte Gruppen prüfen");
     await openPair.waitFor();
     assert.ok(weakReads.at(-1));
     assert.equal(await page.getByRole("button", { name: /^Frühere Aussortierung/ }).count(), 0);
@@ -793,7 +820,7 @@ module.exports = async function assignmentReviewFlow(
       })
       .waitFor();
     weakHistoryAvailable = false;
-    await page.getByRole("button", { name: "Erneut prüfen" }).click();
+    await chooseReviewTool("Erneut prüfen");
     await openPair.click();
     await firstCheck.check();
     await secondCheck.check();
@@ -805,7 +832,7 @@ module.exports = async function assignmentReviewFlow(
       })
       .waitFor();
     assert.deepEqual(weakWrites[2], { library_id: libraryId, case_id: weakPair.id });
-    await considerPairs.uncheck();
+    await chooseReviewTool("Aktuelle Hinweise");
     await caseButton.waitFor();
     assert.equal(weakReads.at(-1), false);
     assert.equal(
@@ -813,8 +840,7 @@ module.exports = async function assignmentReviewFlow(
       false,
       "Neutral comparisons were requested without opting in",
     );
-    const compare = page.getByRole("button", { name: "Profilaufnahmen vergleichen", exact: true });
-    await compare.press("Enter");
+    await chooseReviewTool("Profilaufnahmen vergleichen");
     const openComparison = page.getByRole("button", {
       name: /^Unterschiedliche Aufnahmen im Profil/,
     });
@@ -824,7 +850,7 @@ module.exports = async function assignmentReviewFlow(
     const detail = page.locator(".assignment-review__detail");
     const evidenceGroups = detail.getByRole("region", { name: /Teilgruppe/ });
     await detail
-      .getByRole("heading", { name: /^Unterschiedliche Aufnahmen im Profil/ })
+      .getByRole("heading", { name: /^Ist das dieselbe Person/ })
       .and(page.locator(":focus"))
       .waitFor();
     assert.equal(await evidenceGroups.count(), 2);
@@ -890,10 +916,21 @@ module.exports = async function assignmentReviewFlow(
     await page.goBack();
     await profileLink.and(page.locator(":focus")).waitFor();
     assert.equal(await evidenceGroups.count(), 2, "Browser Back lost the comparison evidence");
-    const sizes = await evidenceGroups.evaluateAll((groups) =>
-      groups.map((group) => group.getBoundingClientRect().width),
+    const comparedGeometry = await evidenceGroups.evaluateAll((groups) =>
+      groups.map((group) => ({
+        width: group.getBoundingClientRect().width,
+        firstCropTop: group.querySelector("ul button").getBoundingClientRect().top,
+      })),
     );
-    assert.ok(Math.abs(sizes[0] - sizes[1]) < 1, "The two comparison groups have different widths");
+    const [left, right] = comparedGeometry;
+    assert.ok(
+      Math.abs(left.width - right.width) < 1,
+      "The comparison groups have different widths",
+    );
+    assert.ok(
+      Math.abs(left.firstCropTop - right.firstCropTop) < 1,
+      "Counts misaligned the comparison crops",
+    );
     assert.ok(await detail.evaluate((element) => element.scrollWidth <= element.clientWidth + 1));
     for (const [index, member] of [first, second].entries()) {
       const photo = evidenceGroups
@@ -919,11 +956,11 @@ module.exports = async function assignmentReviewFlow(
     assert.deepEqual(comparisonDismissals, [
       { library_id: libraryId, person_id: person.id, case_id: neutralComparison.id },
     ]);
-    await page.getByRole("button", { name: "Erneut prüfen" }).click();
+    await chooseReviewTool("Erneut prüfen");
     await openComparison.waitFor({ state: "hidden" });
     assert.equal(faceWrites.length, 2, "Viewing or dismissing comparisons changed assignments");
     showExactCopy = true;
-    await compare.press("Enter");
+    await chooseReviewTool("Aktuelle Hinweise");
     await page
       .getByRole("button", { name: /^Getrennte Gesichter auf Kopien desselben Fotos/ })
       .press("Enter");
@@ -972,7 +1009,7 @@ module.exports = async function assignmentReviewFlow(
     await page.getByRole("button", { name: /Zu den Hinweisen/ }).press("Enter");
     await trustedConflictOpener.and(page.locator(":focus")).waitFor();
     showUnnamedCopy = true;
-    await considerPairs.check();
+    await chooseReviewTool("Unbenannte Gruppen prüfen");
     await page
       .getByRole("button", { name: /^Getrennte Gesichter auf Kopien desselben Fotos/ })
       .press("Enter");
@@ -1013,7 +1050,6 @@ module.exports = async function assignmentReviewFlow(
 
     exercisePaging = true;
     await page.goto(`${webBase}/#/gesichter-pruefen/zuordnungen`);
-    await currentTab.click();
     const more = page.getByRole("button", { name: "Weitere Hinweise laden" });
     await more.click();
     await page
@@ -1035,7 +1071,7 @@ module.exports = async function assignmentReviewFlow(
     const scopedCase = `${review}/profilvergleiche/${neutralComparison.id}`;
     await page.goto(`${webBase}/${scopedCase}`);
     await page.reload();
-    await detail.getByRole("heading", { name: /^Unterschiedliche Aufnahmen im Profil/ }).waitFor();
+    await detail.getByRole("heading", { name: /^Ist das dieselbe Person/ }).waitFor();
     const historyOpener = page.getByRole("button", { name: "Änderungsverlauf", exact: true });
     await historyOpener.waitFor();
     assert.match((await historyOpener.innerText()).trim(), /^(Änderungsverlauf|Verlauf)$/);
@@ -1045,13 +1081,13 @@ module.exports = async function assignmentReviewFlow(
     await page.keyboard.press("Escape");
     await historyOpener.and(page.locator(":focus")).waitFor();
     assert.equal(new URL(page.url()).hash, scopedCase);
-    assert.equal(await hints.getAttribute("aria-current"), "page");
+    await reviewTools.waitFor();
+    assert.equal(await corrections.getAttribute("aria-current"), "true");
     assert.equal(await photos.getAttribute("href"), profile);
 
     exercisePaging = false;
     activityPhase = "waiting";
     await page.goto(`${webBase}/#/gesichter-pruefen/zuordnungen`);
-    await currentTab.click();
     await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     await page.getByText("Die Prüfung steht noch aus.", { exact: true }).waitFor();
     await page.getByRole("button", { name: "In Aktivitäten ansehen" }).press("Enter");

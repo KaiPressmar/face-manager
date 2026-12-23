@@ -53,3 +53,21 @@ export function caseTitle(item: AssignmentReviewCase) {
       return assignmentReviewKinds[item.kind][0];
   }
 }
+
+export function caseQuestion(item: AssignmentReviewCase): string {
+  switch (item.kind) {
+    case "archive":
+      return "Früheren Archivstatus wiederherstellen?";
+    case "same_photo":
+      return "Zeigen die Ausschnitte dieselbe Person?";
+    case "similar_name":
+    case "profile_comparison":
+      return "Ist das dieselbe Person?";
+    case "outlier":
+    case "recurrence":
+      return "Passt dieses Gesicht zur Person?";
+    case "weak_pair":
+    case "unnamed_copy_conflict":
+      return "Gehören diese Gesichter zusammen?";
+  }
+}

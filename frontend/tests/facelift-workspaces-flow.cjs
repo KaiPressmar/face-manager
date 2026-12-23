@@ -156,20 +156,17 @@ async function checkPeopleHistory(page, webBase) {
   const firstFace = page.locator(".cluster-group-card--active .face-grid-tile").first();
   await firstFace.waitFor();
   const checkbox = firstFace.getByRole("checkbox");
-  const faceId = Number(
-    (await checkbox.getAttribute("aria-label")).match(/Gesicht (\d+) auswählen/)[1],
-  );
-  const openOriginal = firstFace.getByRole("button", {
-    name: `Originalfoto zu Gesicht ${faceId} öffnen`,
-  });
+  const openOriginal = firstFace.getByRole("button", { name: /Originalfoto.*öffnen/ });
+  const faceId = Number((await openOriginal.getAttribute("aria-label")).match(/Gesicht (\d+)/)[1]);
   await openOriginal.press("Enter");
   const gallery = page.getByRole("dialog", { name: "Bildansicht" });
   await gallery.waitFor();
-  assert.equal(await checkbox.isChecked(), false);
+  assert.equal(await checkbox.count(), 0);
   await page.keyboard.press("Escape");
   await gallery.waitFor({ state: "hidden" });
   await openOriginal.and(page.locator(":focus")).waitFor();
-  await checkbox.check({ force: true });
+  await page.getByRole("button", { name: "Gesichter auswählen", exact: true }).click();
+  await checkbox.check();
   await page
     .locator(".cluster-detail-topbar")
     .getByRole("button", { name: "Person zuweisen", exact: true })
@@ -179,7 +176,7 @@ async function checkPeopleHistory(page, webBase) {
   const actionWritten = page.waitForResponse("**/api/faces/batch");
   await page
     .getByRole("button", {
-      name: "„Facelift Arbeitsprobe“ anlegen und 1 Gesicht zuordnen",
+      name: "Neue Person anlegen und zuweisen",
       exact: true,
     })
     .click();
@@ -206,16 +203,17 @@ async function checkPeopleHistory(page, webBase) {
     .waitFor();
 
   await page.reload();
+  await page.getByRole("button", { name: "Gesichter auswählen", exact: true }).click();
   const restoredCheck = page.getByRole("checkbox", {
     name: `Gesicht ${faceId} auswählen`,
     exact: true,
   });
   await restoredCheck.press("Space");
-  await page.getByText("1 Gesicht markiert", { exact: true }).waitFor();
+  await page.getByText("1 ausgewählt", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Aussortieren…", exact: true }).click();
   const archiveWritten = page.waitForResponse("**/api/faces/batch");
   await page
-    .getByRole("button", { name: "Als unbekannte Person aussortieren (1 Gesicht)", exact: true })
+    .getByRole("button", { name: "Als unbekannte Person aussortieren", exact: true })
     .click();
   const archived = await archiveWritten;
   assert.equal(archived.status(), 200, await archived.text());
@@ -230,6 +228,7 @@ async function checkPeopleHistory(page, webBase) {
     .getByRole("button", { name: "Als unbekannt aussortiert im Archiv öffnen" });
   await badge.click();
   await page.waitForURL(/#\/gesichter-pruefen\/kategorie\/unknown_person\/gruppe\/\d+$/);
+  await page.getByRole("button", { name: "Gesichter auswählen", exact: true }).click();
   await page
     .locator(".cluster-group-card--active")
     .getByRole("checkbox", { name: `Gesicht ${faceId} auswählen`, exact: true })

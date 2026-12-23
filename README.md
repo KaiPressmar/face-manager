@@ -71,7 +71,7 @@ Die Porträts und Reisefotos im älteren Bedienvideo wurden mit OpenAI erzeugt. 
 <details>
 <summary>Bilder, Galerie und Import</summary>
 
-Wähle unter **Bilder hinzufügen** mehrere Ordner auf einmal aus und starte mit **Ordner importieren**. Bei mehreren Ordnern steht die Anzahl im Button. Während des Imports kannst du bereits hinzugefügte Fotos öffnen und vorhandene Gesichter prüfen. In **Bilder** kannst du nach Dateinamen und Ordnerpfaden suchen. Unter **Filter und Sortierung** grenzt du die Auswahl nach Personen, Ordnern und Aufnahmezeitraum ein. Unter **Zeitraum** zeigst du mit **Nur Monat anzeigen (nach Aufnahmedatum)** einen einzelnen Monat: Wähle Monat und Jahr und dann **Nur diesen Monat anzeigen**. Die **Zeitleiste** springt dagegen zu einem Monat des Dateidatums, nach dem die Liste sortiert ist. Das Aufnahmedatum der Kamera kann abweichen. In sehr schmalen Fenstern heißt die Schaltfläche **Filter**. Über die Verlaufspfeile kehrst du zu deiner Fotoauswahl und Scrollposition zurück. In der Ubuntu-Desktop-App kannst du dafür auch die seitlichen Maustasten nutzen. Öffne ein Foto für die Vollbildgalerie. Ist eine Vorschau verfügbar, siehst du sie schon während das Original lädt. Unter **Bilddetails** findest du die Speicherorte und Dateiaktionen neben dem Foto oder bei wenig Platz darunter. In einem breiten Fenster kannst du die Breite der Bilddetails einstellen und festlegen, ob sie beim Öffnen eines Fotos angezeigt werden. Über **Gesichtsmarkierungen** wählst du, welche Gesichtsrahmen in den Fotos erscheinen. Face Manager merkt sich die Auswahl. Viele unbenannte Gesichter auf einem Foto fasst ein einziger Hinweis wie „12 Gesichter“ zusammen. Er öffnet das Foto in der Galerie.
+Wähle unter **Bilder hinzufügen** mehrere Ordner auf einmal aus und starte mit **Ordner importieren**. Bei mehreren Ordnern steht die Anzahl im Button. Während des Imports kannst du bereits hinzugefügte Fotos öffnen und vorhandene Gesichter prüfen. In **Bilder** kannst du nach Dateinamen und Ordnerpfaden suchen. Unter **Filter** grenzt du die Auswahl nach Personen, Ordnern und Aufnahmezeitraum ein. Unter **Zeitraum** zeigst du mit **Nur Monat anzeigen (nach Aufnahmedatum)** einen einzelnen Monat: Wähle Monat und Jahr und dann **Nur diesen Monat anzeigen**. Die **Zeitleiste** springt dagegen zu einem Monat des Dateidatums, nach dem die Liste sortiert ist. Das Aufnahmedatum der Kamera kann abweichen. Über die Verlaufspfeile kehrst du zu deiner Fotoauswahl und Scrollposition zurück. In der Ubuntu-Desktop-App kannst du dafür auch die seitlichen Maustasten nutzen. Öffne ein Foto für die Vollbildgalerie. Ist eine Vorschau verfügbar, siehst du sie schon während das Original lädt. Unter **Bilddetails** findest du die Speicherorte und Dateiaktionen neben dem Foto oder bei wenig Platz darunter. In einem breiten Fenster kannst du die Breite der Bilddetails einstellen und festlegen, ob sie beim Öffnen eines Fotos angezeigt werden. Über **Gesichtsmarkierungen** wählst du, welche Gesichtsrahmen in den Fotos erscheinen. Face Manager merkt sich die Auswahl. Viele unbenannte Gesichter auf einem Foto fasst ein einziger Hinweis wie „12 Gesichter“ zusammen. Er öffnet das Foto in der Galerie.
 
 Markiere zwei Fotos und wähle **Fotos vergleichen**. Bei einem Profilvergleich führt **Originalfotos vergleichen** direkt zu den beiden Bildern. Im Vergleich kannst du beide Originale einzeln zoomen oder **Zoom und Ausschnitt koppeln**. Im schmalen Fenster wechselst du zwischen **A** und **B**, ohne dass die Bilder nebeneinander Platz finden müssen. Das Rechtsklickmenü am Foto enthält die Aktionen für die aktuelle Auswahl. Unter **Gespeicherte Filter** kannst du wiederkehrende Foto- und Prüfsuchen benennen und erneut aufrufen.
 
@@ -81,7 +81,7 @@ Ist ein Original nicht erreichbar, lädt der Vergleich für dieses Bild eine Vor
 
 [Fotovergleich im schmalen Fenster](docs/screenshots/photo-comparison-compact.webp)
 
-Mit **Fotos auswählen** markierst du Fotos für ein Album. Ein Umschalt-Klick markiert den Bereich seit dem letzten Klick. Über den Pfeil am einzelnen Foto kannst du es ansehen und danach mit deiner Auswahl weiterarbeiten. **Auswahl aufheben** leert die Markierungen. Unter **Mehr** markiert **Bisher gezeigte N wählen** die bereits geladenen Fotos. **Alle N Treffer wählen** markiert alle Treffer der Suche oder des Filters, auch wenn sie noch nicht angezeigt werden. Bei mehr als 2.000 Treffern wählt der Button die ersten 2.000 (**Ersten 2.000 Treffer wählen**). Mit **Abbrechen** stoppst du das Laden und behältst deine bisherige Auswahl. Die Zahl N steht jeweils im Button.
+Mit **Fotos auswählen** markierst du Fotos für ein Album. Die Auswahlleiste ersetzt Suche und Filter und zeigt weiterhin den aktiven Bereich. Ein Umschalt-Klick markiert den Bereich seit dem letzten Klick. Über den Pfeil am einzelnen Foto kannst du es ansehen und danach mit deiner Auswahl weiterarbeiten. **Auswahl aufheben** leert die Markierungen. Unter **Mehr** markiert **Geladene Fotos wählen (N)** die bereits geladenen Fotos. **Alle N Treffer wählen** markiert alle Treffer der Suche oder des Filters, auch wenn sie noch nicht angezeigt werden. Bei mehr als 2.000 Treffern wählt der Button die ersten 2.000 (**Ersten 2.000 Treffer wählen**). Mit **Abbrechen** stoppst du das Laden und behältst deine bisherige Auswahl. Die Zahl N steht jeweils im Button.
 
 Markiere Lieblingsfotos mit dem **Herz** unten rechts am Foto oder in der Galerie mit **Favorit**. In der Galerie setzt oder entfernst du das Herz auch mit der Taste **F**. Für mehrere Fotos wählst du in der Fotoauswahl **Zu Favoriten** oder **Aus Favoriten**, alternativ im Rechtsklickmenü. Die Schaltfläche **Favoriten** neben **Alben** zeigt nur deine Favoriten. Du kannst sie mit Suche, Personen, Ordnern, Zeitraum und Alben kombinieren und unter **Gespeicherte Filter** sichern. Auch im Personenprofil, auf der Karte und bei der Suche mit Bild oder nach Inhalt kannst du dich auf Favoriten beschränken. Favoriten gelten nur für deine eigene Bibliothek und werden nicht mit einer gemeinsamen Bibliothek abgeglichen.
 
@@ -103,7 +103,7 @@ Beim Einrichten eines Modells zeigt **In Aktivitäten ansehen** die Übertragung
 
 Unter **Aktivitäten → Fotoindizes** siehst du den Fortschritt beider Suchen, die aktuelle Phase und den Grund, falls eine Suche wartet. Du kannst den Aufbau der Indizes vorübergehend beschleunigen. Suchst du von einem noch nicht vorbereiteten Foto aus nach ähnlichen Bildern, bereitet Face Manager dieses Ausgangsfoto mit Vorrang vor.
 
-Mit **Bei Inaktivität automatisch beschleunigen** gibst du Hintergrundaufgaben nach 90 Sekunden ohne Eingabe in Face Manager mehr Rechenleistung. Bei der nächsten Eingabe plant die App neue Arbeit wieder mit dem normalen Umfang. Sie berücksichtigt dabei die verfügbaren Prozessorkerne und den freien Arbeitsspeicher.
+Mit **Aktivitäten → Hintergrundoptionen → Bei Inaktivität automatisch beschleunigen** gibst du Hintergrundaufgaben nach 90 Sekunden ohne Eingabe in Face Manager mehr Rechenleistung. Bei der nächsten Eingabe plant die App neue Arbeit wieder mit dem normalen Umfang. Sie berücksichtigt dabei die verfügbaren Prozessorkerne und den freien Arbeitsspeicher.
 
 ![Fotobibliothek mit der Suche nach Porträt und den passenden Fotos](docs/screenshots/photo-library.webp)
 
@@ -144,22 +144,22 @@ Mit **Speicherort ändern** prüfst du einen verschobenen Ordner am neuen Pfad. 
 <details>
 <summary>Personen und Gesichtsgruppen</summary>
 
-Unter **Personen** findest du die bereits benannten Personen. **Gesichter prüfen** öffnet die verfügbaren Vorschläge oder die offenen Gesichtsgruppen ohne Namen. Eine Gesichtsgruppe sind Gesichter, die Face Manager als ähnlich erkannt hat. Oben stehen **Personenverzeichnis**, **Vorschläge**, **Ohne Namen** und **Aussortiert**; seltener gebrauchte Bereiche wie **Mögliche Fehler**, **Alle Zuordnungen** und **Abgleich prüfen** findest du unter **Mehr**. Ist einer davon geöffnet, steht er markiert neben **Mehr**. Ein **?** neben einem Begriff erklärt ihn in einem Satz; **Esc** schließt die Erklärung wieder. Über **Aktivitäten → Neue Gesichter prüfen** gelangst du direkt zu den offenen Gruppen eines Imports. Neue Gesichter sind markiert und lassen sich gezielt auswählen. Über **Alle offenen** erreichst du die übrigen Gruppen.
+Unter **Personen** findest du die bereits benannten Personen. **Gesichter prüfen** öffnet die verfügbaren Vorschläge oder die offenen Gesichtsgruppen ohne Namen. Eine Gesichtsgruppe enthält Gesichter, die Face Manager als ähnlich erkannt hat. Oben wechselst du zwischen **Personenverzeichnis**, **Vorschläge**, **Ohne Namen** und **Aussortiert**. Unter **Mehr** findest du **Mögliche Fehler** sowie bei eingerichteter Freigabe den **Abgleich**. Über **Aktivitäten → Neue Gesichter prüfen** gelangst du zu den offenen Gruppen eines Imports. Im Filter für die Quelle kannst du wieder alle offenen Gruppen anzeigen.
 
 <details>
 <summary>Personenverzeichnis, Profil und Verwaltung</summary>
 
-Suche eine Person nach Namen und öffne ihr Profil. Über **Sortieren nach** ordnest du die Personen nach **Name** oder **Anzahl Gesichter**. Auf **Gesichter prüfen** steht die Zahl der offenen Gruppen. Im Profil öffnet **In Bilder anzeigen** die Fotos dieser Person unter **Bilder**. Oben wechselst du zwischen **Fotos**, **Vorschläge**, **Zu prüfen**, **Unsicherste zuerst** und **Gesichter korrigieren**. Unter **Fotos** und **Gesichter korrigieren** siehst du eine Vorschau für diese Person. **Passende Gesichter** führt zu noch unbenannten Aufnahmen, die du zuordnen kannst. **Mögliche Fehler** zeigt Hinweise zu Gesichtern, die bereits im Profil sind und sich zu prüfen lohnen; **Alles zu prüfen** öffnet die vollständige Liste. **Passt das Gesicht?** nennt, wie viele ganze Gruppen oder Gesichter eher zu einer anderen Person passen könnten, und öffnet **Unsicherste zuerst**. Öffne einen Ausschnitt für den jeweiligen Vorschlag oder Hinweis. Ist das Fotofenster schmal und niedrig, klappst du die Vorschau über **Vorschläge und mögliche Fehler** auf. **Alle Personen** führt zur Übersicht mit deinem Suchfilter. Über **Personen** in der Hauptnavigation öffnest du die Übersicht direkt ohne Filter. Mit den Verlaufspfeilen kannst du zu vorherigen Ansichten zurück- und wieder vorwärtsgehen.
+Suche eine Person und öffne ihr Profil. Unter **Filter → Sortieren nach** änderst du die Reihenfolge im Verzeichnis. Im Profil stehen zuerst die **Fotos**. Über **Zuordnungen prüfen** bearbeitest du die erkannten Gesichter dieser Person. Unter **Weitere Prüfungen** findest du **Passende Gesichter**, **Mögliche Fehler** und **Auffällige Gesichter** für genau diese Person. **Alle Personen** bringt dich zurück zur Verzeichnissuche. **In Bilder anzeigen** öffnet die Fotos der Person in der Bibliothek.
 
 Unter **Person verwalten** pflegst du **Vorname** (mit Zweitnamen), **Nachname** und **Spitzname**, führst die Person mit einem anderen Eintrag zusammen oder entfernst sie aus dem Verzeichnis. Vor dem Zusammenführen oder Entfernen siehst du, wohin die zugeordneten Gesichter wechseln.
 
-Face Manager zeigt überall einen kurzen Namen: den Spitznamen, sonst den ersten Vornamen ohne Zweitnamen. Gibt es den Vornamen mehrfach, kommt nur so viel vom Nachnamen dazu, wie zur Unterscheidung nötig ist, zum Beispiel „Anna M.“ und „Anna S.“. Den vollständigen Namen siehst du im Profil, in Auswahllisten und als Hinweis beim Zeigen auf den Namen. Beim ersten Start teilt Face Manager vorhandene Namen automatisch in Vor- und Nachname auf. Konnte das nicht sicher erkannt werden, etwa bei Zweit- oder Doppelnamen ohne Bindestrich, markiert die Übersicht die Person mit **Namensteile prüfen**. Namen, die du selbst eingibst, etwa „Tante Berta“, markiert Face Manager nicht. Die Markierung gibt es nur für automatisch aufgeteilte Namen.
+Face Manager zeigt überall einen kurzen Namen: den Spitznamen, sonst den ersten Vornamen ohne Zweitnamen. Gibt es den Vornamen mehrfach, kommt nur so viel vom Nachnamen dazu, wie zur Unterscheidung nötig ist, zum Beispiel „Anna M.“ und „Anna S.“. Den vollständigen Namen siehst du im Profil, in Auswahllisten und als Hinweis beim Zeigen auf den Namen. Beim ersten Start teilt Face Manager vorhandene Namen automatisch in Vor- und Nachname auf. Konnte das nicht sicher erkannt werden, etwa bei Zweit- oder Doppelnamen ohne Bindestrich, findest du sie im Verzeichnis über **Filter → Namensteile prüfen**. Namen, die du selbst eingibst, etwa „Tante Berta“, markiert Face Manager nicht. Die Markierung gibt es nur für automatisch aufgeteilte Namen.
 
-![Personenverzeichnis mit den Kurznamen Eileen und Grace, den vollständigen Namen darunter und dem Hinweis Namensteile prüfen](docs/screenshots/people-directory.webp)
+![Personenverzeichnis mit Porträts, Namenssuche, Filter und Einstieg in die Gesichtsprüfung](docs/screenshots/people-directory.webp)
 
-![Profil von Eileen Collins mit den Karten Passende Gesichter, Mögliche Fehler und Passt das Gesicht?, dem Reiter Unsicherste zuerst und ihren Fotos](docs/screenshots/people-profile.webp)
+![Personenprofil mit Fotos und dem Einstieg Zuordnungen prüfen](docs/screenshots/people-profile.webp)
 
-[Personenprofil im schmalen Fenster mit den drei Übersichtskarten](docs/screenshots/people-profile-compact.webp)
+[Personenprofil im schmalen Fenster](docs/screenshots/people-profile-compact.webp)
 
 ![Person verwalten mit Vorname, Nachname, Spitzname, vollständigem Namen und der Vorschau Angezeigt als Ellie](docs/screenshots/people-management.webp)
 
@@ -168,9 +168,9 @@ Face Manager zeigt überall einen kurzen Namen: den Spitznamen, sonst den ersten
 <details>
 <summary>Vorschläge</summary>
 
-**Pro Person** fasst alle passenden unbenannten Gesichter einer Person auf einer Karte zusammen, auch einzelne Gesichter und Kleinstgruppen, etwa „120 Gesichter in 40 Gruppen sehen aus wie Anna“. Alles ist vorausgewählt. Wähle Unpassendes per Klick oder Leertaste ab; **X** wählt die ganze Gruppe ab, **J** und **K** springen zur nächsten oder vorigen Gruppe. Mit **Enter** oder der Hauptschaltfläche, etwa **Alle 120 Gesichter „Anna“ zuordnen**, ordnest du alle vorgeschlagenen Gesichter in einem Schritt zu, auch in Gruppen, die noch nicht geladen sind. Hast du viele der ausgewählten Gesichter noch nicht gesehen (ab 50 Gesichtern oder, ab mindestens 5 Gesichtern, einem Zehntel der Auswahl), fragt Face Manager vorher nach, wie viele Gesichter du noch nicht gesehen hast: **Nur gesehene zuordnen** übernimmt nur Gesichter, deren Vorschau bereits sichtbar war, **Alle N zuordnen** übernimmt alles, **Zurück** oder Esc bricht ab. Abgewählte Gesichter bleiben außen vor. Sehr große Zuordnungen speichert Face Manager in mehreren Teilen; im Änderungsverlauf stehen sie trotzdem als ein Schritt und lassen sich auf einmal rückgängig machen, bis 50.000 Gesichter je Schritt. Mit **Zu den Gesichtern** springst du per Tastatur direkt zur ersten Gruppe. Danach erscheint die nächste Person. Weitere Gruppen laden beim Scrollen oder über **Weitere Gruppen laden**. **Nicht diese Person** sorgt dafür, dass die abgewählten Gesichter dieser Person nicht erneut vorgeschlagen werden. Das gilt dauerhaft und steht nicht im Änderungsverlauf. Im Profil der Person nimmst du es unter **Abgelehnte Vorschläge** mit **Wieder vorschlagen** zurück. Nach einem Neustart stehen die zuletzt berechneten Vorschläge sofort bereit, solange sich an der Bibliothek nichts geändert hat. Solange Face Manager die Vorschläge noch berechnet, kannst du unter **Einzelne Gruppen** weiterarbeiten. Arbeitest du dort schon, bleibt die Ansicht stehen; der Hinweis „Pro Person ist jetzt bereit“ wechselt mit **Anzeigen**.
+Unter **Vorschläge** siehst du die verfügbaren Namens- und Aussortiervorschläge. Unter **Sammelprüfung nach Person** kannst du mehrere Gruppen derselben Person gemeinsam prüfen. Scrolle durch die Ausschnitte und wähle unpassende ab. Die Hauptaktion übernimmt nur ausgewählte Gesichter, deren Ausschnitte bereits sichtbar waren. Wenn du bewusst auch ungesehene Gesichter übernehmen willst, wähle die separate Aktion für die gesamte Auswahl. Vor dem Speichern zeigt Face Manager, wie viele Gesichter davon noch nicht angesehen wurden. Mit **X** wählst du die aktuelle Gruppe ab, mit **J** und **K** wechselst du die Gruppe und mit **Enter** ordnest du die geprüfte Auswahl zu. Eine Ablehnung sorgt dafür, dass ein Gesicht dieser Person nicht wieder vorgeschlagen wird. Unter **Abgelehnte Vorschläge** bei den Vorschlägen dieser Person kannst du es wieder freigeben. Überspringen lehnt nichts ab.
 
-Unter **Einzelne Gruppen** findest du mit **Person suchen** Vorschläge nach Vor-, Nach- oder Spitzname. Über **Sortierung** ordnest du die Personen von **A–Z** oder **Z–A**. Die Suche erfasst auch Vorschläge, die weiter unten in der Liste stehen.
+Über die Personensuche und **Sortierung** findest du Vorschläge nach Vor-, Nach- oder Spitzname.
 
 Öffne einen Vorschlag, um die Gesichter mit bereits bestätigten Fotos zu vergleichen. Die Ansicht zeigt, wie viele Gesichter geladen und markiert sind. Lädt ein Foto noch, kannst du mit **Geladene Gesichter auswählen** bereits die verfügbaren Gesichter prüfen und zuordnen. Weitere Gesichter bleiben unter **Ohne Namen**. Unter **Weitere Aktionen** kannst du die Gesichtsgruppe öffnen oder den Vorschlag verwerfen.
 
@@ -178,17 +178,17 @@ Mit **Mehrere auswählen** kannst du gut belegte Gruppenvorschläge gemeinsam be
 
 Ein laufender Import lässt gültige Vorschläge bedienbar. Nach einer Bestätigung kannst du direkt den nächsten gültigen Vorschlag prüfen. Face Manager bündelt aufeinanderfolgende Zuordnungen für die Aktualisierung der Gesichtsgruppen. Die Vorschlagsliste aktualisiert sich im Hintergrund und zeigt bei einer vorübergehenden Sperre den Grund an.
 
-Unter **Aktivitäten → Verarbeitete Gesichter prüfen** kannst du schon während des Imports die verfügbaren Ausschnitte ansehen, einzelne Gesichter markieren und einem Namen zuordnen. **Liste aktualisieren** holt weitere verarbeitete Gesichter, ohne sie zu markieren. Nach dem Import führt **Neue Gesichter prüfen** zur Prüfung der Gruppen.
+Unter **Aktivitäten → Verarbeitete Gesichter prüfen** kannst du schon während des Imports die verfügbaren Ausschnitte ansehen, einzelne Gesichter markieren, zuordnen oder aussortieren. **Liste aktualisieren** holt weitere Gesichter, ohne sie zu markieren. Nach dem Import führt **Neue Gesichter prüfen** zur Prüfung der Gruppen.
 
-![Vorschläge mit dem Umschalter Pro Person und Einzelne Gruppen sowie den Vorschlägen für Eileen und Grace](docs/screenshots/people-review.webp)
+![Vorschlagsliste mit Namenssuche und Vorschlägen für Eileen und Grace](docs/screenshots/people-review.webp)
 
-[Einzelne Gruppen im schmalen Fenster](docs/screenshots/people-suggestions-compact.webp)
+[Vorschlagsliste im schmalen Fenster](docs/screenshots/people-suggestions-compact.webp)
 
-![Karte Pro Person mit 74 vorausgewählten Gesichtern in 44 Gruppen, die wie Eileen aussehen, dem Link Zu den Gesichtern und der Schaltfläche Alle 74 Gesichter „Eileen“ zuordnen](docs/screenshots/people-suggestion-batch.webp)
+![Personenbezogene Sammelprüfung mit Vorschlägen für Eileen](docs/screenshots/people-suggestion-batch.webp)
 
-[Karte Pro Person im schmalen Fenster](docs/screenshots/people-suggestion-batch-compact.webp)
+[Personenbezogene Sammelprüfung im schmalen Fenster](docs/screenshots/people-suggestion-batch-compact.webp)
 
-![Rückfrage in „Pro Person“: 65 von 74 Gesichtern noch nicht gesehen, mit den Wahlmöglichkeiten „Nur gesehene zuordnen“, „Alle zuordnen“ und „Zurück“](docs/screenshots/people-suggestion-batch-confirm.webp)
+![Bestätigung für die gesamte Auswahl mit der Zahl noch ungesehener Gesichter](docs/screenshots/people-suggestion-batch-confirm.webp)
 
 ![Detailansicht eines Personenvorschlags mit Gesichtsauswahl und Vergleichsfotos](docs/screenshots/people-suggestion-detail.webp)
 
@@ -197,15 +197,19 @@ Unter **Aktivitäten → Verarbeitete Gesichter prüfen** kannst du schon währe
 <details>
 <summary>Ohne Namen</summary>
 
-Öffne eine Gruppe und markiere bei Bedarf die passenden Gesichter. **Person zuweisen** öffnet die Namenssuche, ohne das Raster zu verschieben. Ohne Markierung gilt der Name für die ganze Gruppe; bei mehr als 200 Gesichtern fragt Face Manager vorher nach. **Aussortieren** zeigt, ob die ganze Gruppe oder nur die markierten Gesichter gemeint sind. Am Ausschnitt und im Original geht es auch für ein einzelnes Gesicht. **Kein Gesicht** bleibt eine eigene Entscheidung. In schmalen Fenstern führt **Zur Gruppenliste** zurück zur Übersicht.
+Öffne eine Gruppe. Die Detailansicht zeigt nur ihre Gesichter. Die Pfeile neben der Position (oder **J** und **K**) wechseln innerhalb deiner aktuellen Suchtreffer, ohne etwas zu speichern. Ist eine Gruppe vollständig bearbeitet, öffnet sich die nächste passende Gruppe. In schmalen Fenstern führt **Zur Gruppenliste** zurück zur Übersicht.
 
-Unter **Filter** stellst du Quelle, Reihenfolge und Gruppengröße ein. Die Suche findet auch Gruppen, für die eine Person vorgeschlagen wird. Mit den Häkchen vor den Gruppen oder über eine Sammelauswahl kannst du mehrere Gruppen gemeinsam bearbeiten. Passt beim Tippen genau eine vorhandene Person, übernimmt Enter ihren Namen ins Feld; ein weiteres Enter ordnet zu. Enter legt nie eine neue Person an. Ist ein Prüfbereich leer, geht es automatisch zum nächsten weiter. In der Erfolgsmeldung nimmst du eine Zuordnung mit **Zuordnung rückgängig** oder Strg+Z zurück.
+Ohne Auswahl wirkt **Person zuweisen** auf die ganze Gruppe. Gibt es einen passenden Vorschlag für alle Gesichter, kannst du ihn mit **Das ist …** übernehmen oder **Andere Person…** wählen. Über **Auswählen** (das Häkchen im schmalen Fenster) begrenzt du den Vorgang auf bestimmte Ausschnitte. Außerhalb des Auswahlmodus öffnet ein Klick auf den Ausschnitt das Originalfoto. Dort wirken **Person zuweisen** und **Aussortieren** nur auf das eingerahmte Gesicht, auch wenn weitere Personen auf dem Foto sind. Nach einer Zuordnung bleibt das Original offen. **Aussortieren…** bietet für die ganze Gruppe und für die Auswahl dieselben Gründe: unbekannte Person oder Fehlerkennung. Eine ganze Gruppe wird erst nach Bestätigung aussortiert.
+
+Unter **Filter** stellst du Quelle, Reihenfolge und Gruppengröße ein. In der Übersicht kannst du mit **Gruppen auswählen** ganze Gruppen gemeinsam bearbeiten. Ein Klick auf eine Zeile markiert sie dann, statt sie zu öffnen. Bei der Namenssuche übernimmt Enter einen eindeutigen vorhandenen Namen, legt aber nie eine Person an. Eine neue Person legst du mit der ausdrücklich beschrifteten Schaltfläche an. Eine rückgängig machbare Zuordnung nimmst du in der Erfolgsmeldung oder mit Strg+Z zurück.
 
 ![Offene Gesichtsgruppe mit kompakten Aktionen, Gruppe und Filter links sowie großen Gesichtsausschnitten rechts](docs/screenshots/people-unnamed.webp)
 
+[Person direkt im Originalfoto zuweisen](docs/screenshots/people-original-assignment.webp)
+
 ![Nach Größe sortierte und auf 4 bis 10 Gesichter gefilterte Gruppenliste mit Häkchen im schmalen Fenster](docs/screenshots/people-unnamed-list-compact.webp)
 
-![Geöffnete Gesichtsgruppe im schmalen Fenster mit sichtbaren Gesichtern und direkter Aktion zum Aussortieren der ganzen Gruppe](docs/screenshots/people-review-compact.webp)
+![Geöffnete Gesichtsgruppe im schmalen Fenster mit den Aktionen Person zuweisen und Aussortieren](docs/screenshots/people-review-compact.webp)
 
 ![Gesichtsprüfung eines Imports mit zwei markierten neuen und drei älteren Gesichtern in derselben Gruppe](docs/screenshots/people-import-review.webp)
 
@@ -216,35 +220,35 @@ Unter **Filter** stellst du Quelle, Reihenfolge und Gruppengröße ein. Die Such
 <details>
 <summary>Bestehende Zuordnungen korrigieren</summary>
 
-Öffne im Profil **Gesichter korrigieren**, um die Gesichter dieser Person auszuwählen. Im allgemeinen Prüfbereich öffnet **Alle Zuordnungen** die Übersicht nach Personen und Gruppen. **Alle Zuordnungen**, **Mögliche Fehler** und **Abgleich prüfen** stehen unter **Mehr**. Markiere falsch zugeordnete Gesichter und weise sie einer anderen Person zu. Über die weiteren Aktionen kannst du die markierten Gesichter auch wieder zur Prüfung vorlegen.
+Öffne im Profil **Zuordnungen prüfen** und markiere falsch zugeordnete Gesichter. Weise sie einer anderen Person zu oder lege sie erneut zur Prüfung vor. Bibliotheksweite Hinweise findest du unter **Gesichter prüfen → Mehr → Mögliche Fehler**.
 
-**Unsicherste zuerst** im Profil sortiert alle Gesichter einer Person von „passt am wenigsten“ bis „passt am besten“ und nennt zu jedem den Grund, etwa „Ähnelt eher …“. Passt eine ganze Gruppe nicht zur Person, steht sie oben im Abschnitt **Gruppen, die nicht zu … passen** mit Vorschaubildern, Gesichterzahl und – falls Face Manager eine kennt – der wahrscheinlichen Person („Wohl …“). Du verschiebst die ganze Gruppe zum Vorschlag, wählst mit **Andere Person …** eine andere Person oder legst sie mit **Aus … entfernen** unter „Ohne Namen“ ab. **Gesichter ansehen** zeigt alle Gesichter der Gruppe, damit du einzelne vorher abwählen kannst. Face Manager findet solche Gruppen auch, wenn sie in einer gemischten Gruppe stecken. Ist die Gruppe größer als der Rest des Profils, weist Face Manager darauf hin, dass du prüfen sollst, welche Seite richtig ist. Ist für die Person noch kein Gesicht bestätigt, zeigt die Ansicht unter **Als typisch verwendet**, womit Face Manager vergleicht; mit **Das ist …**, etwa „Das ist Anna“, bestätigst du die richtige Gruppe mit einem Klick. Gesichter, die du selbst zugeordnet oder bestätigt hast, tragen die Markierung **Manuell** oder **Bestätigt** und sind nie vorausgewählt. Gibt es einen Vorschlag, verschiebt **Zu „Name“ verschieben** das Gesicht dorthin. **Andere Person …** öffnet die Personensuche, **Aus Person entfernen** legt das Gesicht unter „Ohne Namen“ ab und **Kein Gesicht** sortiert eine Fehlerkennung aus. Mit der Leertaste oder dem Kästchen markierst du mehrere Gesichter und wendest die Aktion gemeinsam an. Mit der Tastatur wechselst du mit **J** und **K** zwischen den Gesichtern, wählst mit der **Leertaste** aus, verschiebst mit **M** zum Vorschlag, entfernst mit **R** und öffnest mit **Eingabe** das Foto. Betrifft eine Aktion Gesichter, die du selbst zugeordnet hast, fragt Face Manager vorher nach. Das Gesicht verschwindet sofort aus der Liste; über **Rückgängig** oder den Änderungsverlauf holst du es zurück. Solange Face Manager die Reihenfolge noch berechnet, steht dort „Die Reihenfolge wird berechnet …“ oder „Die Reihenfolge wird noch berechnet …“.
+Unter **Weitere Prüfungen → Auffällige Gesichter** stehen Gruppen und Gesichter, die möglicherweise nicht zur Person passen. **Gesichter ansehen** öffnet die Ausschnitte einer Gruppe für die gezielte Prüfung. Markiere betroffene Gesichter, um sie einer anderen Person zuzuweisen, unter „Ohne Namen“ abzulegen oder als Fehlerkennung auszusortieren. Wenn Face Manager noch kein bestätigtes Gesicht hat, zeigt **Als typisch verwendet** die aktuellen Vergleichsgesichter. Eigene Zuordnungen bleiben als **Manuell** oder **Bestätigt** erkennbar. Sie sind nicht vorausgewählt und erfordern vor einer Änderung eine Bestätigung.
 
-![Unsicherste Gesichter zuerst für Eileen mit dem Abschnitt Gruppen, die nicht zu Eileen passen, der wahrscheinlichen Person Grace und den Schaltflächen zum Verschieben](docs/screenshots/people-outliers.webp)
+![Auffällige Gesichter im Personenprofil mit einer Gruppe zur näheren Prüfung](docs/screenshots/people-outliers.webp)
 
-[Unsicherste zuerst im schmalen Fenster](docs/screenshots/people-outliers-compact.webp)
+[Auffällige Gesichter im schmalen Fenster](docs/screenshots/people-outliers-compact.webp)
 
-Unter **Mehr → Mögliche Fehler** siehst du mögliche Widersprüche, die Face Manager in ruhigen Momenten lokal prüft. Dazu gehören zwei getrennte Gesichtsausschnitte derselben Person auf einem Foto, ungewöhnliche Ähnlichkeiten oder Abweichungen und frühere Aussortierungen aus Sicherungen. Wähle in **Person suchen** einen Namen aus, um alle möglichen Fehler dieser Person zu öffnen. Die Gesamtliste kannst du über **Sortierung** nach Person ordnen. Im Profil führt **Zu prüfen** ebenfalls dorthin. Unter **Gesichter im Profil** kannst du eindeutige Aufnahmen als Referenz bestätigen oder Gesichter aus mehreren Gruppen gemeinsam korrigieren. Öffne das jeweilige Foto für den Zusammenhang, markiere die betroffenen Gesichter und entscheide über das Ziel. **Zu „Ohne Namen“ verschieben** hält sie für die spätere Benennung sichtbar. **Als unbekannt aussortieren** verschiebt sie ins Archiv.
+Unter **Mehr → Mögliche Fehler** siehst du mögliche Widersprüche, die Face Manager in ruhigen Momenten lokal prüft. Dazu gehören zwei getrennte Gesichtsausschnitte derselben Person auf einem Foto, ungewöhnliche Ähnlichkeiten oder Abweichungen. Hinweise aus Sicherungen stehen unter **Prüfoptionen → Frühere Aussortierung**. Wähle in **Person suchen** einen Namen aus, um alle möglichen Fehler dieser Person zu öffnen. Die Gesamtliste kannst du unter **Prüfoptionen → Sortierung** nach Person ordnen. Unter **Gesichter im Profil** kannst du eindeutige Aufnahmen als Referenz bestätigen oder Gesichter aus mehreren Gruppen gemeinsam korrigieren. Öffne das jeweilige Foto für den Zusammenhang, markiere die betroffenen Gesichter und entscheide über das Ziel. **Zu „Ohne Namen“ verschieben** hält sie für die spätere Benennung sichtbar. **Als unbekannt aussortieren** verschiebt sie ins Archiv.
 
 Referenzen mit Brille, aus verschiedenen Blickwinkeln oder aus unterschiedlichen Jahren helfen, das Profil bei späteren Prüfungen einzuordnen.
 
 Die Übersicht zeigt, wenn weitere Prüfbereiche ausstehen oder nur ein Teil des Vergleichs möglich war. Die Ausschnitte öffnen die Originalfotos. Wenn du von einem Foto aus prüfst, bleiben die Vergleichsgesichter sichtbar. Auswählbar ist das Gesicht, über das du den Hinweis geöffnet hast. **Zuordnung als Referenz bestätigen** speichert die ausgewählte Zuordnung als Beleg für spätere Prüfungen. **Hinweis ausblenden** blendet die Karte aus. Nach einer Korrektur oder Bestätigung findest du **Rückgängig** direkt bei der Rückmeldung.
 
-![Ungewöhnliche Gesichtsgruppe im Profilreiter Zu prüfen mit Vergleichsgesichtern und einem markierten Gesicht zur Korrektur](docs/screenshots/people-assignment-review.webp)
+![Prüfansicht mit möglichen Fehlern und markierten Gesichtern im Personenprofil](docs/screenshots/people-assignment-review.webp)
 
-Mit **Profilaufnahmen vergleichen** kannst du unterschiedliche Teilgruppen desselben Personenprofils gegenüberstellen. Die Ansicht zeigt die Zahl der Gesichter und Beispielausschnitte zu beiden Teilgruppen. Öffne die Originalfotos, um Blickwinkel, Alter oder Aufnahmesituation zu vergleichen. Mit **Gesichter auswählen** markierst du einzelne Gesichter aus beiden Teilgruppen zur Bestätigung oder Korrektur, wenn der Änderungsverlauf verfügbar ist. Vom Personenprofil kehrst du mit Zurück zum geöffneten Vergleich zurück.
+Mit **Prüfoptionen → Profilaufnahmen vergleichen** kannst du unterschiedliche Teilgruppen desselben Personenprofils gegenüberstellen. Die Ansicht zeigt die Zahl der Gesichter und Beispielausschnitte zu beiden Teilgruppen. Öffne die Originalfotos, um Blickwinkel, Alter oder Aufnahmesituation zu vergleichen. Mit **Gesichter auswählen** markierst du einzelne Gesichter aus beiden Teilgruppen zur Bestätigung oder Korrektur, wenn der Änderungsverlauf verfügbar ist. Vom Personenprofil kehrst du mit Zurück zum geöffneten Vergleich zurück.
 
 ![Zwei Teilgruppen desselben Personenprofils mit gleichwertigen Bildvorschauen und Gruppengrößen](docs/screenshots/people-profile-comparison.webp)
 
 [Profilvergleich im schmalen Fenster](docs/screenshots/people-profile-comparison-compact.webp)
 
-Mit **Unbenannte Gruppen prüfen** kannst du Zweiergruppen mit wenig Vergleichsmaterial und getrennte Ausschnitte desselben Fotos oder einer exakten Kopie einblenden. Öffne die Originalfotos. Bei einem Hinweis auf wenig Vergleichsmaterial kannst du beide Gesichter auswählen und die Gruppe bestätigen oder in zwei Einzelgesichter trennen. Beide Entscheidungen lassen sich rückgängig machen. **Hinweis ausblenden** ist auch ohne Auswahl möglich.
+Mit **Prüfoptionen → Unbenannte Gruppen prüfen** kannst du Zweiergruppen mit wenig Vergleichsmaterial und getrennte Ausschnitte desselben Fotos oder einer exakten Kopie einblenden. Öffne die Originalfotos. Bei einem Hinweis auf wenig Vergleichsmaterial kannst du beide Gesichter auswählen und die Gruppe bestätigen oder in zwei Einzelgesichter trennen. Beide Entscheidungen lassen sich rückgängig machen. **Hinweis ausblenden** ist auch ohne Auswahl möglich.
 
 ![Schmale Prüfungsansicht für eine unbenannte Zweiergruppe mit zwei ausgewählten Gesichtsausschnitten](docs/screenshots/people-weak-pair-review.webp)
 
 Direkt im Foto findest du in den **Bilddetails** neben der Person **Zuordnung prüfen**. Unter **Frühere Aussortierung** kannst du eine ältere Sicherung zum Vergleich hinzufügen. Wenn die Bibliothek den lokalen Änderungsverlauf unterstützt, kannst du bestätigte Gesichtskorrekturen rückgängig machen.
 
-![Korrekturansicht von Eileen mit den Karten Passende Gesichter, Mögliche Fehler und Passt das Gesicht? über den zugeordneten Gesichtern](docs/screenshots/people-corrections.webp)
+![Personenansicht zum Prüfen und Korrigieren vorhandener Zuordnungen](docs/screenshots/people-corrections.webp)
 
 ![Korrekturübersicht mit der Suche nach Personen, den Gesichtsgruppen von Eileen und den Gesichtern der geöffneten Gruppe](docs/screenshots/people-correction-overview.webp)
 
@@ -253,13 +257,13 @@ Direkt im Foto findest du in den **Bilddetails** neben der Person **Zuordnung pr
 <details>
 <summary>Aussortiert</summary>
 
-Öffne **Unbekannte Personen** für aussortierte Gesichter oder **Keine Gesichter** für Fehlerkennungen. Mit **Erneut prüfen** legst du ausgewählte Treffer wieder unter **Ohne Namen** vor.
+Wähle zuerst **Unbekannte Personen** für aussortierte Gesichter oder **Fehlerkennungen** für falsche Gesichtsausschnitte. Rechts neben den Kategorien stehen die jeweiligen Gesamtzahlen. Die Gruppen darunter erkennst du am Vorschaubild; dort kannst du auch nach einer Gruppe suchen. Mit **Erneut prüfen** legst du ausgewählte Treffer wieder unter **Ohne Namen** vor.
 
 ![Übersicht der Kategorien unter Aussortiert](docs/screenshots/people-archive.webp)
 
 ![Kategorie Unbekannte Personen mit aussortierten Gesichtern](docs/screenshots/people-archive-unknown.webp)
 
-![Kategorie Keine Gesichter mit aussortierten Fehlerkennungen](docs/screenshots/people-archive-not-face.webp)
+![Archivkategorie für Fehlerkennungen](docs/screenshots/people-archive-not-face.webp)
 
 </details>
 
@@ -300,7 +304,7 @@ Unter **Einstellungen → Dateinamen** legst du fest, welcher Name in die Datein
 
 [Namensform für Dateinamen im schmalen Fenster](docs/screenshots/settings-filenames-compact.webp)
 
-Unter **Dateinamen** markierst du Dateien über das Kontrollkästchen oder den Dateinamen. **Diese Seite auswählen** ergänzt die Markierungen der aktuellen Seite. **Umbenennung prüfen** zeigt den aktuellen und den vorgesehenen Namen. Die letzte Schaltfläche nennt die Zahl der Dateien, die umbenannt werden. Deine Markierungen bleiben erhalten, wenn du die Treffer anders sortierst oder die Seitengröße änderst. Beim Wechsel zu anderen Filtern meldet Face Manager, wenn es die Auswahl zurücksetzt.
+Unter **Dateinamen** markierst du Dateien über das Kontrollkästchen oder den Dateinamen. **Auswahl → Diese Seite auswählen** ergänzt die Markierungen der aktuellen Seite. **Umbenennung prüfen** zeigt den aktuellen und den vorgesehenen Namen und trennt blockierte Dateien von bereits passenden Namen. Die letzte Schaltfläche nennt nur die Dateien, die umbenannt werden. Deine Markierungen bleiben erhalten, wenn du die Treffer anders sortierst oder die Seitengröße änderst. Beim Wechsel zu anderen Filtern meldet Face Manager, wenn es die Auswahl zurücksetzt.
 Nach einem Abbruch prüft Face Manager offene Umbenennungen. Unter **Unterbrochene Umbenennungen** kannst du die betroffenen Pfade kopieren und die Prüfung erneut starten.
 Unter **Umbenennungen aus einer Sicherung** findest du Pfade aus fremden Bibliothekssicherungen zur manuellen Prüfung. Du kannst die Bibliothek währenddessen weiterverwenden.
 
@@ -353,7 +357,7 @@ Für ein leeres Album wählst du **Bilder → Alben → Neues Album**. Gib einen
 
 ### Karte in einem kleinen Fenster oder mit mehr Details nutzen
 
-In kleinen Fenstern wechselst du zwischen **Karte** und **Fotos** oder **Stopps**. **Kartenfilter** bündelt die Orts- und Zeitraumfilter auch am Desktop. Unter **Auswahl** findest du Aktionen wie **Verlauf dieser Auswahl**, **Reisealbum erstellen** und **Fotobuchbild gestalten**. Öffnest du die Fotos eines Stopps, siehst du nur dessen Treffer; **Zur Stoppliste** führt zur Reise zurück.
+In kleinen Fenstern wechselst du zwischen **Karte** und **Fotos** oder **Stopps**. **Kartenfilter** bündelt die Orts- und Zeitraumfilter auch am Desktop. Unter **Aktionen** findest du Aufgaben wie **Verlauf dieser Auswahl**, **Reisealbum erstellen** und **Fotobuchbild gestalten**. Öffnest du die Fotos eines Stopps, siehst du nur dessen Treffer; **Zur Stoppliste** führt zur Reise zurück. Unter **Fotos ansehen → Fotos auswählen** markierst du einzelne Treffer, um nur diese in **Bilder** zu öffnen oder in ein Album aufzunehmen.
 
 ![Fotokarte im schmalen Fenster mit Kartenansicht, Fotoansicht und Kartenfilter](docs/screenshots/photo-map-compact.webp)
 
@@ -456,7 +460,7 @@ Wenn die Fotovorbereitung unerwartet unterbrochen wird, pausiert der Import mit 
 
 Die **Einstellungen** beginnen mit **Darstellung**. Danach folgen **Dateinamen**, **Erkennung und Gruppierung**, **Updates** und **Daten und Wartung**. Selten benötigte Optionen wie **Erkennung und Gruppierung** sind mit **Für Fortgeschrittene** gekennzeichnet. Dort legst du unter **Wie genau soll gruppiert werden?** fest, ob nur sehr ähnliche Gesichter eine Gruppe bilden oder ob Face Manager großzügiger zusammenfasst; im Zweifel hilft **Automatisch optimieren**. Wenn du **Gesichtsgruppen jetzt neu ordnen** wählst, fragt Face Manager vorher nach, denn das kann bei großen Bibliotheken Minuten bis Stunden dauern. Ein Link auf einen Einstellungsbereich öffnet diesen Bereich direkt.
 
-Wähle **Hell**, **Dunkel** oder **System** über das Farbschema-Symbol in der Kopfleiste oder unter **Einstellungen → Darstellung**. **System** übernimmt die Einstellung deines Betriebssystems. In schmalen Fenstern wechselst du über **Einstellungsbereich** zu den gewünschten Optionen.
+Wähle **Hell**, **Dunkel** oder **System** über das Farbschema-Symbol in der Kopfleiste oder unter **Einstellungen → Darstellung**. **System** übernimmt die Einstellung deines Betriebssystems. Über **Einstellungen finden** (in schmalen Fenstern die Lupe neben **Einstellungsbereich**) springst du direkt zu einer Aufgabe, etwa Sicherung oder Vorschau. Die Suche bleibt beim Wechsel zwischen Bereichen erreichbar.
 
 Unter **Einstellungen → Darstellung** kannst du den **Weihnachtslook** an- und ausschalten und mit **Schnee kurz rieseln lassen** einen kleinen Effekt in der Vorschau starten. Dein Farbschema und deine Akzentfarbe bleiben erhalten.
 

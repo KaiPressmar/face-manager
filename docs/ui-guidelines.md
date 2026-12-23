@@ -1,6 +1,6 @@
 # UI-Richtlinien für Face Manager
 
-Diese Regeln gelten für neue und überarbeitete Oberflächen. Auf jeder Seite soll erkennbar sein: **Wo bin ich? Welche Fotos oder Gesichter sehe ich? Was ändert die nächste Aktion?** Die App behält ihre eigene Gestaltung. Der [UI-Plan](plans/photo-workspace-ui.md) enthält Entwürfe, Reihenfolge und Messziele; diese Richtlinie enthält die dauerhaften Regeln.
+Diese Regeln gelten für neue und überarbeitete Oberflächen. Auf jeder Seite soll erkennbar sein: **Wo bin ich? Welche Fotos oder Gesichter sehe ich? Was ändert die nächste Aktion?** Die App behält ihre eigene Gestaltung. Der [UI-Plan](plans/photo-review-workspace.md) enthält Entwürfe, Reihenfolge und Messziele; diese Richtlinie enthält die dauerhaften Regeln.
 
 ## Navigation und Werkzeuge
 
@@ -14,11 +14,16 @@ Diese Regeln gelten für neue und überarbeitete Oberflächen. Auf jeder Seite s
 
 Eine Aufgabe hat höchstens **eine hervorgehobene Hauptaktion**. Navigation, Filter, Status und seltene Werkzeuge sehen nicht alle wie Hauptaktionen aus. Gleiches Verhalten hat denselben Namen und eine vorhersehbare Platzierung. Seltene Aktionen gehören ins benannte Kontextmenü, nicht die nächste notwendige Aktion. Kein wichtiger Befehl ist nur per Hover erreichbar.
 
+- **Aktionen aus der Originalansicht behalten ihren Bezug.** Ein Gesichtsrahmen markiert die konkrete Person im Foto; „Person zuweisen“ wirkt dort nur auf diesen Ausschnitt. Bei einem Konflikt bleibt das Original sichtbar. Die Rückkehr aus dem Dialog darf weder das Foto wechseln noch eine bestehende Auswahl erweitern.
+- **Ungesehene und ungeprüfte Treffer sind keine stillen Sammelziele.** Ist die gesamte Menge eine sinnvolle Alternative, benenne sie separat und prüfe vor dem ersten Speichern, dass sie noch der bestätigten Menge entspricht. „Überspringen“ speichert keine Ablehnung.
+- **Icons gezielt verwenden.** Für bekannte Werkzeuge wie Suche, Filter und Zurück entlastet ein gut erkennbares Symbol die Leiste. Bei mehrdeutigen oder wirksamen Aktionen wie Zuweisen, Aussortieren oder Übernehmen bleibt das Verb sichtbar. Auch reine Icon-Schaltflächen haben einen zugänglichen Namen und eine ausreichend große Bedienfläche.
+
 ## Flächen, Rahmen und schmale Fenster
 
 - **Fotos, Gesichter und Karte haben Vorrang.** Abstände, Ausrichtung, kurze Überschriften und einzelne Trennlinien gruppieren die Werkzeuge. Keine Karten in Karten, wenn eine flache Gruppe reicht. Rahmen kennzeichnen Eingaben, tatsächliche Bereichsgrenzen oder Medienzustände; Schatten trennen vor allem überlagernde Ebenen vom Inhalt.
 - **Zustände sehen verschieden aus.** Tastaturfokus erhält einen eigenen Ring; Auswahl ist zusätzlich an Text, Häkchen oder einem anderen nicht farblichen Merkmal erkennbar. Ein Gesichtsrahmen markiert ein Gesicht, nicht die Fotoauswahl. Konturen und Beschriftungen müssen auch auf hellen und dunklen Fotos, in beiden Themes und mit eigener Akzentfarbe erkennbar bleiben. Warnfarbe ersetzt keine klare Beschriftung der Folge.
 - **Priorisieren statt umbrechen.** Auf schmalen oder niedrigen Fenstern bleiben aktueller Bereich, sichtbarer Filter-/Auswahlstatus und Hauptaktion erreichbar. Ein breites Detailpanel wird zum Abschnitt oder zu einer eigenen Ansicht, wenn es dem Foto sonst den Platz nimmt. Primäre Werkzeuge erfordern kein horizontales Scrollen. Feste Kopf- oder Fußleisten dürfen fokussierte Elemente nicht verdecken.
+- **Zähler zusammenhalten.** Zahlen mit Tausendertrennzeichen dürfen nicht zwischen Ziffern umbrechen. In Listen und Kategorien stehen Zähler bündig in einer eigenen Spalte. Sind zwei Karten nebeneinander zu eng, untereinander anordnen, statt Bezeichnungen oder Zähler zu zerreißen. Mit realistischen vier- bis sechsstelligen Zahlen prüfen, nicht nur mit einstelligen Beispielen.
 - **Vorhandene Rollen weiterverwenden.** Die [Theme-Rollen](../frontend/src/styles/theme.css) definieren Flächen, Typografie, Fokus und Akzente. Bei gleichem Verhalten vorhandene Bedienelemente wiederverwenden. Erst über mehrere tatsächliche Einsatzbereiche hinweg vereinheitlichen; kein Universal-Layout für fachlich verschiedene Ansichten.
 
 ## Popover, Details und Dialoge
@@ -42,7 +47,7 @@ Eine Aufgabe hat höchstens **eine hervorgehobene Hauptaktion**. Navigation, Fil
 
 ## Im bestehenden UI-Review prüfen
 
-- Sieht man auf 1366 × 768 beziehungsweise 1920 × 1080 auch mit einem realistischen langen Bestand den Inhalt zuerst? Vorher/nachher bei gleich großen Medienkacheln vergleichen. Bleiben die Position des aktiven Ausschnitts und der Fokus beim Öffnen, Schließen und bei Escape stabil?
+- Sieht man auf 1366 × 768 beziehungsweise 1920 × 1080 auch mit einem realistischen langen Bestand den Inhalt zuerst? Playwright-Screenshots vor und nach der Änderung betrachten, mit gleich großen Medienkacheln und je einem schmalen und breiten Fenster. Auch den tatsächlich geöffneten Filter, das Menü, die Auswahl oder den Dialog aufnehmen. Bleiben die Position des aktiven Ausschnitts und der Fokus beim Öffnen, Schließen und bei Escape stabil?
 
 - Ist die Hauptaufgabe ohne Einweisung auffindbar? Was ist gerade aktiv, gefiltert oder markiert? Stimmt der angezeigte Umfang mit der tatsächlich ausgeführten Aktion überein?
 - Bleiben Hauptaufgabe und Rückweg bei kleinem Fenster, größerer Schrift und Tastaturbedienung erreichbar? Sind Auswahl und Fokus in Hell/Dunkel unterscheidbar?

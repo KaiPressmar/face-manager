@@ -105,7 +105,7 @@ export function describeShortcutTarget(element: Element | null): ReviewShortcutT
     control: Boolean(
       node.closest('button, a[href], summary, [role="button"], [role="checkbox"], input'),
     ),
-    ownKeys: Boolean(node.closest("[data-batch-face]")),
+    ownKeys: Boolean(node.closest("[data-batch-face], .review-action-popover__panel")),
   };
 }
 

@@ -16,41 +16,42 @@ Requests, nicht in diese Versionshinweise.
 - Unter „Bilder → Ordner verwalten“ kannst du einzelne Unterordner vom Import ausschließen und wieder einbeziehen, auch wenn sie gerade nicht erreichbar sind.
 - In der Ordnerverwaltung kannst du bereits importierte Fotos eines Zweigs aus der Bibliothek ausblenden und wieder einblenden, ohne Dateien oder Zuordnungen zu löschen. Die Vorschau zeigt dir, welche Fotos betroffen sind.
 - Unter „Bilder“ springst du über die Zeitleiste (nach Dateidatum) oder die Monatsauswahl direkt zu einem Zeitraum, und „Nur Monat anzeigen“ beschränkt die Liste darauf. „Alle N Treffer wählen“ wählt bis zu 2.000 Treffer einer Suche, nicht nur die bisher gezeigten.
-- Im Personenprofil listet „Abgelehnte Vorschläge“ alle Gesichter, die du mit „Nicht diese Person“ abgelehnt hast. Dort nimmst du eine Ablehnung zurück. Über das Profil öffnest du außerdem „Bilder“ mit dieser Person als Filter.
-- Ist für eine Person noch kein Gesicht bestätigt, zeigt „Unsicherste zuerst“ unter „Als typisch verwendet“, womit Face Manager vergleicht. Mit „Das ist …“ und dem Namen der Person bestätigst du mit einem Klick die richtige Gruppe.
+- Bei den Vorschlägen einer Person kannst du abgelehnte Gesichter wieder für neue Vorschläge freigeben.
+- Ist für eine Person noch kein Gesicht bestätigt, zeigt „Auffällige Gesichter“ unter „Als typisch verwendet“, womit Face Manager vergleicht. Mit „Das ist …“ und dem Namen der Person bestätigst du mit einem Klick die richtige Gruppe.
 - Die Personenliste lässt sich nach Name oder nach Anzahl der Gesichter sortieren und zeigt, wo noch Gruppen oder Vorschläge zu prüfen sind.
 
 ### Verbessert
 
-- Beim Prüfen kannst du einzelne Gesichter, eine Auswahl oder eine ganze Gruppe direkt als unbekannt aussortieren. In schmalen Fenstern bleibt mehr Platz für die Gesichter.
+- Beim Prüfen stehen die Gesichter im Vordergrund. Wähle gezielt einzelne Gesichter, eine Auswahl oder eine ganze Gruppe. Im Originalfoto weist du das markierte Gesicht direkt zu, ohne andere Gesichter auf dem Bild zu verändern. Auch während eines Imports kannst du bereits verfügbare Gesichter bearbeiten.
+- Unter „Ohne Namen“ prüfst du eine Gruppe auf einmal und blätterst innerhalb deiner Suchtreffer weiter. Einen passenden Vorschlag für die ganze Gruppe kannst du direkt bestätigen. Unter „Aussortiert“ bleiben die Zahlen neben den Kategorien lesbar; Vorschaubilder helfen, Gruppen wiederzufinden.
 - Auf der Fotokarte und im Reiseverlauf bleibt mehr Platz für die Karte; die Fotos eines Stopps findest du direkt beim Stopp.
-- Suche und Filter stehen in schmalen Galeriefenstern näher beieinander. Die Bild- und Inhaltssuche zeigt, welche Fotos durchsucht werden, und fragt nach, wenn sie einen Filter nicht übernehmen kann.
+- In der Galerie ersetzt die Fotoauswahl Suche und Filter, ohne den aktuellen Bereich zu verbergen. Die Bild- und Inhaltssuche zeigt, welche Fotos sie durchsucht, und fragt nach, wenn sie einen Filter nicht übernehmen kann.
 - Im schmalen Fotovergleich wechselst du zwischen zwei großen Bildern; bei gekoppeltem Zoom reicht ein Satz Bedienelemente.
-- Auf der Karte erkennst du, ob die Fotos aus dem sichtbaren Ausschnitt oder einem festen Bereich stammen. Beim Hinzufügen zum Album bleibt die angezeigte Auswahl erhalten.
-- In den Einstellungen findest du Aufgaben wie Sicherung oder Vorschau über ein Suchfeld.
-- „Aktivitäten“ zeigt, ob ein Modell übertragen, geprüft oder installiert wird, und führt zu den passenden Einstellungen. Auch wartende und pausierte Fotoindizes sind in der Übersicht erkennbar.
+- Auf der Karte erkennst du, ob die Fotos aus dem sichtbaren Ausschnitt oder einem festen Bereich stammen. In der Kartengalerie kannst du einzelne Fotos markieren und nur diese in „Bilder“ öffnen oder einem Album hinzufügen.
+- Die Suche nach Einstellungen wie Sicherung oder Vorschau bleibt beim Wechsel zwischen Einstellungsbereichen erreichbar.
+- „Aktivitäten“ hält laufende Importe auch bei Speicherortwarnungen im Blick. Hintergrundoptionen öffnen getrennt von den Aufgaben; laufende und pausierte Fotoindizes bleiben erkennbar.
 - Bei Gesichtsvorschlägen siehst du, ob sie auf laufende Importe warten oder schon berechnet werden. Ist genau ein laufender Import der Grund, springst du direkt zu seinem Fortschritt. Bereits verfügbare Vorschläge kannst du inzwischen prüfen.
 - Unter „Mögliche Fehler“ siehst du, ob Face Manager noch wartet oder Gesichter prüft und wie viele bereits geprüft wurden. Aus „Aktivitäten“ gelangst du direkt zu den Hinweisen.
 - Unter „Aktivitäten“ findest du auch laufende Sicherungen, Wiederherstellungen und längere Sammelumbenennungen sowie den Weg zurück zur passenden Ansicht.
-- „Pro Person“ fragt vor dem Zuordnen nach, wenn du viele der ausgewählten Gesichter noch nicht gesehen hast. „Nur gesehene zuordnen“ übernimmt nur Gesichter, deren Vorschau bereits sichtbar war. Mit „Zu den Gesichtern“ springst du per Tastatur zur ersten Gruppe.
-- Nach einer Zuordnung nimmst du sie direkt in der Erfolgsmeldung mit „Zuordnung rückgängig“ zurück. Unter „Ohne Namen“ ist danach „Ganze Gruppe auswählen“ der nächsten Gruppe sofort bereit, und passt beim Tippen genau eine Person, übernimmt Enter ihren Namen.
-- Unter „Vorschläge“ springt die Ansicht nicht mehr von „Einzelne Gruppen“ zu „Pro Person“, während du dort arbeitest. Ein Hinweis bietet den Wechsel an.
-- Hat eine Person erst wenige zugeordnete Gesichter, erklärt „Pro Person“, warum es noch keine Vorschläge gibt, wie viele Gesichter aus verschiedenen Aufnahmen noch fehlen und wo passende Gruppen zu finden sind.
+- Bei der Sammelprüfung übernimmst du standardmäßig nur bereits angesehene Gesichter. Möchtest du auch ungesehene Gesichter zuordnen, zeigt eine separate Bestätigung den genauen Umfang.
+- Eine Zuordnung lässt sich in der Erfolgsmeldung rückgängig machen. Passt beim Tippen genau eine vorhandene Person, übernimmt Enter ihren Namen.
+- „Vorschläge“ öffnet eine gemeinsame Liste. Die Sammelprüfung nach Person ist ein eigener Einstieg; laufende Aktualisierungen wechseln die Ansicht nicht.
+- Hat eine Person erst wenige zugeordnete Gesichter, erklärt die Sammelprüfung, warum es noch keine Vorschläge gibt, wie viele Gesichter aus verschiedenen Aufnahmen noch fehlen und wo passende Gruppen zu finden sind.
 - Nach einem Update ist das Neuordnen aller Gesichtsgruppen in großen Bibliotheken deutlich schneller fertig.
 - In großen Bibliotheken laden „Bilder“, „Dateinamen“ und die Ordneransicht spürbar schneller, auch direkt nach dem Start, und Zuordnen oder Rückgängigmachen direkt nach dem Aktualisieren der Vorschläge meldet seltener „Bibliothek ist kurz beschäftigt“.
 - Zahlen erscheinen überall einheitlich, zum Beispiel „30.000“ statt „30,000“. Die Galerie zeigt die Gesamtzahl der Fotos, etwa „Foto 269 von 71.183“.
 - Die Schaltfläche für das Farbschema hat ein gut erkennbares Symbol. „Fotos vergleichen“ ist bei der Fotoauswahl immer sichtbar und nennt, dass dafür genau zwei Fotos nötig sind.
 - Auf der Karte heißt die Übersicht der ausgewählten Fotos jetzt „Fotos ansehen“, und in niedrigen Fenstern bleibt mehr Platz für die Karte.
-- „Dateinamen“ zeigt beim ersten Laden einen Hinweis und nennt, warum „Umbenennung prüfen“ noch nicht verfügbar ist. Die Bestätigung zum Umbenennen behält ihre Schaltflächen auch bei starker Vergrößerung im Blick.
+- Unter „Dateinamen“ bleiben Auswahl und Dateiaktionen über der Liste. Die Umbenennungsvorschau trennt unveränderte Namen von Konflikten und zeigt genau, welche Dateien geändert werden.
 - Die Rundtour ordnet ihre Schaltflächen übersichtlich an, und unter „Aktivitäten“ zeigen pausierte Aufgaben keine widersprüchliche Restzeit mehr.
 - Die Suche nach Inhalt und nach ähnlichen Fotos zeigt jetzt bis zu 200 statt 24 Treffer. Mit „Weitere Treffer anzeigen“ blendest du sie schrittweise ein, und „In Bilder öffnen“ übernimmt alle gefundenen Treffer.
 
-- Große Bibliotheken mit über 100.000 Gesichtern laden „Ohne Namen“, „Vorschläge“ und „Pro Person“ deutlich schneller und mit viel weniger Daten. Nach dem Übernehmen eines Vorschlags lädt nur noch der geänderte Teil neu, und nach einem Neustart ist „Pro Person“ sofort bereit, solange sich die Bibliothek nicht geändert hat.
-- Nach einer Bestätigung zeigt „Pro Person“ in großen Bibliotheken die aktualisierten Vorschläge nach etwa 20 Sekunden statt nach bis zu einer Minute. Gesichter ohne Namen ordnet Face Manager im Hintergrund in kleinen Schritten neu, deine Zuordnungen laufen dabei ohne Wartezeit weiter, und neue Gesichtsgruppen aus einem Import landen danach automatisch in passenden vorhandenen Gruppen.
-- „Unsicherste zuerst“ findet fremde Gesichter jetzt auch innerhalb einer gemischten Gruppe, und neue Vorschläge erscheinen früher, während die Reihenfolge noch berechnet wird.
-- Große Zuordnungen aus „Pro Person“ mit mehr als 5.000 Gesichtern stehen im Änderungsverlauf als ein einziger Schritt und lassen sich auf einmal rückgängig machen, bis 50.000 Gesichter je Schritt.
+- Große Bibliotheken mit über 100.000 Gesichtern laden „Ohne Namen“, „Vorschläge“ und die Sammelprüfung deutlich schneller und mit viel weniger Daten. Nach dem Übernehmen eines Vorschlags lädt nur noch der geänderte Teil neu, und nach einem Neustart sind die Sammelvorschläge sofort bereit, solange sich die Bibliothek nicht geändert hat.
+- Nach einer Bestätigung zeigt die Sammelprüfung in großen Bibliotheken die aktualisierten Vorschläge nach etwa 20 Sekunden statt nach bis zu einer Minute. Gesichter ohne Namen ordnet Face Manager im Hintergrund in kleinen Schritten neu, deine Zuordnungen laufen dabei ohne Wartezeit weiter, und neue Gesichtsgruppen aus einem Import landen danach automatisch in passenden vorhandenen Gruppen.
+- „Auffällige Gesichter“ findet fremde Gesichter jetzt auch innerhalb einer gemischten Gruppe, und neue Vorschläge erscheinen früher, während die Reihenfolge noch berechnet wird.
+- Große Zuordnungen aus der Sammelprüfung mit mehr als 5.000 Gesichtern stehen im Änderungsverlauf als ein einziger Schritt und lassen sich auf einmal rückgängig machen, bis 50.000 Gesichter je Schritt.
 - Die Namensauswahl zeigt zuletzt benutzte Personen oben. Ist ein Prüfbereich leer, geht es automatisch zum nächsten weiter, und Hinweise zu mehreren Fotos nennen den Dateinamen.
-- „Gesichter prüfen“ verwendet verständlichere Begriffe wie „Mögliche Fehler“, „Passt das Gesicht?“ und „Zu prüfen“ und erklärt sie über ein „?“. Seltener gebrauchte Bereiche liegen unter „Mehr“, und bei „Pro Person“ bleiben Abwahl und Position erhalten, wenn du zwischendurch einen anderen Bereich öffnest.
+- Das Personenprofil zeigt zuerst die Fotos. Über „Zuordnungen prüfen“ erreichst du Korrekturen und gezielte Prüfungen für diese Person.
 - Unter „Ohne Namen“ gilt ein Name ohne Markierung für die ganze Gruppe. Bei mehr als 200 Gesichtern fragt die App vorher nach.
 - Unter „Bilder“ folgt die Tastatur der Lesereihenfolge des Rasters, und auch bei Zehntausenden Fotos bleibt das Raster flüssig. Viele unbenannte Gesichter auf einem Foto fasst ein einziger Hinweis zusammen, die gewählte Gesichtsmarkierung bleibt gespeichert, und während einer neuen Suche bleiben die bisherigen Treffer abgedunkelt sichtbar.
 - In der Galerie wechselst du mit den Pfeiltasten ohne Verzögerung zwischen Fotos. Nach dem Anlegen eines Albums führt „Album anzeigen“ direkt dorthin, und weniger häufige Aktionen der Auswahlleiste liegen unter „Mehr“.

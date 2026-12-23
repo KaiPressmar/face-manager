@@ -457,8 +457,13 @@ module.exports = async function importReviewFlow(browser, errors, newPage, webBa
       const partial = partialPage.getByRole("region", { name: "Verarbeitete Gesichter prüfen" });
       const face = partial.getByRole("checkbox", { name: "Gesicht 1" });
       await face.waitFor();
+      const crop = await partial
+        .getByRole("button", { name: "Original zu Gesicht 1 ansehen" })
+        .boundingBox();
+      assert.ok(crop && crop.y < 375, "Die Importvorschau beginnt erst unter den Werkzeugen");
       assert.equal(await face.isChecked(), false);
       await face.check();
+      await partial.getByRole("checkbox", { name: "Gesicht 2" }).check();
       const original = partial.getByRole("button", { name: "Original zu Gesicht 1 ansehen" });
       await original.click();
       const viewer = partialPage.getByRole("dialog", { name: "Bildansicht" });
@@ -469,22 +474,27 @@ module.exports = async function importReviewFlow(browser, errors, newPage, webBa
       await viewer.getByRole("button", { name: "Galerie schließen" }).click();
       await original.and(partialPage.locator(":focus")).waitFor();
       assert.equal(await face.isChecked(), true);
-      await partial.getByRole("combobox", { name: "Person suchen" }).fill("Anna Beispiel");
-      await partial.getByRole("option", { name: "Anna Beispiel" }).click();
-      const save = partial.getByRole("button", { name: "Person zuweisen" });
+      await original.click();
+      await viewer.getByRole("button", { name: "Person zuweisen", exact: true }).click();
+      const picker = partialPage.getByRole("dialog", { name: "Person zuweisen" });
+      await picker.getByRole("combobox").fill("Anna Beispiel");
+      await picker.getByRole("option", { name: "Anna Beispiel" }).click();
+      const save = picker.getByRole("button", { name: "Person zuweisen", exact: true });
       await save.click();
-      await partial.getByRole("alert").getByText("Speicherzugriff belegt.").waitFor();
-      assert.equal(await face.isChecked(), true);
+      await picker.getByRole("alert").getByText("Speicherzugriff belegt.").waitFor();
       await save.click();
-      await partial.getByText("1 Gesicht zugeordnet.").waitFor();
+      await viewer.getByText("Gesicht „Anna Beispiel“ zugeordnet.").waitFor();
+      await viewer.getByRole("button", { name: "Galerie schließen" }).click();
       await partial
         .getByRole("button", { name: "Original zu Gesicht 2 ansehen" })
         .waitFor({ state: "detached" });
-      assert.equal(await face.isChecked(), false);
-      await face.check();
-      await partial
-        .getByRole("button", { name: "Auswahl als unbekannte Person aussortieren" })
-        .click();
+      assert.equal(
+        await face.isChecked(),
+        true,
+        "Zuordnung im Original änderte die übrige Auswahl",
+      );
+      await partial.getByRole("button", { name: "Aussortieren…", exact: true }).click();
+      await partial.getByRole("button", { name: "Als unbekannte Person aussortieren" }).click();
       await partial.getByText("1 Gesicht als unbekannte Person aussortiert.").waitFor();
       assert.equal(ready, false, "Manual review should work before import completion");
     } finally {
@@ -627,6 +637,7 @@ module.exports = async function importReviewFlow(browser, errors, newPage, webBa
     await assertReflow();
 
     const groupCard = page.locator(".cluster-group-card");
+    await page.getByRole("button", { name: "Gesichter auswählen", exact: true }).click();
     const firstNew = groupCard.getByRole("checkbox", { name: "Neues Gesicht 101 auswählen" });
     await firstNew.waitFor();
     assert.equal(await groupCard.getByText("Neu", { exact: true }).count(), 3);
@@ -644,7 +655,9 @@ module.exports = async function importReviewFlow(browser, errors, newPage, webBa
       .getByRole("combobox", { name: "Person suchen oder neuen Namen eingeben" })
       .fill("Anna Beispiel");
     await page.getByRole("option", { name: "Anna Beispiel" }).click();
-    const assign = page.getByRole("button", { name: "3 Gesichter „Anna Beispiel“ zuordnen" });
+    const assignment = page.getByRole("dialog", { name: "Person zuweisen" });
+    await assignment.getByText("Auswahl · 3 Gesichter", { exact: true }).waitFor();
+    const assign = assignment.getByRole("button", { name: "Person zuweisen", exact: true });
     await assign.waitFor();
     await assertReflow();
     await assign.click();

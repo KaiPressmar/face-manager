@@ -929,11 +929,6 @@ body {
   margin-bottom: 16px;
 }
 
-img {
-  position: relative;
-  z-index: 10;
-}
-
 /* Pulsierender Cyberpunk-Lade-Placeholder */
 @keyframes shimmerGlow {
   0% {

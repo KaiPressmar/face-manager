@@ -1598,7 +1598,7 @@ const BackgroundTasksStatus: React.FC<{
                 {activityOverview ||
                   (!connectionError
                     ? queue
-                      ? "Keine laufenden Importe"
+                      ? "Keine laufenden Aufgaben"
                       : "Warte auf den Aufgabenstatus."
                     : "")}
               </p>
@@ -1638,16 +1638,31 @@ const BackgroundTasksStatus: React.FC<{
               className="activity-center__section activity-center__sources"
               aria-labelledby="activity-photo-sources"
             >
-              <h3 id="activity-photo-sources">
-                {onlyFoldersMissing
-                  ? "Bilderordner nicht erreichbar"
-                  : "Foto-Speicherorte nicht erreichbar"}
-              </h3>
-              <p>
-                {onlyFoldersMissing
-                  ? "Der Ordner fehlt oder ist gerade nicht verbunden. Stelle ihn wieder her oder verbinde den Datenträger. Wurde der Ordner verschoben, wähle seinen neuen Speicherort unter Bilder → Ordner verwalten."
-                  : "Verbinde den Datenträger erneut. Wurde ein Ordner verschoben, wähle seinen neuen Speicherort unter Bilder → Ordner verwalten."}
-              </p>
+              <header className="activity-center__source-heading">
+                <h3 id="activity-photo-sources">
+                  {onlyFoldersMissing
+                    ? "Bilderordner nicht erreichbar"
+                    : "Foto-Speicherorte nicht erreichbar"}
+                </h3>
+                <button
+                  type="button"
+                  className="activity-center__close activity-center__hide-warning"
+                  aria-label="Warnung ausblenden"
+                  title="Warnung ausblenden"
+                  onClick={() => {
+                    closeRef.current?.focus();
+                    setPhotoSourceView((current) => ({
+                      ...current,
+                      hiddenPaths: new Set([
+                        ...current.hiddenPaths,
+                        ...visibleSourceWarnings.map((source) => source.path),
+                      ]),
+                    }));
+                  }}
+                >
+                  ×
+                </button>
+              </header>
               <ul>
                 {visibleSourceWarnings.map((source, index) => (
                   <li key={source.path}>
@@ -1679,48 +1694,20 @@ const BackgroundTasksStatus: React.FC<{
                 <button
                   type="button"
                   className="primary-button"
+                  aria-label={photoSourcesRechecking ? "Wird geprüft …" : "Jetzt erneut prüfen"}
                   disabled={photoSourcesRechecking}
                   onClick={() => void checkPhotoSources()}
                 >
-                  {photoSourcesRechecking ? "Wird geprüft …" : "Jetzt erneut prüfen"}
+                  {photoSourcesRechecking ? "Wird geprüft …" : "Erneut prüfen"}
                 </button>
                 {offlineSourceLinks.some((link) => !link) && (
                   <a href="#/bilder/ordner" onClick={openTaskDetails}>
                     Ordner verwalten
                   </a>
                 )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    closeRef.current?.focus();
-                    setPhotoSourceView((current) => ({
-                      ...current,
-                      hiddenPaths: new Set([
-                        ...current.hiddenPaths,
-                        ...visibleSourceWarnings.map((source) => source.path),
-                      ]),
-                    }));
-                  }}
-                >
-                  Warnung ausblenden
-                </button>
               </div>
             </section>
           )}
-          {hiddenPaths.size > 0 && (
-            <div className="activity-center__section activity-task__actions">
-              <button
-                type="button"
-                onClick={() => {
-                  closeRef.current?.focus();
-                  setPhotoSourceView((current) => ({ ...current, hiddenPaths: new Set() }));
-                }}
-              >
-                Speicherwarnungen wieder anzeigen
-              </button>
-            </div>
-          )}
-
           {attentionNotes.length > 0 && (
             <section className="activity-center__section" aria-label="Handlung nötig">
               <h3 className="activity-center__section-title">Handlung nötig</h3>
@@ -1893,6 +1880,19 @@ const BackgroundTasksStatus: React.FC<{
               </button>
             )}
           </div>
+          {hiddenPaths.size > 0 && (
+            <div className="activity-center__section activity-task__actions">
+              <button
+                type="button"
+                onClick={() => {
+                  closeRef.current?.focus();
+                  setPhotoSourceView((current) => ({ ...current, hiddenPaths: new Set() }));
+                }}
+              >
+                Speicherwarnungen wieder anzeigen
+              </button>
+            </div>
+          )}
           {diagnostics && <footer className="activity-center__diagnostics">{diagnostics}</footer>}
         </section>
       )}

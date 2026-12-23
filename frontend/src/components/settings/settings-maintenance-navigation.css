@@ -13,16 +13,47 @@
   letter-spacing: -0.04em;
 }
 
-.settings-task-search {
-  max-inline-size: 24rem;
-  margin-block-start: 12px;
+.settings-navigation {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  display: grid;
+  gap: 8px;
+  min-inline-size: 0;
 }
 
-.settings-task-search label {
+.settings-navigation__search {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  min-block-size: 44px;
+}
+
+.settings-navigation__search svg {
+  flex: none;
+}
+
+.settings-task-search {
   display: grid;
-  gap: 5px;
-  color: var(--text-muted);
-  font-size: var(--font-control);
+  gap: 12px;
+  inline-size: min(28rem, calc(100% - 24px));
+  max-block-size: calc(100dvh - 24px);
+  overflow: auto;
+  padding: clamp(14px, 3vw, 22px);
+  border: 1px solid var(--theme-border);
+  border-radius: var(--radius-lg);
+  background: var(--theme-overlay);
+  box-shadow: var(--shadow-card);
+}
+
+.settings-task-search :is(h2, p) {
+  margin: 0;
+}
+
+.settings-task-search footer {
+  display: flex;
+  justify-content: flex-end;
 }
 
 .settings-task-search input {
@@ -42,12 +73,13 @@
 }
 
 .settings-task-search ul {
-  margin: 4px 0 0;
+  margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .settings-page .settings-nav {
+  position: static;
   gap: 4px;
   padding: 0;
   border: 0;
@@ -282,18 +314,53 @@
   scroll-margin-block-start: 16px;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 900px) {
+  .settings-page .settings-navigation {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    padding-block-end: 8px;
+    background: var(--theme-canvas);
+    box-shadow: 0 -12px 0 var(--theme-canvas);
+  }
+
+  .settings-page .settings-nav {
+    display: none;
+  }
+
+  .settings-navigation__search {
+    grid-column: 2;
+    grid-row: 1;
+    justify-content: center;
+    inline-size: 44px;
+    padding: 0;
+  }
+
+  .settings-navigation__search span {
+    display: none;
+  }
+
   .settings-page .settings-compact-navigation {
-    padding: 0 0 8px;
+    position: static;
+    display: grid;
+    grid-column: 1;
+    grid-row: 1;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 3px;
+    padding: 0;
     border: 0;
     border-radius: 0;
-    background: var(--theme-canvas);
+    background: transparent;
+    box-shadow: none;
+    color: var(--text-muted);
+    font-size: var(--font-meta);
+    font-weight: 650;
   }
 
   .settings-page .settings-compact-navigation .app-select {
     min-block-size: 44px;
   }
 
+  .settings-page .settings-group,
   #settings-daten :is(h3, h4)[id] {
     scroll-margin-block-start: calc(76px + 1.5rem);
   }

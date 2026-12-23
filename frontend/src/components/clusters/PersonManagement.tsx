@@ -63,6 +63,7 @@ const DESTINATIONS: Record<ArchiveDestination, string> = {
 export default function PersonManagement({ person, reviewScope, onClose, onChanged }: Props) {
   const { current: expectedLibraryId } = useRef(person.assignment_library_id);
   const dialogRef = useRef<HTMLElement>(null);
+  const fullNameField = useRef<HTMLInputElement>(null);
   const mounted = useRef(false);
   const saving = useRef(false);
   const titleId = useId();
@@ -116,6 +117,9 @@ export default function PersonManagement({ person, reviewScope, onClose, onChang
       ?.querySelector<HTMLElement>("[data-initial-focus]")
       ?.focus({ preventScroll: true });
   }, [mode, confirmation]);
+  useLayoutEffect(() => {
+    if (editingFullName) fullNameField.current?.focus();
+  }, [editingFullName]);
 
   useEffect(() => {
     mounted.current = true;
@@ -363,7 +367,7 @@ export default function PersonManagement({ person, reviewScope, onClose, onChang
             <h2 id={titleId} tabIndex={-1} data-initial-focus={confirmation ? true : undefined}>
               {title}
             </h2>
-            <p>{person.name}</p>
+            {!confirmation && <p>{person.name}</p>}
           </div>
           <button
             type="button"
@@ -380,16 +384,17 @@ export default function PersonManagement({ person, reviewScope, onClose, onChang
           <nav className="person-management__modes" aria-label="Personenaktionen">
             {(
               [
-                ["rename", "Name ändern"],
-                ["merge", "Zusammenführen"],
-                ["remove", "Entfernen"],
+                ["rename", "Name", "Name ändern"],
+                ["merge", "Zusammenführen", undefined],
+                ["remove", "Entfernen", undefined],
               ] as const
-            ).map(([key, label]) => (
+            ).map(([key, label, accessibleLabel]) => (
               <button
                 type="button"
                 className="secondary-button"
                 key={key}
                 aria-pressed={mode === key}
+                aria-label={accessibleLabel}
                 disabled={busy}
                 onClick={() => changeMode(key)}
               >
@@ -400,204 +405,213 @@ export default function PersonManagement({ person, reviewScope, onClose, onChang
         )}
 
         <form className="person-management__form" onSubmit={submit}>
-          {confirmation?.kind === "merge" ? (
-            <div className="person-management__confirmation">
-              <p>
-                <strong>{person.name}</strong> wird mit <strong>{confirmation.target.name}</strong>{" "}
-                zusammengeführt.
-              </p>
-              <p>
-                {photoScope}. Alle zugeordneten Gesichter wechseln zu „{confirmation.target.name}“.
-                Dieser Name bleibt sichtbar.
-              </p>
-            </div>
-          ) : confirmation?.kind === "remove" ? (
-            <div className="person-management__confirmation">
-              <p>
-                <strong>{person.name}</strong> wird aus dem Personenverzeichnis entfernt.
-              </p>
-              <p>
-                {photoScope}. Zugeordnete Gesichter wechseln zu „
-                {DESTINATIONS[confirmation.destination]}“. Die Originalfotos bleiben in der
-                Bibliothek.
-              </p>
-            </div>
-          ) : mode === "rename" ? (
-            <>
-              {reviewScope && (
-                <p>Der neue Name gilt für die gesamte Person und alle zugeordneten Gesichter.</p>
-              )}
-              {needsReview && (
-                <p role="note" className="person-management__review-hint">
-                  Vor- und Nachname wurden automatisch aufgeteilt und sind nicht sicher erkannt.
-                  Zweitname oder Doppelname? Prüfe die Felder und wähle „Übernehmen“.
+          <div className="person-management__body">
+            {confirmation?.kind === "merge" ? (
+              <div className="person-management__confirmation">
+                <p>
+                  <strong>{person.name}</strong> wird mit{" "}
+                  <strong>{confirmation.target.name}</strong> zusammengeführt.
                 </p>
-              )}
-              <div className="person-management__field">
-                <label htmlFor={firstId}>Vorname</label>
-                <input
-                  id={firstId}
-                  type="text"
-                  className="cluster-assignment-form__input"
-                  value={first}
-                  aria-describedby={firstHintId}
-                  onChange={(event) => setFirst(event.target.value)}
-                  disabled={busy}
-                  data-initial-focus
-                />
-                <span id={firstHintId} className="person-management__hint">
-                  mit Zweitnamen, angezeigt wird der erste
-                </span>
+                <p>
+                  {photoScope}. Alle zugeordneten Gesichter wechseln zu „{confirmation.target.name}
+                  “. Dieser Name bleibt sichtbar.
+                </p>
               </div>
-              <div className="person-management__field">
-                <label htmlFor={lastId}>Nachname</label>
-                <input
-                  id={lastId}
-                  type="text"
-                  className="cluster-assignment-form__input"
-                  value={last}
-                  onChange={(event) => setLast(event.target.value)}
-                  disabled={busy}
-                />
+            ) : confirmation?.kind === "remove" ? (
+              <div className="person-management__confirmation">
+                <p>
+                  <strong>{person.name}</strong> wird aus dem Personenverzeichnis entfernt.
+                </p>
+                <p>
+                  {photoScope}. Zugeordnete Gesichter wechseln zu „
+                  {DESTINATIONS[confirmation.destination]}“. Die Originalfotos bleiben in der
+                  Bibliothek.
+                </p>
               </div>
-              <div className="person-management__field">
-                <label htmlFor={nicknameId}>Spitzname</label>
-                <input
-                  id={nicknameId}
-                  type="text"
-                  className="cluster-assignment-form__input"
-                  value={nickname}
-                  aria-describedby={nicknameHintId}
-                  onChange={(event) => setNickname(event.target.value)}
-                  disabled={busy}
-                />
-                <span id={nicknameHintId} className="person-management__hint">
-                  wird statt des Vornamens angezeigt
-                </span>
-              </div>
-              {!hasAnyPart && (
-                <p role="status">Gib mindestens einen Vornamen, Nachnamen oder Spitznamen an.</p>
-              )}
-              <div className="person-management__full-name">
-                {editingFullName ? (
-                  <label className="person-management__field">
-                    Vollständiger Name
-                    <input
-                      type="text"
-                      className="cluster-assignment-form__input"
-                      value={fullNameInput ?? proposedName}
-                      onChange={(event) => setFullNameInput(event.target.value)}
-                      disabled={busy}
-                    />
-                  </label>
-                ) : (
-                  <p>
-                    Vollständiger Name: <strong>{proposedName || original.name}</strong>
-                    {nameChanged && <> (bisher: {original.name})</>}
-                    {" · "}
-                    <button
-                      type="button"
-                      className="link-button"
-                      disabled={busy}
-                      onClick={() => {
-                        setFullNameInput(nameChanged ? proposedName : original.name);
-                        setEditingFullName(true);
-                      }}
-                    >
-                      Ändern
-                    </button>
+            ) : mode === "rename" ? (
+              <>
+                {reviewScope && (
+                  <p>Der neue Name gilt für die gesamte Person und alle zugeordneten Gesichter.</p>
+                )}
+                {needsReview && (
+                  <p role="note" className="person-management__review-hint">
+                    Prüfe Vor- und Nachnamen. Die Namen wurden automatisch aufgeteilt.
                   </p>
                 )}
-              </div>
-              <div className="person-management__preview" role="status" aria-live="polite">
-                <p>
-                  Angezeigt als <strong>{preview?.label || person.label || person.name}</strong>
-                </p>
-                {(preview?.affected ?? [])
-                  .filter(({ id }) => id !== person.id)
-                  .slice(0, 3)
-                  .map((other) => (
-                    <p key={other.id}>
-                      {other.name} wird künftig als „{other.label_after}“ angezeigt.
+                <div className="person-management__name-parts">
+                  <div className="person-management__field">
+                    <label htmlFor={firstId}>Vorname</label>
+                    <input
+                      id={firstId}
+                      type="text"
+                      className="cluster-assignment-form__input"
+                      value={first}
+                      aria-describedby={firstHintId}
+                      onChange={(event) => setFirst(event.target.value)}
+                      disabled={busy}
+                      data-initial-focus
+                    />
+                    <span id={firstHintId} className="person-management__hint">
+                      Mit Zweitnamen
+                    </span>
+                  </div>
+                  <div className="person-management__field">
+                    <label htmlFor={lastId}>Nachname</label>
+                    <input
+                      id={lastId}
+                      type="text"
+                      className="cluster-assignment-form__input"
+                      value={last}
+                      onChange={(event) => setLast(event.target.value)}
+                      disabled={busy}
+                    />
+                  </div>
+                </div>
+                <div className="person-management__field">
+                  <label htmlFor={nicknameId}>
+                    Spitzname <span>(optional)</span>
+                  </label>
+                  <input
+                    id={nicknameId}
+                    type="text"
+                    className="cluster-assignment-form__input"
+                    value={nickname}
+                    aria-describedby={nicknameHintId}
+                    onChange={(event) => setNickname(event.target.value)}
+                    disabled={busy}
+                  />
+                  <span id={nicknameHintId} className="person-management__hint">
+                    Wird statt des Vornamens gezeigt.
+                  </span>
+                </div>
+                {!hasAnyPart && (
+                  <p role="status">Gib mindestens einen Vornamen, Nachnamen oder Spitznamen an.</p>
+                )}
+                <div className="person-management__full-name">
+                  {editingFullName ? (
+                    <label className="person-management__field">
+                      Vollständiger Name
+                      <input
+                        ref={fullNameField}
+                        type="text"
+                        className="cluster-assignment-form__input"
+                        value={fullNameInput ?? proposedName}
+                        onChange={(event) => setFullNameInput(event.target.value)}
+                        disabled={busy}
+                      />
+                    </label>
+                  ) : (
+                    <p className="person-management__name-summary">
+                      <span>
+                        Vollständiger Name: <strong>{proposedName || original.name}</strong>
+                        {nameChanged && <> (bisher: {original.name})</>}
+                      </span>
+                      <button
+                        type="button"
+                        className="link-button"
+                        disabled={busy}
+                        onClick={() => {
+                          setFullNameInput(nameChanged ? proposedName : original.name);
+                          setEditingFullName(true);
+                        }}
+                      >
+                        Ändern
+                      </button>
                     </p>
+                  )}
+                </div>
+                <div className="person-management__preview" role="status" aria-live="polite">
+                  <p>
+                    Angezeigt als <strong>{preview?.label || person.label || person.name}</strong>
+                  </p>
+                  {(preview?.affected ?? [])
+                    .filter(({ id }) => id !== person.id)
+                    .slice(0, 3)
+                    .map((other) => (
+                      <p key={other.id}>
+                        {other.name} wird künftig als „{other.label_after}“ angezeigt.
+                      </p>
+                    ))}
+                </div>
+                {match && nameChanged && (
+                  <p role="status">
+                    „{match.name}“ ist schon vergeben. Du kannst die Zusammenführung prüfen oder dem
+                    vollständigen Namen einen Zusatz geben, etwa „{proposedName} (Oma)“.
+                  </p>
+                )}
+              </>
+            ) : mode === "merge" ? (
+              <>
+                <p id={mergeHelpId}>Wähle die Person, deren Name erhalten bleiben soll.</p>
+                <PersonCombobox
+                  people={people ?? []}
+                  label="Zielperson suchen"
+                  placeholder="Nach einer Person suchen"
+                  value={query}
+                  disabled={busy}
+                  describedBy={mergeHelpId}
+                  initialFocus
+                  onChange={(value) => {
+                    setQuery(value);
+                    setTargetId(null);
+                  }}
+                  onSelect={(option) => {
+                    setQuery(option.name);
+                    setTargetId(option.id);
+                  }}
+                />
+                {people && !hasMatches && (
+                  <p role="status">
+                    {searching
+                      ? "Keine passende Person gefunden."
+                      : "Es gibt keine weitere Person zum Zusammenführen."}
+                  </p>
+                )}
+              </>
+            ) : (
+              <label className="person-management__field">
+                Wohin sollen die zugeordneten Gesichter?
+                <select
+                  className="app-select"
+                  value={destination}
+                  disabled={busy}
+                  data-initial-focus
+                  onChange={(event) =>
+                    setDestination(event.target.value as ArchiveDestination | "")
+                  }
+                >
+                  <option value="">Bereich auswählen</option>
+                  {Object.entries(DESTINATIONS).map(([key, name]) => (
+                    <option key={key} value={key}>
+                      {name}
+                    </option>
                   ))}
-              </div>
-              {match && nameChanged && (
-                <p role="status">
-                  „{match.name}“ ist schon vergeben. Du kannst die Zusammenführung prüfen oder dem
-                  vollständigen Namen einen Zusatz geben, etwa „{proposedName} (Oma)“.
-                </p>
-              )}
-            </>
-          ) : mode === "merge" ? (
-            <>
-              <p id={mergeHelpId}>Wähle die Person, deren Name erhalten bleiben soll.</p>
-              <PersonCombobox
-                people={people ?? []}
-                label="Zielperson suchen"
-                placeholder="Nach einer Person suchen"
-                value={query}
-                disabled={busy}
-                describedBy={mergeHelpId}
-                initialFocus
-                onChange={(value) => {
-                  setQuery(value);
-                  setTargetId(null);
-                }}
-                onSelect={(option) => {
-                  setQuery(option.name);
-                  setTargetId(option.id);
-                }}
-              />
-              {people && !hasMatches && (
-                <p role="status">
-                  {searching
-                    ? "Keine passende Person gefunden."
-                    : "Es gibt keine weitere Person zum Zusammenführen."}
-                </p>
-              )}
-            </>
-          ) : (
-            <label className="person-management__field">
-              Wohin sollen die zugeordneten Gesichter?
-              <select
-                className="app-select"
-                value={destination}
-                disabled={busy}
-                data-initial-focus
-                onChange={(event) => setDestination(event.target.value as ArchiveDestination | "")}
-              >
-                <option value="">Bereich auswählen</option>
-                {Object.entries(DESTINATIONS).map(([key, name]) => (
-                  <option key={key} value={key}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
+                </select>
+              </label>
+            )}
 
-          {!confirmation && mode !== "remove" && !people && !listError && (
-            <p role="status">Personen werden geladen …</p>
-          )}
-          {!confirmation && mode !== "remove" && listError && (
-            <p role="alert">Die Personenliste konnte nicht geladen werden.</p>
-          )}
-          {error && (
-            <p role="alert" className="person-management__error">
-              {error}
-            </p>
-          )}
-          {mode !== "remove" && (error || listError) && (
-            <button
-              type="button"
-              className="secondary-button person-management__retry"
-              onClick={reloadPeople}
-              disabled={busy}
-            >
-              Personenliste erneut laden
-            </button>
-          )}
+            {!confirmation && mode !== "remove" && !people && !listError && (
+              <p role="status">Personen werden geladen …</p>
+            )}
+            {!confirmation && mode !== "remove" && listError && (
+              <p role="alert">Die Personenliste konnte nicht geladen werden.</p>
+            )}
+            {error && (
+              <p role="alert" className="person-management__error">
+                {error}
+              </p>
+            )}
+            {mode !== "remove" && (error || listError) && (
+              <button
+                type="button"
+                className="secondary-button person-management__retry"
+                onClick={reloadPeople}
+                disabled={busy}
+              >
+                Personenliste erneut laden
+              </button>
+            )}
+          </div>
 
           <footer className="person-management__actions">
             {confirmation && (

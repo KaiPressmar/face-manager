@@ -33,6 +33,8 @@ async function settingsOrder(browser, errors, newPage, webBase) {
     await page.locator("#settings-erkennung .settings-advanced-tag").waitFor();
 
     const taskSearch = page.getByRole("searchbox", { name: "Einstellungen finden" });
+    const findSetting = page.getByRole("button", { name: "Einstellungen finden", exact: true });
+    await findSetting.click();
     await taskSearch.fill("Backup");
     await taskSearch.press("Enter");
     await page
@@ -102,6 +104,26 @@ async function settingsOrder(browser, errors, newPage, webBase) {
       "daten",
       "A fresh load of #/einstellungen/daten highlights another section",
     );
+    const switcherBefore = await switcher.boundingBox();
+    await findSetting.click();
+    await taskSearch.and(page.locator(":focus")).waitFor();
+    await taskSearch.fill("existiert nicht");
+    const findDialog = page.getByRole("dialog", { name: "Einstellungen finden" });
+    await findDialog
+      .getByRole("status")
+      .getByText("Keine passende Einstellung gefunden.")
+      .waitFor();
+    assert.deepEqual(await switcher.boundingBox(), switcherBefore);
+    await page.keyboard.press("Escape");
+    await findDialog.waitFor({ state: "hidden" });
+    await findSetting.and(page.locator(":focus")).waitFor();
+    await findSetting.press("Enter");
+    await taskSearch.fill("Backup");
+    await taskSearch.press("Enter");
+    await page
+      .getByRole("heading", { name: "Daten sichern und wiederherstellen" })
+      .and(page.locator(":focus"))
+      .waitFor();
     await page.goto(`${webBase}/#/einstellungen`);
     await page.reload();
     await page.getByRole("combobox", { name: "Einstellungsbereich" }).waitFor();

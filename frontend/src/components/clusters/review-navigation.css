@@ -53,18 +53,11 @@
   text-align: start;
 }
 
-/* A tab and its „?“ stay together. */
-.person-review-navigation__tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-
 .person-review-navigation__secondary[hidden] {
   display: none;
 }
 
-.person-review-navigation :is(button, a):where(:not(.glossary-hint__button)) {
+.person-review-navigation :is(button, a) {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -81,7 +74,7 @@
   overflow-wrap: anywhere;
 }
 
-.person-review-navigation :is(button, a):where(:not(.glossary-hint__button)):hover,
+.person-review-navigation :is(button, a):hover,
 .person-review-navigation [aria-current="page"],
 .person-review-navigation__more-toggle[aria-expanded="true"] {
   color: var(--text);
@@ -90,13 +83,15 @@
 .person-review-navigation [aria-current="page"],
 .person-review-navigation__more-toggle[data-current] {
   border-bottom-color: var(--theme-action);
-  background: var(--theme-selected);
-  color: var(--theme-selected-text);
+  background: transparent;
+  color: var(--text);
+  font-weight: 650;
 }
 .person-review-navigation b {
   flex: none;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
   font-size: 0.8em;
 }
 
@@ -104,7 +99,7 @@
   display: none;
 }
 @media (pointer: coarse) {
-  .person-review-navigation :is(button, a):where(:not(.glossary-hint__button)) {
+  .person-review-navigation :is(button, a) {
     min-height: 44px;
   }
 }
@@ -141,7 +136,7 @@
    high zoom a tab that no longer fits moves to the next row; only a word wider than the whole bar is broken. */
 .person-review-navigation[data-narrow]
   :is(.person-review-navigation__primary, .person-review-navigation__more)
-  > :is(button, a, .person-review-navigation__tab) {
+  > :is(button, a) {
   flex: 1 1 auto;
   width: max-content;
   max-width: 100%;
@@ -151,25 +146,14 @@
   flex-grow: 0;
 }
 
-/* On a phone the tabs need every pixel to keep „Mehr“ in the second row; the explanations of „Vorschläge“
-   and „Aussortiert“ stay in the wider layout, the explanations of the unclear terms stay everywhere. */
-.person-review-navigation[data-narrow] .person-review-navigation__tab .glossary-hint {
-  display: none;
-}
-.person-review-navigation[data-narrow]
-  .person-review-navigation__tab
-  > button:where(:not(.glossary-hint__button)) {
-  flex: 1 1 auto;
-}
-
-.person-review-navigation[data-narrow] :is(button, a):where(:not(.glossary-hint__button)) {
+.person-review-navigation[data-narrow] :is(button, a) {
   min-width: 0;
   padding-inline: 5px;
   text-align: start;
 }
 
 /* Narrow tabs may wrap the count below the label, but never break a word or a number apart. */
-.person-review-navigation[data-narrow] :is(button, a):where(:not(.glossary-hint__button)) {
+.person-review-navigation[data-narrow] :is(button, a) {
   flex-wrap: wrap;
   column-gap: 4px;
   row-gap: 0;

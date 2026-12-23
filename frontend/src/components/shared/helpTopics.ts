@@ -43,7 +43,7 @@ export const introduction: readonly HelpStep[] = [
   },
   {
     title: "Bilder finden",
-    text: "Im Suchfeld findest du Fotos nach Dateiname oder Ordner. Mit „Filter und Sortierung“ grenzt du nach Personen, Alben oder Aufnahmezeitraum ein.",
+    text: "Im Suchfeld findest du Fotos nach Dateiname oder Ordner. Mit „Filter“ grenzt du nach Personen, Ordnern oder Aufnahmezeitraum ein.",
     anchors: ["photo-search", "photo-filters"],
   },
   {
@@ -90,14 +90,14 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       },
       {
         title: "Aufnahmezeitraum eingrenzen",
-        text: "Öffne „Filter und Sortierung“ und wähle unter „Zeitraum“ ein Start- und Enddatum. Du kannst auch nur eine Grenze setzen, um Fotos ab oder bis zu einem bestimmten Datum zu sehen. Unter „Nur Monat anzeigen (nach Aufnahmedatum)“ wählst du Monat und Jahr und zeigst mit „Nur diesen Monat anzeigen“ nur diesen Monat an. Die „Zeitleiste“ springt dagegen zu einem Monat des Dateidatums, nach dem die Fotoliste sortiert ist; es kann vom Aufnahmedatum abweichen.",
+        text: "Öffne „Filter“ und wähle unter „Zeitraum“ ein Start- und Enddatum. Du kannst auch nur eine Grenze setzen, um Fotos ab oder bis zu einem bestimmten Datum zu sehen. Unter „Nur Monat anzeigen (nach Aufnahmedatum)“ wählst du Monat und Jahr und zeigst mit „Nur diesen Monat anzeigen“ nur diesen Monat an. Die „Zeitleiste“ springt dagegen zu einem Monat des Dateidatums, nach dem die Fotoliste sortiert ist; es kann vom Aufnahmedatum abweichen.",
         emptyLibraryNote:
           "Sobald deine Bibliothek Fotos enthält, findest du den Zeitraum bei den Filtern.",
         anchors: ["photo-dates", "photo-filters"],
       },
       {
         title: "Fotos suchen",
-        text: "Gib einen Teil des Dateinamens oder des Ordnerpfads in das Suchfeld „Dateiname oder Ordner“ ein. Über „Suchen“ wendest du die Eingabe sofort an. Die Suche lässt sich mit Filtern für Personen, Alben und Aufnahmezeiträume kombinieren. Unter „Gespeicherte Filter“ kannst du häufige Suchen benennen und wieder öffnen.",
+        text: "Gib einen Teil des Dateinamens oder des Ordnerpfads in das Suchfeld „Fotos suchen“ ein. Über „Suchen“ wendest du die Eingabe sofort an. Die Suche lässt sich mit Filtern für Personen, Alben und Aufnahmezeiträume kombinieren. Unter „Gespeicherte Filter“ kannst du häufige Suchen benennen und wieder öffnen.",
         emptyLibraryNote:
           "Sobald deine Bibliothek Fotos enthält, findest du das Suchfeld über dem Fotoraster.",
         anchors: ["photo-search"],
@@ -112,7 +112,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       },
       {
         title: "Mehrere Fotos auswählen",
-        text: "Wähle „Fotos auswählen“ und markiere Fotos. Unter „Mehr“ wählst du mit „Bisher gezeigte N wählen“ die aktuell geladenen Fotos. „Alle N Treffer wählen“ nimmt alle Treffer der Suche oder des Filters dazu, auch wenn sie noch nicht angezeigt werden. Mit „Abbrechen“ stoppst du das Laden und behältst deine bisherige Auswahl.",
+        text: "Wähle „Fotos auswählen“ und markiere Fotos. Die Auswahlleiste zeigt den aktiven Bereich. Unter „Mehr“ wählst du mit „Geladene Fotos wählen (N)“ die aktuell geladenen Fotos. „Alle N Treffer wählen“ nimmt alle Treffer der Suche oder des Filters dazu, auch wenn sie noch nicht angezeigt werden. Mit „Abbrechen“ stoppst du das Laden und behältst deine bisherige Auswahl.",
         note: "Bei sehr vielen Treffern begrenzt Face Manager die Auswahl und nennt die Zahl im Button. Mit genau zwei markierten Fotos öffnet „Fotos vergleichen“ den direkten Vergleich. Ist ein Original nicht erreichbar, bleibt das andere Foto nutzbar; „Original erneut laden“ versucht es nur für das betroffene Bild erneut.",
         emptyLibraryNote: "Sobald deine Bibliothek Fotos enthält, kannst du Fotos auswählen.",
         anchors: ["photo-search"],
@@ -137,21 +137,21 @@ export const helpTopics: Record<HelpTopic, Topic> = {
     steps: [
       {
         title: "Gesichter prüfen",
-        text: "Öffne „Personen“, um nach Namen zu suchen. Unter „Fotos“ und „Gesichter korrigieren“ siehst du passende neue Gesichter und mögliche Fehler bei bestehenden Zuordnungen. „Vorschläge“ und „Zu prüfen“ öffnen die vollständigen Ansichten für diese Person. „Unsicherste zuerst“ zeigt die Gesichter, die am wenigsten zur Person passen, und lässt dich sie zur richtigen Person verschieben oder entfernen. Ist für eine Person noch kein Gesicht bestätigt, zeigt die Ansicht unter „Als typisch verwendet“, womit Face Manager vergleicht; mit „Das ist …“ und dem Namen der Person bestätigst du die richtige Gruppe. Für die ganze Bibliothek wählst du in der Personenübersicht „Gesichter prüfen“; seltener gebrauchte Bereiche wie „Mögliche Fehler“ und „Alle Zuordnungen“ stehen dort unter „Mehr“. Ein „?“ neben einem Begriff erklärt ihn in einem Satz.",
+        text: "Öffne „Personen“, um nach Namen zu suchen. Im Profil siehst du zuerst die Fotos. Unter „Zuordnungen prüfen“ korrigierst du die Gesichter dieser Person. „Weitere Prüfungen“ führt zu passenden Gesichtern, möglichen Fehlern und auffälligen Gesichtern. Für die ganze Bibliothek startest du „Gesichter prüfen“ in der Personenübersicht.",
         anchors: ["review-entry", "suggestions", "nav-people"],
         advance: { destination: "suggestions", label: "Vorschläge öffnen und weiter" },
       },
       {
         title: "Namensvorschläge prüfen",
-        text: "Unter „Vorschläge“ zeigt „Pro Person“ alle Gesichter, die zu einer Person passen, vorausgewählt auf einer Karte. Wähle Unpassendes per Klick oder Leertaste ab, mit X eine ganze Gruppe, und ordne den Rest mit Enter zu. „Nicht diese Person“ schlägt die abgewählten Gesichter nicht erneut vor. Unter „Mehr“ und „Mögliche Fehler“ vergleichst und korrigierst du bestehende Zuordnungen anhand der Originalfotos.",
-        note: "J und K springen zur nächsten oder vorigen Gruppe. Hast du viele der ausgewählten Gesichter noch nicht gesehen, etwa weil sie weiter unten oder in noch nicht geladenen Gruppen liegen, fragt Face Manager vor dem Zuordnen nach. „Nur gesehene zuordnen“ übernimmt nur Gesichter, deren Vorschau bereits sichtbar war. Nach dem Zuordnen macht „Zuordnung rückgängig“ (oder Strg+Z) die Änderung rückgängig. Unter „Einzelne Gruppen“ prüfst du Vorschläge Gruppe für Gruppe und nutzt „Person suchen“ oder „Sortierung“. Bei einem Widerspruch führt „Ersten Widerspruch anzeigen“ zum ersten betroffenen Ausschnitt.",
+        text: "Öffne unter „Vorschläge“ einen Treffer und vergleiche die Gesichter mit den vorhandenen Aufnahmen. Unter „Sammelprüfung nach Person“ kannst du mehrere Gruppen derselben Person prüfen. Die Hauptaktion übernimmt nur die ausgewählten Gesichter, deren Ausschnitte bereits sichtbar waren.",
+        note: "Wenn auch noch ungesehene Gesichter übernommen werden sollen, wähle ausdrücklich die gesamte Auswahl und prüfe die Rückfrage. Überspringen lehnt nichts ab. Eine Ablehnung kannst du bei den Vorschlägen dieser Person unter „Abgelehnte Vorschläge“ zurücknehmen. Eine gespeicherte Zuordnung lässt sich mit Strg+Z rückgängig machen.",
         anchors: ["suggestions"],
         advance: { destination: "unnamed", label: "Ohne Namen öffnen und weiter" },
       },
       {
         title: "Gesichter zuordnen",
-        text: "Öffne unter „Ohne Namen“ eine Gesichtsgruppe, also Gesichter, die Face Manager als ähnlich erkannt hat. Markiere die passenden Gesichter, suche die Person oder lege sie neu an. Prüfe vor dem Bestätigen, wie viele Gesichter ausgewählt sind. Ohne Auswahl gilt der Name für die ganze Gruppe; mit einer Auswahl nur für die markierten Gesichter. Gib den Namen frei ein, zum Beispiel „Anna Müller“. Auch Namen mit Verwandtschaftswort wie „Tante Berta“ nimmt Face Manager an, ohne sie zur Namensprüfung zu markieren. Unter „Person verwalten“ pflegst du Vorname, Nachname und Spitzname getrennt. Überall erscheint ein kurzer Name: der Spitzname oder Vorname, bei gleichen Vornamen mit dem Anfang des Nachnamens, etwa „Anna M.“. Der vollständige Name steht im Tooltip und im Profil.",
-        note: "Mit „Größe“ und „Reihenfolge“ findest du etwa einzelne Gesichter schneller. „Ganze Gruppe als unbekannt aussortieren“ gilt ohne vorheriges Markieren; mit Auswahl betrifft die Aktion nur die markierten Gesichter. Am Ausschnitt oder Original erreichst du die Aktion für genau ein Gesicht. Falsche Markierungen sind „Kein Gesicht“. Unter „Aussortiert“ kannst du solche Entscheidungen erneut prüfen. Mit J und K springst du zur nächsten oder vorigen Gruppe. Eine rückgängig machbare Entscheidung kannst du mit Strg+Z oder in der Erfolgsmeldung zurücknehmen. Fehlt ein Gesicht? Öffne das Foto, wähle „Gesicht markieren“ und zeichne einen Rahmen oder tippe zwei Ecken an.",
+        text: "Öffne unter „Ohne Namen“ eine Gruppe. Die Pfeile oder J/K wechseln zum nächsten bzw. vorherigen Suchtreffer, ohne etwas zu speichern. „Person zuweisen“ oder „Das ist …“ betrifft die ganze Gruppe. Über „Auswählen“ (Häkchen) beschränkst du die Aktion auf markierte Ausschnitte. Im Original betrifft die Zuordnung nur das eingerahmte Gesicht.",
+        note: "„Aussortieren…“ bietet für Gruppen und einzelne Gesichter dieselben Gründe: unbekannte Person oder Fehlerkennung. Unter „Aussortiert“ kannst du die Entscheidung erneut prüfen. Eine gespeicherte, rückgängig machbare Änderung nimmst du mit Strg+Z oder im Verlauf zurück. Fehlt ein Gesicht? Öffne das Foto, wähle „Gesicht markieren“ und zeichne einen Rahmen.",
         anchors: ["unnamed"],
       },
     ],
@@ -178,6 +178,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       {
         title: "Kartenausschnitt auswählen",
         text: "Mit „Sichtbaren Bereich wählen“ übernimmst du den ganzen sichtbaren Ausschnitt. Wähle „Bereich wählen“ und ziehe ein Rechteck für einen eigenen Ausschnitt.",
+        note: "Für einzelne Bilder öffne „Fotos ansehen“ und dann „Fotos auswählen“. „Ins Album“ und „In Bilder“ nehmen in diesem Modus nur die markierten Fotos.",
         anchors: ["map-area", "map-position"],
       },
     ],
@@ -188,7 +189,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
     steps: [
       {
         title: "Fotos in zeitlicher Reihenfolge sehen",
-        text: "Wechsle zu „Verlauf“ und grenze den Zeitraum ein. Wenn du bereits Fotos auf der Karte ausgewählt hast, nutze „Verlauf dieser Auswahl“. In schmalen Fenstern findest du diese Aktion unter „Auswahl“.",
+        text: "Wechsle zu „Verlauf“ und grenze den Zeitraum ein. Wenn du bereits Fotos auf der Karte ausgewählt hast, nutze „Verlauf dieser Auswahl“. In schmalen Fenstern findest du diese Aktion unter „Aktionen“.",
         anchors: ["map-journey"],
         advance: { destination: "journey", label: "Verlauf öffnen und weiter" },
       },
@@ -200,7 +201,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       },
       {
         title: "Die Reise als Album speichern",
-        text: "Wähle nach „Fertig“ die Schaltfläche „Reisealbum erstellen“ und gib dem Album einen Namen. In schmalen Fenstern findest du die Aktion unter „Auswahl“. Du findest dein Album später über „Alben“ in „Bilder“ oder über den Albumfilter der Karte.",
+        text: "Wähle nach „Fertig“ die Schaltfläche „Reisealbum erstellen“ und gib dem Album einen Namen. In schmalen Fenstern findest du die Aktion unter „Aktionen“. Du findest dein Album später über „Alben“ in „Bilder“ oder über den Albumfilter der Karte.",
         anchors: ["map-save-trip", "map-selection"],
       },
     ],
@@ -211,7 +212,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
     steps: [
       {
         title: "Fotobuchgestaltung öffnen",
-        text: "Wähle auf der Karte einen Bereich, eine Reise oder ein Album. Über „Fotobuchbild gestalten“ öffnest du die Vorschau. In schmalen Fenstern findest du die Aktion unter „Auswahl“.",
+        text: "Wähle auf der Karte einen Bereich, eine Reise oder ein Album. Über „Fotobuchbild gestalten“ öffnest du die Vorschau. In schmalen Fenstern findest du die Aktion unter „Aktionen“.",
         anchors: ["photobook", "map-selection", "map-area", "map-journey"],
       },
       {

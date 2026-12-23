@@ -46,6 +46,7 @@ import { useUiPreferences } from "../../hooks/useUiPreferences";
 import { useFavoritesRefresh } from "../../utils/favorites";
 import { favoriteResultMessage, updateFavoritesChunked } from "../shared/favoriteChunks";
 import { FavoriteHeartIcon } from "../shared/FavoriteToggle";
+import { useBoundedPanel } from "../layout/useBoundedPanel";
 
 const SemanticSearchDialog = lazy(() => import("../visual-search/SemanticSearchDialog"));
 const VisualSearchDialog = lazy(() => import("../visual-search/VisualSearchDialog"));
@@ -362,7 +363,9 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
   const photoSearchInput = useRef<HTMLInputElement>(null);
   const searchModesId = useId();
   const searchModesButton = useRef<HTMLButtonElement>(null);
+  const searchModesPanel = useRef<HTMLDivElement>(null);
   const [searchModesOpen, setSearchModesOpen] = useState(false);
+  useBoundedPanel(searchModesOpen, searchModesButton, searchModesPanel);
   const [showFolderFilter, setShowFolderFilter] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [importPending, setImportPending] = useState(false);
@@ -379,9 +382,13 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
   const albumLibraryButton = useRef<HTMLButtonElement>(null);
   const albumSelectionButton = useRef<HTMLButtonElement>(null);
   const albumSelectionToolbar = useRef<HTMLDivElement>(null);
+  const albumSelectionScopeId = useId();
   const selectionMoreButton = useRef<HTMLButtonElement>(null);
+  const selectionMorePanel = useRef<HTMLDivElement>(null);
   const selectionMoreId = useId();
   const [selectionMoreOpen, setSelectionMoreOpen] = useState(false);
+  useBoundedPanel(selectionMoreOpen, selectionMoreButton, selectionMorePanel);
+  const enterSelectionFromToolbar = useRef(false);
   const selectionViewAnchor = useRef<{ scroller: HTMLElement; imageId: string; offset: number }>();
   const selectionReturnFocus = useRef<HTMLButtonElement>();
   const [selectedAlbumImages, setSelectedAlbumImages] = useState<ReadonlySet<number> | null>(null);
@@ -551,6 +558,11 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
     const toolbar = albumSelectionToolbar.current;
     const viewport = toolbar?.closest<HTMLElement>(".page-content");
     if (!active || !photoSelectionActive || !toolbar || !viewport) return;
+
+    if (enterSelectionFromToolbar.current) {
+      enterSelectionFromToolbar.current = false;
+      toolbar.focus({ preventScroll: true });
+    }
 
     const measure = () =>
       viewport.style.setProperty("--photo-selection-height", `${toolbar.offsetHeight}px`);
@@ -1512,6 +1524,31 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
   ]
     .filter(Boolean)
     .join(" · ");
+  const photoScopeFilterCount = [
+    displayedPhotoSearch,
+    albumId,
+    geoSelection?.bounds,
+    geoSelection?.import_job_id,
+    geoSelection?.image_ids,
+    dateRange,
+    favoritesOnly,
+  ].filter(Boolean).length;
+  const selectionScope = [
+    albumId && (activeAlbum?.name ? `Album „${activeAlbum.name}“` : "Aktuelles Album"),
+    displayedPhotoSearch && `Dateisuche „${displayedPhotoSearch}“`,
+    geoSelection?.visual_search === "semantic" && "Inhaltssuche",
+    geoSelection?.visual_search === true && "Ähnliche Fotos",
+    geoSelection?.bounds && "Kartenausschnitt",
+    geoSelection?.import_job_id && "Ausgewählter Import",
+    geoSelection?.image_ids && !geoSelection.visual_search && "Reisestopp",
+    favoritesOnly && "Favoriten",
+    dateRange,
+    selectedFolders.length && countWithLabel(selectedFolders.length, "Ordner", "Ordner"),
+    selectedPersons.length && countWithLabel(selectedPersons.length, "Person", "Personen"),
+    faceStatuses.length && "Prüfstatus",
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const omittedSearchFilters = [
     selectedFolders.length ? "Ordner" : "",
     faceStatuses.length ? "Prüfstatus" : "",
@@ -2038,7 +2075,8 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
                   aria-label="Fotos suchen"
                   autoComplete="off"
                   maxLength={PHOTO_SEARCH_MAX_LENGTH}
-                  placeholder="Dateiname oder Ordner"
+                  placeholder="Fotos suchen"
+                  title="Nach Dateiname oder Ordnerpfad suchen"
                   value={photoSearchDraft}
                   onChange={(event) => setPhotoSearchDraft(event.target.value)}
                 />
@@ -2093,6 +2131,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
                 Sucharten
               </button>
               <div
+                ref={searchModesPanel}
                 id={searchModesId}
                 hidden={!searchModesOpen}
                 className="photo-library-search__modes-panel"
@@ -2178,6 +2217,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
           </>
         }
         activeFilters={activeFilterChips}
+        photoScopeFilterCount={photoScopeFilterCount}
         actions={
           <>
             <button
@@ -2208,12 +2248,9 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
                 aria-pressed={selectedAlbumImages !== null}
                 disabled={albumPending || staleResults || isLoading || loadError}
                 onClick={() => {
-                  if (photoSelectionActive) {
-                    endSelection();
-                    return;
-                  }
                   setAlbumStatus(undefined);
                   selectionAnchor.current = null;
+                  enterSelectionFromToolbar.current = true;
                   setSelectedAlbumImages(new Set());
                 }}
               >
@@ -2284,12 +2321,25 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
           className="photo-selection-toolbar"
           role="group"
           aria-label="Fotoauswahl"
+          aria-describedby={selectionScope ? albumSelectionScopeId : undefined}
+          tabIndex={-1}
         >
-          <span className="photo-selection-toolbar__count" role="status">
-            {selectAllProgress
-              ? `${selectAllProgress.loaded.toLocaleString("de-DE")} von ${selectAllProgress.total.toLocaleString("de-DE")} werden gewählt …`
-              : `${selectedCount.toLocaleString("de-DE")} ausgewählt`}
-          </span>
+          <div className="photo-selection-toolbar__context">
+            <span className="photo-selection-toolbar__count" role="status">
+              {selectAllProgress
+                ? `${selectAllProgress.loaded.toLocaleString("de-DE")} von ${selectAllProgress.total.toLocaleString("de-DE")} werden gewählt …`
+                : `${selectedCount.toLocaleString("de-DE")} ausgewählt`}
+            </span>
+            {selectionScope && (
+              <span
+                className="photo-selection-toolbar__scope"
+                id={albumSelectionScopeId}
+                title={selectionScope}
+              >
+                {selectionScope}
+              </span>
+            )}
+          </div>
           {selectAllProgress && (
             <button type="button" className="secondary-button" onClick={cancelSelectAll}>
               Abbrechen
@@ -2356,6 +2406,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
                 Mehr
               </button>
               <div
+                ref={selectionMorePanel}
                 id={selectionMoreId}
                 hidden={!selectionMoreOpen}
                 className="photo-selection-more__panel"
@@ -2366,13 +2417,12 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
                   type="button"
                   className="secondary-button"
                   disabled={bulkActionsBlocked}
-                  aria-label={`Bisher gezeigte Fotos wählen (${images.length.toLocaleString("de-DE")})`}
                   onClick={() => {
                     selectShown();
                     closeSelectionMore();
                   }}
                 >
-                  Bisher gezeigte {images.length.toLocaleString("de-DE")} wählen
+                  Geladene Fotos wählen ({images.length.toLocaleString("de-DE")})
                 </button>
                 {totalImages > images.length && (
                   <button
@@ -2459,12 +2509,8 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
           </button>
         </div>
       )}
-      {/* The slot exists before its first message, so screen readers announce it, and keeps its height while the toolbar closes. */}
-      <div
-        className={`photo-status-slot${albumStatus || photoSelectionActive ? " photo-status-slot--reserved" : ""}`}
-        role="status"
-        aria-live="polite"
-      >
+      {/* Keep the live region mounted without reserving space above the photos. */}
+      <div className="photo-status-slot" role="status" aria-live="polite">
         {albumStatus && !albumStatus.error && (
           <p className="image-grid-status">
             {albumStatus.text}

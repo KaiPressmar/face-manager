@@ -153,6 +153,42 @@ async function test(browser, errors, newPage, webBase, width, height) {
     await warning.waitFor({ state: "hidden" });
     await showWarnings.waitFor({ state: "hidden" });
 
+    const activeJob = {
+      ...task,
+      id: "active-job",
+      status: "running",
+      stage: "processing",
+      photos_available: 1,
+      finished_at: null,
+    };
+    const updateActiveJob = (status) =>
+      publish("imports", {
+        ...emptyQueue,
+        jobs: [{ ...activeJob, status }, task],
+        running_count: Number(status === "running"),
+        paused_count: Number(status === "paused"),
+      });
+    await page.route(/\/api\/imports\/active-job\/(pause|resume)$/, (route) =>
+      route.fulfill({ json: { status: "ok" } }),
+    );
+    await setUnavailable(backup);
+    await updateActiveJob("running");
+    const runningImport = popup.locator('[data-activity-task="import:active-job"]');
+    await runningImport.getByRole("link", { name: "Fotos ansehen", exact: true }).waitFor();
+    const pause = runningImport.getByRole("button", { name: /pausieren$/ });
+    const pauseRequest = page.waitForRequest("**/api/imports/active-job/pause");
+    await pause.click();
+    await pauseRequest;
+    await updateActiveJob("paused");
+    const resume = runningImport.getByRole("button", { name: /fortsetzen$/ });
+    const resumeRequest = page.waitForRequest("**/api/imports/active-job/resume");
+    await resume.click();
+    await resumeRequest;
+    await updateActiveJob("running");
+    await pause.waitFor();
+    await publish("imports", { ...emptyQueue, jobs: [task] });
+    await setUnavailable();
+
     await close.click();
     await popup.waitFor({ state: "hidden" });
 

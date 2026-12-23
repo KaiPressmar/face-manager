@@ -374,7 +374,7 @@ async function firstAssignmentFlow(browser, errors) {
     await page.reload();
     await openTab.waitFor();
     await page.getByRole("button", { name: "Mehr Prüfbereiche" }).click();
-    await page.getByRole("button", { name: /^Alle Zuordnungen/ }).click();
+    await page.getByRole("button", { name: "Mögliche Fehler", exact: true }).click();
     await page.goBack();
     await openTab.waitFor();
     await page.goBack();
@@ -1308,10 +1308,15 @@ async function existingFlow(browser, errors) {
     assert.ok(recoveryRequests.length > failedRequests);
     assert.ok(recoveryRequests.every((method) => method === "GET"));
     await page.unroute("**/api/image-renames/recovery");
+    const bulkFileSelection = page
+      .getByRole("region", { name: "Dateiauswahl" })
+      .getByRole("button", { name: "Auswahl", exact: true });
+    await bulkFileSelection.click();
     await page.getByRole("button", { name: "Diese Seite auswählen (8)", exact: true }).click();
     assert.ok(
       await page.getByRole("button", { name: "Umbenennung prüfen", exact: true }).isEnabled(),
     );
+    await bulkFileSelection.click();
     await page.getByRole("button", { name: "Auswahl aufheben", exact: true }).click();
     await page.getByRole("button", { name: /Benennungsschema ändern/ }).click();
     await page.waitForURL("**/einstellungen/dateinamen");
@@ -1330,8 +1335,7 @@ async function existingFlow(browser, errors) {
       null,
       { timeout: 15000 },
     );
-    await page.getByRole("button", { name: "Mehr Prüfbereiche" }).click();
-    await page.getByRole("button", { name: /^Alle Zuordnungen/ }).click();
+    await page.goto(`${webBase}/#/gesichter-pruefen/personen`);
     const personTree = page.getByRole("group", {
       name: "Personen und Gesichtsgruppen",
       exact: true,
@@ -1845,7 +1849,7 @@ async function mapSelectionAndJourneyFlow(browser, errors) {
       );
     assert.equal(new Set(arrows).size, 2, "Return route direction arrows overlap");
     await results.getByRole("button", { name: /^Berlin-000.* öffnen$/ }).waitFor();
-    await page.getByRole("button", { name: "Auswahl", exact: true }).click();
+    await page.getByRole("button", { name: "Aktionen", exact: true }).click();
     await exportButton.click();
     await book.getByLabel("Layout", { exact: true }).selectOption("list");
     await bookPreview.waitFor();
@@ -1879,7 +1883,7 @@ async function mapSelectionAndJourneyFlow(browser, errors) {
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Entwurf verwerfen", exact: true }).click();
     await book.waitFor({ state: "hidden" });
-    const selectionToggle = page.getByRole("button", { name: "Auswahl", exact: true });
+    const selectionToggle = page.getByRole("button", { name: "Aktionen", exact: true });
     if ((await selectionToggle.getAttribute("aria-expanded")) === "true")
       await selectionToggle.click();
     await screenshot(page, "map-journey");
@@ -2347,10 +2351,24 @@ async function liveWorkflowFlow(browser, errors) {
       });
     });
     await page.route("**/api/image-renames/preview", (route) => {
-      assert.deepEqual(route.request().postDataJSON().selected_paths, [
-        "/fixture/foto-26.jpg",
-        "/fixture/foto-27.jpg",
-      ]);
+      const { selected_paths: selectedPaths } = route.request().postDataJSON();
+      if (selectedPaths.length === 1 && selectedPaths[0] === "/fixture/foto-1.jpg") {
+        return route.fulfill({
+          json: {
+            ready_count: 0,
+            skipped_count: 1,
+            items: [
+              {
+                path: selectedPaths[0],
+                target_path: selectedPaths[0],
+                reason: "already_matches",
+                source_token: null,
+              },
+            ],
+          },
+        });
+      }
+      assert.deepEqual(selectedPaths, ["/fixture/foto-26.jpg", "/fixture/foto-27.jpg"]);
       return route.fulfill({
         json: {
           ready_count: 1,
@@ -2396,6 +2414,8 @@ async function liveWorkflowFlow(browser, errors) {
     await pagination.getByText("Seite 1 von 2").waitFor();
     const fileSelection = page.getByRole("region", { name: "Dateiauswahl" });
     const selectionStatus = fileSelection.getByRole("status");
+    const bulk = fileSelection.getByRole("button", { name: "Auswahl", exact: true });
+    await bulk.click();
     await fileSelection
       .getByRole("button", { name: "Alle Filtertreffer auswählen (27)", exact: true })
       .click();
@@ -2433,10 +2453,13 @@ async function liveWorkflowFlow(browser, errors) {
     });
     await secondPageFile.uncheck();
     assert.equal(await selectionStatus.textContent(), "25 von 27 Filtertreffern ausgewählt");
+    await bulk.click();
     await selectPage.click();
     assert.equal(await secondPageFile.isChecked(), true);
     assert.equal(await selectionStatus.textContent(), "26 von 27 Filtertreffern ausgewählt");
+    await bulk.click();
     await fileSelection.getByRole("button", { name: "Auswahl aufheben", exact: true }).click();
+    await bulk.click();
     await selectPage.click();
     await page
       .getByRole("combobox", { name: "Sortierung", exact: true })
@@ -2448,9 +2471,16 @@ async function liveWorkflowFlow(browser, errors) {
     const confirmRename = page.getByRole("dialog", { name: "Dateinamen prüfen" });
     await confirmRename.getByText("foto-26 Anna.jpg", { exact: true }).waitFor();
     await confirmRename.getByText("Zielname bereits belegt", { exact: true }).waitFor();
+    await confirmRename.getByRole("status").filter({ hasText: "1 Hindernis" }).waitFor();
     await confirmRename.getByRole("button", { name: /^\d+ (Datei|Dateien) umbenennen$/ }).click();
     await pagination.getByText("Seite 1 von 1").waitFor();
     assert.equal(await page.locator(".rename-row").count(), 25);
+    await page.getByRole("checkbox", { name: "foto-1.jpg auswählen", exact: true }).check();
+    await page.getByRole("button", { name: "Umbenennung prüfen", exact: true }).click();
+    await confirmRename.getByText("Bereits passend benannt", { exact: true }).waitFor();
+    await confirmRename.getByRole("status").filter({ hasText: "1 bereits passend" }).waitFor();
+    assert.equal(await confirmRename.getByRole("button", { name: /umbenennen$/i }).count(), 0);
+    await confirmRename.getByRole("button", { name: "Schließen", exact: true }).click();
 
     await page.clock.install();
     const requestsBeforeResize = renamePageRequests.length;
@@ -2942,12 +2972,16 @@ async function responsiveFlow(browser, errors) {
     const fileSelection = page.getByRole("region", { name: "Dateiauswahl" });
     const bulk = fileSelection.getByRole("button", { name: "Auswahl", exact: true });
     assert.equal(await bulk.getAttribute("aria-expanded"), "false");
+    const renamePreviewButton = fileSelection.getByRole("button", { name: "Umbenennung prüfen" });
+    await page.locator(".rename-row:not(.rename-row--skeleton)").first().waitFor();
+    await bulk.focus();
+    const previewBeforeBulk = await renamePreviewButton.boundingBox();
     await bulk.press("Enter");
     await fileSelection.getByRole("button", { name: /Diese Seite auswählen/ }).waitFor();
-    await bulk.press("Enter");
-    const preview = await fileSelection
-      .getByRole("button", { name: "Umbenennung prüfen" })
-      .boundingBox();
+    assert.deepEqual(await renamePreviewButton.boundingBox(), previewBeforeBulk);
+    await page.keyboard.press("Escape");
+    await bulk.and(page.locator(":focus")).waitFor();
+    const preview = await renamePreviewButton.boundingBox();
     assert.ok(
       preview && preview.y >= 0 && preview.y + preview.height <= 568,
       "Rename review requires scrolling at 320×568",
@@ -3138,7 +3172,7 @@ async function reviewInboxFlow(browser, errors) {
       proposal.face_ids.length,
       "Detail omitted faces from the current proposal snapshot",
     );
-    await dialog.getByText("6 in der Gruppe · 5 im Vorschlag", { exact: true }).waitFor();
+    await dialog.locator("header").getByText("5 Gesichter", { exact: true }).waitFor();
     assert.ok(
       await apply.isDisabled(),
       "Detail allowed submission while crop images were still loading",
@@ -3146,11 +3180,14 @@ async function reviewInboxFlow(browser, errors) {
     assert.deepEqual(acceptRequests, []);
     detailCrops.release();
     await apply.and(dialog.locator("button:enabled")).waitFor();
-    const moreActions = dialog.getByRole("button", { name: "Weitere Aktionen", exact: true });
+    const moreActions = dialog.getByRole("button", {
+      name: "Weitere Vorschlagsaktionen",
+      exact: true,
+    });
     await moreActions.scrollIntoViewIfNeeded();
     const beforeMenu = await dialog.evaluate((element) => element.getBoundingClientRect().height);
     await moreActions.press("Enter");
-    const popup = dialog.getByRole("group", { name: "Weitere Aktionen", exact: true });
+    const popup = dialog.getByRole("group", { name: "Weitere Vorschlagsaktionen", exact: true });
     await popup
       .getByRole("button", { name: "Gesichtsgruppe öffnen" })
       .and(page.locator(":focus"))
@@ -3252,12 +3289,7 @@ async function selectReviewFaces(dialog, proposal, selection) {
     await checkbox.and(dialog.locator("input:enabled")).waitFor();
     await checkbox.setChecked(selection.includes(number));
   }
-  await dialog
-    .getByText(
-      `${proposal.face_ids.length} von ${proposal.face_ids.length} geladen · ${selection.length} ausgewählt`,
-      { exact: true },
-    )
-    .waitFor();
+  assert.equal(await dialog.locator("input:checked").count(), selection.length);
 }
 
 async function denseJourneyReview(browser, errors) {
@@ -3378,7 +3410,7 @@ async function denseJourneyReview(browser, errors) {
       .getByRole("group", { name: "Kartenansicht" })
       .getByRole("button", { name: "Stopps", exact: true })
       .click();
-    const selection = page.getByRole("button", { name: "Auswahl", exact: true });
+    const selection = page.getByRole("button", { name: "Aktionen", exact: true });
     await selection.click();
     await page.getByRole("button", { name: "Fotobuchbild gestalten" }).click();
     const album = page.getByRole("dialog", { name: "Fotobuchbild erstellen" });
@@ -4025,6 +4057,14 @@ async function suggestionRefreshFlow(browser, errors) {
             suggestionRefreshFlow,
             albumLibrary: (browser, errors) => albumLibraryFlow(browser, errors, newPage, webBase),
             importReview: (browser, errors) => importReviewFlow(browser, errors, newPage, webBase),
+            faceOriginalAssignment: (browser, errors) =>
+              require("./face-original-assignment-flow.cjs")(
+                browser,
+                errors,
+                newPage,
+                webBase,
+                screenshot,
+              ),
             importSources: (browser, errors) =>
               importSourcesFlow(browser, errors, newPage, webBase),
             helpTour: (browser, errors) => helpTourFlow(browser, errors, newPage, webBase),

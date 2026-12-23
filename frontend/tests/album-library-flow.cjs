@@ -224,7 +224,7 @@ async function albumLibraryFlow(browser, errors, newPage, webBase) {
     await created.waitFor();
     await created.getByRole("button", { name: "Album anzeigen", exact: true }).click();
     await filters.getByRole("button", { name: "Albumfilter entfernen", exact: true }).waitFor();
-    await filters.getByText("2", { exact: true }).waitFor();
+    await filters.locator(".filter-bar__result").getByText("2", { exact: true }).waitFor();
     assert.deepEqual(
       (await photoIds()).sort((left, right) => left - right),
       chosen,
@@ -299,6 +299,8 @@ async function albumLibraryFlow(browser, errors, newPage, webBase) {
     // The toolbar of an album view needs at most two rows at 1024 × 640, and "Mehr" behaves like a menu button.
     await page.setViewportSize({ width: 1024, height: 640 });
     const toolbar = page.getByRole("group", { name: "Fotoauswahl", exact: true });
+    await toolbar.getByText("Album „Sommerwege“", { exact: true }).waitFor();
+    assert.equal(await filters.isVisible(), false, "The selection should replace browse tools");
     const rows = await toolbar.evaluate(
       (element) =>
         new Set(
@@ -341,7 +343,7 @@ async function albumLibraryFlow(browser, errors, newPage, webBase) {
     await removalDialog.getByRole("button", { name: "Fotos entfernen", exact: true }).click();
     await removalDialog.waitFor({ state: "hidden" });
     await albumButton.and(page.locator(":focus")).waitFor();
-    await filters.getByText("1", { exact: true }).waitFor();
+    await filters.locator(".filter-bar__result").getByText("1", { exact: true }).waitFor();
 
     await page.setViewportSize({ width: 320, height: 315 });
     await albumButton.click();

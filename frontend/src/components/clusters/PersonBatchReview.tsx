@@ -1,7 +1,10 @@
 import React, { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
+import { useApiResource } from "../../hooks/useApiResource";
 import { faceCropUrl, type PersonBatchGroup } from "../../utils/api";
 import { countWithLabel } from "../../utils/germanFormatting";
+import { fetchPersonProfile } from "../../utils/personDirectoryApi";
 import { usePersonLabeler } from "../../utils/personNames";
 import {
   type BatchFocus,
@@ -24,6 +27,8 @@ import {
   useSuggestionActivity,
 } from "./SuggestionActivity";
 import LoadingStatus from "../shared/LoadingStatus";
+import DialogFrame from "../shared/DialogFrame";
+import ReviewActionPopover from "./ReviewActionPopover";
 import type { BatchPerson, PersonBatchController } from "./usePersonBatchSuggestions";
 import { useViewedFacePreviews } from "./useViewedFacePreviews";
 import "./person-batch-review.css";
@@ -37,11 +42,10 @@ interface Props {
   busy: boolean;
   personScoped: boolean;
   onOpenFace?: (faceId: number, token: string, opener: HTMLButtonElement) => void;
-  onShowGroups: () => void;
   onOpenUnnamed: () => void;
   wideEvidence: boolean;
   /**
-   * Shown now. While hidden (another tab or „Einzelne Gruppen“) the review stays mounted, so viewed faces,
+   * Shown now. While hidden (another tab or the suggestion list) the review stays mounted, so viewed faces,
    * expanded faces and the keyboard position survive (#321), but it renders no face images and loads nothing.
    */
   shown?: boolean;
@@ -49,21 +53,9 @@ interface Props {
 
 const facesLabel = (count: number) => countWithLabel(count, "Gesicht", "Gesichter");
 const number = (value: number) => value.toLocaleString("de-DE");
-/** Faces the reviewer has not seen need a confirmation from this many (or 10 %, at least `FLOOR`) on. */
-const UNSEEN_CONFIRM_MIN = 50;
-const UNSEEN_CONFIRM_SHARE = 0.1;
-const UNSEEN_CONFIRM_FLOOR = 5;
 const WIDE_GROUP_PREVIEW_FACES = 72;
 const isInteractive = (el: HTMLElement) =>
   el.matches("button, a[href], input, select, textarea, [contenteditable]");
-/** „von 1 geladenen Gesicht“ / „von 12 geladenen Gesichtern“ */
-const ofLoadedFaces = (count: number) =>
-  `von ${number(count)} geladenen ${count === 1 ? "Gesicht" : "Gesichtern"}`;
-
-function headline(faceCount: number, groupCount: number, name: string) {
-  const verb = faceCount === 1 ? "sieht" : "sehen";
-  return `${facesLabel(faceCount)} in ${countWithLabel(groupCount, "Gruppe", "Gruppen")} ${verb} aus wie ${name}`;
-}
 
 interface GroupProps {
   group: PersonBatchGroup;
@@ -79,7 +71,7 @@ interface GroupProps {
   near: boolean;
   viewedKey: string;
   disabled: boolean;
-  onToggleFace: (faceId: number) => void;
+  onToggleFace: (faceId: number, previewLoaded: boolean) => void;
   onToggleGroup: (group: PersonBatchGroup) => void;
   onExpand: (key: string) => void;
   onFocusFace: (group: number, face: number) => void;
@@ -127,7 +119,7 @@ const BatchGroup = memo(function BatchGroup({
   const hidden = group.face_ids.length - shown.length;
   const allExcluded = isGroupExcluded(excluded, group);
   const selectedCount = group.face_ids.filter(
-    (id) => !excluded.has(id) && !unavailable.has(id),
+    (id) => viewed.has(id) && !excluded.has(id) && !unavailable.has(id),
   ).length;
   const title = `Gruppe ${number(index + 1)} von ${number(groupCount)}`;
   return (
@@ -141,13 +133,11 @@ const BatchGroup = memo(function BatchGroup({
       <header className="person-batch-group__header">
         <span>
           <strong>{group.cluster_id === null ? "Einzelne Gesichter" : title}</strong> ·{" "}
-          {facesLabel(group.face_ids.length)}
-          {selectedCount < group.face_ids.length && ` · ${number(selectedCount)} ausgewählt`}
+          <span className="person-batch-quantity">{facesLabel(group.face_ids.length)}</span>
         </span>
         <button
           type="button"
           className="person-batch-group__toggle"
-          tabIndex={-1}
           disabled={disabled}
           aria-keyshortcuts="X"
           onClick={() => onToggleGroup(group)}
@@ -159,12 +149,13 @@ const BatchGroup = memo(function BatchGroup({
       <div className="person-batch-group__faces">
         {shown.map((faceId, faceIndex) => {
           const isUnavailable = unavailable.has(faceId);
-          const selected = !excluded.has(faceId) && !isUnavailable;
+          const selected = viewed.has(faceId) && !excluded.has(faceId) && !isUnavailable;
           return (
             <div
               key={faceId}
               className="person-batch-face"
               data-selected={selected || undefined}
+              data-excluded={excluded.has(faceId) || undefined}
               data-unavailable={isUnavailable || undefined}
               data-review-conflict={conflicting.has(faceId) || undefined}
             >
@@ -181,8 +172,10 @@ const BatchGroup = memo(function BatchGroup({
                 aria-label={`Gesicht ${faceIndex + 1} in ${title}`}
                 tabIndex={focusedFace === faceIndex ? 0 : -1}
                 onFocus={() => onFocusFace(index, faceIndex)}
-                onClick={() => {
-                  if (!isUnavailable && !disabled) onToggleFace(faceId);
+                onClick={(event) => {
+                  const preview = event.currentTarget.querySelector("img");
+                  if (!isUnavailable && !disabled)
+                    onToggleFace(faceId, !!preview?.complete && preview.naturalWidth > 0);
                 }}
               >
                 {isUnavailable ? (
@@ -191,6 +184,7 @@ const BatchGroup = memo(function BatchGroup({
                   <img
                     src={faceCropUrl(faceId)}
                     alt=""
+                    data-preview-face={faceId}
                     width={96}
                     height={96}
                     loading="lazy"
@@ -206,7 +200,6 @@ const BatchGroup = memo(function BatchGroup({
                 <button
                   type="button"
                   className="person-batch-face__open"
-                  tabIndex={-1}
                   title="Originalfoto öffnen"
                   aria-label={`Originalfoto zu Gesicht ${faceIndex + 1} öffnen`}
                   onClick={(event) => onOpenFace(faceId, event.currentTarget)}
@@ -240,6 +233,12 @@ const PersonBatchCard: React.FC<{
 }> = ({ person, batch, busy, shown, onOpenFace, wideEvidence }) => {
   const labelOf = usePersonLabeler();
   const name = labelOf(person.person_name);
+  const { data: profile } = useApiResource(
+    `person-batch-reference:${person.person_id}`,
+    (signal) => fetchPersonProfile(person.person_id, signal),
+    { active: shown },
+  );
+  const portrait = shown ? profile?.representative_face_id : null;
   const {
     state,
     toggleFace: toggleFaceOf,
@@ -261,7 +260,6 @@ const PersonBatchCard: React.FC<{
     () => blockingConflictFaces(person.conflict?.conflicts, selectedSet),
     [person.conflict, selectedSet],
   );
-  const loadedFaces = batch.loadedFaceCount(person.groups);
   const unavailableCount = person.groups.reduce(
     (sum, group) => sum + group.face_ids.filter((id) => state.unavailable.has(id)).length,
     0,
@@ -271,18 +269,26 @@ const PersonBatchCard: React.FC<{
   const total = moreGroups
     ? selectedTotal(person.face_count, person.groups, excluded, state.unavailable)
     : selected.length;
-  const unloadedFaces = Math.max(0, person.face_count - loadedFaces);
-  const allSelected = total === person.face_count;
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set<string>());
   const [near, setNear] = useState<ReadonlySet<string>>(EMPTY_KEYS);
   const [focus, setFocus] = useState<BatchFocus>({ group: 0, face: 0 });
   const [dismissing, setDismissing] = useState(false);
-  const [confirming, setConfirming] = useState(false);
-  const confirmRef = useRef<HTMLButtonElement>(null);
+  const [confirmation, setConfirmation] = useState<{
+    kind: "all" | "dismiss";
+    token: string;
+    count: number;
+    unseen?: number;
+    excluded?: ReadonlySet<number>;
+  }>();
+  const [explicitlyReviewed, setExplicitlyReviewed] = useState<ReadonlySet<number>>(EMPTY_SET);
   const acceptRef = useRef<HTMLButtonElement>(null);
   const confirmTextId = useId();
   const groupsRef = useRef<HTMLDivElement>(null);
-  const viewed = useViewedFacePreviews(groupsRef, shown);
+  const visiblePreviews = useViewedFacePreviews(groupsRef, shown);
+  const viewed = useMemo(
+    () => new Set([...visiblePreviews, ...explicitlyReviewed]),
+    [explicitlyReviewed, visiblePreviews],
+  );
   const sentinelRef = useRef<HTMLDivElement>(null);
   const headingId = useId();
   const hintId = useId();
@@ -292,15 +298,6 @@ const PersonBatchCard: React.FC<{
   const saving = Boolean(state.progress[person.person_id]);
   const disabled = busy || dismissing || saving;
   const canAccept = !disabled && total > 0 && blocking.size === 0;
-  const reason = busy
-    ? "Eine andere Änderung wird gespeichert."
-    : saving
-      ? "Die Zuordnung wird gespeichert …"
-      : !total
-        ? "Wähle mindestens ein Gesicht aus."
-        : blocking.size
-          ? "Passe die markierte Auswahl an."
-          : undefined;
 
   // A group with a photo conflict shows all faces, so every conflicting face can be reached.
   const conflictFaces = useMemo(
@@ -323,7 +320,8 @@ const PersonBatchCard: React.FC<{
     [selected, viewed],
   );
   const viewedSelected = viewedFaces.size;
-  const canAcceptViewed = !disabled && viewedSelected > 0 && blocking.size === 0;
+  const viewedBlocking = blockingConflictFaces(person.conflict?.conflicts, viewedFaces);
+  const canAcceptViewed = !disabled && viewedSelected > 0 && viewedBlocking.size === 0;
 
   // Prefetch nearby groups independently of whether a loaded preview was viewed.
   useEffect(() => {
@@ -384,37 +382,32 @@ const PersonBatchCard: React.FC<{
     tile?.scrollIntoView({ block: "nearest" });
   };
 
-  // Faces the reviewer has not seen (groups never on screen, hidden behind „weitere anzeigen“, not loaded):
-  // accepting them blind needs a second, explicit step.
   const unseenSelected = total - viewedSelected;
-  const needsConfirm =
-    unseenSelected >= UNSEEN_CONFIRM_MIN ||
-    (unseenSelected >= UNSEEN_CONFIRM_FLOOR && unseenSelected >= total * UNSEEN_CONFIRM_SHARE);
-  const confirmVisible = confirming && needsConfirm && canAccept;
-
-  useEffect(() => {
-    if (confirming && !(needsConfirm && canAccept)) setConfirming(false);
-  }, [canAccept, confirming, needsConfirm]);
-  useEffect(() => {
-    if (!confirmVisible) return;
-    confirmRef.current?.focus();
-    confirmRef.current?.closest("[data-batch-confirm]")?.scrollIntoView({ block: "nearest" });
-  }, [confirmVisible]);
-
-  const accept = (scope: "all" | "viewed" = "all") => {
-    if (!(scope === "all" ? canAccept : canAcceptViewed)) return;
-    setConfirming(false);
-    batch.accept(person.person_id, scope, viewedFaces);
+  const confirmationCurrent =
+    !!confirmation &&
+    confirmation.token === person.token &&
+    (confirmation.kind === "all"
+      ? canAccept && confirmation.count === total
+      : !disabled &&
+        confirmation.count === excludedFaces.length &&
+        excludedFaces.every((id) => confirmation.excluded?.has(id)));
+  const cancelConfirm = () => setConfirmation(undefined);
+  const acceptViewed = () => {
+    if (canAcceptViewed) batch.accept(person.person_id, "viewed", viewedFaces);
   };
-  /** Main action and Enter shortcut: unseen faces in bulk are never assigned silently. */
-  const requestAccept = () => {
-    if (!canAccept) return;
-    if (needsConfirm) setConfirming(true);
-    else accept("all");
-  };
-  const cancelConfirm = () => {
-    setConfirming(false);
-    acceptRef.current?.focus();
+  const confirm = async () => {
+    if (!confirmationCurrent || !confirmation) return;
+    cancelConfirm();
+    if (confirmation.kind === "all") {
+      batch.accept(person.person_id, "all", undefined, confirmation.count);
+      return;
+    }
+    setDismissing(true);
+    try {
+      await batch.dismissExcluded(person.person_id);
+    } finally {
+      setDismissing(false);
+    }
   };
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
@@ -426,14 +419,7 @@ const PersonBatchCard: React.FC<{
       event.preventDefault();
       return;
     }
-    if (target.closest("[data-batch-confirm]")) {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        cancelConfirm();
-      }
-      return;
-    }
+    if (confirmation) return;
     const onTile = target.matches("[data-batch-face]");
     // The focused tile is the truth; state may lag behind fast key repeats. Elsewhere in the card the last tile counts.
     const current = onTile
@@ -468,13 +454,16 @@ const PersonBatchCard: React.FC<{
     // Enter accepts from a face tile (a single face is toggled with Space or a click); never from other controls.
     if (event.key === "Enter" && (onTile || !isInteractive(target))) {
       event.preventDefault();
-      requestAccept();
+      acceptViewed();
     }
   };
 
   const toggleFace = React.useCallback(
-    (faceId: number) => toggleFaceOf(person.person_id, faceId),
-    [person.person_id, toggleFaceOf],
+    (faceId: number, previewLoaded: boolean) => {
+      if (viewed.has(faceId) || excluded.has(faceId)) toggleFaceOf(person.person_id, faceId);
+      else if (previewLoaded) setExplicitlyReviewed((current) => new Set([...current, faceId]));
+    },
+    [excluded, person.person_id, toggleFaceOf, viewed],
   );
   const toggleGroup = React.useCallback(
     (group: PersonBatchGroup) => toggleGroupOf(person.person_id, group),
@@ -507,26 +496,26 @@ const PersonBatchCard: React.FC<{
       onKeyDown={onKeyDown}
     >
       <header className="person-batch-card__header">
-        <h2 id={headingId} tabIndex={-1} data-batch-heading>
-          {headline(person.face_count, person.group_count, name)}
-        </h2>
-        <p id={hintId} className="person-batch-card__hint">
-          Alle Gesichter sind ausgewählt. Klicke ein Gesicht oder drücke die Leertaste, um es
-          abzuwählen.
-          <span>
-            {" "}
-            <kbd>X</kbd> wählt die Gruppe ab, <kbd>J</kbd>/<kbd>K</kbd> springen zur nächsten oder
-            vorigen Gruppe,
-            <kbd>Enter</kbd> ordnet die Auswahl zu.
-          </span>
-        </p>
-        <button
-          type="button"
-          className="person-batch-card__skiplink"
-          onClick={() => focusTile({ group: focusGroup, face: focusFaceIndex })}
-        >
-          Zu den Gesichtern
-        </button>
+        {portrait && (
+          <img
+            src={faceCropUrl(portrait)}
+            width={56}
+            height={56}
+            alt={`Vergleichsfoto von „${name}“`}
+            onError={(event) => {
+              event.currentTarget.hidden = true;
+            }}
+          />
+        )}
+        <div>
+          <h2 id={headingId} tabIndex={-1} data-batch-heading>
+            Gehören diese Gesichter zu „{name}“?
+          </h2>
+          <p id={hintId} className="person-batch-card__hint">
+            <span className="person-batch-quantity">{facesLabel(person.face_count)}</span>
+            {" · Gesehene Gesichter sind markiert."}
+          </p>
+        </div>
       </header>
       {person.notice && (
         <p className="review-workflow-feedback" role="status">
@@ -605,92 +594,18 @@ const PersonBatchCard: React.FC<{
         </div>
       </div>
       <footer className="person-batch-card__actions">
-        {confirmVisible && (
-          <div
-            role="group"
-            aria-label="Zuordnung bestätigen"
-            data-batch-confirm
-            className="person-batch-card__confirm"
-          >
-            <p id={confirmTextId}>
-              {number(unseenSelected)} von {number(total)} {total === 1 ? "Gesicht" : "Gesichtern"}{" "}
-              hast du noch nicht gesehen.
-              <span className="person-batch-card__why">
-                {" "}
-                Sie liegen weiter unten, hinter „weitere anzeigen“ oder in Gruppen, die noch nicht
-                geladen sind.
-              </span>
-            </p>
-            <button
-              ref={confirmRef}
-              type="button"
-              className="primary-button"
-              aria-describedby={confirmTextId}
-              disabled={!canAcceptViewed}
-              onClick={() => accept("viewed")}
-            >
-              Nur gesehene zuordnen ({facesLabel(viewedSelected)})
-            </button>
-            <button
-              type="button"
-              className="secondary-button"
-              aria-describedby={confirmTextId}
-              onClick={() => accept("all")}
-            >
-              Alle {number(total)} zuordnen
-            </button>
-            <button type="button" className="secondary-button" onClick={cancelConfirm}>
-              Zurück
-            </button>
-          </div>
-        )}
         <button
           ref={acceptRef}
           type="button"
           className="primary-button"
-          disabled={!canAccept}
+          disabled={!canAcceptViewed}
           aria-keyshortcuts="Enter"
-          aria-describedby={reason ? reasonId : blocking.size ? conflictId : undefined}
-          onClick={requestAccept}
+          aria-describedby={viewedBlocking.size ? conflictId : reasonId}
+          onClick={acceptViewed}
         >
-          {!total
-            ? "Gesichter zuordnen"
-            : allSelected && total > 1
-              ? `Alle ${facesLabel(total)} „${name}“ zuordnen`
-              : `${facesLabel(total)} „${name}“ zuordnen`}
-        </button>
-        {unseenSelected > 0 && (
-          <button
-            type="button"
-            className="secondary-button"
-            disabled={!canAcceptViewed}
-            title="Ordnet nur die Gesichter zu, die du gesehen hast. Die übrigen bleiben Vorschläge und die Karte bleibt stehen."
-            aria-label={`Nur gesehene zuordnen (${facesLabel(viewedSelected)})`}
-            onClick={() => accept("viewed")}
-          >
-            <span className="person-batch-card__long">
-              Nur gesehene zuordnen ({facesLabel(viewedSelected)})
-            </span>
-            <span className="person-batch-card__short" aria-hidden="true">
-              Nur gesehene ({number(viewedSelected)})
-            </span>
-          </button>
-        )}
-        <button
-          type="button"
-          className="secondary-button"
-          disabled={disabled || excludedFaces.length === 0}
-          title="Dauerhaft: Die abgewählten Gesichter werden dieser Person nicht mehr vorgeschlagen. Das steht nicht im Änderungsverlauf; im Profil der Person kannst du es wieder aufheben."
-          onClick={async () => {
-            setDismissing(true);
-            try {
-              await batch.dismissExcluded(person.person_id);
-            } finally {
-              setDismissing(false);
-            }
-          }}
-        >
-          Nicht diese Person{excludedFaces.length > 0 && ` (${facesLabel(excludedFaces.length)})`}
+          {viewedSelected > 0
+            ? facesLabel(viewedSelected) + " zuordnen"
+            : "Geprüfte Gesichter zuordnen"}
         </button>
         <button
           type="button"
@@ -700,64 +615,133 @@ const PersonBatchCard: React.FC<{
         >
           Überspringen
         </button>
-        <p role="status">
-          {moreGroups ? (
-            <>
-              <span className="person-batch-card__long">
-                {number(total)} von {number(person.face_count)} Gesichtern ausgewählt, davon{" "}
-                {number(unloadedFaces)} in Gruppen, die noch nicht geladen sind
-                {unseenSelected > unloadedFaces &&
-                  ` · ${number(unseenSelected)} noch nicht gesehen`}
-                {unavailableCount > 0 && ` · ${number(unavailableCount)} ohne Vorschau`}
-                {` · ${number(person.groups.length)} von ${number(person.group_count)} Gruppen geladen`}
-              </span>
-              <span className="person-batch-card__short">
-                {number(total)} ausgewählt · {number(unseenSelected)} noch nicht gesehen
-              </span>
-            </>
+        {(unseenSelected > 0 || excludedFaces.length > 0 || unavailableCount > 0) && (
+          <ReviewActionPopover label="Weitere Vorschlagsaktionen" triggerText="…">
+            {unseenSelected > 0 && (
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={!canAccept}
+                onClick={() =>
+                  setConfirmation({
+                    kind: "all",
+                    token: person.token,
+                    count: total,
+                    unseen: unseenSelected,
+                  })
+                }
+              >
+                Alle {facesLabel(total)} der Auswahl zuordnen …
+              </button>
+            )}
+            {excludedFaces.length > 0 && (
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={disabled}
+                onClick={() =>
+                  setConfirmation({
+                    kind: "dismiss",
+                    token: person.token,
+                    count: excludedFaces.length,
+                    excluded: new Set(excludedFaces),
+                  })
+                }
+              >
+                {facesLabel(excludedFaces.length)} nicht mehr vorschlagen …
+              </button>
+            )}
+            {unavailableCount > 0 && (
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() =>
+                  batch.retryUnavailable(
+                    person.groups.flatMap((group) =>
+                      group.face_ids.filter((id) => state.unavailable.has(id)),
+                    ),
+                  )
+                }
+              >
+                Fehlende Vorschauen erneut laden
+              </button>
+            )}
+          </ReviewActionPopover>
+        )}
+        <p role="status" id={reasonId}>
+          {saving ? (
+            "Zuordnung wird gespeichert …"
           ) : (
             <span>
-              {number(selected.length)} {ofLoadedFaces(loadedFaces)} ausgewählt
-              {unseenSelected > 0 && ` · ${number(unseenSelected)} noch nicht gesehen`}
-              {unavailableCount > 0 && ` · ${number(unavailableCount)} ohne Vorschau`}
+              {name}
+              {unseenSelected > 0 && (
+                <>
+                  {" · "}
+                  <span className="person-batch-quantity">{facesLabel(unseenSelected)}</span>
+                  {" noch nicht gesehen"}
+                </>
+              )}
             </span>
-          )}
-          {reason && (
-            <span id={reasonId} className="review-action-reason">
-              {reason}
-            </span>
-          )}
-          {unseenSelected > 0 && (
-            <span className="review-action-reason person-batch-card__explain">
-              Die Hauptschaltfläche ordnet auch Gesichter zu, die du noch nicht gesehen hast (weiter
-              unten, hinter „weitere anzeigen“ oder in noch nicht geladenen Gruppen); bei vielen
-              fragt Face Manager vorher nach.{moreGroups && " Weitere Gruppen laden beim Scrollen."}
-            </span>
-          )}
-          {excludedFaces.length > 0 && (
-            <span className="review-action-reason person-batch-card__explain">
-              Abgewählte Gesichter bleiben Vorschläge, bis du „Nicht diese Person“ wählst. Das gilt
-              dauerhaft und steht nicht im Änderungsverlauf; im Profil der Person kannst du es unter
-              „Abgelehnte Vorschläge“ wieder aufheben.
-            </span>
-          )}
-          {unavailableCount > 0 && (
-            <button
-              type="button"
-              className="person-batch-card__skip"
-              onClick={() =>
-                batch.retryUnavailable(
-                  person.groups.flatMap((group) =>
-                    group.face_ids.filter((id) => state.unavailable.has(id)),
-                  ),
-                )
-              }
-            >
-              Fehlende Vorschauen erneut laden
-            </button>
           )}
         </p>
       </footer>
+      {confirmation &&
+        createPortal(
+          <div
+            className="modal-backdrop"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget) cancelConfirm();
+            }}
+          >
+            <DialogFrame
+              title={
+                confirmation.kind === "all" ? "Ganze Auswahl zuordnen?" : "Vorschläge ablehnen?"
+              }
+              className="person-batch-card__confirm"
+              onClose={cancelConfirm}
+              describedBy={confirmTextId}
+              returnFocusRef={acceptRef}
+            >
+              <p id={confirmTextId}>
+                {!confirmationCurrent ? (
+                  "Die Vorschläge haben sich geändert. Prüfe die Auswahl erneut."
+                ) : confirmation.kind === "all" ? (
+                  <>
+                    {facesLabel(confirmation.count)} werden „{name}“ zugeordnet. Davon hast du{" "}
+                    {facesLabel(confirmation.unseen ?? 0)} noch nicht gesehen.
+                  </>
+                ) : (
+                  <>
+                    {facesLabel(confirmation.count)} werden „{name}“ nicht mehr vorgeschlagen.
+                    Anders als beim Überspringen bleibt diese Entscheidung gespeichert. Du kannst
+                    sie im Personenprofil aufheben.
+                  </>
+                )}
+              </p>
+              <div>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  data-initial-focus
+                  onClick={cancelConfirm}
+                >
+                  Abbrechen
+                </button>
+                <button
+                  type="button"
+                  className="primary-button"
+                  disabled={!confirmationCurrent}
+                  onClick={() => void confirm()}
+                >
+                  {confirmation.kind === "all"
+                    ? "Alle " + facesLabel(confirmation.count) + " zuordnen"
+                    : facesLabel(confirmation.count) + " ablehnen"}
+                </button>
+              </div>
+            </DialogFrame>
+          </div>,
+          document.body,
+        )}
     </section>
   );
 };
@@ -767,7 +751,6 @@ const PersonBatchReview: React.FC<Props> = ({
   busy,
   personScoped,
   onOpenFace,
-  onShowGroups,
   onOpenUnnamed,
   shown = true,
   wideEvidence,
@@ -835,9 +818,6 @@ const PersonBatchReview: React.FC<Props> = ({
             </p>
           )}
           <div className="person-batch-review__empty-actions">
-            <button type="button" className="secondary-button" onClick={onShowGroups}>
-              Einzelne Gruppen prüfen
-            </button>
             {state.pending && (
               <button
                 type="button"
@@ -885,9 +865,6 @@ const PersonBatchReview: React.FC<Props> = ({
               : "Keine Sammelvorschläge offen"}
           </h2>
           <div className="person-batch-review__empty-actions">
-            <button type="button" className="secondary-button" onClick={onShowGroups}>
-              Einzelne Gruppen prüfen
-            </button>
             {!personScoped && (
               <button type="button" className="primary-button" onClick={onOpenUnnamed}>
                 Ohne Namen öffnen

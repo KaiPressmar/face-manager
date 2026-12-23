@@ -10,11 +10,11 @@ import {
 } from "../../utils/api";
 import { navigationHash } from "../../utils/navigation";
 import { pathBasename } from "../../utils/pathDisplay";
+import DialogFrame from "../shared/DialogFrame";
 import "../settings/shared-library.css";
 import "./shared-library-review.css";
 
 const CONFLICT_REASON: Record<string, string> = {
-  different_decision: "Für dieses Gesicht gibt es unterschiedliche Entscheidungen.",
   concurrent_choices:
     "Zwei Geräte haben für dieses Gesicht unterschiedliche Entscheidungen gespeichert.",
   different_person: "Dieses Gesicht wurde unterschiedlichen Personen zugeordnet.",
@@ -286,6 +286,8 @@ export default function SharedLibraryReview({
     if (folder?.status === "read_only") return "Nur ansehen. Diese Freigabe ist schreibgeschützt.";
     if (folder?.preview)
       return "Nur ansehen. In der Vorschau lassen sich keine Entscheidungen übernehmen.";
+    if (folder?.paused || folder?.status === "paused")
+      return "Nur ansehen. Zum Übernehmen musst du den Abgleich fortsetzen.";
     if (!editable)
       return "Nur ansehen. Zum Übernehmen muss die Freigabe verbunden und beschreibbar sein.";
     if (choices.length === 0)
@@ -294,7 +296,7 @@ export default function SharedLibraryReview({
     if (!selectedCase?.evidence_available)
       return "Zum Übernehmen fehlen die geprüften Ausschnitte.";
     if (!cropsDecoded) return "Zum Übernehmen müssen beide Ausschnitte geladen sein.";
-    return "Vergleiche die Ausschnitte und übernimm die passende Entscheidung.";
+    return null;
   })();
 
   return (
@@ -347,9 +349,13 @@ export default function SharedLibraryReview({
             <p role="status">
               {scope?.status === "checking"
                 ? "Freigabe wird geprüft …"
-                : count === 1
-                  ? "1 Fall zu prüfen"
-                  : `${count} Fälle zu prüfen`}
+                : count === 0
+                  ? scope?.status === "online"
+                    ? "Gerade sind keine Fälle offen."
+                    : "Keine offenen Fälle im letzten verfügbaren Stand."
+                  : count === 1
+                    ? "1 Fall zu prüfen"
+                    : `${count} Fälle zu prüfen`}
             </p>
           )}
           {scope?.error && <p role="alert">{scope.error}</p>}
@@ -368,9 +374,6 @@ export default function SharedLibraryReview({
               {scope.choice_error}
             </p>
           )}
-          {scope?.status === "online" && !conflicts.length && count === 0 && (
-            <p>Gerade sind keine Fälle offen.</p>
-          )}
           {!conflicts.length && count > 0 && (
             <p>Die Fälle sind noch nicht verfügbar. Lade den Stand erneut.</p>
           )}
@@ -388,15 +391,21 @@ export default function SharedLibraryReview({
                 >
                   <button
                     type="button"
-                    className="secondary-button"
+                    className="secondary-button shared-library__case-back"
                     disabled={working}
+                    aria-label="Zur Fallliste"
+                    title="Zur Fallliste"
                     onClick={closeCase}
                   >
-                    <span aria-hidden="true">← </span>Zur Fallliste
+                    <span aria-hidden="true">←</span>
+                    <span className="shared-library__case-back-label">Zur Fallliste</span>
                   </button>
-                  <h3 id="shared-library-case" tabIndex={-1} ref={caseHeading}>
-                    {pathBasename(selectedCase.relative_path)}
-                  </h3>
+                  <div>
+                    <h3 id="shared-library-case" tabIndex={-1} ref={caseHeading}>
+                      Welche Zuordnung soll gelten?
+                    </h3>
+                    <p>{pathBasename(selectedCase.relative_path)}</p>
+                  </div>
                 </header>
                 {stale ? (
                   <div className="settings-feedback settings-feedback--error">
@@ -412,9 +421,12 @@ export default function SharedLibraryReview({
                   </div>
                 ) : (
                   <>
-                    <p>
-                      {CONFLICT_REASON[selectedCase.reason] ?? "Dieser Fall braucht eine Prüfung."}
-                    </p>
+                    {selectedCase.reason !== "different_decision" && (
+                      <p>
+                        {CONFLICT_REASON[selectedCase.reason] ??
+                          "Dieser Fall braucht eine Prüfung."}
+                      </p>
+                    )}
                     <div className="shared-library__decisions">
                       {DECISION_SIDES.map((side) => {
                         const decision = selectedCase[side];
@@ -448,7 +460,7 @@ export default function SharedLibraryReview({
                                 aria-label={`${actionLabel} · ${decisionLabel(decision, side === "local")}`}
                                 onClick={() => void resolve(side)}
                               >
-                                {actionLabel}
+                                Übernehmen
                               </button>
                             )}
                           </DecisionPreview>
@@ -474,26 +486,36 @@ export default function SharedLibraryReview({
                       </div>
                     )}
                     {fullPhoto && (
-                      <div className="shared-library__photo">
+                      <>
                         <button
                           className="secondary-button"
                           type="button"
-                          aria-expanded={showPhoto}
-                          aria-controls="shared-library-original"
-                          onClick={() => setShowPhoto(!showPhoto)}
+                          aria-haspopup="dialog"
+                          onClick={() => setShowPhoto(true)}
                         >
-                          {showPhoto ? "Ganzes Foto ausblenden" : "Ganzes Foto ansehen"}
+                          Ganzes Foto ansehen
                         </button>
-                        <div id="shared-library-original" hidden={!showPhoto}>
-                          {showPhoto && (
-                            <img
-                              className="shared-library__full-preview"
-                              src={fullPhoto}
-                              alt={`Geprüftes Foto · ${selectedCase.relative_path}`}
-                            />
-                          )}
-                        </div>
-                      </div>
+                        {showPhoto && (
+                          <div className="modal-backdrop">
+                            <DialogFrame
+                              className="shared-library__original"
+                              title="Geprüftes Foto"
+                              onClose={() => setShowPhoto(false)}
+                              headerActions={
+                                <button
+                                  type="button"
+                                  className="secondary-button"
+                                  onClick={() => setShowPhoto(false)}
+                                >
+                                  Schließen
+                                </button>
+                              }
+                            >
+                              <img src={fullPhoto} alt={pathBasename(selectedCase.relative_path)} />
+                            </DialogFrame>
+                          </div>
+                        )}
+                      </>
                     )}
                   </>
                 )}

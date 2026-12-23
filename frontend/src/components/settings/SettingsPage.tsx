@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   AppSettings,
   type FilenamePersonNameForm,
@@ -43,6 +44,7 @@ import ImagePathCleanupPreviewDialog from "./ImagePathCleanupPreviewDialog";
 import { beginOperationActivity } from "../import/operationActivity";
 import OperationActivityLink from "../import/OperationActivityLink";
 import ConfirmActionDialog from "../shared/ConfirmActionDialog";
+import DialogFrame from "../shared/DialogFrame";
 import GlossaryHint from "../shared/GlossaryHint";
 import { REVIEW_TERMS } from "../shared/reviewTerms";
 import ArchiveRepair from "./ArchiveRepair";
@@ -519,6 +521,7 @@ const SettingsPage: React.FC<{
     activeSection ?? "darstellung",
   );
   const [taskSearch, setTaskSearch] = useState("");
+  const [taskSearchOpen, setTaskSearchOpen] = useState(false);
   const taskWords = taskSearch.toLocaleLowerCase("de").trim().split(/\s+/).filter(Boolean);
   const taskMatches = SETTINGS_TASKS.filter(({ label, keywords }) =>
     taskWords.every((word) => `${label.toLocaleLowerCase("de")} ${keywords}`.includes(word)),
@@ -577,6 +580,15 @@ const SettingsPage: React.FC<{
     }
     focusSection.current = focusHeading ? section : undefined;
     onNavigateSection(section);
+  };
+
+  const closeTaskSearch = () => {
+    setTaskSearch("");
+    setTaskSearchOpen(false);
+  };
+  const openTaskMatch = (section: SettingsSection) => {
+    closeTaskSearch();
+    window.requestAnimationFrame(() => goToSection(section, true));
   };
 
   const report = (area: FeedbackArea, text?: string, error = false) => {
@@ -1283,55 +1295,62 @@ const SettingsPage: React.FC<{
         <div>
           <h1 className="settings-page__title">Einstellungen</h1>
         </div>
-        {!isLoading && !settingsLoadError && (
-          <div className="settings-task-search">
-            <label>
-              Einstellungen finden
+      </div>
+      {active &&
+        taskSearchOpen &&
+        createPortal(
+          <div
+            className="modal-backdrop"
+            onMouseDown={(event) => {
+              if (event.currentTarget === event.target) closeTaskSearch();
+            }}
+          >
+            <DialogFrame
+              title="Einstellungen finden"
+              className="settings-task-search"
+              onClose={closeTaskSearch}
+            >
               <input
                 type="search"
+                aria-label="Einstellungen finden"
                 placeholder="z. B. Sicherung oder Vorschau"
                 value={taskSearch}
+                data-initial-focus
                 onChange={(event) => setTaskSearch(event.target.value)}
                 onKeyDown={(event) => {
-                  if (event.key === "Escape" && taskSearch) {
-                    event.stopPropagation();
-                    setTaskSearch("");
-                  } else if (
-                    event.key === "Enter" &&
-                    taskWords.length &&
-                    taskMatches.length === 1
-                  ) {
+                  if (event.key === "Enter" && taskWords.length && taskMatches.length === 1) {
                     event.preventDefault();
-                    setTaskSearch("");
-                    goToSection(taskMatches[0].section, true);
+                    openTaskMatch(taskMatches[0].section);
                   }
                 }}
               />
-            </label>
-            {taskWords.length > 0 &&
-              (taskMatches.length > 0 ? (
-                <ul aria-label="Passende Einstellungen">
-                  {taskMatches.map(({ section, label }) => (
-                    <li key={section}>
-                      <button
-                        className="settings-nav__link"
-                        type="button"
-                        onClick={() => {
-                          setTaskSearch("");
-                          goToSection(section, true);
-                        }}
-                      >
-                        {label}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p role="status">Keine passende Einstellung gefunden.</p>
-              ))}
-          </div>
+              {taskWords.length > 0 &&
+                (taskMatches.length ? (
+                  <ul aria-label="Passende Einstellungen">
+                    {taskMatches.map(({ section, label }) => (
+                      <li key={section}>
+                        <button
+                          className="settings-nav__link"
+                          type="button"
+                          onClick={() => openTaskMatch(section)}
+                        >
+                          {label}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p role="status">Keine passende Einstellung gefunden.</p>
+                ))}
+              <footer>
+                <button type="button" className="secondary-button" onClick={closeTaskSearch}>
+                  Schließen
+                </button>
+              </footer>
+            </DialogFrame>
+          </div>,
+          document.body,
         )}
-      </div>
 
       {isLoading ? (
         <div className="settings-card" role="status">
@@ -1361,41 +1380,65 @@ const SettingsPage: React.FC<{
         </div>
       ) : (
         <div className="settings-layout">
-          <label className="settings-compact-navigation">
-            <span>Einstellungsbereich</span>
-            <select
-              className="app-select settings-select-input"
-              data-help-anchor="maintenance"
-              value={selectedSection}
-              onChange={(event) => {
-                const item = SETTINGS_NAV_ITEMS.find(
-                  ({ section }) => section === event.target.value,
-                );
-                if (item) goToSection(item.section, false);
-              }}
+          <div className="settings-navigation">
+            <button
+              type="button"
+              className="secondary-button settings-navigation__search"
+              aria-label="Einstellungen finden"
+              aria-haspopup="dialog"
+              title="Einstellungen finden"
+              onClick={() => setTaskSearchOpen(true)}
             >
-              {SETTINGS_NAV_ITEMS.map(({ section, label, advanced }) => (
-                <option key={section} value={section}>
-                  {advanced ? `${label} (${ADVANCED_LABEL.toLowerCase()})` : label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <nav className="settings-nav" aria-label="Bereiche">
-            {SETTINGS_NAV_ITEMS.map((item) => (
-              <button
-                key={item.section}
-                data-help-anchor={item.section === "daten" ? "maintenance" : undefined}
-                type="button"
-                className="settings-nav__link"
-                aria-current={selectedSection === item.section ? "location" : undefined}
-                onClick={() => goToSection(item.section, true)}
+              <svg
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                aria-hidden="true"
               >
-                {item.label}
-                {item.advanced && <span className="settings-advanced-tag">{ADVANCED_LABEL}</span>}
-              </button>
-            ))}
-          </nav>
+                <circle cx="10.5" cy="10.5" r="6.25" />
+                <path d="m15 15 4.5 4.5" strokeLinecap="round" />
+              </svg>
+              <span>Einstellungen finden</span>
+            </button>
+            <label className="settings-compact-navigation">
+              <span>Einstellungsbereich</span>
+              <select
+                className="app-select settings-select-input"
+                data-help-anchor="maintenance"
+                value={selectedSection}
+                onChange={(event) => {
+                  const item = SETTINGS_NAV_ITEMS.find(
+                    ({ section }) => section === event.target.value,
+                  );
+                  if (item) goToSection(item.section, false);
+                }}
+              >
+                {SETTINGS_NAV_ITEMS.map(({ section, label, advanced }) => (
+                  <option key={section} value={section}>
+                    {advanced ? `${label} (${ADVANCED_LABEL.toLowerCase()})` : label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <nav className="settings-nav" aria-label="Bereiche">
+              {SETTINGS_NAV_ITEMS.map((item) => (
+                <button
+                  key={item.section}
+                  data-help-anchor={item.section === "daten" ? "maintenance" : undefined}
+                  type="button"
+                  className="settings-nav__link"
+                  aria-current={selectedSection === item.section ? "location" : undefined}
+                  onClick={() => goToSection(item.section, true)}
+                >
+                  {item.label}
+                  {item.advanced && <span className="settings-advanced-tag">{ADVANCED_LABEL}</span>}
+                </button>
+              ))}
+            </nav>
+          </div>
 
           <div className="settings-sections">
             <section className="settings-group" id="settings-darstellung">

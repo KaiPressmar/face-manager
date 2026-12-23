@@ -1,19 +1,21 @@
 import type { MouseEvent } from "react";
 import type { ReviewView } from "../../utils/navigation";
 import { navigationHash } from "../../utils/navigation";
-import { REVIEW_TERMS } from "../shared/reviewTerms";
+import ReviewActionPopover from "./ReviewActionPopover";
 import "./person-workspace-navigation.css";
 
 const sections = [
   ["directory", "Fotos"],
-  ["suggestions", "Vorschläge"],
-  ["assignments", REVIEW_TERMS.toReview.label],
-  ["outliers", REVIEW_TERMS.leastCertainFirst.label],
-  ["people", "Gesichter korrigieren"],
+  ["people", "Zuordnungen prüfen"],
 ] as const;
 
-/** "outliers" is a mode of the assignment review, shown as its own area of the person. */
-export type PersonSection = (typeof sections)[number][0];
+const reviewTools = [
+  ["suggestions", "Passende Gesichter"],
+  ["assignments", "Mögliche Fehler"],
+  ["outliers", "Auffällige Gesichter"],
+] as const;
+
+export type PersonSection = (typeof sections)[number][0] | (typeof reviewTools)[number][0];
 type PersonDestination = { reviewView: ReviewView; personId?: number; assignmentMode?: "outliers" };
 
 const destination = (view: PersonSection, personId?: number): PersonDestination =>
@@ -50,6 +52,8 @@ export default function PersonWorkspaceNavigation({
     if (target.personId !== undefined) scrollPane?.scrollTo({ top: 0 });
   }
 
+  const activeTool = reviewTools.find(([view]) => view === section);
+
   return (
     <nav className="person-workspace-navigation" aria-label="Bereiche der Person">
       <a
@@ -65,7 +69,9 @@ export default function PersonWorkspaceNavigation({
             <a
               id={`person-${personId}-section-${view}`}
               href={navigationHash({ page: "review", ...destination(view, personId) })}
-              aria-current={section === view ? "page" : undefined}
+              aria-current={
+                section === view ? "page" : view === "people" && activeTool ? "true" : undefined
+              }
               onClick={(event) => follow(event, destination(view, personId))}
             >
               {label}
@@ -73,6 +79,21 @@ export default function PersonWorkspaceNavigation({
           </li>
         ))}
       </ul>
+      {section !== "directory" && (
+        <ReviewActionPopover key={section} label="Weitere Prüfungen">
+          {reviewTools.map(([view, label]) => (
+            <button
+              key={view}
+              className="secondary-button"
+              type="button"
+              aria-current={view === section ? "page" : undefined}
+              onClick={() => onNavigate(destination(view, personId))}
+            >
+              {label}
+            </button>
+          ))}
+        </ReviewActionPopover>
+      )}
     </nav>
   );
 }

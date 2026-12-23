@@ -91,6 +91,7 @@ import GlossaryHint from "../shared/GlossaryHint";
 import type { NavigateToFaceGroup } from "../people/FaceOverlay";
 import FullscreenImageGallery from "../people/FullscreenImageGallery";
 import FaceActionHistory from "./FaceActionHistory";
+import ReviewActionPopover from "./ReviewActionPopover";
 import PersonAssignment from "./PersonAssignment";
 import "./review-workflow.css";
 import "./person-outlier-review.css";
@@ -153,6 +154,7 @@ export default function PersonOutlierReview({
   const wanted = useRef(OUTLIER_PAGE_SIZE);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const gridRef = useRef<HTMLUListElement>(null);
+  const selectionToolbarRef = useRef<HTMLDivElement>(null);
   const feedbackId = useId();
   const mutating = useRef(false);
   const focusRequest = useRef(false);
@@ -525,6 +527,14 @@ export default function PersonOutlierReview({
   const selectedItems = items.filter((item) => selected.has(item.face_id));
   const selectedWithSuggestion = selectedItems.filter((item) => item.suggested_person_id !== null);
   const everySelectable = selectableIds(items);
+  const setToolbarSelection = (targets: number[]) => {
+    setSelected(new Set(targets));
+    requestAnimationFrame(() => {
+      selectionToolbarRef.current
+        ?.querySelector<HTMLElement>("button:not(:disabled)")
+        ?.focus({ preventScroll: true });
+    });
+  };
 
   const chooserDialog = chooser && person && (
     <PersonChooser
@@ -546,12 +556,19 @@ export default function PersonOutlierReview({
   return (
     <section className="person-outliers" aria-busy={resource.loading || busy}>
       <header className="person-outliers__heading">
-        <span className="person-outliers__title">
-          <h1 ref={titleRef} tabIndex={-1} data-workspace-entry-heading>
-            Unsicherste Gesichter zuerst
-          </h1>
-          <GlossaryHint term="faceFit" />
-        </span>
+        <div>
+          <div className="person-outliers__title">
+            <h1 ref={titleRef} tabIndex={-1} data-workspace-entry-heading>
+              Auffällige Gesichter
+            </h1>
+            <GlossaryHint term="faceFit" />
+          </div>
+          {data && (
+            <p className="person-outliers__scope">
+              <strong>{labelOf(data.person_name)}</strong> · {faces(total)}
+            </p>
+          )}
+        </div>
         <FaceActionHistory
           compact
           active
@@ -569,23 +586,8 @@ export default function PersonOutlierReview({
         />
       </header>
 
-      {data && (
-        <p className="person-outliers__scope">
-          Person: <strong>{labelOf(data.person_name)}</strong> · {faces(total)}
-        </p>
-      )}
-      <p className="person-outliers__intro">
-        Die Liste beginnt mit den Gesichtern, die am wenigsten zum Rest dieser Person passen. Nichts
-        wird automatisch geändert. Gesichter, die du selbst zugeordnet oder bestätigt hast, sind
-        markiert und nie vorausgewählt.
-      </p>
-
-      {feedback && (
-        <p
-          id={feedbackId}
-          className={`review-workflow-feedback${feedback.error ? " review-workflow-feedback--error" : ""}`}
-          role={feedback.error ? "alert" : "status"}
-        >
+      {feedback?.error && (
+        <p id={feedbackId} className="review-workflow-feedback" role="alert">
           {feedback.text}
         </p>
       )}
@@ -637,13 +639,7 @@ export default function PersonOutlierReview({
 
       {data && groups.length > 0 && (
         <section className="person-outliers__groups" aria-labelledby={`${feedbackId}-groups`}>
-          <h2 id={`${feedbackId}-groups`}>
-            Gruppen, die nicht zu {labelOf(data.person_name)} passen
-          </h2>
-          <p className="person-outliers__scope">
-            Diese Gesichter ähneln sich untereinander, weichen aber vom Rest des Profils ab. Du
-            ordnest die ganze Gruppe auf einmal zu.
-          </p>
+          <h2 id={`${feedbackId}-groups`}>Auffällige Gruppen</h2>
           {guessedCore && (
             <CoreCard
               core={guessedCore}
@@ -687,6 +683,7 @@ export default function PersonOutlierReview({
             <p className="person-outliers__scope">{flaggedSummary(flagged, items.length)}</p>
           )}
           <div
+            ref={selectionToolbarRef}
             className="person-outliers__toolbar"
             role="toolbar"
             aria-label="Auswahl und Sammelaktionen"
@@ -694,69 +691,85 @@ export default function PersonOutlierReview({
             <span role="status" className="person-outliers__count">
               {selectedItems.length > 0
                 ? `${faces(selectedItems.length)} ausgewählt`
-                : "Nichts ausgewählt"}
+                : "Einzelne Gesichter"}
             </span>
-            <button
-              type="button"
-              className="secondary-button"
-              disabled={disabled || everySelectable.length === 0}
-              onClick={() => setSelected(new Set(everySelectable))}
-            >
-              Alle ohne Bestätigte auswählen
-            </button>
-            <button
-              type="button"
-              className="secondary-button"
-              disabled={disabled || selectedItems.length === 0}
-              onClick={() => setSelected(new Set())}
-            >
-              Auswahl aufheben
-            </button>
-            {selectedItems.length > 0 && (
+            {selectedItems.length === 0 ? (
               <>
+                <ReviewActionPopover label="Mehrfachauswahl" triggerText="Auswahl">
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    disabled={disabled || everySelectable.length === 0}
+                    onClick={() => setToolbarSelection(everySelectable)}
+                  >
+                    Automatisch zugeordnete auswählen
+                  </button>
+                </ReviewActionPopover>
                 <button
                   type="button"
-                  className="primary-button"
-                  disabled={disabled || selectedWithSuggestion.length === 0}
-                  onClick={() => moveToSuggestion(selectedItems)}
+                  className="secondary-button person-outliers__keys"
+                  aria-haspopup="dialog"
+                  aria-label="Tastenkürzel"
+                  title="Tastenkürzel"
+                  onClick={() => setShortcutsOpen(true)}
                 >
-                  Zu Vorschlägen verschieben ({selectedWithSuggestion.length})
+                  <span aria-hidden="true">?</span>
                 </button>
+              </>
+            ) : (
+              <>
+                {selectedWithSuggestion.length > 0 && (
+                  <button
+                    type="button"
+                    className="primary-button"
+                    disabled={disabled}
+                    onClick={() => moveToSuggestion(selectedItems)}
+                  >
+                    {selectedItems.length === 1 && selectedItems[0].suggested_person_name
+                      ? `Zu „${labelOf(selectedItems[0].suggested_person_name)}“ verschieben`
+                      : `Vorschläge übernehmen (${selectedWithSuggestion.length})`}
+                  </button>
+                )}
                 <button
                   type="button"
-                  className="secondary-button"
+                  className={selectedWithSuggestion.length ? "secondary-button" : "primary-button"}
                   disabled={disabled}
                   onClick={() => setChooser({ targets: selectedItems })}
                 >
                   Andere Person …
                 </button>
+                <ReviewActionPopover
+                  label="Weitere Aktionen für die Auswahl"
+                  triggerText="Weitere Aktionen"
+                >
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    disabled={disabled}
+                    onClick={() => request({ kind: "remove", targets: selectedItems })}
+                  >
+                    Aus Person entfernen
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    disabled={disabled}
+                    onClick={() => request({ kind: "not_face", targets: selectedItems })}
+                  >
+                    Kein Gesicht
+                  </button>
+                </ReviewActionPopover>
                 <button
                   type="button"
                   className="secondary-button"
                   disabled={disabled}
-                  onClick={() => request({ kind: "remove", targets: selectedItems })}
+                  onClick={() => setToolbarSelection([])}
                 >
-                  Aus Person entfernen
-                </button>
-                <button
-                  type="button"
-                  className="secondary-button"
-                  disabled={disabled}
-                  onClick={() => request({ kind: "not_face", targets: selectedItems })}
-                >
-                  Kein Gesicht
+                  Auswahl aufheben
                 </button>
               </>
             )}
           </div>
-          <button
-            type="button"
-            className="secondary-button person-outliers__keys"
-            aria-haspopup="dialog"
-            onClick={() => setShortcutsOpen(true)}
-          >
-            Tastenkürzel
-          </button>
           <ul
             ref={gridRef}
             className="person-outliers__grid"
@@ -776,10 +789,6 @@ export default function PersonOutlierReview({
                   setSelected((current) => toggleSelection(current, item.face_id, on))
                 }
                 onOpen={(opener) => openPhoto(item, opener)}
-                onMove={() => moveToSuggestion([item])}
-                onOther={() => setChooser({ targets: [item] })}
-                onRemove={() => request({ kind: "remove", targets: [item] })}
-                onNotFace={() => request({ kind: "not_face", targets: [item] })}
               />
             ))}
           </ul>
@@ -827,6 +836,11 @@ export default function PersonOutlierReview({
         </button>
       </div>
 
+      {feedback && !feedback.error && (
+        <p id={feedbackId} className="person-outliers__scope" role="status">
+          {feedback.text}
+        </p>
+      )}
       {chooserDialog}
       {shortcutsOpen && (
         <div className="modal-backdrop">
@@ -932,10 +946,6 @@ function OutlierCard({
   onFocus,
   onSelect,
   onOpen,
-  onMove,
-  onOther,
-  onRemove,
-  onNotFace,
 }: {
   item: PersonOutlier;
   focused: boolean;
@@ -945,10 +955,6 @@ function OutlierCard({
   onFocus: () => void;
   onSelect: (selected: boolean) => void;
   onOpen: (opener: HTMLElement) => void;
-  onMove: () => void;
-  onOther: () => void;
-  onRemove: () => void;
-  onNotFace: () => void;
 }) {
   const [missing, setMissing] = useState(false);
   const badge = outlierBadge(item);
@@ -1004,30 +1010,16 @@ function OutlierCard({
           {badge}
         </span>
       )}
-      <p className="person-outliers__reason" data-reason={item.reason_code}>
-        {item.reason}
-      </p>
+      {item.reason_code !== "typical" && (
+        <p className="person-outliers__reason" data-reason={item.reason_code}>
+          {item.reason}
+        </p>
+      )}
       {suggestion && (
         <p className="person-outliers__suggestion">
           Vorschlag: <strong>{suggestion}</strong>
         </p>
       )}
-      <div className="person-outliers__actions">
-        {suggestion && (
-          <button type="button" className="primary-button" disabled={disabled} onClick={onMove}>
-            Zu „{suggestion}“ verschieben
-          </button>
-        )}
-        <button type="button" className="secondary-button" disabled={disabled} onClick={onOther}>
-          Andere Person …
-        </button>
-        <button type="button" className="secondary-button" disabled={disabled} onClick={onRemove}>
-          Aus Person entfernen
-        </button>
-        <button type="button" className="secondary-button" disabled={disabled} onClick={onNotFace}>
-          Kein Gesicht
-        </button>
-      </div>
     </li>
   );
 }
@@ -1109,7 +1101,6 @@ function GroupCard({
 }) {
   const [expanded, setExpanded] = useState(false);
   const [deselected, setDeselected] = useState<ReadonlySet<number>>(new Set());
-  const listId = useId();
   const kept = group.faces.filter((face) => !deselected.has(face.face_id));
   const targets = groupTargets(group, deselected);
   const partial = deselected.size > 0 && kept.length < group.faces.length;
@@ -1137,46 +1128,28 @@ function GroupCard({
       <div className="person-outliers__group-body">
         <p className="person-outliers__group-size">
           <strong>{groupSizeLabel(group.face_count)}</strong>
+          {suggestion && (
+            <span className="person-outliers__suggestion">
+              Vorschlag: <strong>{suggestion}</strong>
+            </span>
+          )}
         </p>
         <p className="person-outliers__reason" data-reason="foreign_group">
           {group.reason}
         </p>
-        {suggestion && (
-          <p className="person-outliers__suggestion">
-            Wohl <strong>{suggestion}</strong>
-          </p>
-        )}
         {groupOutgrowsCore(group) && (
           <p className="person-outliers__group-hint" role="note">
             {GROUP_SIZE_HINT}
           </p>
         )}
         <div className="person-outliers__group-actions">
-          {suggestion && (
-            <button
-              type="button"
-              className="primary-button"
-              disabled={disabled || targets.length === 0}
-              onClick={() => onMove(targets)}
-            >
-              Zu „{suggestion}“ verschieben{count}
-            </button>
-          )}
           <button
             type="button"
             className="secondary-button"
-            disabled={disabled || targets.length === 0}
-            onClick={() => onOther(targets)}
+            aria-haspopup="dialog"
+            onClick={() => setExpanded(true)}
           >
-            Andere Person …{count}
-          </button>
-          <button
-            type="button"
-            className="secondary-button"
-            disabled={disabled || targets.length === 0}
-            onClick={() => onRemove(targets)}
-          >
-            Aus „{personName}“ entfernen{count}
+            Gesichter ansehen
           </button>
           {onConfirm && (
             <button
@@ -1189,59 +1162,93 @@ function GroupCard({
               {confirmLabel(personName)}
             </button>
           )}
-          <button
-            type="button"
-            className="secondary-button"
-            aria-expanded={expanded}
-            aria-controls={listId}
-            onClick={() => setExpanded((value) => !value)}
-          >
-            {expanded ? "Gesichter ausblenden" : "Gesichter ansehen"}
-          </button>
         </div>
         {expanded && (
-          <div id={listId}>
-            <p className="person-outliers__scope" role="status">
-              {faceWord(kept.length)} von {group.faces.length.toLocaleString("de-DE")} ausgewählt.
-              Entferne das Häkchen bei Gesichtern, die in „{personName}“ bleiben sollen.
-            </p>
-            <ul className="person-outliers__group-faces">
-              {group.faces.map((face) => (
-                <li key={face.face_id} data-kept={!deselected.has(face.face_id) || undefined}>
-                  <button
-                    type="button"
-                    className="person-outliers__group-photo"
-                    disabled={disabled}
-                    aria-label={`Originalfoto zu Gesicht ${face.face_id} öffnen`}
-                    onClick={(event) => onOpen(asOutlier(face.face_id), event.currentTarget)}
-                  >
-                    <img
-                      src={faceCropUrl(face.face_id)}
-                      alt=""
-                      loading="lazy"
-                      onError={(event) => {
-                        event.currentTarget.hidden = true;
+          <div className="modal-backdrop">
+            <DialogFrame
+              title="Gesichter der Gruppe prüfen"
+              className="person-outliers__dialog person-outliers__group-dialog"
+              onClose={() => setExpanded(false)}
+              headerActions={
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => setExpanded(false)}
+                >
+                  Schließen
+                </button>
+              }
+            >
+              <p className="person-outliers__scope" role="status">
+                {faceWord(kept.length)} von {group.faces.length.toLocaleString("de-DE")} ausgewählt.
+                Entferne das Häkchen bei Gesichtern, die in „{personName}“ bleiben sollen.
+              </p>
+              <ul className="person-outliers__group-faces">
+                {group.faces.map((face) => (
+                  <li key={face.face_id} data-kept={!deselected.has(face.face_id) || undefined}>
+                    <button
+                      type="button"
+                      className="person-outliers__group-photo"
+                      disabled={disabled}
+                      aria-label={`Originalfoto zu Gesicht ${face.face_id} öffnen`}
+                      onClick={(event) => onOpen(asOutlier(face.face_id), event.currentTarget)}
+                    >
+                      <img
+                        src={faceCropUrl(face.face_id)}
+                        alt=""
+                        loading="lazy"
+                        onError={(event) => {
+                          event.currentTarget.hidden = true;
+                        }}
+                      />
+                    </button>
+                    <input
+                      type="checkbox"
+                      checked={!deselected.has(face.face_id)}
+                      disabled={disabled}
+                      aria-label={`Gesicht ${face.face_id} verschieben`}
+                      onChange={(event) => {
+                        const keep = event.currentTarget.checked;
+                        setDeselected((current) => toggleSelection(current, face.face_id, !keep));
                       }}
                     />
+                    {face.is_confirmed && (
+                      <span className="person-outliers__badge person-outliers__badge--small">
+                        Bestätigt
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              <div className="person-outliers__group-actions">
+                {suggestion && (
+                  <button
+                    type="button"
+                    className="primary-button"
+                    disabled={disabled || targets.length === 0}
+                    onClick={() => onMove(targets)}
+                  >
+                    Zu „{suggestion}“ verschieben{count}
                   </button>
-                  <input
-                    type="checkbox"
-                    checked={!deselected.has(face.face_id)}
-                    disabled={disabled}
-                    aria-label={`Gesicht ${face.face_id} verschieben`}
-                    onChange={(event) => {
-                      const keep = event.currentTarget.checked;
-                      setDeselected((current) => toggleSelection(current, face.face_id, !keep));
-                    }}
-                  />
-                  {face.is_confirmed && (
-                    <span className="person-outliers__badge person-outliers__badge--small">
-                      Bestätigt
-                    </span>
-                  )}
-                </li>
-              ))}
-            </ul>
+                )}
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={disabled || targets.length === 0}
+                  onClick={() => onOther(targets)}
+                >
+                  Andere Person …{count}
+                </button>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={disabled || targets.length === 0}
+                  onClick={() => onRemove(targets)}
+                >
+                  Aus „{personName}“ entfernen{count}
+                </button>
+              </div>
+            </DialogFrame>
           </div>
         )}
       </div>

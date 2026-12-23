@@ -3,6 +3,90 @@ const { readFile } = require("node:fs/promises");
 const albumDraftAnnotationsFlow = require("./album-draft-annotations-flow.cjs");
 const { setMapFilters, openMapPosition, openPhotoActions } = require("./map-controls.cjs");
 
+async function checkExactMapPhotoSelection(browser, errors, newPage, webBase, apiBase, screenshot) {
+  const page = await newPage(browser, 320, 568, errors);
+  let createdId;
+  try {
+    await page.goto(`${webBase}/#/weltkarte`);
+    await page
+      .getByRole("group", { name: "Kartenansicht" })
+      .getByRole("button", { name: "Fotos", exact: true })
+      .click();
+    const opener = page.getByRole("button", { name: "Fotos ansehen", exact: true });
+    await opener.click();
+    const gallery = page.getByRole("dialog", { name: "Fotos der Kartenauswahl" });
+    const tiles = gallery.locator(".gps-page__photo-tile");
+    const [first, second] = await Promise.all([
+      tiles.first().boundingBox(),
+      tiles.nth(1).boundingBox(),
+    ]);
+    assert.ok(
+      first.y < 150 && Math.abs(first.y - second.y) < 1,
+      `The narrow gallery should show two photos on its first row: ${JSON.stringify({ first, second })}`,
+    );
+    await gallery.getByRole("button", { name: "Fotos auswählen", exact: true }).click();
+    const chooseAlbum = gallery.getByRole("button", { name: "Zum Album hinzufügen", exact: true });
+    const openImages = gallery.getByRole("button", { name: "In Bilder öffnen", exact: true });
+    assert.ok(
+      (await chooseAlbum.isDisabled()) && (await openImages.isDisabled()),
+      "An empty selection must not fall back to all map photos",
+    );
+    await tiles.first().getByRole("checkbox").check();
+    await page.keyboard.press("Escape");
+    await gallery
+      .getByRole("button", { name: "Fotos auswählen", exact: true })
+      .and(page.locator(":focus"))
+      .waitFor();
+    await gallery.getByRole("button", { name: "Fotos auswählen", exact: true }).click();
+    assert.equal(await gallery.locator("input:checked").count(), 0);
+    const selected = [tiles.first(), tiles.nth(2)];
+    for (const tile of selected) await tile.getByRole("checkbox").check();
+    const expected = await Promise.all(
+      selected.map(async (tile) => Number(await tile.getAttribute("data-image-id"))),
+    );
+    await gallery.getByText("2 Fotos ausgewählt", { exact: true }).waitFor();
+    await screenshot(page, "kartengalerie-fotoauswahl-schmal");
+    await chooseAlbum.click();
+    const picker = page.getByRole("dialog", { name: "Zum Album hinzufügen" });
+    await picker.getByLabel("Zielalbum", { exact: true }).selectOption("");
+    await picker.getByLabel("Albumname", { exact: true }).fill("Gezielte Kartenauswahl");
+    const [created] = await Promise.all([
+      page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === "/api/albums" &&
+          response.request().method() === "POST",
+      ),
+      picker.getByRole("button", { name: "Album erstellen", exact: true }).click(),
+    ]);
+    assert.ok(created.ok(), await created.text());
+    createdId = (await created.json()).id;
+    assert.deepEqual(
+      created.request().postDataJSON().image_ids.sort(),
+      expected.sort(),
+      "An album must only receive the marked photos",
+    );
+    await picker.waitFor({ state: "hidden" });
+    await chooseAlbum.and(page.locator(":focus")).waitFor();
+    const filtered = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === "/api/images/search" &&
+        response.request().method() === "POST" &&
+        response.ok(),
+    );
+    await openImages.click();
+    const transferred = await filtered;
+    assert.deepEqual(transferred.request().postDataJSON().selection.image_ids.sort(), expected);
+    assert.equal((await transferred.json()).total, 2, "In Bilder must show only the marked photos");
+    await page.waitForURL("**/#/bilder/auswahl");
+    console.log(
+      `PASS map gallery at 320×568: 2 columns at y=${first.y}, Escape/focus, exact two-photo album and gallery transfer`,
+    );
+  } finally {
+    if (createdId) await page.request.delete(`${apiBase}/albums/${createdId}`);
+    await page.close();
+  }
+}
+
 module.exports = async function mapFaceliftFlow(
   browser,
   errors,
@@ -11,6 +95,7 @@ module.exports = async function mapFaceliftFlow(
   apiBase,
   screenshot = async () => {},
 ) {
+  await checkExactMapPhotoSelection(browser, errors, newPage, webBase, apiBase, screenshot);
   await checkCompactMap(browser, errors, newPage, webBase, screenshot);
   await albumDraftAnnotationsFlow(browser, errors, newPage, webBase, apiBase);
   const page = await newPage(browser, 1212, 799, errors);
@@ -238,7 +323,7 @@ module.exports = async function mapFaceliftFlow(
     await picker.getByRole("button", { name: "Ordner importieren", exact: true }).click();
     const notice = page.locator(".topbar-import-notice");
     await notice.waitFor();
-    await page.getByRole("button", { name: "Auswahl", exact: true }).click();
+    await page.getByRole("button", { name: "Aktionen", exact: true }).click();
     await page.getByRole("button", { name: "Fotobuchbild gestalten", exact: true }).click();
     const book = page.getByRole("dialog", { name: "Fotobuchbild erstellen" });
     await book.waitFor();
@@ -405,7 +490,10 @@ async function verifyPhotoMapRoute(page, webBase, photo, screenshot) {
   await page.getByRole("button", { name: "Verlauf", exact: true }).click();
   await page.getByText("Fester Bereichsfilter", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Zurück zur Karte am Aufnahmeort", exact: true }).click();
-  await page.getByText("Fotos im sichtbaren Kartenausschnitt", { exact: true }).waitFor();
+  await page
+    .getByRole("region", { name: "Kartenkontext" })
+    .getByText("Sichtbarer Kartenausschnitt", { exact: true })
+    .waitFor();
   assert.equal(await map.getAttribute("viewBox"), view);
   await page.getByRole("button", { name: "Reisen um den Aufnahmetag", exact: true }).click();
   await page.getByText("Verlauf in allen Regionen", { exact: true }).waitFor();
@@ -722,14 +810,14 @@ async function checkCompactMap(browser, errors, newPage, webBase, screenshot) {
     const mapButton = panes.getByRole("button", { name: "Karte", exact: true });
     const photoButton = panes.getByRole("button", { name: "Fotos", exact: true });
     const filters = page.getByRole("button", { name: "Kartenfilter", exact: true });
-    const selection = page.getByRole("button", { name: "Auswahl", exact: true });
+    const selection = page.getByRole("button", { name: "Aktionen", exact: true });
     const map = page.getByRole("group", { name: "Weltkarte mit Fotostandorten" });
     const results = page.locator("#gps-map-results");
     await map.waitFor();
     await page.locator(".gps-map__marker").first().waitFor();
     await page
       .locator(".gps-page__selection-scope")
-      .filter({ hasText: /sichtbaren Kartenausschnitt/ })
+      .filter({ hasText: /Sichtbarer Kartenausschnitt/ })
       .waitFor();
     assert.equal(await mapButton.getAttribute("aria-pressed"), "true");
     assert.equal(await results.isHidden(), true);
