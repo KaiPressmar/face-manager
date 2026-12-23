@@ -8,7 +8,6 @@ import React, {
   useState,
   type ReactNode,
 } from "react";
-import type { ClusterNavigationTarget } from "../../App";
 import { useWorkspaceNavigation } from "../../hooks/useWorkspaceNavigation";
 import { faceCropUrl, imageThumbnailUrl, type FaceImage } from "../../utils/api";
 import { subscribeToTopic } from "../../utils/events";
@@ -32,7 +31,6 @@ import type { NavigateToFaceGroup } from "../people/FaceOverlay";
 import FullscreenImageGallery from "../people/FullscreenImageGallery";
 import FavoriteToggle, { FavoriteHeartIcon } from "../shared/FavoriteToggle";
 import { REVIEW_TERMS } from "../shared/reviewTerms";
-import PersonBatchDismissals from "./PersonBatchDismissals";
 import {
   DIRECTORY_SORTS,
   type DirectorySort,
@@ -43,7 +41,7 @@ import {
   writeDirectorySort,
 } from "./personDirectorySort";
 import PersonManagement, { type PersonChangeOutcome } from "./PersonManagement";
-import PersonReviewOverview from "./PersonReviewOverview";
+import ReviewActionPopover from "./ReviewActionPopover";
 import "./person-directory.css";
 
 const PAGE_SIZE = 32;
@@ -52,7 +50,6 @@ const EAGER_PORTRAITS = 8;
 /** A change notice goes stale quickly. */
 const NOTICE_LIFETIME_MS = 60_000;
 const HIGH_FETCH_PRIORITY = { fetchpriority: "high" } as React.ImgHTMLAttributes<HTMLImageElement>;
-const SHORT_PROFILE_QUERY = "(max-width: 550px) and (max-height: 650px)";
 
 interface Page<T> {
   items: T[];
@@ -253,7 +250,7 @@ interface PersonDirectoryProps {
   onOpenPerson: (id: number) => void;
   onBack: () => void;
   onReview: () => void;
-  onNavigateReview: (target: Omit<ClusterNavigationTarget, "token">) => void;
+  navigation?: ReactNode;
   reviewCount?: number;
   onNavigateToCluster: NavigateToFaceGroup;
   onManualFaceSaved?: (detail: FaceImage, faceId: number) => void;
@@ -266,22 +263,12 @@ export default function PersonDirectory({
   onOpenPerson,
   onBack,
   onReview,
-  onNavigateReview,
+  navigation,
   reviewCount,
   onNavigateToCluster,
   onManualFaceSaved,
   revision = 0,
 }: PersonDirectoryProps) {
-  const [shortProfile, setShortProfile] = useState(
-    () => window.matchMedia(SHORT_PROFILE_QUERY).matches,
-  );
-  useEffect(() => {
-    const media = window.matchMedia(SHORT_PROFILE_QUERY);
-    const update = () => setShortProfile(media.matches);
-    media.addEventListener("change", update);
-    update();
-    return () => media.removeEventListener("change", update);
-  }, []);
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [needsReviewOnly, setNeedsReviewOnly] = useState(false);
@@ -289,7 +276,6 @@ export default function PersonDirectory({
   const [reviewCounts, setReviewCounts] = useState<PersonReviewCounts>();
   const [notice, setNotice] = useState<{ message: string; actionId?: string; error?: boolean }>();
   const reviewNameCount = usePersons().filter((candidate) => candidate.needsReview).length;
-  const searchId = useId();
   const sortId = useId();
   const root = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -528,7 +514,7 @@ export default function PersonDirectory({
             (withSuggestion
               ? `, davon ${withSuggestion.toLocaleString("de-DE")} mit Vorschlag`
               : "")
-          : undefined
+          : "Gesichter prüfen"
       }
       title={
         openCount
@@ -539,8 +525,17 @@ export default function PersonDirectory({
           : undefined
       }
     >
-      Gesichter prüfen
-      {openCount > 0 && <span aria-hidden="true">{openCount.toLocaleString("de-DE")}</span>}
+      <span className="person-directory__review-label" aria-hidden="true">
+        Gesichter prüfen
+      </span>
+      <span className="person-directory__review-short" aria-hidden="true">
+        Prüfen
+      </span>
+      {openCount > 0 && (
+        <span className="person-directory__review-count" aria-hidden="true">
+          {openCount.toLocaleString("de-DE")}
+        </span>
+      )}
     </button>
   );
 
@@ -609,6 +604,12 @@ export default function PersonDirectory({
     }
   };
 
+  const displayNameCounts = new Map<string, number>();
+  for (const entry of people.page?.items ?? []) {
+    const label = entry.label ?? entry.name;
+    displayNameCounts.set(label, (displayNameCounts.get(label) ?? 0) + 1);
+  }
+
   return (
     <section
       className={profileOpen ? "person-directory" : "person-directory person-directory--overview"}
@@ -620,6 +621,7 @@ export default function PersonDirectory({
             <h1 ref={heading} tabIndex={-1} data-workspace-entry-heading>
               Personen
             </h1>
+            {review}
           </header>
           <div className="person-directory__toolbar">
             <div
@@ -627,64 +629,58 @@ export default function PersonDirectory({
               role="search"
               aria-label="Personenverzeichnis"
             >
-              <label htmlFor={searchId}>Person suchen</label>
-              <div>
+              <div className="person-directory__search-field">
                 <input
-                  id={searchId}
                   ref={searchField}
                   type="search"
+                  placeholder="Person suchen"
+                  aria-label="Person suchen"
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
                 />
                 {search && (
-                  <button type="button" className="secondary-button" onClick={clearSearch}>
-                    Suche leeren
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    aria-label="Suche leeren"
+                    title="Suche leeren"
+                    onClick={clearSearch}
+                  >
+                    <span aria-hidden="true">×</span>
                   </button>
                 )}
               </div>
             </div>
-            <div className="person-directory__sort">
-              <label htmlFor={sortId}>Sortieren nach</label>
-              <select
-                id={sortId}
-                className="app-select"
-                value={sort}
-                onChange={(event) => changeSort(event.target.value)}
-              >
-                {DIRECTORY_SORTS.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            {review}
+            <ReviewActionPopover label={needsReviewOnly ? "Filter · Namen prüfen" : "Filter"}>
+              <div className="person-directory__sort">
+                <label htmlFor={sortId}>Sortieren nach</label>
+                <select
+                  id={sortId}
+                  className="app-select"
+                  value={sort}
+                  onChange={(event) => changeSort(event.target.value)}
+                >
+                  {DIRECTORY_SORTS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {(reviewNameCount > 0 || needsReviewOnly) && (
+                <button
+                  type="button"
+                  className="secondary-button"
+                  aria-pressed={needsReviewOnly}
+                  onClick={() => setNeedsReviewOnly((value) => !value)}
+                >
+                  {needsReviewOnly ? "Alle Personen zeigen" : REVIEW_TERMS.nameParts.label}
+                  {!needsReviewOnly && ` · ${reviewNameCount.toLocaleString("de-DE")}`}
+                </button>
+              )}
+            </ReviewActionPopover>
           </div>
           {noticeBox}
-          {(reviewNameCount > 0 || needsReviewOnly) && (
-            <p className="person-directory__name-hint" role="status">
-              {needsReviewOnly ? (
-                <>
-                  Es werden nur Personen gezeigt, bei denen Vor- und Nachname nicht sicher erkannt
-                  sind.
-                </>
-              ) : (
-                <>
-                  Bei {reviewNameCount.toLocaleString("de-DE")}{" "}
-                  {reviewNameCount === 1 ? "Person ist" : "Personen sind"} Vor- und Nachname nicht
-                  sicher erkannt.
-                </>
-              )}{" "}
-              <button
-                type="button"
-                className="secondary-button"
-                aria-pressed={needsReviewOnly}
-                onClick={() => setNeedsReviewOnly((value) => !value)}
-              >
-                {needsReviewOnly ? "Alle Personen zeigen" : REVIEW_TERMS.nameParts.label}
-              </button>
-            </p>
-          )}
           <div aria-busy={people.loading || query !== search.trim()}>
             {people.page?.items.length ? (
               <ul className="person-directory__grid">
@@ -700,16 +696,10 @@ export default function PersonDirectory({
                       <strong
                         title={(entry.label ?? entry.name) !== entry.name ? entry.name : undefined}
                       >
-                        {entry.label ?? entry.name}
+                        {(displayNameCounts.get(entry.label ?? entry.name) ?? 0) > 1
+                          ? entry.name
+                          : (entry.label ?? entry.name)}
                       </strong>
-                      {(entry.label ?? entry.name) !== entry.name && (
-                        <small className="person-directory__full-name">{entry.name}</small>
-                      )}
-                      {entry.name_needs_review && (
-                        <em className="person-directory__review-mark">
-                          {REVIEW_TERMS.nameParts.label}
-                        </em>
-                      )}
                       <span>{countWithLabel(entry.photo_count, "Foto", "Fotos")}</span>
                     </button>
                   </li>
@@ -771,17 +761,21 @@ export default function PersonDirectory({
                         : "Favoriten werden geladen …"
                       : countWithLabel(photos.page?.total ?? person.photo_count, "Foto", "Fotos")}
                   </p>
-                  <button
-                    type="button"
-                    className="person-directory__manage"
-                    onClick={() => setManaging(true)}
-                  >
-                    Person verwalten
-                  </button>
                 </div>
               )}
             </div>
+            {person && (
+              <button
+                type="button"
+                className="person-directory__manage"
+                aria-label="Person verwalten"
+                onClick={() => setManaging(true)}
+              >
+                Verwalten
+              </button>
+            )}
           </header>
+          {navigation}
           {noticeBox}
           {activeProfile?.error ? (
             <div className="person-directory__paging">
@@ -873,23 +867,6 @@ export default function PersonDirectory({
                   itemLabel="Fotos"
                 />
               </section>
-              {active && (
-                <details
-                  key={person.id}
-                  open={!shortProfile}
-                  className="person-directory__review-overview"
-                >
-                  <summary hidden={!shortProfile}>Vorschläge und mögliche Fehler</summary>
-                  <PersonReviewOverview personId={person.id} onNavigate={onNavigateReview} />
-                </details>
-              )}
-              {active && (
-                <PersonBatchDismissals
-                  key={`dismissals-${person.id}`}
-                  personId={person.id}
-                  personLabel={person.label ?? person.name}
-                />
-              )}
               {active && managing && (
                 <PersonManagement
                   person={person}

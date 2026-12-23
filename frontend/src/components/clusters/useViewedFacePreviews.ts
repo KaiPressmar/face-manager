@@ -52,7 +52,7 @@ export function useViewedFacePreviews(rootRef: RefObject<HTMLDivElement>, shown:
         for (const entry of entries) {
           const image = entry.target as HTMLImageElement;
           if (entry.isIntersecting && entry.intersectionRatio >= MIN_VISIBLE_RATIO) {
-            intersecting.set(image, Number(image.parentElement?.dataset.batchFace));
+            intersecting.set(image, Number(image.dataset.previewFace));
           } else {
             intersecting.delete(image);
             window.clearTimeout(timers.get(image));
@@ -66,7 +66,7 @@ export function useViewedFacePreviews(rootRef: RefObject<HTMLDivElement>, shown:
     );
     const observeLoaded = (image: EventTarget | null) => {
       if (!(image instanceof HTMLImageElement) || !image.complete || !image.naturalWidth) return;
-      const id = Number(image.parentElement?.dataset.batchFace);
+      const id = Number(image.dataset.previewFace);
       if (Number.isSafeInteger(id) && id > 0 && !viewedRef.current.has(id)) observer.observe(image);
     };
     const onLoad = (event: Event) => observeLoaded(event.target);
@@ -79,7 +79,7 @@ export function useViewedFacePreviews(rootRef: RefObject<HTMLDivElement>, shown:
       }
     };
     root.addEventListener("load", onLoad, true);
-    root.querySelectorAll<HTMLImageElement>("[data-batch-face] img").forEach(observeLoaded);
+    root.querySelectorAll<HTMLImageElement>("img[data-preview-face]").forEach(observeLoaded);
     // The sticky footer can cover a tile without changing its intersection.
     document.addEventListener("scroll", scheduleDwell, { capture: true, passive: true });
     document.addEventListener("visibilitychange", onVisibilityChange);

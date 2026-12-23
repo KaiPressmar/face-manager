@@ -1,0 +1,64 @@
+.review-inbox__quantity {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.review-queue__search-tools,
+.review-queue__extra-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--toolbar-gap, 8px);
+  min-inline-size: 0;
+}
+
+.review-queue__search-tools {
+  flex: 0 1 30rem;
+}
+
+.review-queue__search-tools > .review-person-filters__field,
+.review-queue__extra-tools {
+  flex: 1 1 auto;
+}
+
+.review-queue__extra-tools > .review-queue__batch-entry {
+  margin-inline-start: auto;
+}
+
+.review-person-detail__actions > p:empty {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+@media (min-height: 640px) {
+  .review-person-detail__actions {
+    position: sticky;
+    inset-block-end: 0;
+    z-index: 3;
+  }
+
+  .review-person-detail__evidence :is(button, input) {
+    scroll-margin-block-end: 90px;
+  }
+}
+
+@container review-inbox (max-width: 600px) {
+  .review-queue__search-tools,
+  .review-queue__extra-tools {
+    flex-basis: 100%;
+  }
+
+  .review-queue__extra-tools :is(.review-queue__batch-entry, .saved-filters-trigger) {
+    padding-inline: 8px;
+    min-inline-size: 0;
+    min-block-size: 44px;
+    font-size: var(--font-meta);
+    white-space: normal;
+  }
+
+  .review-queue__extra-tools > .saved-filters-trigger {
+    flex-shrink: 0;
+  }
+}

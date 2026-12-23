@@ -746,6 +746,13 @@ const App: React.FC = () => {
           personId !== undefined && view === "people"
             ? "person-review-workspace--correction"
             : "person-review-workspace";
+        const personNavigation = active && personId !== undefined && personSection && (
+          <PersonWorkspaceNavigation
+            personId={personId}
+            section={personSection}
+            onNavigate={handleNavigateReview}
+          />
+        );
         if (active && directory) personDirectoryVisited.current = true;
         if (active && !directory && !assignments) reviewWorkspaceVisited.current = true;
         return (
@@ -757,13 +764,7 @@ const App: React.FC = () => {
                 </button>
               </div>
             )}
-            {active && personId !== undefined && personSection && (
-              <PersonWorkspaceNavigation
-                personId={personId}
-                section={personSection}
-                onNavigate={handleNavigateReview}
-              />
-            )}
+            {!directory && personNavigation}
             {personDirectoryVisited.current && (
               <div hidden={!directory}>
                 <Suspense fallback={<LoadingStatus>Personen werden geladen …</LoadingStatus>}>
@@ -775,7 +776,7 @@ const App: React.FC = () => {
                     }
                     onBack={() => handleNavigateReview({ reviewView: "directory" })}
                     onReview={openGeneralReview}
-                    onNavigateReview={handleNavigateReview}
+                    navigation={directory ? personNavigation : undefined}
                     onNavigateToCluster={handleNavigateToCluster}
                   />
                 </Suspense>
@@ -791,19 +792,20 @@ const App: React.FC = () => {
                 />
               </Suspense>
             )}
-            {/* „Mögliche Fehler“ keeps the review tabs, so every other area is one click away (#315). */}
-            {active && assignments && personId === undefined && (
-              <ReviewNavigation
-                current="assignments"
-                sharedLibraryConfigured={sharedLibrary.configured}
-                onSelect={(target) => handleNavigateReview({ reviewView: target })}
-              />
-            )}
             {active && assignments && !outliers && (
               <Suspense fallback={<LoadingStatus>Zuordnungen werden geladen …</LoadingStatus>}>
                 <AssignmentReview
                   key={`${clusterNavigationTarget?.personId ?? "all"}/${clusterNavigationTarget?.assignmentFaceId ?? "all"}`}
                   personId={clusterNavigationTarget?.personId}
+                  navigation={
+                    personId === undefined && (
+                      <ReviewNavigation
+                        current="assignments"
+                        sharedLibraryConfigured={sharedLibrary.configured}
+                        onSelect={(target) => handleNavigateReview({ reviewView: target })}
+                      />
+                    )
+                  }
                   faceId={clusterNavigationTarget?.assignmentFaceId}
                   routeMode={
                     clusterNavigationTarget?.assignmentMode === "outliers"

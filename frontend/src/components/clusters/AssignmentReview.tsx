@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import type { ClusterNavigationTarget } from "../../App";
 import { useModalFocus } from "../../hooks/useModalFocus";
 import {
@@ -38,11 +46,12 @@ import {
 import PersonManagement from "./PersonManagement";
 import ReviewActionPopover from "./ReviewActionPopover";
 import ReviewPersonSort, { type PersonSort } from "./ReviewPersonSort";
-import { assignmentReviewKinds, caseTitle } from "./assignmentReviewLabels";
+import { assignmentReviewKinds, caseQuestion, caseTitle } from "./assignmentReviewLabels";
 import "./review-workflow.css";
 import "./assignment-review.css";
 
 interface Props {
+  navigation?: ReactNode;
   personId?: number;
   faceId?: number;
   routeMode?: ReviewMode;
@@ -293,12 +302,12 @@ function ComparisonGroup({
   return (
     <section className="assignment-review__comparison-group" aria-labelledby={id}>
       <h3 id={id}>{title}</h3>
-      <p className="assignment-review__scope">{faceCount(count)}</p>
-      {faces.length < count && (
-        <p className="assignment-review__scope">
-          {countWithLabel(faces.length, "Beispiel", "Beispiele")}
-        </p>
-      )}
+      <p className="assignment-review__comparison-count">
+        <span>{faceCount(count)}</span>
+        {faces.length < count && (
+          <span>{countWithLabel(faces.length, "Beispiel", "Beispiele")}</span>
+        )}
+      </p>
       <ul
         className={`assignment-review__comparison-crops${selection ? " assignment-review__comparison-crops--selectable" : ""}`}
       >
@@ -567,6 +576,7 @@ function References({
 }
 
 export default function AssignmentReview({
+  navigation,
   personId,
   faceId,
   routeMode = "findings",
@@ -766,14 +776,6 @@ export default function AssignmentReview({
           setTab("archive");
         else if (requestedCase && next.items.some((item) => item.id === requestedCase))
           setTab("current");
-        else if (
-          !previous &&
-          !requestedCase &&
-          modeRef.current === "findings" &&
-          next.archive.total > 0 &&
-          faceId === undefined
-        )
-          setTab("archive");
         if ((mode !== "current" && mode !== "archive") || !sameLibrary) {
           setMarked(new Set());
           if (!changesCoverage || !sameLibrary) setArchiveMarked(new Set());
@@ -1368,10 +1370,11 @@ export default function AssignmentReview({
 
   return (
     <section className="assignment-review" data-case-open={opened ? "" : undefined}>
+      {opened && navigation}
       <header className="assignment-review__heading">
         <span className="assignment-review__title">
           <h1 ref={titleRef} tabIndex={-1} data-workspace-entry-heading>
-            Zuordnungen prüfen
+            {globalReview ? "Mögliche Fehler" : "Zuordnungen prüfen"}
           </h1>
           {!opened && <GlossaryHint term={globalReview ? "possibleErrors" : "toReview"} />}
         </span>
@@ -1386,6 +1389,7 @@ export default function AssignmentReview({
         )}
         {!historyNearFeedback && history}
       </header>
+      {!opened && navigation}
 
       {scopePerson && !opened && (
         <p className="assignment-review__scope">
@@ -1457,118 +1461,94 @@ export default function AssignmentReview({
           Foto oder Profil wird geladen …
         </p>
       )}
-      {!opened && globalReview && !showWeakPairs && (
-        <div className="review-person-filters">
-          <div className="review-person-filters__field">
-            <span aria-hidden="true">Person suchen</span>
-            <PersonCombobox
-              people={directory}
-              label="Person suchen"
-              value={personSearch}
-              placeholder="Vor-, Nach- oder Spitzname"
-              maxOptions={30}
-              disabled={busy}
-              onChange={setPersonSearch}
-              onSelect={(person) => {
-                const scroller = titleRef.current?.closest<HTMLElement>(".page-content");
-                onNavigateReview({
-                  reviewView: "assignments",
-                  personId: person.id,
-                  ...(showProfileComparisons
-                    ? { assignmentMode: "profile_comparisons" as const }
-                    : {}),
-                });
-                scroller?.scrollTo({ top: 0 });
-              }}
-            />
-          </div>
-          <ReviewPersonSort value={personSort} disabled={busy} onChange={changePersonSort} />
+      {!opened && faceId === undefined && (
+        <div className="assignment-review__controls">
+          {globalReview && !showWeakPairs && (
+            <div className="review-person-filters__field">
+              <PersonCombobox
+                people={directory}
+                label="Person suchen"
+                value={personSearch}
+                placeholder="Person suchen"
+                maxOptions={30}
+                disabled={busy}
+                onChange={setPersonSearch}
+                onSelect={(person) => {
+                  const scroller = titleRef.current?.closest<HTMLElement>(".page-content");
+                  onNavigateReview({
+                    reviewView: "assignments",
+                    personId: person.id,
+                    ...(showProfileComparisons
+                      ? { assignmentMode: "profile_comparisons" as const }
+                      : {}),
+                  });
+                  scroller?.scrollTo({ top: 0 });
+                }}
+              />
+            </div>
+          )}
+          <ReviewActionPopover label="Prüfoptionen">
+            {globalReview && !showWeakPairs && (
+              <ReviewPersonSort value={personSort} disabled={busy} onChange={changePersonSort} />
+            )}
+            {(tab === "archive" || reviewMode !== "findings") && (
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => {
+                  setTab("current");
+                  if (reviewMode !== "findings") changeReviewMode("findings");
+                }}
+              >
+                Aktuelle Hinweise
+              </button>
+            )}
+            {result && reviewMode === "findings" && tab !== "archive" && (
+              <button type="button" className="secondary-button" onClick={() => setTab("archive")}>
+                Frühere Aussortierung {result.archive.total}
+              </button>
+            )}
+            {tab === "current" && reviewMode !== "profile_comparisons" && (
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={busy}
+                onClick={() => changeReviewMode("profile_comparisons")}
+              >
+                Profilaufnahmen vergleichen
+              </button>
+            )}
+            {globalReview && tab === "current" && !showWeakPairs && (
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={busy}
+                onClick={() => changeReviewMode("weak_pairs")}
+              >
+                Unbenannte Gruppen prüfen
+              </button>
+            )}
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={busy || loading}
+              onClick={() => void load("reset")}
+            >
+              Erneut prüfen
+            </button>
+          </ReviewActionPopover>
         </div>
-      )}
-      {!opened && personId !== undefined && (
-        <button
-          type="button"
-          className="secondary-button"
-          onClick={() => onNavigateReview({ reviewView: "assignments" })}
-        >
-          Alle möglichen Fehler der Bibliothek
-        </button>
       )}
       {result && (
         <>
           {result.history_blocked_reason && (
             <p className="assignment-review__scope">{result.history_blocked_reason}</p>
           )}
-          {!opened && reviewMode === "findings" && (
-            <div
-              className="assignment-review__tabs"
-              role="group"
-              aria-label="Bereiche der Zuordnungsprüfung"
-            >
-              <button
-                type="button"
-                className="secondary-button"
-                aria-pressed={tab === "current"}
-                onClick={() => setTab("current")}
-              >
-                Aktuelle Hinweise <span>{result.total}</span>
-              </button>
-              <button
-                type="button"
-                className="secondary-button"
-                aria-pressed={tab === "archive"}
-                onClick={() => setTab("archive")}
-              >
-                Frühere Aussortierung <span>{result.archive.total}</span>
-              </button>
-            </div>
-          )}
-
           {!opened && (
             <>
-              <div className="assignment-review__filters">
-                {tab === "current" && faceId === undefined && (
-                  <>
-                    {!showWeakPairs && (
-                      <button
-                        type="button"
-                        className="secondary-button assignment-review__mode"
-                        disabled={busy}
-                        aria-pressed={showProfileComparisons}
-                        onClick={() =>
-                          changeReviewMode(
-                            showProfileComparisons ? "findings" : "profile_comparisons",
-                          )
-                        }
-                      >
-                        Profilaufnahmen vergleichen
-                      </button>
-                    )}
-                    {globalReview && !showProfileComparisons && (
-                      <label className="assignment-review__weak-pair-filter">
-                        <input
-                          type="checkbox"
-                          checked={showWeakPairs}
-                          disabled={busy}
-                          onChange={(event) =>
-                            changeReviewMode(
-                              event.currentTarget.checked ? "weak_pairs" : "findings",
-                            )
-                          }
-                        />
-                        Unbenannte Gruppen prüfen
-                      </label>
-                    )}
-                  </>
-                )}
-              </div>
-              {showProfileComparisons && (
-                <p className="assignment-review__scope">
-                  Vergleiche die Originalfotos beider Teilgruppen.
-                  {result.history_available &&
-                    " Im geöffneten Vergleich kannst du einzelne Gesichter auswählen."}
-                </p>
-              )}
+              {tab === "archive" && <h2>Frühere Aussortierung</h2>}
+              {showProfileComparisons && <h2>Profilaufnahmen vergleichen</h2>}
+              {showWeakPairs && <h2>Gehören diese Gesichter zusammen?</h2>}
               {tab === "current" && reviewPending && (
                 <div className="assignment-review__actions">
                   <p className="assignment-review__scope" role="status">
@@ -1852,7 +1832,7 @@ export default function AssignmentReview({
                   onCorrect={(action, picked) => applyFaces(action, undefined, picked)}
                 />
               )}
-              <div className="assignment-review__actions">
+              {faceId !== undefined && (
                 <button
                   type="button"
                   className="secondary-button"
@@ -1861,7 +1841,7 @@ export default function AssignmentReview({
                 >
                   Erneut prüfen
                 </button>
-              </div>
+              )}
               {tab === "archive" && (
                 <>
                   <p className="assignment-review__scope">
@@ -1944,10 +1924,16 @@ export default function AssignmentReview({
                 <h2 id="assignment-review-detail" ref={detailRef} tabIndex={-1}>
                   {evidence.kind === "single"
                     ? `Zuordnung zu ${labelOf(evidence.person_name)}`
-                    : evidence.person_name
-                      ? `${caseTitle(evidence)} · ${labelOf(evidence.person_name)}`
-                      : caseTitle(evidence)}
+                    : [
+                        evidence.kind === "outlier" && evidence.faces.length > 1
+                          ? "Passen diese Gesichter zur Person?"
+                          : caseQuestion(evidence),
+                        evidence.person_name ? labelOf(evidence.person_name) : undefined,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
                 </h2>
+                {evidence.kind !== "single" && <p>{caseTitle(evidence)}</p>}
               </header>
 
               {neutralComparison && (
@@ -1970,10 +1956,10 @@ export default function AssignmentReview({
                       selection={comparisonSelection}
                     />
                   </div>
-                  <div className="assignment-review__actions">
+                  <div className="assignment-review__actions assignment-review__comparison-actions">
                     <button
                       type="button"
-                      className="secondary-button"
+                      className="primary-button"
                       disabled={disabled || contextLoading || !canCompareOriginals}
                       onClick={() => {
                         if (!canCompareOriginals) return;
@@ -2004,17 +1990,11 @@ export default function AssignmentReview({
                         Gesichter auswählen
                       </button>
                     )}
-                  </div>
-                  {editingComparison && (
-                    <p className="assignment-review__scope" role="status">
-                      {faceCount(selected.length)} ausgewählt
-                    </p>
-                  )}
-                  <div className="assignment-review__actions">
                     <button
                       type="button"
                       className="secondary-button"
                       data-review-profile-link
+                      aria-label="Personenprofil öffnen"
                       onClick={() => {
                         rememberCase(neutralComparison.id, true);
                         onNavigateReview({
@@ -2023,17 +2003,23 @@ export default function AssignmentReview({
                         });
                       }}
                     >
-                      Personenprofil öffnen
+                      Profil öffnen
                     </button>
                     <button
                       type="button"
                       className="secondary-button"
                       disabled={disabled || contextLoading}
+                      aria-label="Vergleich ausblenden"
                       onClick={() => dismissCase(neutralComparison)}
                     >
-                      Vergleich ausblenden
+                      Ausblenden
                     </button>
                   </div>
+                  {editingComparison && (
+                    <p className="assignment-review__scope" role="status">
+                      {faceCount(selected.length)} ausgewählt
+                    </p>
+                  )}
                 </>
               )}
               {unnamedConflict && (
@@ -2168,13 +2154,13 @@ export default function AssignmentReview({
                       />
                     ))}
                   </ul>
-                  <p className="assignment-review__scope">
-                    {weakPair
-                      ? "Markiere beide Gesichter, um die Gruppe zu bestätigen oder zu trennen."
-                      : faceId !== undefined && faces.length > 1
-                        ? "Hier kannst du nur das geöffnete Gesicht auswählen. Die anderen Ausschnitte dienen zum Vergleich."
-                        : "Der Ausschnitt öffnet das Originalfoto. Das Häkchen wählt das Gesicht für eine Aktion aus."}
-                  </p>
+                  {(weakPair || (faceId !== undefined && faces.length > 1)) && (
+                    <p className="assignment-review__scope">
+                      {weakPair
+                        ? "Markiere beide Gesichter, um die Gruppe zu bestätigen oder zu trennen."
+                        : "Nur das geöffnete Gesicht ist auswählbar. Die anderen Ausschnitte dienen zum Vergleich."}
+                    </p>
+                  )}
                 </div>
               )}
               {opened && (
@@ -2223,7 +2209,7 @@ export default function AssignmentReview({
                 <div className="assignment-review__actions">
                   <button
                     type="button"
-                    className="secondary-button"
+                    className="primary-button"
                     disabled={historyActionDisabled || contextLoading || selected.length !== 2}
                     onClick={confirmWeakPair}
                   >
@@ -2435,28 +2421,17 @@ export default function AssignmentReview({
           )}
         </>
       )}
-      <footer className="assignment-review__footer">
-        <div className="assignment-review__actions">
-          {!globalReview && (
-            <button
-              type="button"
-              className="secondary-button"
-              onClick={() => onNavigateReview({ reviewView: "assignments" })}
-            >
-              Alle möglichen Fehler ansehen
-            </button>
-          )}
-          {globalReview && (
-            <button
-              type="button"
-              className="secondary-button"
-              onClick={() => onNavigateReview({ reviewView: "directory" })}
-            >
-              Personenverzeichnis
-            </button>
-          )}
-        </div>
-      </footer>
+      {!globalReview && (
+        <footer className="assignment-review__footer">
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => onNavigateReview({ reviewView: "assignments" })}
+          >
+            Alle möglichen Fehler ansehen
+          </button>
+        </footer>
+      )}
       {confirmation && (
         <ArchiveConfirmation
           confirmation={confirmation}

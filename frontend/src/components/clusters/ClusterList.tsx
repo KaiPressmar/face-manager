@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { ClusterSummary, FaceReviewGroupSummary, faceCropUrl } from "../../utils/api";
 import { countWithLabel, formatCount } from "../../utils/germanFormatting";
@@ -29,7 +29,7 @@ import "./cluster-list.css";
 const UNKNOWN_PERSON_LABEL = "Noch zu prüfen";
 const REVIEW_GROUP_LABELS: Record<string, string> = {
   unknown_person: "Unbekannte Personen",
-  not_face: "Keine Gesichter",
+  not_face: "Fehlerkennungen",
 };
 const LIST_BATCH_SIZE = 100;
 export { MAX_GROUP_SELECTION } from "./groupSelectionLimits";
@@ -38,6 +38,7 @@ export interface ArchiveSectionSummary {
   key: string;
   label: string;
   faceCount: number;
+  representativeFaceId?: number;
 }
 
 interface ClusterListProps {
@@ -65,23 +66,23 @@ interface ClusterListProps {
   archiveReady: boolean;
   archiveError: string;
   onRetryArchive?: () => void;
-  /** „Ohne Namen“: size order and filter, applied by the page to `clusters`. */
+  /** „Ohne Namen“: search, source, size and order are applied by the page to `clusters`. */
   openSort?: OpenGroupSort;
   onOpenSort?: (sort: OpenGroupSort) => void;
   openSize?: OpenGroupSize;
   onOpenSize?: (size: OpenGroupSize) => void;
-  /** Open groups before the size filter, to show how many are hidden. */
+  /** Open groups before the search and size filters. */
   openTotal?: number;
-  /** Person proposed for an open group; makes the list searchable by person name. */
+  /** Person proposed for an open group, shown below its label. */
   suggestedNames?: ReadonlyMap<number, string>;
   /** Groups chosen for one shared action, and their faces. */
   groupSelection?: ReadonlySet<number>;
   groupSelectionFaces?: number;
   onToggleGroup?: (clusterId: number) => void;
+  groupSelecting?: boolean;
+  onToggleGroupMode?: () => void;
   onSelectGroups?: (clusterIds: number[], selected: boolean) => void;
   selectionPanel?: React.ReactNode;
-  /** Reports whether a search in "Ohne Namen" matches no group at all. */
-  onOpenSearchEmpty?: (empty: boolean) => void;
 }
 
 /** True while the background pass is still placing a temporary group. */
@@ -216,15 +217,19 @@ const ClusterList: React.FC<ClusterListProps> = ({
   groupSelection,
   groupSelectionFaces = 0,
   onToggleGroup,
+  groupSelecting = false,
+  onToggleGroupMode,
   onSelectGroups,
   selectionPanel,
-  onOpenSearchEmpty,
 }) => {
   const safeClusters = Array.isArray(clusters) ? clusters : [];
+  const rowDescriptionPrefix = useId();
   const clusterRefs = useRef<Record<number, HTMLButtonElement | null>>({});
+  const openQueue = useRef<HTMLDivElement>(null);
+  const openPageDirection = useRef<"earlier" | "later">();
   const [openSectionKey, setOpenSectionKey] = useState<string | null>(null);
   const [expandedPersonNames, setExpandedPersonNames] = useState<Record<string, boolean>>({});
-  const [visibleOpenCount, setVisibleOpenCount] = useState(LIST_BATCH_SIZE);
+  const [openPage, setOpenPage] = useState(0);
   const [visiblePersonCount, setVisiblePersonCount] = useState(LIST_BATCH_SIZE);
 
   const selectedGroupName = useMemo(() => {
@@ -257,6 +262,48 @@ const ClusterList: React.FC<ClusterListProps> = ({
   }, [mode, selected, safeClusters]);
 
   const normalizedSearch = searchTerm.trim().toLocaleLowerCase("de");
+  const activeOpenIndex =
+    mode === "open" && selected !== null
+      ? safeClusters.findIndex((cluster) => cluster.cluster_id === selected)
+      : -1;
+  const activeOpenPage =
+    activeOpenIndex < 0 ? undefined : Math.floor(activeOpenIndex / LIST_BATCH_SIZE);
+  const lastOpenPage = Math.max(0, Math.ceil(safeClusters.length / LIST_BATCH_SIZE) - 1);
+  const openPageIndex = Math.min(openPage, lastOpenPage);
+  const openStart = openPageIndex * LIST_BATCH_SIZE;
+  const openEnd = Math.min(openStart + LIST_BATCH_SIZE, safeClusters.length);
+
+  // A continuation or deep link may target a far-away group. Show its page
+  // without mounting (and requesting portraits for) every preceding group.
+  useLayoutEffect(() => {
+    if (mode === "open") setOpenPage(activeOpenPage ?? 0);
+  }, [activeOpenPage, mode, normalizedSearch, openSort, openSize, importFiltered]);
+
+  useLayoutEffect(() => {
+    if (mode !== "open" || isLoading) return;
+    const queue = openQueue.current;
+    if (!queue) return;
+    const direction = openPageDirection.current;
+    openPageDirection.current = undefined;
+    if (direction) {
+      const rows = queue.querySelectorAll<HTMLElement>(
+        ".cluster-open-row :is(button, input:not(:disabled))",
+      );
+      const target = direction === "later" ? rows[0] : rows[rows.length - 1];
+      target?.focus({ preventScroll: true });
+      target?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      return;
+    }
+    if (selected === null || openPageIndex !== activeOpenPage) return;
+    const active = clusterRefs.current[selected];
+    if (!active?.getClientRects().length) return;
+    const rowBounds = active.getBoundingClientRect();
+    const queueBounds = queue.getBoundingClientRect();
+    if (rowBounds.top < queueBounds.top) queue.scrollTop += rowBounds.top - queueBounds.top;
+    else if (rowBounds.bottom > queueBounds.bottom)
+      queue.scrollTop += rowBounds.bottom - queueBounds.bottom;
+  }, [activeOpenIndex, activeOpenPage, isLoading, mode, openPageIndex, selected]);
+
   const matchesSearch = (value: string) => {
     if (!normalizedSearch) return true;
     const normalizedValue = value.toLocaleLowerCase("de");
@@ -304,61 +351,18 @@ const ClusterList: React.FC<ClusterListProps> = ({
     }))
     .filter((entry) => entry.clusters.length > 0);
 
-  const matchesUnknown = (cluster: ClusterSummary) => {
-    if ((cluster.person_name || "").trim()) {
-      return false;
-    }
-    const clusterLabel = `Gruppe ${cluster.cluster_id}`;
-    const customClusterLabel = cluster.cluster_label?.trim() || "";
-    const suggested = suggestedNames?.get(cluster.cluster_id);
-    return (
-      (suggested ? matchesPersonSearch(suggested) : false) ||
-      matchesSearch(groupTitle(cluster)) ||
-      matchesSearch(UNKNOWN_PERSON_LABEL) ||
-      matchesSearch(clusterLabel) ||
-      matchesSearch(String(cluster.cluster_id)) ||
-      (customClusterLabel ? matchesSearch(customClusterLabel) : false)
-    );
-  };
-  // A search without any hit shows the empty state, not the group that happens to be open.
-  const unknownHits = safeClusters.filter(matchesUnknown);
-  const openSearchEmpty = mode === "open" && normalizedSearch !== "" && unknownHits.length === 0;
-  const unknownClusters = openSearchEmpty
-    ? []
-    : safeClusters.filter(
-        (cluster) =>
-          !(cluster.person_name || "").trim() &&
-          (cluster.cluster_id === selected || matchesUnknown(cluster)),
-      );
-  useEffect(() => {
-    onOpenSearchEmpty?.(openSearchEmpty);
-  }, [onOpenSearchEmpty, openSearchEmpty]);
-
   const allReviewEntries = reviewGroups
     .filter((group) => group.group_key !== "unassigned")
     .map((group) => ({
       ...group,
       sectionLabel: REVIEW_GROUP_LABELS[group.group_key] || group.label,
     }));
-  // The overview buttons filter on the group label; the detail list below stays
-  // reachable even when only a sub-group matches the search.
-  const groupedReviewEntries = allReviewEntries.filter((group) =>
-    matchesSearch(group.sectionLabel),
-  );
   const matchingArchiveSections = archiveSections.filter((section) => matchesSearch(section.label));
 
   useEffect(() => {
-    setVisibleOpenCount(LIST_BATCH_SIZE);
     setVisiblePersonCount(LIST_BATCH_SIZE);
   }, [mode, normalizedSearch]);
 
-  const visibleReviewGroupCount = groupedReviewEntries.length;
-  const visibleModeItemCount =
-    mode === "open"
-      ? unknownClusters.length
-      : mode === "people"
-        ? personEntries.length
-        : groupedReviewEntries.length + matchingArchiveSections.length;
   const personSectionClusterCount = personEntries.reduce(
     (sum, entry) => sum + entry.clusters.length,
     0,
@@ -453,24 +457,10 @@ const ClusterList: React.FC<ClusterListProps> = ({
     ]
       .filter(Boolean)
       .join(" · ");
-    const card = (
-      <button
-        key={cluster.cluster_id}
-        type="button"
-        data-cluster-id={cluster.cluster_id}
-        className={`cluster-person-browser__cluster-card${mode === "open" ? " cluster-list-row--open" : ""}${portrait ? " cluster-list-row--with-portrait" : ""}`}
-        ref={(node) => {
-          clusterRefs.current[cluster.cluster_id] = node;
-        }}
-        aria-pressed={isSelected}
-        aria-label={
-          visibleLabel === displayLabel
-            ? undefined
-            : [displayLabel, details].filter(Boolean).join(" ")
-        }
-        title={ownLabel ? undefined : groupNumberLabel(cluster.cluster_id)}
-        onClick={() => onSelect(cluster.cluster_id)}
-      >
+    const portraitClass = portrait ? " cluster-list-row--with-portrait" : "";
+    const descriptionId = details ? `${rowDescriptionPrefix}-${cluster.cluster_id}` : undefined;
+    const content = (
+      <>
         {portrait && (
           <img
             alt=""
@@ -484,34 +474,68 @@ const ClusterList: React.FC<ClusterListProps> = ({
         )}
         <span className="cluster-list-row__text">
           <strong>{visibleLabel}</strong>
-          {details && <small>{details}</small>}
+          {details && <small id={descriptionId}>{details}</small>}
         </span>
+      </>
+    );
+    if (mode === "open" && groupSelecting && onToggleGroup) {
+      const checked = groupSelection?.has(cluster.cluster_id) ?? false;
+      const blocked = checked
+        ? null
+        : groupSelectionBlock(cluster.face_count, groupSelection?.size ?? 0, groupSelectionFaces);
+      return (
+        <div
+          key={cluster.cluster_id}
+          className="cluster-open-row"
+          data-cluster-id={cluster.cluster_id}
+          data-checked={checked || undefined}
+        >
+          <label
+            className="cluster-open-row__check"
+            title={blocked ? groupLimitText(blocked) : undefined}
+          >
+            <input
+              type="checkbox"
+              checked={checked}
+              disabled={blocked !== null}
+              aria-label={`${displayLabel} für eine gemeinsame Aktion auswählen`}
+              aria-describedby={descriptionId}
+              onChange={() => onToggleGroup(cluster.cluster_id)}
+            />
+            <span className={`cluster-list-row--open${portraitClass}`}>{content}</span>
+          </label>
+        </div>
+      );
+    }
+    const card = (
+      <button
+        key={cluster.cluster_id}
+        type="button"
+        data-cluster-id={cluster.cluster_id}
+        className={`cluster-person-browser__cluster-card${mode === "open" ? " cluster-list-row--open" : ""}${portraitClass}`}
+        ref={(node) => {
+          clusterRefs.current[cluster.cluster_id] = node;
+        }}
+        aria-pressed={isSelected}
+        aria-label={
+          visibleLabel === displayLabel
+            ? undefined
+            : [displayLabel, details].filter(Boolean).join(" ")
+        }
+        title={ownLabel ? undefined : groupNumberLabel(cluster.cluster_id)}
+        onClick={() => onSelect(cluster.cluster_id)}
+      >
+        {content}
       </button>
     );
-    if (mode !== "open" || !onToggleGroup) return card;
-    const checked = groupSelection?.has(cluster.cluster_id) ?? false;
-    const blocked = checked
-      ? null
-      : groupSelectionBlock(cluster.face_count, groupSelection?.size ?? 0, groupSelectionFaces);
-    return (
+    return mode !== "open" ? (
+      card
+    ) : (
       <div
         key={cluster.cluster_id}
         className="cluster-open-row"
         data-cluster-id={cluster.cluster_id}
-        data-checked={checked || undefined}
       >
-        <label
-          className="cluster-open-row__check"
-          title={blocked ? groupLimitText(blocked) : undefined}
-        >
-          <input
-            type="checkbox"
-            checked={checked}
-            disabled={blocked !== null}
-            aria-label={`${displayLabel} für eine gemeinsame Aktion auswählen`}
-            onChange={() => onToggleGroup(cluster.cluster_id)}
-          />
-        </label>
         {card}
       </div>
     );
@@ -568,14 +592,15 @@ const ClusterList: React.FC<ClusterListProps> = ({
   );
   const selectGroups =
     mode === "open" &&
+    groupSelecting &&
     onSelectGroups &&
-    unknownClusters.length > 0 &&
+    safeClusters.length > 0 &&
     (() => {
-      const visibleIds = unknownClusters.map((cluster) => cluster.cluster_id);
+      const visibleIds = safeClusters.map((cluster) => cluster.cluster_id);
       const chosen = groupSelection ?? new Set<number>();
       const allChosen = visibleIds.every((id) => chosen.has(id));
       // Both limits of one action apply while choosing; the label says how many groups it takes.
-      const plan = planGroupSelection(unknownClusters, chosen, groupSelectionFaces);
+      const plan = planGroupSelection(safeClusters, chosen, groupSelectionFaces);
       return (
         <button
           type="button"
@@ -585,18 +610,50 @@ const ClusterList: React.FC<ClusterListProps> = ({
           // The page applies the same plan to all visible groups, so it can name the limit that stopped it.
           onClick={() => onSelectGroups(visibleIds, !allChosen)}
         >
-          {allChosen
-            ? "Sichtbare abwählen"
-            : selectGroupsLabel(visibleIds.length, plan, chosen.size)}
+          {allChosen ? "Treffer abwählen" : selectGroupsLabel(visibleIds.length, plan, chosen.size)}
         </button>
       );
     })();
 
-  const openFilterAction = mode === "open" && (openFilters || importFilter || searchAction);
-  const filterCount = Number(openSize !== "all") + Number(Boolean(importFiltered));
-  const hasFilterAction = openFilterAction || searchAction;
+  const filterAction =
+    mode === "open"
+      ? openFilters || importFilter || searchAction
+      : mode === "archive" && searchAction;
+  const filterCount =
+    mode === "open" ? Number(openSize !== "all") + Number(Boolean(importFiltered)) : 0;
+  const hasFilterAction = filterAction || searchAction;
+  const archiveCategories = mode === "archive" && (
+    <div
+      className="cluster-nav-overview cluster-nav-overview--archive"
+      role="group"
+      aria-label="Archivkategorien"
+    >
+      {allReviewEntries.map((group) => (
+        <button
+          key={group.group_key}
+          type="button"
+          aria-pressed={openSectionKey === group.group_key}
+          className={`cluster-nav-overview__item${openSectionKey === group.group_key ? " cluster-nav-overview__item--active" : ""}`}
+          onClick={() => {
+            setOpenSectionKey(group.group_key);
+            onSelectReviewGroup(group.group_key);
+          }}
+        >
+          <span>{group.sectionLabel}</span>
+          <span
+            className="cluster-archive-row__count"
+            aria-label={countWithLabel(group.face_count, "Gesicht", "Gesichter")}
+          >
+            {formatCount(group.face_count)}
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+
   return (
     <div className="cluster-nav-shell">
+      {archiveCategories}
       <section className="cluster-nav-search">
         <div
           className={`cluster-nav-search__row${hasFilterAction ? " cluster-nav-search__row--with-action" : ""}`}
@@ -611,14 +668,14 @@ const ClusterList: React.FC<ClusterListProps> = ({
               type="search"
             />
           </label>
-          {openFilterAction ? (
+          {filterAction ? (
             <ReviewActionPopover
               label={filterCount ? `Filter (${filterCount})` : "Filter"}
               keepMounted
             >
               <div className="cluster-queue-filters">
-                {importFilter}
-                {openFilters}
+                {mode === "open" && importFilter}
+                {mode === "open" && openFilters}
                 {searchAction}
               </div>
             </ReviewActionPopover>
@@ -630,50 +687,28 @@ const ClusterList: React.FC<ClusterListProps> = ({
         <div className="cluster-nav-search__meta">
           {mode === "open" && (
             <span>
-              {countWithLabel(unknownClusters.length, "Gruppe", "Gruppen")}
+              {countWithLabel(safeClusters.length, "Gruppe", "Gruppen")}
               {openTotal !== undefined &&
                 openTotal > safeClusters.length &&
                 ` von ${formatCount(openTotal)}`}{" "}
             </span>
           )}
 
-          {selectGroups && (
-            <ReviewActionPopover label="Auswahl">{selectGroups}</ReviewActionPopover>
+          {mode === "open" && onToggleGroupMode && (groupSelecting || safeClusters.length > 0) && (
+            <button
+              type="button"
+              className="secondary-button cluster-group-select-mode"
+              onClick={onToggleGroupMode}
+              aria-pressed={groupSelecting}
+            >
+              {groupSelecting ? "Auswahl beenden" : "Gruppen auswählen"}
+            </button>
           )}
           {mode === "people" && (
             <span>{countWithLabel(personEntries.length, "Person", "Personen")}</span>
           )}
-          {mode === "archive" && (
-            <span>{countWithLabel(visibleReviewGroupCount, "Kategorie", "Kategorien")}</span>
-          )}
         </div>
       </section>
-
-      {mode === "archive" && (
-        <>
-          <p className="cluster-archive-explanation">
-            „Unbekannte Personen“ enthält bewusst aussortierte Gesichter. „Keine Gesichter“ enthält
-            Fehlerkennungen.
-          </p>
-          <section className="cluster-nav-overview cluster-nav-overview--archive">
-            {groupedReviewEntries.map((group) => (
-              <button
-                key={group.group_key}
-                type="button"
-                aria-pressed={openSectionKey === group.group_key}
-                className={`cluster-nav-overview__item${openSectionKey === group.group_key ? " cluster-nav-overview__item--active" : ""}`}
-                onClick={() => {
-                  setOpenSectionKey(group.group_key);
-                  onSelectReviewGroup(group.group_key);
-                }}
-              >
-                <span>{group.sectionLabel}</span>
-                <strong>{countWithLabel(group.face_count, "Gesicht", "Gesichter")}</strong>
-              </button>
-            ))}
-          </section>
-        </>
-      )}
 
       {mode === "people" && (
         <section className="cluster-nav-section cluster-nav-section--detail">
@@ -772,28 +807,44 @@ const ClusterList: React.FC<ClusterListProps> = ({
       )}
 
       {mode === "open" && selectionPanel}
+      {selectGroups}
 
       {mode === "open" && (
         <section className="cluster-nav-section cluster-nav-section--detail">
-          <div className="cluster-nav-section__body cluster-nav-section__body--scroll">
-            {unknownClusters
-              .slice(0, visibleOpenCount)
-              .map((cluster) => renderClusterCard(cluster))}
-            {unknownClusters.length === 0 && (
+          <div
+            className="cluster-nav-section__body cluster-nav-section__body--scroll"
+            ref={openQueue}
+          >
+            {openStart > 0 && (
+              <button
+                className="cluster-nav-load-more"
+                onClick={() => {
+                  openPageDirection.current = "earlier";
+                  setOpenPage(openPageIndex - 1);
+                }}
+                type="button"
+              >
+                Frühere Gesichtsgruppen
+              </button>
+            )}
+            {safeClusters.slice(openStart, openEnd).map(renderClusterCard)}
+            {safeClusters.length === 0 && (
               <div className="cluster-nav-empty-state">
                 {normalizedSearch
                   ? "Keine passenden Gesichtsgruppen."
                   : "Keine offenen Gesichtsgruppen."}
               </div>
             )}
-            {visibleOpenCount < unknownClusters.length && (
+            {openEnd < safeClusters.length && (
               <button
                 className="cluster-nav-load-more"
-                onClick={() => setVisibleOpenCount((count) => count + LIST_BATCH_SIZE)}
+                onClick={() => {
+                  openPageDirection.current = "later";
+                  setOpenPage(openPageIndex + 1);
+                }}
                 type="button"
               >
-                Weitere {Math.min(LIST_BATCH_SIZE, unknownClusters.length - visibleOpenCount)}{" "}
-                Gesichtsgruppen
+                Weitere {Math.min(LIST_BATCH_SIZE, safeClusters.length - openEnd)} Gesichtsgruppen
               </button>
             )}
           </div>
@@ -808,10 +859,6 @@ const ClusterList: React.FC<ClusterListProps> = ({
             className="cluster-nav-section cluster-nav-section--detail"
           >
             <div className="cluster-nav-section__body cluster-nav-section__body--scroll">
-              <div className="cluster-nav-detail-title">
-                <strong>{group.sectionLabel}</strong>
-                {renderCountSummary(group.cluster_count, group.face_count)}
-              </div>
               {archiveError && onRetryArchive && (
                 <div className="review-load-error" role="alert">
                   <p>{archiveError}</p>
@@ -832,34 +879,25 @@ const ClusterList: React.FC<ClusterListProps> = ({
                       <button
                         key={section.key}
                         type="button"
-                        className={`neon-card${isActiveSection ? " neon-card--active" : ""}`}
+                        className="cluster-archive-row"
                         aria-current={isActiveSection ? "true" : undefined}
                         onClick={() => onSelectArchiveSection?.(section.key)}
-                        style={{
-                          width: "100%",
-                          cursor: "pointer",
-                          padding: "10px",
-                          minHeight: "52px",
-                          textAlign: "left",
-                          display: "flex",
-                          justifyContent: "space-between",
-                          alignItems: "center",
-                          gap: 8,
-                        }}
                       >
-                        <span style={{ fontSize: 13, fontWeight: 700, minWidth: 0 }}>
-                          {section.label}
-                        </span>
+                        {section.representativeFaceId !== undefined && (
+                          <img
+                            className="cluster-list-row__portrait"
+                            src={faceCropUrl(section.representativeFaceId)}
+                            alt=""
+                            decoding="async"
+                            loading="lazy"
+                            width={32}
+                            height={32}
+                          />
+                        )}
+                        <span>{section.label}</span>
                         <span
-                          style={{
-                            fontSize: 10,
-                            fontWeight: 700,
-                            color: "var(--on-accent)",
-                            background: "var(--neon-cyan)",
-                            borderRadius: 999,
-                            padding: "2px 8px",
-                            flexShrink: 0,
-                          }}
+                          className="cluster-archive-row__count"
+                          aria-label={countWithLabel(section.faceCount, "Gesicht", "Gesichter")}
                         >
                           {formatCount(section.faceCount)}
                         </span>
@@ -878,12 +916,6 @@ const ClusterList: React.FC<ClusterListProps> = ({
             </div>
           </section>
         ))}
-
-      {normalizedSearch && visibleModeItemCount === 0 && !archiveError && !archiveLoading && (
-        <div className="cluster-nav-empty-state">
-          Keine Treffer für <strong>{searchTerm}</strong>.
-        </div>
-      )}
     </div>
   );
 };

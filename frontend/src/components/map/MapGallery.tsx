@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useModalFocus } from "../../hooks/useModalFocus";
 import {
   fetchImageDetail,
@@ -44,12 +44,33 @@ export default function MapGallery({
   const [pageError, setPageError] = useState("");
   const [detailError, setDetailError] = useState("");
   const [retry, setRetry] = useState(0);
+  const [selecting, setSelecting] = useState(false);
+  const [marked, setMarked] = useState<ReadonlySet<number>>(() => new Set());
   const [detail, setDetail] = useState<{ index: number; image: FaceImage } | null>(null);
   const more = useRef<AbortController | null>(null);
   const gridRef = useRef<HTMLElement>(null);
+  const selectionModeButton = useRef<HTMLButtonElement>(null);
+  const scopeId = useId();
   const statusRef = useRef<HTMLDivElement>(null);
   const openGrid = opening.index === null;
   const photoId = index === null ? undefined : page.items[index]?.id;
+  const toggleMark = (id: number) => {
+    setMarked((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+  const closeGrid = () => {
+    if (selecting) {
+      setSelecting(false);
+      setMarked(new Set());
+      selectionModeButton.current?.focus({ preventScroll: true });
+    } else {
+      onClose();
+    }
+  };
   const closePhoto = () => {
     if (!openGrid) {
       onClose();
@@ -63,7 +84,7 @@ export default function MapGallery({
       gridRef.current?.querySelector<HTMLElement>(`[data-gallery-index="${target}"]`)?.focus();
     });
   };
-  useModalFocus(gridRef, onClose, true, openGrid && index === null);
+  useModalFocus(gridRef, closeGrid, true, openGrid && index === null);
   useModalFocus(statusRef, closePhoto, true, index !== null && !detail);
   useEffect(() => () => more.current?.abort(), []);
 
@@ -177,6 +198,10 @@ export default function MapGallery({
   );
   const error = detailError || (index !== null && index >= page.items.length ? pageError : "");
   const total = page.cursor ? Math.max(page.total, page.items.length + 1) : page.items.length;
+  const actionableSelection: GeoPhotoSelection = selecting
+    ? { image_ids: [...marked] }
+    : opening.selection;
+  const actionable = selecting ? marked.size > 0 : total > 0;
 
   return (
     <>
@@ -190,28 +215,73 @@ export default function MapGallery({
           aria-label="Fotos der Kartenauswahl"
         >
           <header className="gps-selection-gallery__header">
-            <button type="button" className="secondary-button" data-initial-focus onClick={onClose}>
-              Zurück zur Karte
+            <button
+              type="button"
+              className="secondary-button gps-selection-gallery__back"
+              aria-label="Zurück zur Karte"
+              data-initial-focus
+              onClick={onClose}
+            >
+              <span aria-hidden="true">←</span>
+              <span aria-hidden="true" className="gps-selection-gallery__back-label">
+                Zurück zur Karte
+              </span>
             </button>
             <div>
               <h2>{opening.label}</h2>
-              <p>{countWithLabel(total, "Foto", "Fotos")}</p>
+              <p id={scopeId} role="status">
+                {selecting
+                  ? `${countWithLabel(marked.size, "Foto", "Fotos")} ausgewählt`
+                  : countWithLabel(total, "Foto", "Fotos")}
+              </p>
               {!!opening.inferredImageIds?.length && (
                 <p>Fotos ohne gespeicherten Standort sind nach Aufnahmezeit zugeordnet.</p>
               )}
             </div>
-            <div className="gps-selection-gallery__actions">
+            <div
+              className="gps-selection-gallery__actions"
+              role="group"
+              aria-label={
+                selecting ? "Aktionen für ausgewählte Fotos" : "Aktionen für alle Kartentreffer"
+              }
+            >
+              {(onOpenImages || onAddToAlbum) && total > 0 && (
+                <button
+                  type="button"
+                  className="gps-selection-gallery__select"
+                  ref={selectionModeButton}
+                  aria-pressed={selecting}
+                  aria-label={selecting ? "Auswahl beenden" : "Fotos auswählen"}
+                  onClick={() => (selecting ? closeGrid() : setSelecting(true))}
+                >
+                  <span className="gps-selection-gallery__select-full" aria-hidden="true">
+                    {selecting ? "Auswahl beenden" : "Fotos auswählen"}
+                  </span>
+                  <span className="gps-selection-gallery__select-short" aria-hidden="true">
+                    {selecting ? "Abbrechen" : "Auswählen"}
+                  </span>
+                </button>
+              )}
               {onOpenImages && (
-                <button type="button" onClick={() => onOpenImages(opening.selection)}>
-                  In Bilder öffnen
+                <button
+                  type="button"
+                  aria-label="In Bilder öffnen"
+                  aria-describedby={scopeId}
+                  disabled={!actionable}
+                  onClick={() => onOpenImages(actionableSelection)}
+                >
+                  In Bilder
                 </button>
               )}
               {onAddToAlbum && total > 0 && (
                 <button
                   type="button"
-                  onClick={(event) => onAddToAlbum(event.currentTarget, opening.selection)}
+                  aria-label="Zum Album hinzufügen"
+                  aria-describedby={scopeId}
+                  disabled={!actionable}
+                  onClick={(event) => onAddToAlbum(event.currentTarget, actionableSelection)}
                 >
-                  Zum Album hinzufügen
+                  Ins Album
                 </button>
               )}
             </div>
@@ -229,13 +299,20 @@ export default function MapGallery({
                       : undefined
                   }
                   onOpen={() => openPhoto(position)}
+                  selection={
+                    selecting
+                      ? { checked: marked.has(image.id), toggle: () => toggleMark(image.id) }
+                      : undefined
+                  }
                 />
               ))}
             </div>
-            <p className="gps-page__loaded-count" role="status">
-              {page.items.length.toLocaleString("de-DE")} von {total.toLocaleString("de-DE")} Fotos
-              geladen
-            </p>
+            {page.cursor && (
+              <p className="gps-page__loaded-count" role="status">
+                {page.items.length.toLocaleString("de-DE")} von {total.toLocaleString("de-DE")}{" "}
+                Fotos geladen
+              </p>
+            )}
             {pageError && (
               <p className="gps-page__error" role="alert">
                 {pageError}

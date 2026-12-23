@@ -234,6 +234,7 @@ const ActivityTaskRow: FC<{
               onClick={onResume}
               aria-label={`${task.title} ${resumeLabel.toLocaleLowerCase("de-DE")}`}
             >
+              <TaskActionIcon name="resume" />
               {resumeLabel}
             </button>
           )}
@@ -247,6 +248,7 @@ const ActivityTaskRow: FC<{
                 onClick={pause}
                 aria-label={`${task.title} pausieren`}
               >
+                <TaskActionIcon name="pause" />
                 Pausieren
               </button>
             )}
@@ -259,6 +261,7 @@ const ActivityTaskRow: FC<{
                 aria-label={`${task.title} ${systemTask ? "anhalten" : "abbrechen"}`}
                 title={systemTask ? "Hält diese Aufgabe der Hintergrundpflege an" : undefined}
               >
+                <TaskActionIcon name="cancel" />
                 {systemTask ? "Anhalten" : "Abbrechen"}
               </button>
             )}

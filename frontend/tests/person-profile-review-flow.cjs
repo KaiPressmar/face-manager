@@ -29,7 +29,8 @@ const profilePath = (person) => `${reviewRoot}/${person.id}`;
 const suggestionsPath = (person) => `${profilePath(person)}/vorschlaege`;
 const proposalPath = (person, clusterId = person.clusterId) =>
   `${suggestionsPath(person)}/gruppe/${clusterId}`;
-const casePath = (person) => `${profilePath(person)}/zuordnungen/hinweis/${person.caseId}`;
+const findingsPath = (person) => `${profilePath(person)}/zuordnungen`;
+const casePath = (person) => `${findingsPath(person)}/hinweis/${person.caseId}`;
 
 const proposal = (person) => ({
   cluster_id: person.clusterId,
@@ -148,18 +149,26 @@ module.exports = async function personProfileReviewFlow(browser, errors, newPage
     const navigation = page.getByRole("navigation", { name: "Bereiche der Person" });
     const photos = navigation.getByRole("link", { name: "Fotos", exact: true });
     const corrections = navigation.getByRole("link", {
-      name: "Gesichter korrigieren",
+      name: "Zuordnungen prüfen",
       exact: true,
     });
-    const suggestions = navigation.getByRole("link", { name: "Vorschläge", exact: true });
-    const positive = page.getByRole("region", { name: "Passende Gesichter", exact: true });
-    const negative = page.getByRole("region", { name: "Mögliche Fehler", exact: true });
-    const card = (region, destination) => region.locator(`a[href="${destination}"]`);
+    const chooseReviewTool = async (name) => {
+      await navigation
+        .getByRole("button", { name: "Weitere Prüfungen", exact: true })
+        .press("Enter");
+      await navigation
+        .getByRole("group", { name: "Weitere Prüfungen" })
+        .getByRole("button", { name, exact: true })
+        .press("Enter");
+    };
+    const proposalRow = (person) =>
+      page.locator("[data-proposal-open]").filter({ hasText: person.name.split(" ")[0] });
+    const findingRow = (person) => page.locator(`[data-case-id="${person.caseId}"]`);
     const proposalDetail = page.getByRole("region", { name: "Gruppe prüfen", exact: true });
 
     await page.goto(`${webBase}/${profilePath(anna)}`);
-    await card(positive, proposalPath(anna)).waitFor();
-    await card(negative, casePath(anna)).waitFor();
+    await photos.waitFor();
+    assert.equal(await photos.getAttribute("aria-current"), "page");
     assert.ok(
       await navigation.evaluate((nav) => nav.scrollWidth <= nav.clientWidth + 1),
       "Person navigation overflowed at 390 px",
@@ -173,55 +182,31 @@ module.exports = async function personProfileReviewFlow(browser, errors, newPage
       widths: [320, 390],
       context: "Person profile",
     });
-    assert.equal(await suggestions.getAttribute("href"), suggestionsPath(anna));
-    assert.equal(await photos.getAttribute("aria-current"), "page");
-    assert.equal(await card(positive, proposalPath(ben)).count(), 0);
-    assert.equal(await card(negative, casePath(ben)).count(), 0);
-    assert.ok(suggestionReads.some(({ personId, limit }) => personId === anna.id && limit === "3"));
-    assert.ok(
-      assignmentReads.some(
-        ({ personId, includeArchive }) => personId === anna.id && includeArchive === "false",
-      ),
-    );
-
-    await page.setViewportSize({ width: 320, height: 568 });
-    const reveal = page.getByText("Vorschläge und mögliche Fehler", { exact: true });
-    await reveal.waitFor();
-    await card(positive, proposalPath(anna)).waitFor({ state: "hidden" });
-    await reveal.click();
-    await card(positive, proposalPath(anna)).waitFor();
-    // Each card explains its title with „?“; the explanation stays inside a 320 px window (#321).
-    const fitHint = page
-      .getByRole("region", { name: "Passt das Gesicht?", exact: true })
-      .getByRole("button", { name: "Was bedeutet „Passt das Gesicht?“?" });
-    await fitHint.click();
-    const fitText = page.locator(`[id="${await fitHint.getAttribute("aria-controls")}"]`);
-    await fitText.getByText(/am wenigsten zu ihren übrigen Gesichtern passen/).waitFor();
-    const fitBox = await fitText.boundingBox();
-    assert.ok(
-      fitBox && fitBox.x >= 0 && fitBox.x + fitBox.width <= 320,
-      "The card explanation leaves a 320 px window",
-    );
-    await fitHint.press("Escape");
-    await fitText.waitFor({ state: "hidden" });
-    await page.setViewportSize({ width: 390, height: 844 });
+    assert.equal(await proposalRow(anna).count(), 0);
+    assert.equal(await findingRow(anna).count(), 0);
 
     const correctionPath = `${profilePath(anna)}/korrigieren`;
     await corrections.press("Enter");
     await page.waitForURL(`${webBase}/${correctionPath}`);
-    await card(positive, proposalPath(anna)).waitFor();
-    await card(negative, casePath(anna)).press("Enter");
-    await page.waitForURL(`${webBase}/${casePath(anna)}`);
-    await page.getByRole("heading", { name: /^Ungewöhnliche Gesichtsgruppe · Anna/ }).waitFor();
-    await page.goBack();
-    await page.waitForURL(`${webBase}/${correctionPath}`);
-    await card(negative, casePath(anna)).waitFor();
     assert.equal(await corrections.getAttribute("aria-current"), "page");
+    await chooseReviewTool("Mögliche Fehler");
+    await page.waitForURL(`${webBase}/${findingsPath(anna)}`);
+    await findingRow(anna).press("Enter");
+    await page.getByRole("heading", { name: /^Passt dieses Gesicht zur Person\?/ }).waitFor();
+    await page.getByRole("button", { name: /Zu den Hinweisen/ }).press("Enter");
+    await findingRow(anna).and(page.locator(":focus")).waitFor();
+    assert.equal(await findingRow(ben).count(), 0);
+    assert.equal(await corrections.getAttribute("aria-current"), "true");
 
-    await card(positive, proposalPath(anna)).click();
+    await chooseReviewTool("Passende Gesichter");
+    await page.waitForURL(`${webBase}/${suggestionsPath(anna)}`);
+    assert.equal(await proposalRow(ben).count(), 0);
+    await proposalRow(anna).click();
     await page.waitForURL(`${webBase}/${proposalPath(anna)}`);
-    await proposalDetail.getByRole("heading", { name: /^Zuordnung zu Anna/ }).waitFor();
-    assert.equal(await suggestions.getAttribute("aria-current"), "page");
+    await proposalDetail
+      .getByRole("heading", { name: /^Gehören diese Gesichter zu „Anna/ })
+      .waitFor();
+    assert.equal(await corrections.getAttribute("aria-current"), "true");
     await proposalDetail
       .getByRole("button", { name: "1 ausgewähltes Gesicht zuordnen", exact: true })
       .click();
@@ -250,19 +235,18 @@ module.exports = async function personProfileReviewFlow(browser, errors, newPage
       "Another person’s proposal was opened using the wrong profile",
     );
     assert.equal(writes.length, 1);
-    assert.equal(await suggestions.getAttribute("href"), suggestionsPath(anna));
-
-    await page.goto(`${webBase}/${profilePath(ben)}`);
-    await card(positive, proposalPath(ben)).waitFor();
-    await card(negative, casePath(ben)).waitFor();
-    assert.equal(await card(positive, proposalPath(anna)).count(), 0);
-    assert.equal(await card(negative, casePath(anna)).count(), 0);
-    assert.ok(suggestionReads.some(({ personId, limit }) => personId === ben.id && limit === "3"));
-    assert.ok(
-      assignmentReads.some(
-        ({ personId, includeArchive }) => personId === ben.id && includeArchive === "false",
-      ),
-    );
+    await page.goto(`${webBase}/${suggestionsPath(ben)}`);
+    await proposalRow(ben).waitFor();
+    assert.equal(await proposalRow(anna).count(), 0);
+    await page.goto(`${webBase}/${findingsPath(ben)}`);
+    await findingRow(ben).waitFor();
+    assert.equal(await findingRow(anna).count(), 0);
+    assert.ok(suggestionReads.some(({ personId }) => personId === anna.id));
+    assert.ok(suggestionReads.some(({ personId }) => personId === ben.id));
+    assert.ok(assignmentReads.some(({ personId }) => personId === anna.id));
+    assert.ok(assignmentReads.some(({ personId }) => personId === ben.id));
+    await page.goto(`${webBase}/${casePath(ben)}`);
+    await page.getByRole("heading", { name: /^Passt dieses Gesicht zur Person\?/ }).waitFor();
     console.log(
       "PASS profile review: both scoped sections, exact links, Back, confirmation and foreign proposal guard",
     );
@@ -404,7 +388,7 @@ async function guessedCore(browser, errors, newPage, webBase) {
       .filter({ hasText: "Die Reihenfolge wird noch berechnet …" })
       .waitFor();
     // The flagged groups are published with the proposals and show at once.
-    await view.getByText("Gruppen, die nicht zu Dora passen").waitFor();
+    await view.getByRole("heading", { name: "Auffällige Gruppen", exact: true }).waitFor();
     const hint = view
       .getByRole("note")
       .filter({ hasText: "Für Dora ist noch kein Gesicht als Referenz bestätigt." });
@@ -433,6 +417,46 @@ async function guessedCore(browser, errors, newPage, webBase) {
     const shortcuts = view.getByRole("button", { name: "Tastenkürzel", exact: true });
     await shortcuts.scrollIntoViewIfNeeded();
     const galleryGrid = view.getByRole("list", { name: "Gesichter, unsicherste zuerst" });
+    const firstCandidate = galleryGrid.getByRole("checkbox", {
+      name: "Gesicht 9600 auswählen",
+    });
+    assert.equal(
+      await galleryGrid.getByRole("button", { name: "Kein Gesicht", exact: true }).count(),
+      0,
+    );
+    await firstCandidate.check();
+    const selectedTools = view.getByRole("toolbar", { name: "Auswahl und Sammelaktionen" });
+    await selectedTools.getByRole("status").filter({ hasText: "1 Gesicht ausgewählt" }).waitFor();
+    await selectedTools
+      .getByRole("button", { name: "Weitere Aktionen für die Auswahl" })
+      .press("Enter");
+    await selectedTools.getByRole("button", { name: "Kein Gesicht", exact: true }).waitFor();
+    await page.keyboard.press("Escape");
+    await selectedTools.getByRole("button", { name: "Auswahl aufheben", exact: true }).click();
+    assert.equal(await firstCandidate.isChecked(), false);
+    const inspectGroup = view
+      .getByRole("button", { name: "Gesichter ansehen", exact: true })
+      .first();
+    await inspectGroup.press("Enter");
+    const groupDialog = view.getByRole("dialog", { name: "Gesichter der Gruppe prüfen" });
+    await groupDialog.waitFor();
+    await page.keyboard.press("Escape");
+    await inspectGroup.and(page.locator(":focus")).waitFor();
+    const multiSelect = selectedTools.getByRole("button", { name: "Mehrfachauswahl" });
+    await multiSelect.focus();
+    const beforeMultiSelect = await galleryGrid.boundingBox();
+    await multiSelect.press("Enter");
+    await selectedTools
+      .getByRole("button", { name: "Automatisch zugeordnete auswählen" })
+      .waitFor();
+    assert.deepEqual(
+      await galleryGrid.boundingBox(),
+      beforeMultiSelect,
+      "Selection tools moved the face grid",
+    );
+    await page.keyboard.press("Escape");
+    await multiSelect.and(page.locator(":focus")).waitFor();
+    await shortcuts.focus();
     const beforeShortcuts = await galleryGrid.boundingBox();
     await shortcuts.press("Enter");
     const shortcutsDialog = view.getByRole("dialog", { name: "Tastenkürzel", exact: true });
@@ -492,7 +516,7 @@ async function guessedCore(browser, errors, newPage, webBase) {
 
 const GROUP_SIZE_HINT = "Diese Gruppe ist größer als der Rest – prüfe, welche Seite richtig ist.";
 
-/** Boxes that wait for background work explain themselves after two seconds and keep the earlier result. */
+/** Review routes distinguish a pending check from an empty result and retain earlier suggestions. */
 async function waitingBoxes(browser, errors, newPage, webBase) {
   const page = await newPage(browser, 1024, 800, errors);
   const [anna, ben] = people;
@@ -544,40 +568,36 @@ async function waitingBoxes(browser, errors, newPage, webBase) {
     await page.route(/\/api\/faces\/\d+\/crop\?/, (route) =>
       route.fulfill({ contentType: "image/svg+xml", body: portrait }),
     );
-    const explanation =
-      /Die Prüfung läuft noch im Hintergrund und kann bei großen Bibliotheken einige Minuten dauern\./;
-    const findings = page.getByRole("region", { name: "Mögliche Fehler", exact: true });
-    const positive = page.getByRole("region", { name: "Passende Gesichter", exact: true });
+    await page.goto(`${webBase}/${findingsPath(ben)}`);
+    const findings = page.locator(".assignment-review");
+    await findings.getByText("Sobald Hinweise gefunden werden, erscheinen sie hier.").waitFor();
+    assert.equal(
+      await findings.getByText("Für diese Auswahl gibt es derzeit nichts zu prüfen.").count(),
+      0,
+      "A pending review was presented as an empty result",
+    );
 
-    await page.goto(`${webBase}/${profilePath(ben)}`);
-    // Short waits stay quiet: the plain note is no status, the explanation comes after two seconds as one.
-    await findings.getByText("Hinweise werden aktualisiert …").waitFor();
-    assert.equal(await findings.getByRole("status").count(), 0, "A short wait was announced");
-    await findings.getByRole("status").filter({ hasText: explanation }).waitFor({ timeout: 6000 });
-    assert.equal(await findings.getByText("Hinweise werden aktualisiert …").count(), 0);
-
-    // An earlier result stays visible; only a note says it is being updated.
-    await page.goto(`${webBase}/${profilePath(anna)}`);
-    const earlier = positive.locator(`a[href="${proposalPath(anna)}"]`);
+    await page.goto(`${webBase}/${suggestionsPath(anna)}`);
+    const earlier = page.locator("[data-proposal-open]").first();
     await earlier.waitFor();
-    await positive
+    await page
       .getByRole("status")
-      .filter({ hasText: "Wird im Hintergrund aktualisiert." })
+      .filter({
+        hasText: "Vorschläge werden aktualisiert. Vorhandene Vorschläge kannst du weiter prüfen.",
+      })
       .waitFor({ timeout: 6000 });
     assert.equal(
       await earlier.isVisible(),
       true,
       "The earlier suggestion disappeared while the check ran",
     );
-    console.log(
-      "PASS profile review: waiting boxes explain themselves after two seconds and keep the earlier result",
-    );
+    console.log("PASS profile review: pending checks remain distinct and keep earlier suggestions");
   } finally {
     await page.close();
   }
 }
 
-/** Faces declined with „Nicht diese Person“ are listed in the profile and can be proposed again. */
+/** Declined faces can be proposed again from a person's suggestions. */
 async function declinedProposals(browser, errors, newPage, webBase) {
   const page = await newPage(browser, 1024, 800, errors);
   const [anna] = people;
@@ -620,20 +640,15 @@ async function declinedProposals(browser, errors, newPage, webBase) {
       declined = declined.filter((item) => !body.face_ids.includes(item.face_id));
       return route.fulfill({ json: { status: "ok", restored_count: body.face_ids.length } });
     });
-    await page.goto(`${webBase}/${profilePath(anna)}`);
+    await page.goto(`${webBase}/${profilePath(anna)}/vorschlaege`);
     const box = page.locator(".person-dismissals");
     const summary = box.getByText("Abgelehnte Vorschläge (2)", { exact: true });
     await summary.click();
-    await box.getByText(/Das gilt dauerhaft und steht nicht im Änderungsverlauf/).waitFor();
+    await box.getByText(/Hier kannst du die Entscheidung aufheben/).waitFor();
     await box.getByRole("button", { name: "Gesicht 1 wieder vorschlagen", exact: true }).click();
     await box
       .getByRole("status")
-      .filter({ hasText: "1 Gesicht wird „Anna“ wieder vorgeschlagen" })
-      .or(
-        box
-          .getByRole("status")
-          .filter({ hasText: "1 Gesicht wird „Anna Beispiel“ wieder vorgeschlagen" }),
-      )
+      .filter({ hasText: /1 Gesicht wird .* wieder vorgeschlagen/ })
       .waitFor();
     assert.deepEqual(restores, [{ person_id: anna.id, face_ids: [9101] }]);
     await box.getByText("Abgelehnte Vorschläge (1)", { exact: true }).waitFor();

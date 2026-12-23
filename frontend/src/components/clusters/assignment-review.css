@@ -2,7 +2,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
-  gap: 14px;
+  gap: 10px;
   min-inline-size: 0;
 }
 
@@ -36,7 +36,7 @@
 }
 
 .assignment-review__heading,
-.assignment-review__filters {
+.assignment-review__controls {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -57,12 +57,11 @@
   margin: 0;
 }
 
-.assignment-review__filters:empty {
+.assignment-review__controls:empty {
   display: none;
 }
 
 .assignment-review__actions,
-.assignment-review__tabs,
 .assignment-review__scope {
   display: flex;
   flex-wrap: wrap;
@@ -76,24 +75,9 @@
   color: var(--text-muted);
 }
 
-.assignment-review__tabs {
-  padding-block: 2px 9px;
-  border-block-end: 1px solid var(--border);
-}
-
-.assignment-review
-  :is(.assignment-review__tabs button, .assignment-review__mode)[aria-pressed="true"]:not(
-    :disabled
-  ) {
-  border-block-end-color: var(--theme-action);
-  background: var(--theme-selected);
-  color: var(--theme-selected-text);
-}
-
-.assignment-review__tabs button span {
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-  margin-inline-start: 4px;
+.assignment-review__controls .review-person-filters__field {
+  flex: 1 1 14rem;
+  max-inline-size: 24rem;
 }
 
 .assignment-review__cases,
@@ -132,9 +116,35 @@
   border-block-start: 1px solid var(--theme-border);
 }
 
+@supports (grid-template-rows: subgrid) {
+  .assignment-review__neutral-comparison .assignment-review__comparison-group {
+    grid-row: span 3;
+    grid-template-rows: subgrid;
+  }
+}
+
+.assignment-review__comparison-count {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: start;
+  gap: 2px 6px;
+  color: var(--text-muted);
+  font-size: var(--font-control);
+}
+
+.assignment-review__comparison-count span {
+  white-space: nowrap;
+}
+
+.assignment-review__comparison-count span + span::before {
+  margin-inline-end: 6px;
+  content: "·";
+}
+
 .assignment-review__comparison-crops {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(clamp(48px, 7vw, 82px), 100%), 1fr));
+  align-content: start;
   gap: 6px;
   margin: 0;
   padding: 0;
@@ -240,8 +250,7 @@
 }
 
 .assignment-review__archive-mark,
-.assignment-review__face-choice,
-.assignment-review__weak-pair-filter {
+.assignment-review__face-choice {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -250,22 +259,9 @@
   overflow-wrap: anywhere;
 }
 
-.assignment-review
-  :is(
-    .assignment-review__archive-mark,
-    .assignment-review__face-choice,
-    .assignment-review__weak-pair-filter
-  )
-  input {
+.assignment-review :is(.assignment-review__archive-mark, .assignment-review__face-choice) input {
   accent-color: var(--accent);
   flex-shrink: 0;
-}
-
-.assignment-review__weak-pair-filter {
-  justify-self: start;
-  padding-inline: 8px;
-  font-size: var(--font-control);
-  font-weight: 650;
 }
 
 .assignment-review__detail,
@@ -292,7 +288,7 @@
   gap: 8px;
 }
 
-.assignment-review[data-case-open] .assignment-review__heading h1 {
+.assignment-review[data-case-open] .assignment-review__title {
   position: absolute;
   inline-size: 1px;
   block-size: 1px;
@@ -322,8 +318,15 @@
   margin: 0;
 }
 
+.assignment-review__feedback > [role="status"] {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+}
+
 .assignment-review__back {
-  justify-self: start;
+  margin-inline-end: auto;
 }
 
 .assignment-review__faces {
@@ -431,30 +434,15 @@
     gap: 10px;
   }
 
-  .assignment-review__heading > h1 {
+  .assignment-review__heading h1 {
     font-size: 1.55rem;
   }
 
-  .assignment-review__tabs {
+  .assignment-review__comparison-actions {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px;
-  }
-
-  .assignment-review__tabs button {
-    min-inline-size: 0;
-    padding-inline: 5px;
-  }
-
-  .assignment-review__filters:has(.assignment-review__mode + .assignment-review__weak-pair-filter) {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .assignment-review__filters :is(.assignment-review__mode, .assignment-review__weak-pair-filter) {
-    min-inline-size: 0;
-    padding-inline: 5px;
-    white-space: normal;
+    align-items: stretch;
+    gap: 4px;
   }
 }
 

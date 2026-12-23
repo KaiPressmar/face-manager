@@ -44,6 +44,7 @@ interface Props {
   disabled?: boolean;
   describedBy?: string;
   initialFocus?: boolean;
+  closeOnBlur?: boolean;
   maxOptions?: number;
   onChange: (value: string) => void;
   onSelect: (person: PersonOption) => void;
@@ -58,6 +59,7 @@ export default function PersonCombobox({
   disabled,
   describedBy,
   initialFocus,
+  closeOnBlur = true,
   maxOptions,
   onChange,
   onSelect,
@@ -106,7 +108,7 @@ export default function PersonCombobox({
     <div
       className="cluster-person-combobox"
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) closeOptions();
+        if (closeOnBlur && !event.currentTarget.contains(event.relatedTarget)) closeOptions();
       }}
     >
       <input

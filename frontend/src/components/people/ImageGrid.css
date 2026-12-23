@@ -85,6 +85,10 @@
   box-shadow: none;
 }
 
+.app-shell--photos .filter-bar.filter-bar--photos[hidden] {
+  display: none;
+}
+
 .filter-bar--photos .filter-bar__photo-search .filter-bar__search {
   background: var(--theme-panel);
 }
@@ -196,10 +200,6 @@
   gap: var(--toolbar-gap);
 }
 
-.filter-bar__browse-actions[hidden] {
-  display: none;
-}
-
 .app-shell--photos .photo-selection-toolbar {
   position: sticky;
   inset-block-start: 0;
@@ -217,10 +217,30 @@
 }
 
 .photo-selection-toolbar__count {
-  padding-inline: 4px;
   font-size: 0.875rem;
   font-weight: 650;
   font-variant-numeric: tabular-nums;
+}
+
+.photo-selection-toolbar__context {
+  display: grid;
+  min-inline-size: 0;
+  gap: 2px;
+  padding-inline: 4px;
+}
+
+.photo-selection-toolbar__scope {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--font-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (min-width: 661px) {
+  .photo-selection-toolbar__context {
+    max-inline-size: min(28ch, 28%);
+  }
 }
 
 .photo-selection-toolbar__actions {
@@ -262,6 +282,26 @@
   .photo-selection-toolbar__actions {
     grid-column: 1 / -1;
     grid-row: 2;
+  }
+
+  .photo-selection-toolbar__context {
+    display: contents;
+  }
+
+  .photo-selection-toolbar__count {
+    padding-inline: 4px;
+  }
+
+  .photo-selection-toolbar__scope {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    padding-inline: 4px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .photo-selection-toolbar:has(.photo-selection-toolbar__scope) .photo-selection-toolbar__actions {
+    grid-row: 3;
   }
 }
 
@@ -549,16 +589,10 @@
 
 :root[data-workspace-tight]
   .app-shell--photos
-  .filter-bar.filter-bar--photos:not(.filter-bar--selecting):has(.library-active-filters) {
+  .filter-bar.filter-bar--photos:has(.library-active-filters) {
   grid-template-areas:
     "search toggle"
     "actions actions"
-    "matching matching";
-}
-
-:root[data-workspace-tight] .app-shell--photos .filter-bar.filter-bar--selecting {
-  grid-template-areas:
-    "search toggle"
     "matching matching";
 }
 
@@ -592,7 +626,7 @@
 }
 
 :root[data-workspace-tight]
-  .filter-bar--photos:not(.filter-bar--selecting):not(:has(.library-active-filters))
+  .filter-bar--photos:not(:has(.library-active-filters))
   .filter-bar__matching {
   justify-self: end;
   max-inline-size: min(7rem, 27vw);
@@ -847,12 +881,13 @@
   }
 }
 
-/* Status line under the filter bar: present before its first message so it is announced, and no jump when it fills. */
-.photo-status-slot:empty:not(.photo-status-slot--reserved) {
-  display: none;
-}
-.photo-status-slot--reserved {
-  min-block-size: 2.5rem;
+/* Keep the empty live region accessible without a blank row above the photos. */
+.photo-status-slot:empty {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 .photo-status-slot .image-grid-status {
   display: flex;
@@ -889,6 +924,29 @@
 
 .photo-selection-more__panel[hidden] {
   display: none;
+}
+
+:is(.photo-selection-more__panel, .photo-library-search__modes-panel)[data-floating-placement] {
+  position: fixed;
+  inset: auto;
+  left: var(--floating-left);
+  max-block-size: var(--floating-limit);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+:is(
+  .photo-selection-more__panel,
+  .photo-library-search__modes-panel
+)[data-floating-placement="below"] {
+  top: var(--floating-edge);
+}
+
+:is(
+  .photo-selection-more__panel,
+  .photo-library-search__modes-panel
+)[data-floating-placement="above"] {
+  bottom: var(--floating-edge);
 }
 
 .app-shell--photos .photo-selection-toolbar .photo-selection-more__panel .secondary-button {

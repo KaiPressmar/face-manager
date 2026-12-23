@@ -3,6 +3,7 @@ import React, { useCallback, useMemo } from "react";
 import type { ClusterFace } from "../../utils/api";
 import { countWithLabel, formatCount } from "../../utils/germanFormatting";
 import ClusterFacesGrid from "./ClusterFacesGrid";
+import { groupTitle } from "./openGroupFilters";
 
 /** Callbacks of a card. They must keep their identity, or every card re-renders on each change. */
 export interface GroupSectionActions {
@@ -11,7 +12,6 @@ export interface GroupSectionActions {
   markFaces: (faceIds: number[], selected: boolean) => void;
   reloadFaces: (clusterId: number) => void;
   toggleFace: (faceId: number) => void;
-  archiveFace: (face: ClusterFace) => void;
   openImage: (
     face: ClusterFace,
     groupFaces: ClusterFace[],
@@ -33,13 +33,12 @@ export interface GroupSectionCardProps {
   isActive: boolean;
   /** Faces of this group that are checked; the array only changes when this group's marks change. */
   checkedFaceIds: number[];
+  selecting: boolean;
   /** Faces of an import that count as new; set only while one import is reviewed. */
   newFaceIds: ReadonlySet<number> | undefined;
   newCount: number;
   loadError: string | undefined;
   faceLoading: boolean;
-  canArchiveFace: boolean;
-  archiveBusy: boolean;
   suppressRepeatedHeader: boolean;
   actions: GroupSectionActions;
 }
@@ -54,12 +53,11 @@ function GroupSectionCardView({
   placementPending,
   isActive,
   checkedFaceIds,
+  selecting,
   newFaceIds,
   newCount,
   loadError,
   faceLoading,
-  canArchiveFace,
-  archiveBusy,
   suppressRepeatedHeader,
   actions,
 }: GroupSectionCardProps) {
@@ -79,14 +77,18 @@ function GroupSectionCardView({
       actions.openImage(face, groupFaces, label, opener),
     [actions, label],
   );
+  const metadata = [
+    label !== groupTitle({ face_count: faceCount }) &&
+      countWithLabel(faceCount, "Gesicht", "Gesichter"),
+    newCount > 0 && `${formatCount(newCount)} neu`,
+    placementPending && "Wird einsortiert …",
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const sectionTitle = (
     <>
       <strong>{label}</strong>
-      <span>
-        {countWithLabel(faceCount, "Gesicht", "Gesichter")}
-        {newCount > 0 && ` · ${formatCount(newCount)} neu`}
-        {placementPending && " · Wird einsortiert …"}
-      </span>
+      {metadata && <span>{metadata}</span>}
     </>
   );
   return (
@@ -114,14 +116,20 @@ function GroupSectionCardView({
               {sectionTitle}
             </button>
           )}
-          <button
-            className="cluster-selection-status__link"
-            type="button"
-            disabled={!loaded || sectionFaceIds.length === 0}
-            onClick={() => actions.markFaces(sectionFaceIds, !allMarked)}
-          >
-            {allMarked ? "Markierung entfernen" : newFaceIds ? "Neue auswählen" : "Alle auswählen"}
-          </button>
+          {selecting && (
+            <button
+              className="cluster-selection-status__link"
+              type="button"
+              disabled={!loaded || sectionFaceIds.length === 0}
+              onClick={() => actions.markFaces(sectionFaceIds, !allMarked)}
+            >
+              {allMarked
+                ? "Markierung entfernen"
+                : newFaceIds
+                  ? "Neue auswählen"
+                  : "Alle auswählen"}
+            </button>
+          )}
         </header>
       )}
       {clusterId !== null && loadError && (
@@ -149,10 +157,9 @@ function GroupSectionCardView({
           reservedCount={faceCount}
           loaded={loaded}
           selectedFaceIds={checkedFaceIds}
+          selecting={selecting}
           onToggleFace={actions.toggleFace}
           onOpenImage={openImage}
-          onArchiveFace={canArchiveFace ? actions.archiveFace : undefined}
-          archiveBusy={archiveBusy}
         />
       )}
     </section>

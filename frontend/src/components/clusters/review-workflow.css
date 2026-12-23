@@ -102,6 +102,13 @@
   display: none;
 }
 
+.review-person-filters.review-queue__filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  max-inline-size: none;
+}
+
 .review-queue__items {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -547,34 +554,6 @@
   max-width: 100%;
   white-space: normal;
   overflow-wrap: anywhere;
-}
-
-.review-action-popover {
-  position: relative;
-}
-
-.review-action-popover__panel {
-  position: absolute;
-  z-index: 20;
-  inset: auto 0 calc(100% + 6px) auto;
-  display: grid;
-  gap: 5px;
-  min-inline-size: 13rem;
-  padding: 6px;
-  border: 1px solid var(--theme-border);
-  border-radius: var(--radius-md);
-  background: var(--theme-overlay);
-  box-shadow: var(--shadow-card);
-}
-
-.review-action-popover__panel button {
-  inline-size: 100%;
-  justify-content: flex-start;
-  text-align: start;
-}
-
-.review-action-popover__panel[hidden] {
-  display: none;
 }
 
 @media (min-width: 800px) {

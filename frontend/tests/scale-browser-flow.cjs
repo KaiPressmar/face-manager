@@ -58,7 +58,6 @@ const BUDGETS = {
 const OPEN_ROW_CHECK = ".cluster-open-row__check input[type=checkbox]";
 const CARD_SELECTORS = [
   ".cluster-group-card",
-  OPEN_ROW_CHECK,
   ".cluster-person-browser__cluster-card",
   ".review-queue-row__control",
   ".person-batch-group__toggle",
@@ -356,7 +355,7 @@ async function runViewport(browser, width, height) {
   // ---- views ----
   await step("ohne-namen", async () => {
     await page.goto(`${webBase}/#/gesichter-pruefen/ohne-namen`);
-    await waitPresent(active(OPEN_ROW_CHECK));
+    await waitPresent(active(".cluster-open-row button"));
     if (width > 480) await waitPresent(active(".cluster-detail-topbar"));
     // Hidden views keep no image rows: outside the open group only the list's portraits may load (#317).
     const images = await page.evaluate(
@@ -390,7 +389,7 @@ async function runViewport(browser, width, height) {
   const revisitFrom = netLog.length;
   await step("ohne-namen-erneut", async () => {
     await page.goto(`${webBase}/#/gesichter-pruefen/ohne-namen`);
-    await waitPresent(active(OPEN_ROW_CHECK));
+    await waitPresent(active(".cluster-open-row button"));
   });
   await settleNetwork();
   const revisit = netLog.slice(revisitFrom).filter((entry) => isCrop(entry) && fromServer(entry));
@@ -415,7 +414,7 @@ async function runViewport(browser, width, height) {
           document
             .elementFromPoint(x, y)
             ?.closest(".face-grid-tile")
-            ?.querySelector("input")
+            ?.querySelector(".face-grid-tile__open")
             ?.getAttribute("aria-label"),
         point,
       );
@@ -447,11 +446,11 @@ async function runViewport(browser, width, height) {
   }
   await step("vorschlaege-pro-person", async () => {
     await tab(/^Vorschläge/).click();
-    await page.getByRole("button", { name: /^Pro Person/ }).click();
+    await page.getByRole("button", { name: "Sammelprüfung nach Person", exact: true }).click();
     await waitPresent(active(".person-batch-face__toggle"));
   });
   await step("vorschlaege-einzelne-gruppen", async () => {
-    await page.getByRole("button", { name: /^Einzelne Gruppen/ }).click();
+    await page.getByRole("button", { name: "Zur Vorschlagsliste", exact: true }).click();
     await waitPresent(active(".review-queue-row__control"));
   });
   await step("personenverzeichnis", async () => {
@@ -477,18 +476,21 @@ async function runViewport(browser, width, height) {
     },
   );
   await step("person-auffaelligste-zuerst", async () => {
-    await page.getByRole("link", { name: "Unsicherste zuerst" }).first().click();
+    const nav = page.getByRole("navigation", { name: "Bereiche der Person" });
+    await nav.getByRole("link", { name: "Zuordnungen prüfen" }).click();
+    await nav.getByRole("button", { name: "Weitere Prüfungen" }).click();
+    await nav.getByRole("button", { name: "Auffällige Gesichter" }).click();
     await waitPresent(active(".person-outliers__photo"));
   });
   await step("person-gesichter-korrigieren", async () => {
-    await page.getByRole("link", { name: "Gesichter korrigieren" }).first().click();
-    await waitPresent(active("button").filter({ hasText: "Alle auswählen" }));
+    await page.getByRole("link", { name: "Zuordnungen prüfen" }).click();
+    await waitPresent(active(".face-grid-tile__open"));
   });
   await step("aussortiert", async () => {
     await page.goto(`${webBase}/#/gesichter-pruefen`);
     await tab(/^Aussortiert/).click();
     await active("")
-      .getByText(/Unbekannte Personen|Keine Gesichter/)
+      .getByText(/Unbekannte Personen|Fehlerkennungen/)
       .first()
       .waitFor({ state: "visible" });
   });
@@ -517,10 +519,13 @@ async function runViewport(browser, width, height) {
   const selectedGroups = () => active("").getByRole("region", { name: "Ausgewählte Gruppen" });
   const gotoOpen = async () => {
     await page.goto(`${webBase}/#/gesichter-pruefen/ohne-namen`);
+    await page.getByRole("button", { name: "Gruppen auswählen", exact: true }).click();
     await waitPresent(active(OPEN_ROW_CHECK));
   };
+  const groupDialog = page.getByRole("dialog", { name: "Person zuweisen" });
   const assignPerson = async (query, optionName) => {
-    const combo = selectedGroups().getByRole("combobox", {
+    await selectedGroups().getByRole("button", { name: "Person zuweisen", exact: true }).click();
+    const combo = groupDialog.getByRole("combobox", {
       name: "Person für die ausgewählten Gruppen suchen oder neuen Namen eingeben",
     });
     await combo.fill(query);
@@ -534,10 +539,7 @@ async function runViewport(browser, width, height) {
     groupLabel = await rowGroupId(3);
     await rowByIndex(3).check();
     await assignPerson("Max", /^Max, Max Muster/);
-    await selectedGroups()
-      .locator(".cluster-action-button--primary")
-      .filter({ hasText: /zuordnen/ })
-      .click();
+    await groupDialog.getByRole("button", { name: "Person zuweisen", exact: true }).click();
     await page
       .getByText(/zugeordnet/)
       .first()
@@ -565,10 +567,9 @@ async function runViewport(browser, width, height) {
     await rowByIndex(5).check();
     await rowByIndex(6).check();
     groupLabel = await rowGroupId(4);
+    await selectedGroups().getByRole("button", { name: "Aussortieren…", exact: true }).click();
     await selectedGroups()
-      .locator(".cluster-action-button")
-      .filter({ hasText: /^Unbekannt/ })
-      .first()
+      .getByRole("button", { name: "Als unbekannte Person aussortieren", exact: true })
       .click();
     await page
       .getByRole("dialog", { name: "Gewählte Gruppen aussortieren?" })
@@ -598,7 +599,7 @@ async function runViewport(browser, width, height) {
   let chipName;
   await step("batch-pro-person-bereit", async () => {
     await tab(/^Vorschläge/).click();
-    await page.getByRole("button", { name: /^Pro Person/ }).click();
+    await page.getByRole("button", { name: "Sammelprüfung nach Person", exact: true }).click();
     // Pro Person is recomputed in the background after every change; "wird berechnet" can last minutes.
     await page
       .locator(`${ACTIVE}.person-batch-queue button:not(.person-batch-queue__more)`)
@@ -617,21 +618,16 @@ async function runViewport(browser, width, height) {
     const chip = chips.nth(Math.min(count, 10) - 1);
     chipName = ((await chip.textContent()) || "").trim().replace(/\s+[\d.,]+$/, "");
     await chip.click();
-    await active(".person-batch-face__toggle").first().waitFor({ state: "visible" });
-    await active("")
+    await active(".person-batch-face__toggle").first().scrollIntoViewIfNeeded();
+    await active(".person-batch-card__actions")
       .getByRole("button", {
-        name: new RegExp(`^Alle .* „${chipName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}“ zuordnen`),
+        name: /^\d[\d.]* Gesichte?r? zuordnen$/,
       })
       .click();
-    // With faces not yet loaded the page asks first („N von M Gesichtern hast du noch nicht gesehen“). The
-    // documented answer is its preselected primary button: „Nur … geladene zuordnen“.
     // The notice of this accept, not an older „Rückgängig gemacht: … zugeordnet.“ still on screen.
     const done = active(".review-status-line")
       .filter({ hasText: /^[\d.]+ Gesichte?r? „.*“ zugeordnet\./ })
       .first();
-    const confirm = active("[data-batch-confirm]");
-    await Promise.race([done.waitFor({ state: "visible" }), confirm.waitFor({ state: "visible" })]);
-    if (await confirm.isVisible()) await confirm.locator(".primary-button").click();
     await done.waitFor({ state: "visible" });
   });
   await step("undo-batch-annehmen", async () => {

@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 
 import { ClusterFace, FaceImage, fetchImageDetail } from "../../utils/api";
-import FullscreenImageGallery from "../people/FullscreenImageGallery";
+import FullscreenImageGallery, {
+  type FaceGalleryArchiveReason,
+} from "../people/FullscreenImageGallery";
 import type { NavigateToFaceGroup } from "../people/FaceOverlay";
 import { canArchiveUnnamedFace } from "./ClusterFacesGrid";
 
@@ -13,7 +15,13 @@ interface FaceGroupGalleryProps {
   groupLabel: string;
   onClose: () => void;
   onNavigateToCluster: NavigateToFaceGroup;
-  onArchiveFace?: (face: ClusterFace) => void;
+  onAssignFace?: (face: ClusterFace) => void;
+  assignmentDialogOpen?: boolean;
+  assignmentBusy?: boolean;
+  assignmentNotice?: string;
+  assignmentNoticeFaceId?: number;
+  assignedFaceIds?: ReadonlySet<number>;
+  onArchiveFace?: (face: ClusterFace, reason: FaceGalleryArchiveReason) => void;
   archiveBusy: boolean;
   archiveError?: string;
 }
@@ -26,6 +34,12 @@ const FaceGroupGallery: React.FC<FaceGroupGalleryProps> = ({
   groupLabel,
   onClose,
   onNavigateToCluster,
+  onAssignFace,
+  assignmentDialogOpen,
+  assignmentBusy,
+  assignmentNotice,
+  assignmentNoticeFaceId,
+  assignedFaceIds,
   onArchiveFace,
   archiveBusy,
   archiveError,
@@ -97,6 +111,7 @@ const FaceGroupGallery: React.FC<FaceGroupGalleryProps> = ({
   }, [activeIndex, faces, loadImage]);
 
   const activeFace = faces[activeIndex];
+  const availableFace = !assignedFaceIds?.has(activeFace.id);
   return (
     <>
       <FullscreenImageGallery
@@ -115,10 +130,24 @@ const FaceGroupGallery: React.FC<FaceGroupGalleryProps> = ({
           groupLabel,
           loading: isLoading,
           error: loadError || archiveError,
+          onAssignFace:
+            onAssignFace && availableFace && canArchiveUnnamedFace(activeFace)
+              ? () => onAssignFace(activeFace)
+              : undefined,
+          assignmentDialogOpen,
+          assignmentBusy: assignmentBusy || Boolean(loadError),
+          assignmentNotice:
+            assignmentNoticeFaceId === undefined || assignmentNoticeFaceId === activeFace.id
+              ? assignmentNotice
+              : undefined,
           archiveBusy,
           onArchiveFace:
-            onArchiveFace && !isLoading && !loadError && canArchiveUnnamedFace(activeFace)
-              ? () => onArchiveFace(activeFace)
+            onArchiveFace &&
+            availableFace &&
+            !isLoading &&
+            !loadError &&
+            canArchiveUnnamedFace(activeFace)
+              ? (reason) => onArchiveFace(activeFace, reason)
               : undefined,
         }}
       />

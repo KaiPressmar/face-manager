@@ -105,6 +105,8 @@ export interface GalleryImage {
   is_favorite?: boolean;
 }
 
+export type FaceGalleryArchiveReason = "mark_unknown_person" | "mark_not_face";
+
 interface FullscreenImageGalleryProps {
   images: GalleryImage[];
   activeIndex: number;
@@ -133,7 +135,12 @@ interface FullscreenImageGalleryProps {
     loading?: boolean;
     error?: string | null;
     onRetry?: () => void;
-    onArchiveFace?: () => void;
+    /** Opens the caller's guarded picker for the highlighted face, never for the whole photo. */
+    onAssignFace?: () => void;
+    assignmentDialogOpen?: boolean;
+    assignmentBusy?: boolean;
+    assignmentNotice?: string;
+    onArchiveFace?: (reason: FaceGalleryArchiveReason) => void;
     archiveBusy?: boolean;
   };
 }
@@ -163,6 +170,13 @@ function formatCoordinates(latitude: number, longitude: number) {
   const part = (value: number, positive: string, negative: string) =>
     `${Math.abs(value).toLocaleString("de-DE", { maximumFractionDigits: 4 })}° ${value >= 0 ? positive : negative}`;
   return `${part(latitude, "N", "S")}, ${part(longitude, "O", "W")}`;
+}
+
+function closeActionMenu(menu: HTMLDetailsElement | null, restoreFocus = false) {
+  if (!menu?.open) return false;
+  menu.open = false;
+  if (restoreFocus) menu.querySelector("summary")?.focus({ preventScroll: true });
+  return true;
 }
 
 const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
@@ -198,8 +212,11 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
   const dialogRef = useRef<HTMLDivElement>(null);
   const detailsToggle = useRef<HTMLButtonElement>(null);
   const photoActions = useRef<HTMLDetailsElement>(null);
+  const faceArchiveActions = useRef<HTMLDetailsElement>(null);
   const visualSearchToggle = useRef<HTMLButtonElement>(null);
   const restoreVisualSearchFocus = useRef(false);
+  const assignFaceButton = useRef<HTMLButtonElement>(null);
+  const assignmentWasOpen = useRef(false);
   const detailsId = useId();
   const {
     values: {
@@ -216,11 +233,8 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
     true,
     undefined,
     () => {
-      if (photoActions.current?.open) {
-        photoActions.current.open = false;
-        photoActions.current.querySelector("summary")?.focus({ preventScroll: true });
-        return true;
-      }
+      if (closeActionMenu(faceArchiveActions.current, true)) return true;
+      if (closeActionMenu(photoActions.current, true)) return true;
       if (!detailsOpen) return false;
       setDetailsOpen(false);
       detailsToggle.current?.focus();
@@ -234,6 +248,14 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
     restoreVisualSearchFocus.current = false;
     visualSearchToggle.current?.focus({ preventScroll: true });
   }, [showVisualSearch]);
+  const assignmentDialogOpen = sequence?.assignmentDialogOpen;
+  useLayoutEffect(() => {
+    if (assignmentWasOpen.current && !assignmentDialogOpen) {
+      const opener = assignFaceButton.current;
+      (opener && !opener.disabled ? opener : dialogRef.current)?.focus({ preventScroll: true });
+    }
+    assignmentWasOpen.current = Boolean(assignmentDialogOpen);
+  }, [assignmentDialogOpen]);
   const image = images[activeIndex];
   // Coordinates per photo, looked up once per gallery visit. `null` marks a photo without GPS data.
   const knownLocations = useRef(new Map<number, { latitude: number; longitude: number } | null>());
@@ -304,7 +326,8 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
     photoToDelete !== undefined ||
     albumPhotoId !== undefined ||
     faceEditor !== undefined ||
-    showVisualSearch;
+    showVisualSearch ||
+    Boolean(assignmentDialogOpen);
   const updateMedia = useCallback(
     (change: Omit<GalleryMediaState, "url">) => {
       setMedia((current) => ({
@@ -352,15 +375,21 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
 
   const move = useCallback(
     (direction: number) => {
-      if (isDeleting || nestedDialogOpen || navigationLength < 2 || sequence?.loading) return;
+      if (
+        isDeleting ||
+        nestedDialogOpen ||
+        navigationLength < 2 ||
+        sequence?.loading ||
+        sequence?.archiveBusy
+      )
+        return;
       const target = navigationIndex + direction;
       if (sequence?.wrap === false && (target < 0 || target >= navigationLength)) return;
-      if (photoActions.current?.open) {
-        if (photoActions.current.contains(document.activeElement)) {
-          photoActions.current.querySelector("summary")?.focus({ preventScroll: true });
-        }
-        photoActions.current.open = false;
-      }
+      closeActionMenu(
+        faceArchiveActions.current,
+        faceArchiveActions.current?.contains(document.activeElement),
+      );
+      closeActionMenu(photoActions.current, photoActions.current?.contains(document.activeElement));
       const nextIndex = (target + navigationLength) % navigationLength;
       if (sequence) {
         sequence.onChange(nextIndex);
@@ -549,6 +578,18 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
     });
   }
   const faceLanes = assignLabelLanes(renderedFaces, 1, 3, labelOf);
+  const assignHighlightedFace = sequence?.onAssignFace;
+  const highlightReady =
+    personLabelsReady &&
+    (originalSize || canUsePreview) &&
+    renderedFaces.some((face) => face.id === sequence?.highlightedFaceId);
+  const archiveUnavailable =
+    isDeleting || nestedDialogOpen || sequence?.loading || sequence?.archiveBusy || !highlightReady;
+  const archiveHighlightedFace = (reason: FaceGalleryArchiveReason) => {
+    if (archiveUnavailable) return;
+    closeActionMenu(faceArchiveActions.current, true);
+    sequence?.onArchiveFace?.(reason);
+  };
 
   const wholePhotoTools = (
     <>
@@ -668,17 +709,75 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
             {image.face_analysis_pending && <span>Gesichtsanalyse ausstehend</span>}
           </div>
           <div className="gallery-actions">
-            {sequence?.onArchiveFace && (
+            {assignHighlightedFace && sequence?.highlightedFaceId !== undefined && (
               <button
-                className="gallery-action--current-face"
+                ref={assignFaceButton}
+                className="gallery-action--assign-face"
                 type="button"
-                disabled={
-                  isDeleting || nestedDialogOpen || sequence.loading || sequence.archiveBusy
+                aria-haspopup="dialog"
+                title={
+                  highlightReady
+                    ? "Nur das markierte Gesicht zuweisen"
+                    : "Das markierte Gesicht ist noch nicht sichtbar"
                 }
-                onClick={sequence.onArchiveFace}
+                disabled={
+                  isDeleting ||
+                  nestedDialogOpen ||
+                  sequence.loading ||
+                  sequence.assignmentBusy ||
+                  !highlightReady
+                }
+                onClick={() => {
+                  setMessage("");
+                  assignHighlightedFace();
+                }}
               >
-                Dieses Gesicht als unbekannt aussortieren
+                Person zuweisen
               </button>
+            )}
+            {sequence?.onArchiveFace && (
+              <details
+                ref={faceArchiveActions}
+                className="gallery-photo-actions gallery-face-archive"
+                onBlur={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget))
+                    closeActionMenu(event.currentTarget);
+                }}
+                onToggle={(event) => {
+                  if (!event.currentTarget.open) return;
+                  closeActionMenu(photoActions.current);
+                  event.currentTarget.querySelector("button")?.focus({ preventScroll: true });
+                }}
+              >
+                <summary
+                  aria-label="Dieses Gesicht aussortieren"
+                  aria-disabled={archiveUnavailable || undefined}
+                  title={
+                    highlightReady ? undefined : "Das markierte Gesicht ist noch nicht sichtbar"
+                  }
+                  onClick={(event) => {
+                    if (archiveUnavailable) event.preventDefault();
+                  }}
+                >
+                  Aussortieren
+                </summary>
+                <div role="group" aria-label="Dieses Gesicht aussortieren">
+                  <button
+                    type="button"
+                    disabled={archiveUnavailable}
+                    onClick={() => archiveHighlightedFace("mark_unknown_person")}
+                  >
+                    Als unbekannte Person aussortieren
+                  </button>
+                  <button
+                    type="button"
+                    disabled={archiveUnavailable}
+                    onClick={() => archiveHighlightedFace("mark_not_face")}
+                  >
+                    Als Fehlerkennung aussortieren
+                  </button>
+                </div>
+              </details>
             )}
             {sequence?.highlightedFaceId !== undefined ? (
               <details ref={photoActions} className="gallery-photo-actions">
@@ -695,7 +794,8 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
               aria-controls={detailsId}
               aria-keyshortcuts="Escape"
               onClick={() => {
-                if (photoActions.current) photoActions.current.open = false;
+                closeActionMenu(faceArchiveActions.current);
+                closeActionMenu(photoActions.current);
                 setDetailsOpen((open) => !open);
               }}
             >
@@ -1008,7 +1108,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
                 }}
               />
             )}
-            {showFaces &&
+            {(showFaces || Boolean(assignHighlightedFace)) &&
               personLabelsReady &&
               !isDeleting &&
               (originalSize || canUsePreview) &&
@@ -1130,9 +1230,9 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
           </small>
         </footer>
 
-        {message && (
+        {!sequence?.error && (message || sequence?.assignmentNotice) && (
           <div className="gallery-toast" role="status">
-            {message}
+            {message || sequence?.assignmentNotice}
           </div>
         )}
         {sequence?.error && (

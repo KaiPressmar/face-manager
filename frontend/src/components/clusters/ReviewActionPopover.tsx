@@ -1,16 +1,19 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useBoundedPanel } from "../layout/useBoundedPanel";
+import "./review-action-popover.css";
 
 export default function ReviewActionPopover({
   label,
   triggerText,
   children,
   keepMounted = false,
+  closeOnAction = true,
 }: {
   label: string;
   triggerText?: string;
   children: ReactNode;
   keepMounted?: boolean;
+  closeOnAction?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const id = useId();
@@ -74,6 +77,7 @@ export default function ReviewActionPopover({
           tabIndex={-1}
           onClick={(event) => {
             if (
+              closeOnAction &&
               event.target instanceof Element &&
               event.currentTarget.contains(event.target) &&
               event.target.closest("button:not(:disabled)")

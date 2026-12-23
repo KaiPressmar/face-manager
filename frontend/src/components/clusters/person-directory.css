@@ -17,37 +17,34 @@
 }
 
 .person-directory--overview {
-  gap: 16px;
+  gap: 12px;
 }
 
-.person-directory__review-overview > summary:not([hidden]) {
-  min-block-size: 40px;
-  padding: 8px 0;
-  color: var(--text);
-  cursor: pointer;
+.person-directory__heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--toolbar-gap, 8px);
 }
 
-.person-directory__review-overview > summary[hidden] {
-  display: none;
+.person-directory__heading .person-directory__review {
+  min-block-size: 44px;
+  max-inline-size: 100%;
 }
 
 .person-directory__toolbar {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
-  gap: var(--toolbar-gap, 8px) 16px;
-  padding-block-end: 12px;
+  align-items: center;
+  gap: var(--toolbar-gap, 8px);
+  padding-block-end: 8px;
   border-block-end: 1px solid var(--theme-border);
 }
 
-.person-directory__toolbar .person-directory__review {
-  min-block-size: 44px;
-  margin-inline-start: auto;
-}
-
 .person-directory__toolbar .person-directory__search {
-  flex: 1 1 20rem;
-  max-inline-size: 32rem;
+  flex: 1 1 min(100%, 12ch);
+  max-inline-size: 24rem;
 }
 
 .person-directory > p,
@@ -75,11 +72,11 @@
 }
 
 .person-directory__profile {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) max-content;
   align-items: center;
   gap: clamp(10px, 2vw, 16px);
-  padding-block-end: 10px;
-  border-block-end: 1px solid var(--theme-border);
+  padding-block-end: 4px;
 }
 
 .person-directory__identity {
@@ -90,10 +87,7 @@
 }
 
 .person-directory__profile-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  column-gap: 12px;
+  margin-block-start: 4px;
   color: var(--theme-text-secondary);
   font-size: 0.875rem;
 }
@@ -115,6 +109,10 @@
   color: var(--theme-text);
 }
 
+.person-directory__profile > .person-directory__manage {
+  justify-self: end;
+}
+
 .person-directory
   :is(.person-directory__search, .person-directory__paging)
   :is(.primary-button, .secondary-button) {
@@ -128,7 +126,11 @@
   gap: 8px;
 }
 
-.person-directory__review span {
+.person-directory__review-short {
+  display: none;
+}
+
+.person-directory__review-count {
   padding: 2px 6px;
   border-radius: var(--radius-sm);
   background: var(--theme-panel);
@@ -144,24 +146,16 @@
 }
 
 .person-directory__photos {
-  gap: 12px;
+  gap: 8px;
 }
 
-.person-directory__search label,
 .person-directory__sort label {
   font-size: 0.875rem;
   color: var(--text-muted);
 }
 
-.person-directory__search > div {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-items: center;
-  gap: var(--toolbar-gap, 8px);
-}
-
-.person-directory__search > div:has(button) {
-  grid-template-columns: minmax(0, 1fr) max-content;
+.person-directory__search-field {
+  position: relative;
 }
 
 .person-directory__search input {
@@ -174,6 +168,19 @@
   background: var(--surface-1);
   color: var(--text);
   font: inherit;
+}
+.person-directory__search input::-webkit-search-cancel-button {
+  appearance: none;
+}
+.person-directory__search-field:has(button) input {
+  padding-inline-end: 44px;
+}
+.person-directory__search-field > button {
+  position: absolute;
+  inset: 0 0 0 auto;
+  inline-size: 44px;
+  padding: 0;
+  font-size: 1.25rem;
 }
 
 .person-directory__grid {
@@ -231,7 +238,7 @@
 }
 
 .person-directory
-  :is(.person-directory__identity, .person-directory__search, .person-directory__paging)
+  :is(.person-directory__profile, .person-directory__search, .person-directory__paging)
   :is(button, input):focus-visible,
 .person-directory__tile:focus-visible {
   outline: 2px solid var(--theme-focus);
@@ -282,7 +289,6 @@
 }
 
 .person-directory__profile .person-directory__preview {
-  flex: none;
   width: clamp(44px, 7vw, 76px);
 }
 
@@ -367,24 +373,6 @@
   margin: 0;
 }
 
-.person-directory__review-mark {
-  justify-self: start;
-  color: var(--accent-text, var(--accent));
-  font-size: 0.72rem;
-  font-style: normal;
-  font-weight: 700;
-}
-
-.person-directory__name-hint {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 12px;
-  color: var(--text-muted);
-  font-size: 0.85rem;
-}
-
 /* A portrait keeps its initials underneath until the image has loaded, then fades in over them. */
 .person-directory__preview {
   position: relative;
@@ -420,11 +408,6 @@
   max-inline-size: 100%;
 }
 
-.person-directory__review-overview {
-  border-block-start: 1px solid var(--theme-border);
-  padding-block-start: 8px;
-}
-
 .person-directory__notice {
   display: flex;
   align-items: center;
@@ -435,6 +418,15 @@
   border: 1px solid var(--theme-border);
   border-radius: var(--radius-md);
   background: var(--theme-panel);
+}
+
+.person-directory__notice[role="status"] {
+  position: fixed;
+  z-index: 4;
+  inset-inline-end: 8px;
+  inset-block-end: 8px;
+  max-inline-size: min(28rem, calc(100vw - 16px));
+  box-shadow: var(--shadow-card);
 }
 
 .person-directory__notice p {
@@ -460,6 +452,20 @@
 .person-dismissals :is(summary, button):focus-visible {
   outline: 2px solid var(--theme-focus);
   outline-offset: 3px;
+}
+
+@media (max-width: 425px) {
+  .person-directory__grid--photos {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 8.5rem), 1fr));
+  }
+}
+@media (max-width: 365px) {
+  .person-directory__review-label {
+    display: none;
+  }
+  .person-directory__review-short {
+    display: inline;
+  }
 }
 
 .person-dismissals {

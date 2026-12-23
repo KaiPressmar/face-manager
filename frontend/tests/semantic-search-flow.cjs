@@ -417,9 +417,6 @@ module.exports = async function semanticSearchFlow(browser, errors, newPage, web
       .waitFor();
     await indexActivity.getByText("2 Min.", { exact: true }).waitFor();
     await indexActivity.getByText("Nicht verfügbar", { exact: true }).waitFor();
-    await indexActivity
-      .getByText("Indexaufgaben · 1 aktiv · 2 gleichzeitig möglich", { exact: true })
-      .waitFor();
     assert.equal(await indexActivity.locator("time[datetime]").count(), 2);
     const activityHeader = page
       .getByRole("region", { name: "Aktivitäten", exact: true })
@@ -446,6 +443,24 @@ module.exports = async function semanticSearchFlow(browser, errors, newPage, web
       await indexActivity.evaluate((element) => element.scrollWidth <= element.clientWidth + 1),
     );
     await page.setViewportSize({ width: 320, height: 690 });
+    const backgroundOptions = indexActivity.getByRole("button", {
+      name: "Hintergrundoptionen",
+      exact: true,
+    });
+    await page.waitForFunction(
+      () => document.querySelector(".photo-index-activity")?.getBoundingClientRect().width <= 320,
+    );
+    await backgroundOptions.focus();
+    const firstIndexBefore = await indexActivity.getByRole("listitem").first().boundingBox();
+    await backgroundOptions.press("Enter");
+    const options = indexActivity.getByRole("group", { name: "Hintergrundoptionen" });
+    await options
+      .getByText("Indexaufgaben · 1 aktiv · 2 gleichzeitig möglich", { exact: true })
+      .waitFor();
+    assert.deepEqual(
+      await indexActivity.getByRole("listitem").first().boundingBox(),
+      firstIndexBefore,
+    );
     const boostButton = indexActivity.getByRole("button", {
       name: "Fotoindizes vorübergehend beschleunigen",
     });
@@ -458,6 +473,8 @@ module.exports = async function semanticSearchFlow(browser, errors, newPage, web
     await indexActivity
       .getByRole("button", { name: "Fotoindizes vorübergehend beschleunigen" })
       .waitFor();
+    await page.keyboard.press("Escape");
+    await backgroundOptions.and(page.locator(":focus")).waitFor();
     const hardware = page.getByRole("button", {
       name: "Hardwarestatus: Noch nicht geprüft",
       exact: true,

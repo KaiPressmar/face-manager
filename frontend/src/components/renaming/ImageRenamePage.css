@@ -26,6 +26,26 @@
   align-self: center;
 }
 
+.rename-review.cluster-action-modal {
+  padding: clamp(14px, 3vw, 22px);
+}
+
+.rename-review .cluster-action-modal__confirmation {
+  gap: 8px;
+  margin-block-start: 10px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.rename-review .cluster-action-modal__confirmation > p {
+  margin: 0;
+}
+
+.rename-review .cluster-action-modal__confirmation .rename-review__reason {
+  margin: 0 0 4px;
+}
+
 .rename-review__targets {
   display: grid;
   max-height: min(40vh, 360px);
@@ -43,7 +63,18 @@
 }
 
 .rename-review__targets .rename-review__reason {
-  font-weight: 700;
+  color: var(--text-muted);
+  font-size: var(--font-control);
+}
+
+.rename-review__targets .rename-review__reason[data-blocked] {
+  color: var(--theme-warning);
+  font-weight: 650;
+}
+
+.rename-review .rename-file-names[data-unchanged],
+.rename-page .rename-row__meta.rename-file-names[data-unchanged] {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .rename-review__path {
@@ -65,6 +96,10 @@
   justify-content: space-between;
 }
 
+.rename-review .cluster-action-modal__footer {
+  margin-block-start: 12px;
+}
+
 @media (max-width: 480px) {
   .rename-review .rename-file-names {
     grid-template-columns: minmax(0, 1fr);
@@ -72,6 +107,16 @@
 
   .rename-review .rename-file-names__arrow {
     display: none;
+  }
+
+  .rename-review .cluster-action-modal__footer {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .rename-review .cluster-action-modal__footer button:only-child {
+    grid-column: 1 / -1;
+    justify-self: end;
   }
 }
 
@@ -164,7 +209,7 @@
   container: rename-workspace / inline-size;
   --rename-gutter: 12px;
   --rename-select-width: 44px;
-  --rename-file-tools-width: 15rem;
+  --rename-file-tools-width: 6rem;
   --rename-file-name-columns: minmax(0, 1fr) 1rem minmax(0, 1fr);
   width: 100%;
   margin-inline: 0;
@@ -178,13 +223,6 @@
 }
 
 .rename-page .rename-toolbar__heading {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px var(--rename-gutter);
-}
-
-.rename-toolbar__heading span {
   color: var(--text-muted);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
@@ -212,10 +250,6 @@
   flex-flow: row wrap;
   align-items: center;
   gap: var(--toolbar-gap, 8px);
-}
-
-.rename-page .rename-toolbar__bulk {
-  gap: 4px;
 }
 
 .rename-page .rename-toolbar__apply {
@@ -293,9 +327,7 @@
   gap: 4px;
 }
 
-.rename-page
-  :is(.rename-toolbar__bulk, .rename-pagination, .rename-outcome__header, .rename-review)
-  .neon-card {
+.rename-page :is(.rename-pagination, .rename-outcome__header, .rename-review) .neon-card {
   min-height: 36px;
   padding: 6px 10px;
   border-color: transparent;
@@ -306,12 +338,12 @@
 }
 
 .rename-page
-  :is(.rename-toolbar__bulk, .rename-pagination, .rename-outcome__header, .rename-review)
+  :is(.rename-pagination, .rename-outcome__header, .rename-review)
   .neon-card:hover:not(:disabled) {
   background: var(--surface-2);
 }
 
-.rename-page :is(.rename-toolbar__bulk, .rename-pagination, .rename-review) .neon-card:disabled {
+.rename-page :is(.rename-pagination, .rename-review) .neon-card:disabled {
   color: var(--text-muted);
   cursor: default;
   opacity: 0.65;
@@ -321,15 +353,6 @@
   .rename-pagination--single
   :is(.rename-pagination__buttons, .rename-pagination__field--jump, .rename-pagination__range) {
   display: none;
-}
-
-.rename-sr-status {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
 }
 
 .rename-page .rename-list {
@@ -477,6 +500,11 @@
   font-size: 12px;
 }
 
+.rename-row .rename-row__file-actions .review-action-popover > button {
+  min-inline-size: 40px;
+  font-size: 18px;
+}
+
 .rename-row .rename-row__file-actions button:hover {
   background: var(--wash-4);
   color: var(--text);
@@ -525,8 +553,8 @@
   }
 
   .rename-page .rename-row:not(.rename-row--skeleton) {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0;
+    grid-template-columns: minmax(0, 1fr) 44px;
+    gap: 4px;
   }
 
   .rename-page .rename-row__select {
@@ -534,8 +562,9 @@
   }
 
   .rename-page .rename-row__file-actions {
-    justify-content: flex-start;
-    padding-inline-start: calc(var(--rename-select-width) + 4px);
+    align-self: start;
+    justify-content: flex-end;
+    padding-block-start: 4px;
   }
 }
 
@@ -545,7 +574,12 @@
   }
 
   .rename-page .rename-toolbar__heading {
-    display: none;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .rename-page .rename-toolbar__controls {
@@ -554,23 +588,8 @@
     width: 100%;
   }
 
-  .rename-page .rename-toolbar .rename-toolbar__toggle {
-    display: inline-flex;
-    min-height: 40px;
-  }
-  .rename-page .rename-toolbar__bulk {
-    grid-column: 1 / -1;
-    grid-row: 2;
-  }
-  .rename-page .rename-toolbar__bulk[data-open="false"] {
-    display: none;
-  }
-
   .rename-page .rename-toolbar__apply {
     padding-inline: 8px;
-  }
-  .rename-page .rename-toolbar__hint {
-    grid-column: 1 / -1;
   }
 }
 
@@ -604,8 +623,8 @@
 
 @media (pointer: coarse) {
   .rename-row .rename-row__file-actions button,
-  .rename-page :is(.rename-toolbar__bulk, .rename-pagination) .neon-card,
-  .rename-page .rename-toolbar .rename-toolbar__toggle,
+  .rename-page .rename-pagination .neon-card,
+  .rename-page .rename-toolbar .review-action-popover > button,
   .rename-page .rename-toolbar__apply,
   .rename-page .rename-settings-link {
     min-height: 44px;

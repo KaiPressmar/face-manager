@@ -9,7 +9,7 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
   const back = page.getByRole("button", { name: "Zur Gruppenliste" });
   const clusters = Array.from({ length: 35 }, (_, index) => ({
     cluster_id: index + 1,
-    cluster_label: `Testgruppe ${index + 1}`,
+    cluster_label: `Testgruppe ${index + 1}${index === 29 || index === 31 ? " Abend" : ""}`,
     person_name: null,
     face_count: index === 29 ? 48 : 1,
   }));
@@ -113,6 +113,8 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
     await page.route(/\/api\/clusters\/\d+\/faces$/, (route) => {
       const id = Number(new URL(route.request().url()).pathname.split("/")[3]);
       const cluster = clusters.find(({ cluster_id }) => cluster_id === id);
+      if (!cluster)
+        return route.fulfill({ status: 404, json: { detail: "Gruppe nicht gefunden" } });
       return route.fulfill({
         json: {
           ...cluster,
@@ -163,6 +165,28 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
         body: '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"/>',
       }),
     );
+    await page.route("**/api/images/1/detail?resolve_geometry=true", (route) =>
+      route.fulfill({
+        json: {
+          id: 1,
+          image_path: "/Beispiele/Gruppe.jpg",
+          filename: "Gruppe.jpg",
+          created_at: null,
+          content_hash: "compact-review-original",
+          image_width: 100,
+          image_height: 100,
+          location_count: 0,
+          locations: [],
+          faces: [makeFace(3002, 30)],
+        },
+      }),
+    );
+    await page.route(/\/api\/images\/1\/(file|thumbnail)(\?.*)?$/, (route) =>
+      route.fulfill({
+        contentType: "image/svg+xml",
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"/>',
+      }),
+    );
 
     await page.goto(`${webBase}${review}/ohne-namen`);
     await list.waitFor();
@@ -194,23 +218,36 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
     assert.equal(await list.isVisible(), false);
     await page.locator(".cluster-group-card").first().waitFor();
     assert.equal(await page.locator(".cluster-group-card").count(), 1);
-    await page.getByRole("checkbox", { name: "Gesicht 3001 auswählen" }).waitFor();
+    const firstCrop = page.getByRole("button", { name: "Originalfoto zu Gesicht 3001 öffnen" });
+    await firstCrop.waitFor();
+    assert.equal(await page.locator(".face-grid-tile input").count(), 0);
     assert.equal(await page.getByRole("combobox").count(), 0);
     const archiveGroup = page.getByRole("button", {
-      name: "Ganze Gruppe als unbekannt aussortieren",
+      name: "Aussortieren…",
+      exact: true,
     });
     await archiveGroup.click();
+    await page.getByText("Ganze Gruppe · 48 Gesichter", { exact: true }).waitFor();
+    await page.keyboard.press("j");
+    assert.match(page.url(), /\/gruppe\/30$/, "The shortcut changed the group behind an open menu");
+    await page.getByRole("button", { name: "Als Fehlerkennung aussortieren", exact: true }).click();
     const groupConfirmation = page.getByRole("dialog", { name: "Ganze Gruppe aussortieren?" });
     await groupConfirmation.getByText(/^48 Gesichter aus 1 Gruppe/).waitFor();
+    await groupConfirmation.getByText(/als Fehlerkennungen aussortiert/).waitFor();
     assert.equal(writes.length, 0, "Opening the confirmation must not change faces");
     await groupConfirmation.getByRole("button", { name: "Abbrechen" }).click();
     await groupConfirmation.waitFor({ state: "hidden" });
     assert.equal(writes.length, 0);
-    const archiveFace = page.getByRole("button", {
-      name: "Dieses Gesicht als unbekannt aussortieren (Gesicht 3001)",
-    });
+    const selectFaces = page.getByRole("button", { name: "Gesichter auswählen", exact: true });
+    await selectFaces.click();
+    const face = page.getByRole("checkbox", { name: "Gesicht 3001 auswählen" });
+    await face.check();
+    await archiveGroup.click();
+    await page.getByText("Auswahl · 1 Gesicht", { exact: true }).waitFor();
     const oneArchived = page.waitForResponse("**/api/faces/batch");
-    await archiveFace.click();
+    await page
+      .getByRole("button", { name: "Als unbekannte Person aussortieren", exact: true })
+      .click();
     await oneArchived;
     assert.equal(writes.at(-1)?.action, "mark_unknown_person");
     assert.deepEqual(writes.at(-1)?.face_ids, [3001], "Faces on the same photo stay untouched");
@@ -228,13 +265,14 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
     });
     await originalOpener.click();
     const original = page.getByRole("dialog", { name: "Bildansicht" });
-    const archiveFromOriginal = original.getByRole("button", {
-      name: "Dieses Gesicht als unbekannt aussortieren",
-      exact: true,
-    });
+    const archiveFromOriginal = original.locator(
+      'summary[aria-label="Dieses Gesicht aussortieren"]:not([aria-disabled])',
+    );
     rejectNextWrite = true;
     await archiveFromOriginal.click();
+    await original.getByRole("button", { name: "Als Fehlerkennung aussortieren" }).click();
     await original.getByText(/Schließe das Original und prüfe das Gesicht erneut/).waitFor();
+    assert.equal(writes.at(-1)?.action, "mark_not_face");
     assert.deepEqual(writes.at(-1)?.face_ids, [3002]);
     assert.ok(await original.isVisible(), "A conflict must not close the original");
     await page.keyboard.press("Escape");
@@ -258,6 +296,7 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
     await enlargedDetailText.evaluate((element) => element.remove());
     await ensureReflow();
 
+    await selectFaces.click();
     await pane.evaluate((element) => {
       element.scrollTop = element.scrollHeight;
     });
@@ -265,13 +304,10 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
     await lastFace.press("Space");
     await page.getByRole("button", { name: "Aussortieren…", exact: true }).click();
     await page
-      .getByRole("button", { name: "Als unbekannte Person aussortieren (1 Gesicht)", exact: true })
+      .getByRole("button", { name: "Als unbekannte Person aussortieren", exact: true })
       .waitFor();
-    assert.equal(
-      await archiveGroup.count(),
-      0,
-      "An explicit subset must never act on the whole group",
-    );
+    await page.getByText("Auswahl · 1 Gesicht", { exact: true }).waitFor();
+    assert.equal(await page.getByText("Ganze Gruppe · 48 Gesichter", { exact: true }).count(), 0);
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Person zuweisen", exact: true }).click();
     const selectedAssignment = page.getByRole("combobox", {
@@ -297,7 +333,7 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
     await lastName.click();
     assert.equal(await selectedAssignment.inputValue(), "Zora Beispiel");
     await page.keyboard.press("Escape");
-    await page.getByRole("button", { name: "Auswahl aufheben", exact: true }).click();
+    await page.getByRole("button", { name: "Auswahl beenden", exact: true }).click();
     // Without marks the field names the whole group; the name chosen for one face does not carry over (#315).
     await detail.getByRole("button", { name: "Person zuweisen", exact: true }).click();
     const wholeGroupAssignment = page.getByRole("combobox", {
@@ -305,14 +341,14 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
     });
     assert.equal(await wholeGroupAssignment.inputValue(), "");
     await page.getByText("Ganze Gruppe · 48 Gesichter", { exact: true }).waitFor();
-    await page
-      .getByRole("dialog", { name: "Person zuweisen" })
-      .getByRole("button", { name: "Abbrechen" })
-      .click();
+    const wholeGroupPicker = page.getByRole("dialog", { name: "Person zuweisen" });
+    await wholeGroupPicker.getByRole("button", { name: "Abbrechen" }).click();
+    await wholeGroupPicker.waitFor({ state: "hidden" });
     await pane.evaluate((element) => {
       element.scrollTop = element.scrollHeight;
     });
-    await lastFace.waitFor();
+    const lastCrop = page.getByRole("button", { name: "Originalfoto zu Gesicht 3048 öffnen" });
+    await lastCrop.waitFor();
     const detailScroll = await pane.evaluate((element) => element.scrollTop);
     assert.ok(detailScroll > 1000);
     await back.click();
@@ -321,7 +357,7 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
     await waitForScroll(listScroll);
     await page.goBack();
     await page.waitForURL("**/#/gesichter-pruefen/gruppe/30");
-    await lastFace.waitFor();
+    await lastCrop.waitFor();
     await waitForScroll(detailScroll);
     await page.goForward();
     await opener.and(page.locator(":focus")).waitFor();
@@ -334,7 +370,7 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
     ]) {
       await page.setViewportSize(viewport);
       await page.goto(`${webBase}${review}/gruppe/30`);
-      const firstFace = page.getByRole("checkbox", { name: "Gesicht 3001 auswählen" });
+      const firstFace = page.getByRole("button", { name: "Originalfoto zu Gesicht 3001 öffnen" });
       await firstFace.waitFor();
       const bounds = await firstFace.boundingBox();
       assert.ok(
@@ -353,8 +389,7 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
     await page.setViewportSize({ width: 1250, height: 520 });
     await back.click();
     await page.getByRole("searchbox", { name: "Gesichtsgruppe suchen" }).fill("Testgruppe 30");
-    await page.getByRole("button", { name: "Mehr Prüfbereiche" }).click();
-    await page.getByRole("button", { name: /^Alle Zuordnungen/ }).click();
+    await page.evaluate(() => (location.hash = "#/gesichter-pruefen/personen"));
     assert.equal(await page.getByRole("searchbox", { name: "Person suchen" }).inputValue(), "");
     const person = list.getByRole("button", { name: /^Andrea Beispiel/ });
     await person.waitFor();
@@ -378,20 +413,25 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
       0,
       "Ungrouped archive faces must be explicitly selected",
     );
+    await selectFaces.click();
     await ungrouped.getByRole("button", { name: "Alle auswählen", exact: true }).click();
+    await detail.getByRole("button", { name: "Person zuweisen", exact: true }).click();
     await assignment.fill("Andrea Beispiel");
     const archiveWrite = page.waitForResponse("**/api/faces/batch");
     await page
-      .getByRole("button", { name: "1 Gesicht „Andrea Beispiel“ zuordnen", exact: true })
+      .getByRole("dialog", { name: "Person zuweisen" })
+      .getByRole("button", { name: "Person zuweisen", exact: true })
       .click();
     await archiveWrite;
     assert.deepEqual(writes.at(-1)?.face_ids, [6101]);
     assert.equal(writes.at(-1)?.expected_library_id, libraryId);
     await back.click();
     await list.getByRole("button", { name: /^Gruppe 200/ }).click();
+    await selectFaces.click();
     await page
       .getByRole("button", { name: "Ganze Gruppe auswählen (1 Gesicht)", exact: true })
       .click();
+    await detail.getByRole("button", { name: "Person zuweisen", exact: true }).click();
     await page.getByText("Ganze Gruppe · 1 Gesicht", { exact: true }).waitFor();
 
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -399,17 +439,53 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
     await detail.waitFor();
     assert.equal(await back.count(), 0);
     await page.goto(`${webBase}${review}/gruppe/30`);
-    const moreGroups = page.getByRole("button", { name: /^Weitere \d+ Gruppen anzeigen$/ });
-    await moreGroups.press("Enter");
-    await page.locator('[data-section-key="cluster-31"]:focus').waitFor();
+    const activeGroup = (id) => page.locator(`[data-section-key="cluster-${id}"]`);
+    const openSearch = list.getByRole("searchbox");
+    const nextGroup = detail.getByRole("button", { name: "Nächste Gruppe", exact: true });
+    const previousGroup = detail.getByRole("button", { name: "Vorherige Gruppe", exact: true });
+    const position = (index, total) =>
+      detail.getByRole("status", { name: `Gruppe ${index} von ${total}`, exact: true });
+    const writesBeforeNavigation = writes.length;
+    await openSearch.fill("Abend");
+    await position(1, 2).waitFor();
+    assert.ok(await previousGroup.isDisabled());
+    await nextGroup.click();
+    await activeGroup(32).waitFor();
+    await position(2, 2).waitFor();
+    assert.ok(await nextGroup.isDisabled());
     assert.equal(
-      await moreGroups.count(),
-      0,
-      "A deep link still left additional groups after one load",
+      await page.locator(".cluster-group-card").count(),
+      1,
+      "Other groups must not appear below the active evidence",
     );
+    await previousGroup.press("k");
+    await activeGroup(30).waitFor();
+    assert.equal(await openSearch.inputValue(), "Abend");
+    assert.equal(writes.length, writesBeforeNavigation, "Navigating the queue never saves");
+    await selectFaces.click();
+    assert.equal(await nextGroup.count(), 0, "Group navigation is hidden while selecting faces");
+    await page.keyboard.press("j");
+    await activeGroup(30).waitFor();
+    await page.getByRole("button", { name: "Auswahl beenden", exact: true }).click();
+    await openSearch.fill("Keine passende Testgruppe");
+    await page.getByRole("button", { name: "Suche zurücksetzen" }).waitFor();
+    assert.equal(await page.locator(".cluster-group-card").count(), 0);
+    await openSearch.clear();
+
+    await page.goto(`${webBase}${review}/ohne-namen`);
+    await list.getByRole("button", { name: "Gruppen auswählen", exact: true }).click();
+    const groupRow = list.locator('.cluster-open-row[data-cluster-id="1"]');
+    await groupRow.getByText("Testgruppe 1", { exact: true }).click();
+    assert.ok(await groupRow.getByRole("checkbox").isChecked());
+    assert.equal(await detail.count(), 0, "Clicking the label in group selection opens no group");
+    await list.getByRole("button", { name: "Auswahl beenden", exact: true }).click();
+
     await page.goto(`${webBase}${review}/kategorie/not_face`);
-    await page.getByRole("checkbox", { name: "Gesicht 6201 auswählen" }).waitFor();
-    assert.equal(await page.getByRole("checkbox", { name: "Gesicht 6100 auswählen" }).count(), 0);
+    await page.getByRole("button", { name: "Originalfoto zu Gesicht 6201 öffnen" }).waitFor();
+    assert.equal(
+      await page.getByRole("button", { name: "Originalfoto zu Gesicht 6100 öffnen" }).count(),
+      0,
+    );
 
     // Keep portraits at production size and measure the resulting work areas.
     clusters[34].face_count = 132;
@@ -418,8 +494,8 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
         route.fulfill({ path: process.env.UI_SMOKE_GROUP_CROP }),
       );
     for (const { width, height, minimumRows, minimumFaces } of [
-      { width: 1366, height: 768, minimumRows: 2, minimumFaces: 5 },
-      { width: 1920, height: 1080, minimumRows: 4, minimumFaces: 8 },
+      { width: 1366, height: 768, minimumRows: 3, minimumFaces: 6 },
+      { width: 1920, height: 1080, minimumRows: 5, minimumFaces: 8 },
     ]) {
       await page.setViewportSize({ width, height });
       await page.goto(`${webBase}${review}/gruppe/35`);
@@ -430,7 +506,9 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
       const activeGroup = page.locator(
         '.cluster-group-card--active[data-section-key="cluster-35"]',
       );
-      await activeGroup.getByRole("checkbox", { name: "Gesicht 3501 auswählen" }).waitFor();
+      await activeGroup
+        .getByRole("button", { name: "Originalfoto zu Gesicht 3501 öffnen" })
+        .waitFor();
       const activeGroupHandle = await activeGroup.elementHandle();
       const rows = await page.waitForFunction(
         ({ group, minimumRows, minimumFaces }) => {
@@ -477,6 +555,58 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
       if (process.env.UI_SMOKE_GROUP_SCREENSHOT)
         await page.screenshot({ path: `${process.env.UI_SMOKE_GROUP_SCREENSHOT}-${width}.png` });
     }
+
+    const suggestionIds = Array.from(
+      { length: clusters[29].face_count },
+      (_, index) => 3001 + index,
+    );
+    const suggestion = (id, faceIds) => ({
+      cluster_id: id,
+      person_id: 1,
+      person_name: "Andrea Beispiel",
+      face_count: faceIds.length,
+      face_ids: faceIds,
+      preview_face_ids: faceIds.slice(0, 3),
+      proposal_token: `queue-${id}`,
+    });
+    const proposals = [suggestion(30, suggestionIds), suggestion(32, [9999])];
+    let accepted;
+    await page.route(/\/api\/person-suggestions(\?.*)?$/, (route) =>
+      route.fulfill({ json: accepted ? proposals.slice(1) : proposals }),
+    );
+    await page.route("**/api/review-suggestions", (route) => route.fulfill({ json: [] }));
+    await page.route("**/api/person-suggestions/accept", (route) => {
+      accepted = route.request().postDataJSON().assignments[0];
+      clusters.splice(
+        clusters.findIndex((group) => group.cluster_id === 30),
+        1,
+      );
+      return route.fulfill({ json: { status: "ok", accepted_count: 1 } });
+    });
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await page.goto(`${webBase}${review}/gruppe/30`);
+    // Hash navigation keeps the previous proposal list. Reload after installing the fixture.
+    await page.reload();
+    await openSearch.fill("Abend");
+    await position(1, 2).waitFor();
+    const quickSuggestion = detail.getByRole("button", { name: /^Das ist Andrea/ });
+    await quickSuggestion.click();
+    assert.deepEqual(accepted, {
+      cluster_id: 30,
+      person_id: 1,
+      face_ids: suggestionIds,
+      proposal_token: "queue-30",
+      scope: "detail",
+    });
+    await position(1, 1).waitFor();
+    await activeGroup(32).waitFor();
+    await detail.getByRole("button", { name: "Person zuweisen", exact: true }).waitFor();
+    assert.equal(
+      await quickSuggestion.count(),
+      0,
+      "A suggestion for different faces cannot be used",
+    );
+    assert.equal(await openSearch.inputValue(), "Abend");
     console.log(
       "PASS compact review: 320px, short window, group scope, scroll, focus, history and desktop split",
     );
@@ -535,24 +665,21 @@ async function suggestionPaginationFlow(browser, errors, newPage, webBase) {
     });
     await page.goto(`${webBase}/#/gesichter-pruefen/vorschlaege/person/3`);
     const detail = page.getByRole("region", { name: "Gruppe prüfen" });
-    const status = detail.getByRole("status");
-    await status
-      .filter({ hasText: "23 von 26 geladen · 23 ausgewählt · 1 nicht verfügbar" })
-      .waitFor();
     const face = (index) =>
       detail.getByRole("checkbox", { name: `Gesicht ${index} auswählen`, exact: true });
+    const unavailable = detail.getByRole("button", { name: "Fehlende Vorschauen erneut laden" });
+    await unavailable.waitFor();
+    assert.ok(await face(2).isDisabled());
+    await face(1).and(detail.locator("input:checked")).waitFor();
     await face(1).press("Space");
     await detail.getByRole("button", { name: "Weitere Gesichter anzeigen" }).click();
-    await status
-      .filter({ hasText: "25 von 26 geladen · 22 ausgewählt · 1 nicht verfügbar" })
-      .waitFor();
     await detail
       .getByRole("button", { name: "Original zu Gesicht 25 öffnen" })
       .and(page.locator(":focus"))
       .waitFor();
     assert.equal(await face(25).isChecked(), false, "Pagination preselected an unseen candidate");
-    await detail.getByRole("button", { name: "Fehlende Vorschauen erneut laden" }).click();
-    await status.filter({ hasText: "26 von 26 geladen · 22 ausgewählt" }).waitFor();
+    await unavailable.click();
+    await face(2).and(detail.locator("input:enabled")).waitFor();
     assert.equal(
       await face(1).isChecked(),
       false,
@@ -562,7 +689,7 @@ async function suggestionPaginationFlow(browser, errors, newPage, webBase) {
     await detail.getByRole("button", { name: "Auswahl aufheben" }).click();
     await assertDisabledReason(
       detail.getByRole("button", { name: "Gesichter zuordnen", exact: true }),
-      "Wähle mindestens ein geladenes Gesicht aus.",
+      "Prüfe und markiere mindestens ein Gesicht.",
     );
     await face(26).press("Space");
     await detail
@@ -831,7 +958,7 @@ async function proposalImportAvailabilityFlow(browser, errors, newPage, webBase)
     });
     await assertDisabledReason(
       detail.getByRole("button", { name: "Gesichter zuordnen", exact: true }),
-      "Warte, bis die Vorschauen geladen sind.",
+      "Vorschauen werden geladen …",
     );
     finishPreview();
     await assign.and(page.locator("button:enabled")).waitFor();

@@ -15,7 +15,7 @@ const CHANGING_REASONS = new Set([
 ]);
 
 /**
- * Faces declined for this person with „Nicht diese Person“ in „Pro Person“. The decision is permanent
+ * Faces declined for this person during a batch review. The decision is permanent
  * and not in the change history, so it can be reviewed and taken back here.
  */
 export default function PersonBatchDismissals({
@@ -23,7 +23,7 @@ export default function PersonBatchDismissals({
   personLabel,
 }: {
   personId: number;
-  personLabel: string;
+  personLabel?: string;
 }) {
   const [limit, setLimit] = useState(PAGE);
   const [busy, setBusy] = useState(false);
@@ -39,6 +39,7 @@ export default function PersonBatchDismissals({
   );
   const data = resource.data;
   if (!data || data.person_id !== personId || (data.total === 0 && !message)) return null;
+  const person = personLabel ? `„${personLabel}“` : "dieser Person";
 
   const restore = async (faceIds: number[]) => {
     if (busy || !faceIds.length) return;
@@ -49,8 +50,8 @@ export default function PersonBatchDismissals({
       setMessage({
         text:
           restored === 1
-            ? `1 Gesicht wird „${personLabel}“ wieder vorgeschlagen, sobald die nächste Prüfung gelaufen ist.`
-            : `${restored.toLocaleString("de-DE")} Gesichter werden „${personLabel}“ wieder vorgeschlagen, sobald die nächste Prüfung gelaufen ist.`,
+            ? `1 Gesicht wird ${person} wieder vorgeschlagen, sobald die nächste Prüfung gelaufen ist.`
+            : `${restored.toLocaleString("de-DE")} Gesichter werden ${person} wieder vorgeschlagen, sobald die nächste Prüfung gelaufen ist.`,
       });
       resource.reload();
     } catch (error) {
@@ -72,9 +73,8 @@ export default function PersonBatchDismissals({
         Abgelehnte Vorschläge{data.total > 0 && ` (${data.total.toLocaleString("de-DE")})`}
       </summary>
       <p>
-        Diese Gesichter hast du in „Pro Person“ mit „Nicht diese Person“ abgelehnt. Sie werden „
-        {personLabel}“ nicht mehr vorgeschlagen. Das gilt dauerhaft und steht nicht im
-        Änderungsverlauf; hier kannst du es aufheben.
+        Diese Gesichter werden {person} nicht mehr vorgeschlagen. Hier kannst du die Entscheidung
+        aufheben.
       </p>
       {message && <p role={message.error ? "alert" : "status"}>{message.text}</p>}
       {data.items.length > 0 && (

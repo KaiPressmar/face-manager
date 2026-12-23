@@ -3,7 +3,6 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { formatCount } from "../../utils/germanFormatting";
 import { navigationHash } from "../../utils/navigation";
 import { useBoundedPanel } from "../layout/useBoundedPanel";
-import GlossaryHint from "../shared/GlossaryHint";
 import { REVIEW_TERMS } from "../shared/reviewTerms";
 import "./review-navigation.css";
 
@@ -113,8 +112,9 @@ export default function ReviewNavigation({
 
   const more: [MoreTarget, ReactNode][] = [
     ["assignments", tab("assignments", REVIEW_TERMS.possibleErrors.label)],
-    ["people", tab("people", "Alle Zuordnungen")],
   ];
+  // An existing link still opens the old overview, but routine corrections live in the profile.
+  if (current === "people") more.push(["people", tab("people", "Alle Zuordnungen")]);
   if (sharedLibraryConfigured)
     more.push([
       "shared",
@@ -127,19 +127,9 @@ export default function ReviewNavigation({
         Abgleich prüfen
       </a>,
     ]);
-  // The area shown now stays visible next to „Mehr“, so the reviewer sees where they are. On a phone there is
-  // no room for it beside the tabs: „Mehr“ is marked instead and lists it as the current area.
-  const currentMore = more.find(([target]) => target === current);
-  const shownMore = isNarrow ? undefined : currentMore?.[1];
-  const menu = more.filter(([target]) => isNarrow || target !== current).map(([, item]) => item);
-  const compactActiveLabel =
-    isNarrow && currentMore
-      ? currentMore[0] === "assignments"
-        ? REVIEW_TERMS.possibleErrors.label
-        : currentMore[0] === "people"
-          ? "Alle Zuordnungen"
-          : "Abgleich prüfen"
-      : undefined;
+  // Keep the active destination visible, even when there are no other secondary destinations.
+  const shownMore = more.find(([target]) => target === current)?.[1];
+  const menu = more.filter(([target]) => target !== current).map(([, item]) => item);
 
   return (
     <nav
@@ -150,15 +140,9 @@ export default function ReviewNavigation({
     >
       <div className="person-review-navigation__primary">
         {tab("directory", "Personenverzeichnis")}
-        <span className="person-review-navigation__tab">
-          {tab("suggestions", REVIEW_TERMS.suggestions.label, "suggestions")}
-          <GlossaryHint term="suggestions" />
-        </span>
+        {tab("suggestions", REVIEW_TERMS.suggestions.label, "suggestions")}
         {tab("open", "Ohne Namen", "unnamed")}
-        <span className="person-review-navigation__tab">
-          {tab("archive", REVIEW_TERMS.archive.label)}
-          <GlossaryHint term="archive" />
-        </span>
+        {tab("archive", REVIEW_TERMS.archive.label)}
       </div>
       <div
         className="person-review-navigation__more"
@@ -178,17 +162,12 @@ export default function ReviewNavigation({
             ref={moreRef}
             type="button"
             className="person-review-navigation__more-toggle"
-            aria-label={
-              compactActiveLabel
-                ? `Mehr Prüfbereiche, geöffnet: ${compactActiveLabel}`
-                : "Mehr Prüfbereiche"
-            }
-            data-current={isNarrow && currentMore ? true : undefined}
+            aria-label="Mehr Prüfbereiche"
             aria-expanded={moreOpen}
             aria-controls={moreId}
             onClick={() => setMoreOpen((open) => !open)}
           >
-            {compactActiveLabel ?? "Mehr"}
+            Mehr
             <span aria-hidden="true" className="person-review-navigation__chevron" />
           </button>
         )}

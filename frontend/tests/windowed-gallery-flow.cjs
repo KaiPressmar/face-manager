@@ -662,7 +662,7 @@ async function photoNavigationFlow(browser, errors, newPage, webBase) {
       const params = new URL(route.request().url()).searchParams;
       const offset = Number(params.get("offset"));
       const limit = Number(params.get("limit"));
-      const source = params.get("search") === "wenige" ? photos.slice(0, 30) : photos;
+      const source = params.getAll("persons").includes("Wenige") ? photos.slice(0, 30) : photos;
       listRequests.push({
         offset,
         limit,
@@ -860,9 +860,7 @@ async function photoNavigationFlow(browser, errors, newPage, webBase) {
     const more = page.getByRole("button", { name: "Mehr", exact: true });
     const menu = page.getByRole("group", { name: "Weitere Auswahlaktionen" });
     await more.click();
-    await menu
-      .getByRole("button", { name: "Bisher gezeigte Fotos wählen (120)", exact: true })
-      .click();
+    await menu.getByRole("button", { name: "Geladene Fotos wählen (120)", exact: true }).click();
     await page.getByRole("status").filter({ hasText: "120 ausgewählt" }).waitFor();
     const progress = page.getByRole("status").filter({ hasText: "200 von 400 werden gewählt …" });
     const noSelection = page.getByRole("status").filter({ hasText: "0 ausgewählt" });
@@ -939,11 +937,16 @@ async function photoNavigationFlow(browser, errors, newPage, webBase) {
     );
     await progress.waitFor({ state: "hidden" });
     changed.release();
-    // Changing the filter cancels the request and a short list still uses the positioned grid.
+    // The filter tools are replaced by selection actions. An incoming person link still cancels
+    // a pending selection immediately and displays only that new scope.
     const last = pauseSelectionPage();
     await startBulkSelection();
     await last.requested;
-    await page.getByRole("searchbox", { name: "Fotos suchen" }).fill("wenige");
+    const search = page.getByRole("searchbox", { name: "Fotos suchen" });
+    await search.waitFor({ state: "hidden" });
+    await page.evaluate(() => {
+      window.location.hash = "#/bilder/person/Wenige";
+    });
     await page.waitForFunction(
       () =>
         document.querySelectorAll(".image-window__card").length > 0 &&

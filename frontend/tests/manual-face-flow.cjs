@@ -54,15 +54,14 @@ module.exports = async function manualFaceFlow(
     await editor.locator(".manual-face-rectangle").waitFor();
     await name.fill("Mira Markierung");
     await screenshot(page, "manual-face-marking");
-    const saved = page.waitForResponse(
-      (response) =>
-        response.request().method() === "POST" &&
-        /\/api\/images\/\d+\/manual-faces$/.test(new URL(response.url()).pathname),
-    );
-    await editor
-      .getByRole("button", { name: "„Mira Markierung“ anlegen und zuweisen", exact: true })
-      .click();
-    const response = await saved;
+    const [response] = await Promise.all([
+      page.waitForResponse(
+        (response) =>
+          response.request().method() === "POST" &&
+          /\/api\/images\/\d+\/manual-faces$/.test(new URL(response.url()).pathname),
+      ),
+      editor.getByRole("button", { name: "Neue Person anlegen und zuweisen", exact: true }).click(),
+    ]);
     assert.equal(response.status(), 201, await response.text());
     const box = response.request().postDataJSON();
     assert.ok(Math.abs(box.x - 0.67) < 0.02 && Math.abs(box.width - 0.21) < 0.02);

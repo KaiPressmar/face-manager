@@ -121,10 +121,6 @@ function toPerson(entry: PersonBatchEntry): BatchPerson {
   return { ...entry, nextGroupOffset: entry.group_offset + entry.groups.length };
 }
 
-function loadedFaceCount(groups: readonly PersonBatchGroup[]) {
-  return groups.reduce((sum, group) => sum + group.face_ids.length, 0);
-}
-
 export function usePersonBatchSuggestions({
   enabled,
   visible,
@@ -605,7 +601,12 @@ export function usePersonBatchSuggestions({
    * into several calls when it exceeds the server limit.
    */
   const accept = useCallback(
-    (id: number, scope: BatchAcceptScope = "all", viewedFaces?: ReadonlySet<number>) => {
+    (
+      id: number,
+      scope: BatchAcceptScope = "all",
+      viewedFaces?: ReadonlySet<number>,
+      expectedCount?: number,
+    ) => {
       const current = stateRef.current;
       const person = current.persons.find((item) => item.person_id === id);
       if (!person || inFlight.current.has(id)) return false;
@@ -656,7 +657,10 @@ export function usePersonBatchSuggestions({
           progress: waiting,
         };
       });
-      const restore = (change: Partial<BatchPerson>) =>
+      const restore = (change: Partial<BatchPerson>) => {
+        // A concurrent queue refresh must not hide a card restored for another decision
+        // while the per-person snapshot is still being checked.
+        if (inFlight.current.has(id)) keptInFlight.current.add(id);
         update((latest) => {
           const restored = { ...person, ...change };
           const listed = latest.persons.some((item) => item.person_id === id);
@@ -670,6 +674,7 @@ export function usePersonBatchSuggestions({
             total: listed ? latest.total : latest.total + 1,
           };
         });
+      };
       writes.current = writes.current.then(async () => {
         const write = echo.begin("accept_person_batch_suggestions");
         let groups: PersonBatchGroup[] = pool;
@@ -682,6 +687,12 @@ export function usePersonBatchSuggestions({
           }
           const chunks = planAcceptChunks(groups, excluded, unavailable, MAX_BATCH_ACCEPT_FACES);
           total = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+          if (expectedCount !== undefined && total !== expectedCount) {
+            const notice = "Die Auswahl hat sich geändert. Prüfe den Umfang und bestätige erneut.";
+            restore({ notice });
+            await refreshPerson(id, notice);
+            return;
+          }
           if (!total) {
             restore({ notice: "Es sind keine Gesichter mehr ausgewählt." });
             return;
@@ -957,7 +968,6 @@ export function usePersonBatchSuggestions({
     skip,
     accept,
     dismissExcluded,
-    loadedFaceCount,
     forgetSettled,
   };
 }

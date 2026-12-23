@@ -475,7 +475,7 @@
 .gps-page__map-actions button:hover:not(.gps-page__tool--active),
 .gps-page__map-card .gps-page__skip:hover,
 .gps-results-actions button:not(.primary-button):hover,
-.gps-selection-gallery__actions button:hover {
+.gps-selection-gallery__actions button:hover:not(:disabled) {
   border-color: transparent;
   background: var(--theme-group);
 }
@@ -783,6 +783,28 @@
 .gps-page__photo-tile > .gps-page__photo {
   width: 100%;
 }
+.gps-page__photo--selectable {
+  position: relative;
+}
+.gps-page__photo--selectable:has(:checked) {
+  outline: 2px solid var(--theme-action);
+  outline-offset: -2px;
+}
+.gps-page__photo--selectable:focus-within {
+  outline: 2px solid var(--theme-focus);
+  outline-offset: 2px;
+}
+.gps-page__photo--selectable > input {
+  position: absolute;
+  z-index: 1;
+  inset-block-start: 4px;
+  inset-inline-end: 4px;
+  inline-size: 20px;
+  block-size: 20px;
+  margin: 4px;
+  accent-color: var(--theme-action);
+  cursor: pointer;
+}
 .gps-page__photo-favorite {
   position: absolute;
   top: 6px;
@@ -831,9 +853,13 @@
 .gps-page__photo-image {
   display: block;
   position: relative;
+  isolation: isolate;
   width: 100%;
   aspect-ratio: 1.25;
   overflow: hidden;
+}
+.gps-page__photo-image img {
+  z-index: 0;
 }
 .gps-page__photo-preview-error {
   display: grid;
@@ -886,7 +912,7 @@
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-start;
-  gap: 12px;
+  gap: 4px 12px;
   align-items: center;
   padding: 18px clamp(12px, 3vw, 34px);
   border-bottom: 1px solid var(--border);
@@ -897,6 +923,22 @@
 }
 .gps-selection-gallery__header > button {
   min-height: 40px;
+}
+.gps-selection-gallery__back {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.gps-selection-gallery__select {
+  font-weight: 650;
+}
+.gps-selection-gallery__select-short {
+  display: none;
+}
+.gps-selection-gallery__actions button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 .gps-selection-gallery__header h2 {
   font-size: var(--font-section);
@@ -913,12 +955,43 @@
 }
 .gps-selection-gallery__grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 145px), 1fr));
   gap: 10px;
 }
 .gps-selection-gallery button:focus-visible {
   outline: 2px solid var(--theme-focus);
   outline-offset: 2px;
+}
+@media (max-width: 650px) {
+  .gps-selection-gallery__header {
+    padding-block: 8px;
+  }
+  .gps-selection-gallery__back {
+    min-width: 44px;
+  }
+  .gps-selection-gallery__back-label {
+    display: none;
+  }
+  .gps-selection-gallery__actions {
+    flex-basis: 100%;
+  }
+  .gps-selection-gallery__actions button {
+    padding-inline: 8px;
+  }
+  .gps-selection-gallery__content {
+    padding-block-start: 10px;
+  }
+  .gps-selection-gallery__grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 132px), 1fr));
+  }
+}
+@media (max-width: 370px) {
+  .gps-selection-gallery__select-full {
+    display: none;
+  }
+  .gps-selection-gallery__select-short {
+    display: inline;
+  }
 }
 
 :where(.gps-page:not([data-compact])) .gps-page__results > .gps-map-trips {
