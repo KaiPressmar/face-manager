@@ -742,7 +742,11 @@ function titleLines(title: string, width: number, scale: number) {
   return { lines: balanced, size };
 }
 
-function header(input: MapAlbumArtworkInput, layout: Layout, { paper, ink, muted, rule }: Palette) {
+function header(
+  input: MapAlbumArtworkInput,
+  layout: Layout,
+  { paper, ink, muted, rule, routeInk }: Palette,
+) {
   const { height, width, margin } = layout;
   const title = input.title.trim();
   const formatting = input.formatting;
@@ -750,18 +754,38 @@ function header(input: MapAlbumArtworkInput, layout: Layout, { paper, ink, muted
   const centered = formatting?.alignment === "center";
   const x = centered ? width / 2 : margin;
   const textAnchor = centered ? 'text-anchor="middle"' : "";
+  // A left-aligned spread gets a complete title on its first page.
+  const textSpace = (input.format === "book-spread" && !centered ? width / 2 : width) - 2 * margin;
   const { lines, size } = title
-    ? titleLines(title, width - 2 * margin, clamp(formatting?.titleScale ?? 100, 75, 130) / 100)
+    ? titleLines(title, textSpace, clamp(formatting?.titleScale ?? 100, 75, 130) / 100)
     : { lines: [], size: 0 };
   const background = `<rect width="${width}" height="${height}" fill="${paper}"/>`;
   if (!title && !input.subtitle?.trim() && !input.period?.trim())
     return { mapTop: margin, svg: background };
   const titleTop = 124;
   let lastBaseline = titleTop + size * (1 + (lines.length - 1) * 0.99);
-  const captions = [input.subtitle, input.period].flatMap((value) => {
+  const period = input.period?.trim();
+  const dateAtRight =
+    period &&
+    title &&
+    !centered &&
+    (input.format === "book-spread" ||
+      Math.max(...lines.map((line) => textWidth(line, size))) + textWidth(period, 54) + 150 <
+        textSpace);
+  const date = dateAtRight
+    ? text(
+        width - margin,
+        lastBaseline,
+        period,
+        `data-album-period="true" fill="${readableOn(paper, routeInk)}" font-family="${sans}" font-size="${number(Math.min(54, textSpace / textWidth(period, 1)))}" font-weight="600" text-anchor="end"`,
+      )
+    : "";
+  // Leave room beneath serif descenders before the first subtitle.
+  if (title && (input.subtitle?.trim() || (period && !dateAtRight))) lastBaseline += size * 0.15;
+  const captions = [input.subtitle, dateAtRight ? undefined : period].flatMap((value) => {
     const caption = value?.trim();
     if (!caption) return [];
-    const captionSize = Math.min(44, (width - margin * 2 - 8) / Math.max(1, textWidth(caption, 1)));
+    const captionSize = Math.min(51, (textSpace - 8) / Math.max(1, textWidth(caption, 1)));
     lastBaseline += Math.max(57, captionSize + 17);
     return [
       text(
@@ -786,8 +810,9 @@ function header(input: MapAlbumArtworkInput, layout: Layout, { paper, ink, muted
           ),
         )
         .join("")}
-      ${captions.join("")}
-      <line x1="${margin}" x2="${width - margin}" y1="${divider}" y2="${divider}" stroke="${rule}" stroke-width="2"/>`,
+      ${date}${captions.join("")}
+      <line x1="${margin}" x2="${width - margin}" y1="${divider}" y2="${divider}" stroke="${rule}" stroke-width="2"/>
+      <line x1="${centered ? x - 85 : margin}" x2="${centered ? x + 85 : margin + 170}" y1="${divider}" y2="${divider}" stroke="${routeInk}" stroke-width="7"/>`,
   };
 }
 
@@ -822,7 +847,7 @@ function stationList(
         const x = margin + col * (columnWidth + 68);
         const y = top + 81 + Math.floor(index / columns) * rowHeight;
         const label = stop.title.trim() || `Stopp ${stop.number}`;
-        const titleSize = Math.min(48, (columnWidth - 105) / Math.max(1, textWidth(label, 1)));
+        const titleSize = Math.min(51, (columnWidth - 120) / Math.max(1, textWidth(label, 1)));
         const arrival = stop.arrivalMode
           ? `Anreise: ${albumTransports[stop.arrivalMode].label}`
           : "";
@@ -834,12 +859,13 @@ function stationList(
         ]
           .filter(Boolean)
           .join(" · ");
-        const subSize = Math.min(33, (columnWidth - 105) / Math.max(1, textWidth(subtitle, 1)));
+        const subSize = Math.min(37, (columnWidth - 120) / Math.max(1, textWidth(subtitle, 1)));
         return `<g data-album-stop="${xml(stop.id)}">
         <line x1="${number(x)}" x2="${number(x + columnWidth)}" y1="${number(y)}" y2="${number(y)}" stroke="${rule}" stroke-width="2"/>
-        ${text(x + 1, y + 52, String(stop.number), `fill="${numberInk}" font-family="${typeface}" font-size="48" font-weight="600"`)}
-        ${text(x + 90, y + 49, label, `fill="${ink}" font-family="${sans}" font-size="${number(titleSize)}" font-weight="600"`)}
-        ${subtitle ? text(x + 90, y + 90, subtitle, `fill="${muted}" font-family="${sans}" font-size="${number(subSize)}"`) : ""}
+        <circle cx="${number(x + 35)}" cy="${number(y + 54)}" r="33" fill="${numberInk}"/>
+        ${text(x + 35, y + 66, String(stop.number), `fill="${paper}" text-anchor="middle" font-family="${sans}" font-size="${Math.min(36, 82 / String(stop.number).length)}" font-weight="700"`)}
+        ${text(x + 96, y + 49, label, `fill="${ink}" font-family="${sans}" font-size="${number(titleSize)}" font-weight="600"`)}
+        ${subtitle ? text(x + 96, y + 94, subtitle, `fill="${muted}" font-family="${sans}" font-size="${number(subSize)}"`) : ""}
       </g>`;
       })
       .join("")
@@ -1082,7 +1108,7 @@ function albumMarkers(
         label: String(point.count ?? index + 1),
       }));
   const radius = number(
-    ((mapOnly || markerStyle === "dots" ? 22 : points.length > 100 ? 30 : 41) *
+    ((markerStyle === "dots" ? 22 : mapOnly ? 29 : points.length > 100 ? 30 : 41) *
       clamp(input.markerScale ?? 100, 70, 140)) /
       100,
   );
@@ -1149,7 +1175,7 @@ function albumMarkers(
       ) {
         labels.push({ x, y, title: placeName, visits });
       }
-      const fontSize = Math.min(radius, (radius * 2.55) / label.length);
+      const fontSize = Math.min(radius * (mapOnly ? 1.22 : 1), (radius * 2.55) / label.length);
       const grouped =
         visits > 1
           ? ` data-album-visits="${members.map(({ stop }) => stop?.number).join(",")}"`
@@ -1162,7 +1188,18 @@ function albumMarkers(
     </g>`;
     })
     .join("");
-  const labelSize = 39;
+  // Try the side facing away from the route and book fold before allowing an overlap.
+  const routes =
+    input.showRoute === false || !labels.length
+      ? []
+      : (input.connections ?? []).map(({ from, to }) => {
+          const start = nearLongitude(from.longitude, center);
+          return [
+            mapPixel(bounds, frame, start, from.latitude),
+            mapPixel(bounds, frame, start + direction(from.longitude, to.longitude), to.latitude),
+          ] as const;
+        });
+  const labelSize = labels.length <= 12 ? 52 : 42;
   const labelBoxes: Frame[] = [];
   const placeLabels = labels
     .sort((a, b) => b.visits - a.visits)
@@ -1175,7 +1212,7 @@ function albumMarkers(
         { x: x - width / 2, y: y + radius + 12 },
         { x: x - width / 2, y: y - radius - height - 12 },
       ];
-      const position = offsets.find(
+      const candidates = offsets.filter(
         (point) =>
           inside(point, frame, 6) &&
           inside({ x: point.x + width, y: point.y + height }, frame, 6) &&
@@ -1194,6 +1231,17 @@ function albumMarkers(
               box.y > point.y + height,
           ),
       );
+      const fold = frame.x + frame.width / 2;
+      const safe = candidates.filter(
+        (point) =>
+          input.format !== "book-spread" || point.x + width < fold - 80 || point.x > fold + 80,
+      );
+      const preferred = safe.length ? safe : candidates;
+      const position =
+        preferred.find(
+          (point) =>
+            !routes.some(([start, end]) => clipLine(start, end, { ...point, width, height })),
+        ) ?? preferred[0];
       if (!position) return "";
       labelBoxes.push({ ...position, width, height });
       return text(
@@ -1201,7 +1249,7 @@ function albumMarkers(
         position.y + labelSize,
         title,
         `data-album-place-label="true" fill="${labelInk}"
-      paint-order="stroke" stroke="${labelHalo}" stroke-width="7" stroke-linejoin="round" font-family="${sans}"
+      paint-order="stroke" stroke="${labelHalo}" stroke-width="10" stroke-linejoin="round" font-family="${sans}"
       font-size="${labelSize}" font-weight="700"`,
       );
     })
@@ -1610,7 +1658,7 @@ export async function buildMapAlbumArtwork(input: MapAlbumArtworkInput): Promise
       ${input.showCountryNames ? countryNames(bounds, frame, markers.positions, mapPalette) : ""}
       ${input.showRoute === false ? "" : journeyLines(connections, bounds, frame, palette, clipFrame)}${markers.svg}
     </g>
-    ${input.fullBleed ? "" : frameShape(frame, 'fill="none" stroke="#9ead9f" stroke-width="3"')}`;
+    ${input.fullBleed ? "" : frameShape(frame, `fill="none" stroke="${palette.rule}" stroke-width="3"`)}`;
 
   const foldMarkers =
     input.format === "book-spread"

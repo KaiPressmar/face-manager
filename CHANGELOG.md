@@ -11,6 +11,9 @@ Requests, nicht in diese Versionshinweise.
 
 ### Verbessert
 
+- Auf der Fotokarte findest du Bilder über Fotovorschauen und die gemeinsame Suche nach Ort und Jahr und kannst den Kartenausschnitt fixieren.
+- Im Fotobuch kannst du Ortsnamen und Routen vor dem Speichern in Originalgröße prüfen.
+
 ### Behoben
 
 ## [0.31.0] - 2026-12-23

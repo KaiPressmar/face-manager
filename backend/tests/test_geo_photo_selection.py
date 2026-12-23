@@ -200,6 +200,15 @@ class GeoPhotoSelectionTest(unittest.TestCase):
             0,
         )
 
+    def test_map_previews_use_only_selected_photos_in_each_cell(self):
+        viewport = dict(west=160, east=-160, south=0, north=20, grid_columns=4, grid_rows=2)
+        selection = _GeoSelectionBody(image_ids=[1, 2, 4, 6], from_date=date(2026, 5, 4))
+        points = map_api.get_selected_map_points(selection, **viewport)["points"]
+        self.assertEqual(
+            [(point["x"], point["count"], point["preview_id"]) for point in points],
+            [(1, 2, 4), (2, 1, 2)],
+        )
+
     def test_scoped_map_points_preserve_viewport_grid_and_album_totals(self):
         album_id = "b" * 32
         with closing(schema.get_conn()) as conn, conn:

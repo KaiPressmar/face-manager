@@ -593,6 +593,7 @@ def list_map_points(
         # precision and makes both representations of the date line equal.
         rows = conn.execute(
             f"""SELECT {x_expr} AS x, {y_expr} AS y, COUNT(*) AS count,
+                       MAX(i.id) AS preview_id,
                        AVG({unwrapped}) AS longitude, AVG(i.latitude) AS latitude,
                        COALESCE(MIN(CASE WHEN i.longitude >= ? THEN i.longitude END),
                                 MIN(i.longitude)) AS west,
@@ -625,6 +626,7 @@ def list_map_points(
                     latitude=row["latitude"],
                     longitude=longitude - 360 if longitude > 180 else longitude,
                     count=row["count"],
+                    preview_id=row["preview_id"],
                     west=row["west"],
                     east=row["east"],
                     south=row["south"],

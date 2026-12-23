@@ -385,6 +385,7 @@ interface Props {
   onGridChange: (grid: MapGrid) => void;
   selection: MapBounds | null;
   onSelectionChange: (bounds: MapBounds | null) => void;
+  previewUrl?: (id: number) => string;
   onMarkerClick: (marker: MapPoint) => void;
   selectionMode: boolean;
   onCancelSelection: () => void;
@@ -449,6 +450,48 @@ function useDetailedLayer<T>(enabled: boolean, load: () => Promise<{ default: T 
   return layer;
 }
 
+// Keep the count marker usable while a thumbnail loads or if the original is offline.
+function MarkerPhoto({ src, label }: { src: string; label: string }) {
+  const [loaded, setLoaded] = useState(false);
+  const badgeWidth = Math.max(18, label.length * 7 + 8);
+  return (
+    <g
+      className="gps-map__preview"
+      aria-hidden="true"
+      opacity={loaded ? 1 : 0}
+      pointerEvents="none"
+    >
+      <rect x="-19" y="-19" width="38" height="38" rx="6" className="gps-map__frame" />
+      <image
+        href={src}
+        x="-17"
+        y="-17"
+        width="34"
+        height="34"
+        preserveAspectRatio="xMidYMid slice"
+        onLoad={() => setLoaded(true)}
+      />
+      <rect
+        x={21 - badgeWidth}
+        y="4"
+        width={badgeWidth}
+        height="17"
+        rx="8.5"
+        className="gps-map__badge"
+      />
+      <text
+        x={21 - badgeWidth / 2}
+        y="13"
+        textAnchor="middle"
+        dominantBaseline="central"
+        fontSize="11"
+      >
+        {label}
+      </text>
+    </g>
+  );
+}
+
 const WorldMap: React.FC<Props> = ({
   view,
   onViewChange,
@@ -458,6 +501,7 @@ const WorldMap: React.FC<Props> = ({
   selection,
   onSelectionChange,
   onMarkerClick,
+  previewUrl,
   selectionMode,
   onCancelSelection,
   compactControls = false,
@@ -1235,6 +1279,11 @@ const WorldMap: React.FC<Props> = ({
               const countFontSize = Math.min(11, (radius * 2 - 6) / (countLabel.length * 0.6));
               const photoCount = `${countLabel} Foto${marker.count === 1 ? "" : "s"}`;
               const markerKey = locationMarkerKey(marker);
+              // Bound image requests on dense maps. Zooming into a group reveals its previews.
+              const src =
+                markers.length <= 32 && marker.preview_id && countLabel.length <= 5
+                  ? previewUrl?.(marker.preview_id)
+                  : undefined;
               return (
                 <g
                   key={markerKey}
@@ -1265,6 +1314,7 @@ const WorldMap: React.FC<Props> = ({
                   <text textAnchor="middle" dominantBaseline="central" fontSize={countFontSize}>
                     {countLabel}
                   </text>
+                  {src && <MarkerPhoto key={src} src={src} label={countLabel} />}
                 </g>
               );
             })}

@@ -1,4 +1,5 @@
 import { downloadFile, pngBase64, type NativeSaveResult } from "../../utils/fileExport";
+import { Icon } from "../shared/Icon";
 import SearchField from "../shared/SearchField";
 import { ModeSwitch } from "../shared/ModeSwitch";
 import ActionPopover from "../shared/ActionPopover";
@@ -311,6 +312,9 @@ export default function MapAlbumDialog({
   const dialog = useRef<HTMLElement>(null);
   const previewArea = useRef<HTMLElement>(null);
   const body = useRef<HTMLDivElement>(null);
+  const proof = useRef<HTMLDivElement>(null);
+  const proofToggle = useRef<HTMLButtonElement>(null);
+  const [originalSize, setOriginalSize] = useState(false);
   const viewportWidth = useSyncExternalStore(subscribeToMapViewport, mapViewportWidth);
   const compactLayout = viewportWidth <= 960;
   const paneScroll = useRef({ preview: 0, design: 0 });
@@ -663,10 +667,20 @@ export default function MapAlbumDialog({
       ? rendered.pages
       : [];
   const page = pages[pageIndex];
+  const pageFilename = `${exportName}${page && page.total > 1 ? `-${String(page.number).padStart(2, "0")}` : ""}.png`;
   const previewCount = unresolvedHiddenStop ? 0 : (rendered?.pages.length ?? 0);
   const canExportArchive = previewCount > 1 && previewCount <= MAX_ALBUM_ARCHIVE_PAGES;
   const previewIndex = Math.min(pageIndex, Math.max(0, previewCount - 1));
   const previewPage = unresolvedHiddenStop ? undefined : rendered?.pages[previewIndex];
+  const proofVisible = originalSize && (!compactLayout || pane === "preview");
+  const proofReady = Boolean(preview && preview.page === previewPage && !allStopsHidden);
+  useLayoutEffect(() => {
+    const element = proof.current;
+    if (!proofVisible || !element || !proofReady) return;
+    element.scrollLeft = (element.scrollWidth - element.clientWidth) / 2;
+    element.scrollTop = (element.scrollHeight - element.clientHeight) / 2;
+  }, [proofVisible, proofReady, previewPage?.width, previewPage?.height, previewIndex]);
+
   const error =
     sourceResult?.error || dataError || (renderError?.key === renderKey ? renderError.text : "");
   const updatingPreview = (!sourceReady || (canBuildPreview && !page)) && !error;
@@ -709,7 +723,12 @@ export default function MapAlbumDialog({
       setLeaveDesign("close");
     } else onClose();
   };
-  useModalFocus(dialog, requestClose, !busy);
+  useModalFocus(dialog, requestClose, !busy, true, undefined, () => {
+    if (!proofVisible) return false;
+    setOriginalSize(false);
+    proofToggle.current?.focus();
+    return true;
+  });
   useModalFocus(confirmationDialog, () => setLeaveDesign(undefined), !busy, Boolean(leaveDesign));
 
   useEffect(() => {
@@ -950,7 +969,7 @@ export default function MapAlbumDialog({
     try {
       const png = await mapAlbumPageToPng(page);
       if (!active.current) return;
-      const filename = `${exportName}${page.total > 1 ? `-${String(page.number).padStart(2, "0")}` : ""}.png`;
+      const filename = pageFilename;
       let result: NativeSaveResult | undefined;
       if (desktop?.save_album_png) {
         const data = await pngBase64(png);
@@ -1186,6 +1205,16 @@ export default function MapAlbumDialog({
     paneScroll.current[pane] = body.current?.scrollTop ?? 0;
     setPane(next);
   };
+  const jumpToSection = (id: string, expand = false) => {
+    if (compactLayout) switchPane("design");
+    requestAnimationFrame(() => {
+      const heading = body.current?.querySelector<HTMLElement>("#" + id);
+      const details = heading?.parentElement?.querySelector("details");
+      if (expand && details) details.open = true;
+      heading?.focus({ preventScroll: true });
+      heading?.scrollIntoView({ block: "start" });
+    });
+  };
   const fitAllStops = () => {
     focusPreview();
     setUseViewport(false);
@@ -1263,14 +1292,7 @@ export default function MapAlbumDialog({
                 type="button"
                 className="secondary-button"
                 key={id}
-                onClick={() => {
-                  if (compactLayout) switchPane("design");
-                  requestAnimationFrame(() => {
-                    const heading = body.current?.querySelector<HTMLElement>("#" + id);
-                    heading?.focus({ preventScroll: true });
-                    heading?.scrollIntoView({ block: "start" });
-                  });
-                }}
+                onClick={() => jumpToSection(id)}
               >
                 {title}
               </button>
@@ -1298,7 +1320,29 @@ export default function MapAlbumDialog({
             aria-label="Druckvorschau"
             tabIndex={-1}
           >
+            <div className="gps-album-dialog__proof-tools">
+              <h3>Druckvorschau</h3>
+              <button
+                type="button"
+                ref={proofToggle}
+                aria-label="Vorschau in Originalgröße"
+                aria-pressed={originalSize}
+                title={originalSize ? "Ganze Seite anzeigen" : "Details in Originalgröße prüfen"}
+                disabled={!previewPage || allStopsHidden}
+                onClick={() => {
+                  setOriginalSize(!originalSize);
+                  if (!originalSize) requestAnimationFrame(() => proof.current?.focus());
+                }}
+              >
+                <Icon name="search" size={16} /> {originalSize ? "Einpassen" : "100 %"}
+              </button>
+            </div>
             <div
+              ref={proof}
+              data-original-size={originalSize || undefined}
+              tabIndex={originalSize ? 0 : undefined}
+              role={originalSize ? "region" : undefined}
+              aria-label={originalSize ? "Vergrößerte Vorschau" : undefined}
               className="gps-album-dialog__preview"
               data-print-online-detail={page?.onlineDetail}
               data-print-online-satellite={page?.onlineSatellite}
@@ -1310,7 +1354,12 @@ export default function MapAlbumDialog({
                 preview &&
                 preview.page === previewPage && (
                   <div className="gps-album-dialog__preview-image">
-                    <img src={preview.url} alt="Vorschau des Fotobuchbildes" />
+                    <img
+                      src={preview.url}
+                      width={preview.page.width}
+                      height={preview.page.height}
+                      alt="Vorschau des Fotobuchbildes"
+                    />
                     {format === "book-spread" && foldGuide && previewIndex === 0 && (
                       <span
                         className="gps-album-dialog__fold-guide"
@@ -1330,6 +1379,11 @@ export default function MapAlbumDialog({
                 !preview && !updatingPreview && <p>Die Druckvorschau erscheint hier.</p>
               )}
             </div>
+            {originalSize && (
+              <p className="gps-album-dialog__usage">
+                Scrolle, um Details zu prüfen. Der Export enthält die ganze Seite.
+              </p>
+            )}
             <div className="gps-album-dialog__preview-context">
               {previewCount > 1 && (
                 <div role="group" aria-label="Fotobuchseiten" className="gps-album-dialog__pages">
@@ -1441,6 +1495,15 @@ export default function MapAlbumDialog({
                     ? `${page.visibleStopCount} von ${visibleStopCount} ${visibleStopCount === 1 ? "Stopp" : "Stopps"} im Kartenausschnitt`
                     : `${countWithLabel(page.visiblePhotoCount ?? 0, "Foto", "Fotos")} im Kartenausschnitt`}
                 </p>
+                {page.number === 1 && (
+                  <button
+                    type="button"
+                    className="gps-album-dialog__frame-link"
+                    onClick={() => jumpToSection("gps-album-area-group", true)}
+                  >
+                    Zum Ausschnitt <Icon name="forward" size={16} />
+                  </button>
+                )}
                 {stops &&
                   page.visibleStopCount !== undefined &&
                   page.visibleStopCount < visibleStopCount && (
@@ -1532,9 +1595,12 @@ export default function MapAlbumDialog({
                 {satelliteSource.name}
               </a>
             )}
-            <p className="gps-album-dialog__usage">
-              Füge das PNG als Foto in dein Fotobuch ein. Prüfe Größe, Beschnitt und Falz in der
-              Vorschau des Fotobuchprogramms.
+            <p className="gps-album-dialog__usage gps-album-dialog__print-tip">
+              {format === "book-spread"
+                ? "Füge das PNG über beide Seiten ein. Prüfe Falz und Beschnitt im Fotobuchprogramm."
+                : fullBleed
+                  ? "Ziehe das PNG im Fotobuch bis zum Beschnittrand. Prüfe, ob alle Markierungen sichtbar bleiben."
+                  : "Füge das PNG als Foto ein. Prüfe Größe und Beschnitt im Fotobuchprogramm."}
             </p>
             {previewCount > MAX_ALBUM_ARCHIVE_PAGES && (
               <p className="gps-album-dialog__feedback">
@@ -1569,7 +1635,7 @@ export default function MapAlbumDialog({
                     />
                   </label>
                 )}
-                <label>
+                <label className="gps-album-dialog__format-field">
                   <span id="gps-album-layout">Layout</span>
                   <select
                     aria-labelledby="gps-album-layout"
@@ -1721,6 +1787,11 @@ export default function MapAlbumDialog({
                       ))}
                     </select>
                   </label>
+                  <p className="gps-album-dialog__feedback">
+                    {format === "custom" && sizeUnit === "px"
+                      ? "Die Pixelzahl bleibt gleich. Je höher die Auflösung, desto kleiner ist das gedruckte Bild."
+                      : "300 dpi eignen sich für Fotobücher. Eine höhere Auflösung vergrößert die Datei, kann aber fehlende Kartendetails nicht ergänzen."}
+                  </p>
                   {format === "square-300" && (
                     <p className="gps-album-dialog__feedback">
                       Für 30 × 30 cm stehen bis zu 300 dpi zur Wahl.
@@ -2604,6 +2675,11 @@ export default function MapAlbumDialog({
           </section>
         </div>
         <footer className="gps-album-dialog__footer">
+          {!saving && lastExport?.key !== designKey && exportError?.key !== designKey && page && (
+            <p className="gps-album-dialog__file">
+              {canExportArchive ? `${page.total} Seiten · ein PNG pro Seite im ZIP` : pageFilename}
+            </p>
+          )}
           <div className="gps-album-dialog__exports" role="group" aria-label="Datei exportieren">
             <button
               type="button"
