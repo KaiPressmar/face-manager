@@ -13,6 +13,7 @@ Requests, nicht in diese Versionshinweise.
 - Du kannst auch WebP, AVIF, GIF, TIFF, BMP und JFIF importieren, ansehen und Gesichter darin erkennen lassen.
 - Unter „Bilder“ findest du auch Videos. Spiele Clips und animierte GIFs ab, kopiere Einzelbilder oder speichere sie als PNG. Erkannte Gesichter führen zur passenden Stelle im Video.
 - Unter „Alben“ findest du deine Sammlungen nach Albumtitel, Reisename oder Reisejahr und kannst Reisealben und Fotobuchentwürfe direkt öffnen. In schmalen Fenstern findest du die Übersicht unter „Mehr“.
+- Unter „Alben → Vorschläge“ findest du Ereignisse, Reisen und mögliche Urlaube, prüfst die Fotos und erstellst daraus ein Album.
 - Der Weihnachtslook bringt eine Lichterkette und ein verschneites Winterdorf in die App. Klicke in den Schnee, um einen Schneemann zu bauen. Die Animationen kannst du jederzeit pausieren.
 - Während eines Imports kannst du bereits verarbeitete Gesichter auswählen und einer Person zuordnen.
 - Du kannst Fotos auch ohne eingerichtete Gesichtserkennung hinzufügen. Unter „Aktivitäten“ holst du die ausstehende Analyse nach, sobald das Modell eingerichtet ist.
@@ -32,6 +33,7 @@ Requests, nicht in diese Versionshinweise.
 - In der Kartensuche wechselst du zwischen Ort, Tag und Reise. Mit den Pfeiltasten wählst du Orte und Aufnahmejahre aus. Wechsle oben zwischen „Standorte“ und „Verlauf“, um die Aufnahmeorte deines Bereichs in zeitlicher Reihenfolge zu sehen. Am Computer durchsuchst du die Einstellungen, während die aktuelle Aufgabe sichtbar bleibt.
 - Beim Prüfen stehen die Gesichter im Vordergrund. Wähle gezielt einzelne Gesichter, eine Auswahl oder eine ganze Gruppe. Im Originalfoto weist du das markierte Gesicht direkt zu, ohne andere Gesichter auf dem Bild zu verändern. Auch während eines Imports kannst du bereits verfügbare Gesichter bearbeiten.
 - Unter „Ohne Namen“ prüfst du eine Gruppe auf einmal und blätterst innerhalb deiner Suchtreffer weiter. Einen passenden Vorschlag für die ganze Gruppe kannst du direkt bestätigen. Unter „Aussortiert“ bleiben die Zahlen neben den Kategorien lesbar; Vorschaubilder helfen, Gruppen wiederzufinden.
+- Reisevorschläge finden auch kurze Folgen von Fotos ohne Standort und bieten weitere passende Aufnahmen zur Auswahl an.
 - Auf der Fotokarte und im Reiseverlauf bleibt mehr Platz für die Karte; die Fotos eines Stopps findest du direkt beim Stopp.
 - In der Galerie ersetzt die Fotoauswahl Suche und Filter, ohne den aktuellen Bereich zu verbergen. Die Bild- und Inhaltssuche zeigt, welche Fotos sie durchsucht, und fragt nach, wenn sie einen Filter nicht übernehmen kann.
 - Im schmalen Fotovergleich wechselst du zwischen zwei großen Bildern; bei gekoppeltem Zoom reicht ein Satz Bedienelemente.

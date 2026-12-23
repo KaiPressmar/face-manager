@@ -6,12 +6,14 @@ import { imageThumbnailUrl } from "../../utils/api";
 import type { GeoPhotoSelection } from "../../utils/geoPhotoSelection";
 import {
   addPhotoAlbumImages,
+  albumKindLabels,
   createPhotoAlbum,
   deletePhotoAlbum,
   snapshotAlbumPhotos,
   updatePhotoAlbum,
   usePhotoAlbums,
   type AlbumJourney,
+  type AlbumKind,
   type AlbumPhotos,
   type PhotoAlbum,
 } from "../../utils/photoAlbums";
@@ -126,6 +128,7 @@ export default function AlbumPickerDialog({
     initialAlbumId ?? (journey ? "" : undefined),
   );
   const [name, setName] = useState(initialName?.slice(0, albumNameLimit) ?? "");
+  const [kind, setKind] = useState<AlbumKind | "">("");
   const [pending, setPending] = useState(false);
   const [saveError, setSaveError] = useState("");
   const request = useRef(false);
@@ -149,7 +152,7 @@ export default function AlbumPickerDialog({
     try {
       const created = !(photos && destination);
       const album = created
-        ? await createPhotoAlbum(name.trim(), photos, journey)
+        ? await createPhotoAlbum(name.trim(), photos, journey, kind ? { kind } : undefined)
         : await addPhotoAlbumImages(destination, photos!);
       onSaved?.(album, { created });
       onClose();
@@ -231,6 +234,9 @@ export default function AlbumPickerDialog({
             />
           </label>
         )}
+        {creating && !journey && (
+          <AlbumKindField disabled={pending} value={kind} onChange={setKind} />
+        )}
         {saveError && <p role="alert">{saveError}</p>}
         <footer>
           <button type="submit" className="neon-button" disabled={!canSave}>
@@ -240,6 +246,38 @@ export default function AlbumPickerDialog({
       </form>
     </AlbumDialog>
   );
+}
+
+function AlbumKindField({
+  disabled,
+  value,
+  onChange,
+}: {
+  disabled: boolean;
+  value: AlbumKind | "";
+  onChange: (value: AlbumKind | "") => void;
+}) {
+  return (
+    <label>
+      Albumtyp
+      <select
+        disabled={disabled}
+        value={value}
+        onChange={(event) => onChange(event.target.value as AlbumKind | "")}
+      >
+        <option value="">Allgemein</option>
+        {Object.entries(albumKindLabels).map(([id, label]) => (
+          <option key={id} value={id}>
+            {label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function categoryOf(album: PhotoAlbum) {
+  return album.kind === undefined && album.journey ? "trip" : (album.kind ?? "");
 }
 
 type AlbumLibraryProps = {
@@ -277,6 +315,7 @@ export function AlbumLibraryDialog({
   const matches = filterAlbums(albums, query);
   const [editing, setEditing] = useState<string>();
   const [name, setName] = useState("");
+  const [kind, setKind] = useState<AlbumKind | "">("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [pending, setPending] = useState(false);
   const [saveError, setSaveError] = useState("");
@@ -347,134 +386,149 @@ export function AlbumLibraryDialog({
         )}
         {query.trim() && !matches.length && <p role="status">Kein passendes Album gefunden.</p>}
         <ul aria-label="Deine Alben">
-          {matches.map((album) => (
-            <li key={album.id}>
-              <div className="photo-album-library__item">
-                {album.cover_image_id && (
-                  <img
-                    src={imageThumbnailUrl({
-                      id: album.cover_image_id,
-                      thumbnail_version: album.cover_thumbnail_version,
-                    })}
-                    alt=""
-                    loading="lazy"
-                  />
-                )}
-                <div className="photo-album-library__metadata">
-                  <strong>{album.name}</strong>
-                  <small>
-                    {[
-                      album.journey && "Reisealbum",
-                      photoCountLabel(album.photo_count),
-                      album.journey && journeyPeriod(album.journey),
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </small>
-                </div>
-                {!manage ? (
-                  <button
-                    type="button"
-                    aria-pressed={activeAlbumId === album.id}
-                    onClick={() => onSelect(album)}
-                    disabled={pending}
-                    aria-label={`Album ${album.name} anzeigen`}
-                  >
-                    {activeAlbumId === album.id ? "Ausgewählt" : "Anzeigen"}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={pending}
-                    aria-expanded={editing === album.id}
-                    aria-label={
-                      editing === album.id
-                        ? "Bearbeitung abbrechen"
-                        : `Album ${album.name} bearbeiten`
-                    }
-                    onClick={() => {
-                      setEditing(editing === album.id ? undefined : album.id);
-                      setName(album.name);
-                      setConfirmDelete(false);
-                      setSaveError("");
-                    }}
-                  >
-                    {editing === album.id ? "Abbrechen" : "Bearbeiten"}
-                  </button>
-                )}
-              </div>
-              {manage && editing === album.id && (
-                <div className="photo-album-library__editing">
-                  {confirmDelete ? (
-                    <>
-                      <p>
-                        „{album.name}“ und seine Auswahl löschen? Die Fotos bleiben in der
-                        Bibliothek.
-                      </p>
-                      <button
-                        type="button"
-                        disabled={pending}
-                        onClick={() => setConfirmDelete(false)}
-                      >
-                        Zurück
-                      </button>
-                      <button
-                        type="button"
-                        className="photo-album-delete"
-                        disabled={pending}
-                        onClick={() =>
-                          void save(
-                            () => deletePhotoAlbum(album.id),
-                            () => onDeleted(album.id),
-                          )
-                        }
-                      >
-                        Album endgültig löschen
-                      </button>
-                    </>
+          {matches.map((album) => {
+            const albumKind = categoryOf(album);
+            const kindChanged = kind !== albumKind;
+            return (
+              <li key={album.id}>
+                <div className="photo-album-library__item">
+                  {album.cover_image_id && (
+                    <img
+                      src={imageThumbnailUrl({
+                        id: album.cover_image_id,
+                        thumbnail_version: album.cover_thumbnail_version,
+                      })}
+                      alt=""
+                      loading="lazy"
+                    />
+                  )}
+                  <div className="photo-album-library__metadata">
+                    <strong>{album.name}</strong>
+                    <small>
+                      {[
+                        albumKind && albumKindLabels[albumKind],
+                        photoCountLabel(album.photo_count),
+                        album.journey && journeyPeriod(album.journey),
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </small>
+                  </div>
+                  {!manage ? (
+                    <button
+                      type="button"
+                      aria-pressed={activeAlbumId === album.id}
+                      onClick={() => onSelect(album)}
+                      disabled={pending}
+                      aria-label={`Album ${album.name} anzeigen`}
+                    >
+                      {activeAlbumId === album.id ? "Ausgewählt" : "Anzeigen"}
+                    </button>
                   ) : (
-                    <form
-                      className="photo-album-form"
-                      onSubmit={(event) => {
-                        event.preventDefault();
-                        if (name.trim() && name.trim() !== album.name)
-                          void save(() => updatePhotoAlbum(album.id, { name: name.trim() }));
+                    <button
+                      type="button"
+                      disabled={pending}
+                      aria-expanded={editing === album.id}
+                      aria-label={
+                        editing === album.id
+                          ? "Bearbeitung abbrechen"
+                          : `Album ${album.name} bearbeiten`
+                      }
+                      onClick={() => {
+                        setEditing(editing === album.id ? undefined : album.id);
+                        setName(album.name);
+                        setKind(albumKind);
+                        setConfirmDelete(false);
+                        setSaveError("");
                       }}
                     >
-                      <label>
-                        Albumname{" "}
-                        <input
+                      {editing === album.id ? "Abbrechen" : "Bearbeiten"}
+                    </button>
+                  )}
+                </div>
+                {manage && editing === album.id && (
+                  <div className="photo-album-library__editing">
+                    {confirmDelete ? (
+                      <>
+                        <p>
+                          „{album.name}“ und seine Auswahl löschen? Die Fotos bleiben in der
+                          Bibliothek.
+                        </p>
+                        <button
+                          type="button"
                           disabled={pending}
-                          required
-                          maxLength={albumNameLimit}
-                          value={name}
-                          onChange={(event) => setName(event.target.value)}
-                        />
-                      </label>
-                      <footer>
+                          onClick={() => setConfirmDelete(false)}
+                        >
+                          Zurück
+                        </button>
                         <button
                           type="button"
                           className="photo-album-delete"
                           disabled={pending}
-                          onClick={() => setConfirmDelete(true)}
+                          onClick={() =>
+                            void save(
+                              () => deletePhotoAlbum(album.id),
+                              () => onDeleted(album.id),
+                            )
+                          }
                         >
-                          Album löschen …
+                          Album endgültig löschen
                         </button>
-                        <button
-                          type="submit"
-                          className="neon-button"
-                          disabled={pending || !name.trim() || name.trim() === album.name}
-                        >
-                          Name speichern
-                        </button>
-                      </footer>
-                    </form>
-                  )}
-                  {saveError && <p role="alert">{saveError}</p>}
-                </div>
-              )}
-            </li>
-          ))}
+                      </>
+                    ) : (
+                      <form
+                        className="photo-album-form"
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          if (name.trim() && (name.trim() !== album.name || kindChanged))
+                            void save(() =>
+                              updatePhotoAlbum(album.id, {
+                                name: name.trim(),
+                                ...(kindChanged && { kind: kind || null }),
+                              }),
+                            );
+                        }}
+                      >
+                        <label>
+                          Albumname{" "}
+                          <input
+                            disabled={pending}
+                            required
+                            maxLength={albumNameLimit}
+                            value={name}
+                            onChange={(event) => setName(event.target.value)}
+                          />
+                        </label>
+                        <AlbumKindField disabled={pending} value={kind} onChange={setKind} />
+                        <footer>
+                          <button
+                            type="button"
+                            className="photo-album-delete"
+                            disabled={pending}
+                            onClick={() => setConfirmDelete(true)}
+                          >
+                            Album löschen …
+                          </button>
+                          <button
+                            type="submit"
+                            className="neon-button"
+                            disabled={
+                              pending ||
+                              !name.trim() ||
+                              (name.trim() === album.name && !kindChanged)
+                            }
+                          >
+                            {kindChanged ? "Änderungen speichern" : "Name speichern"}
+                          </button>
+                        </footer>
+                      </form>
+                    )}
+                    {saveError && <p role="alert">{saveError}</p>}
+                  </div>
+                )}
+              </li>
+            );
+          })}
         </ul>
       </div>
     </AlbumDialog>

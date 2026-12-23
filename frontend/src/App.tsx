@@ -205,6 +205,9 @@ const App: React.FC = () => {
     initialEntry.manageFolders ? { sourceId: initialEntry.importSourceId } : undefined,
   );
   const folderOrigin = useRef<{ folderEntry: string; photoEntry: string }>();
+  const [showAlbumSuggestions, setShowAlbumSuggestions] = useState(
+    Boolean(initialEntry.albumSuggestions),
+  );
   const [mapAlbumId, setMapAlbumId] = useState(initialEntry.mapAlbumId);
   const [mapPhotoId, setMapPhotoId] = useState(initialEntry.mapPhotoId);
   type PhotoOrigin = { selection?: GeoPhotoSelection; historyId: string; generation?: number };
@@ -316,6 +319,7 @@ const App: React.FC = () => {
     if (entry.page === "review")
       setClusterNavigationTarget(reviewTarget(entry, ++reviewToken.current));
     if (entry.page === "settings") setSettingsSection(entry.settingsSection);
+    if (entry.page === "albums") setShowAlbumSuggestions(Boolean(entry.albumSuggestions));
     if (entry.page === "people") {
       setFolderRoute(entry.manageFolders ? { sourceId: entry.importSourceId } : undefined);
       if (!entry.manageFolders) setGeoSelection(photoSelection(entry));
@@ -676,6 +680,10 @@ const App: React.FC = () => {
         return (
           <AlbumsPage
             active={active}
+            showSuggestions={showAlbumSuggestions}
+            onOpenSuggestion={(_id, label, imageIds) =>
+              handleOpenImages({ image_ids: [...imageIds], album_suggestion_label: label })
+            }
             onOpen={(id) => handleOpenImages({ album_id: id })}
             onDraft={(id) => handleOpenAlbumMap(id, true)}
           />

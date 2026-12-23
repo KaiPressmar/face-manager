@@ -336,6 +336,22 @@ def prepare_recovery(root: Path) -> None:
     (root / "database.sqlite.restore-recovery.json").write_text("{}", encoding="utf-8")
 
 
+def add_album_suggestion_examples(root: Path) -> None:
+    with sqlite3.connect(root / "database.sqlite") as conn:
+        portraits = conn.execute(
+            "SELECT id FROM image WHERE latitude IS NULL AND media_type = 'photo' "
+            "AND content_hash IS NOT NULL GROUP BY content_hash ORDER BY id LIMIT 6"
+        ).fetchall()
+        start = datetime(2025, 10, 4, 15, 30)
+        conn.executemany(
+            "UPDATE image SET captured_at = ?, captured_at_utc = NULL, capture_time_source = 'local' WHERE id = ?",
+            [
+                ((start + timedelta(minutes=5 * offset)).isoformat(), image_id)
+                for offset, (image_id,) in enumerate(portraits)
+            ],
+        )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("data_dir", type=Path)
@@ -343,6 +359,7 @@ def main() -> int:
     parser.add_argument("--seed", type=int, default=323)
     parser.add_argument("--models", type=Path, help="cache directory for the search models (search/indexing variants)")
     variants = {
+        "album-suggestions": add_album_suggestion_examples,
         "search": lambda root: install_search_models(root, args.models),
         "indexing": lambda root: install_search_models(root, args.models),
         "wlan": lambda root: None,

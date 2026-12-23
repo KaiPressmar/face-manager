@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterable, Iterator
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
-from itertools import groupby
+from itertools import groupby, pairwise
 from math import asin, cos, radians, sin, sqrt
 from typing import Literal, TypeVar
 
@@ -26,6 +26,7 @@ JOURNEY_GAP = timedelta(hours=24)
 _LONG_LEG_KM = 200
 _MAX_LONG_LEG_SPEED_KMH = 1100
 _INFERENCE_WINDOW = timedelta(minutes=15)
+_MAX_INFERRED_RUN = 3
 _INFERENCE_RADIUS_KM = 0.1
 _INFERENCE_TIME_SOURCES = ("gps_utc", "exif_original_offset")
 _VALID_LOCATION = "latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180"
@@ -215,29 +216,40 @@ def _infer_stop_membership(
     chronology = _ordered_observations([*observations, *unlocated])
     counts = Counter(photo.utc_time for photo in chronology if photo.utc_time is not None)
     stops_by_image = {photo_id: stop["id"] for stop in journey["stops"] for photo_id in stop["image_ids"]}
-    after_image: dict[int, int] = {}
-    for index in range(1, len(chronology) - 1):
-        photo = chronology[index]
-        if not isinstance(photo, _UnlocatedCapture) or not photo.eligible or photo.utc_time is None:
-            continue
-        before, after = chronology[index - 1], chronology[index + 1]
-        if not isinstance(before, Observation) or not isinstance(after, Observation):
+    after_image: dict[int, list[int]] = {}
+    anchors = ((index, photo) for index, photo in enumerate(chronology) if isinstance(photo, Observation))
+    for (start, before), (end, after) in pairwise(anchors):
+        run_length = end - start - 1
+        if not 1 <= run_length <= _MAX_INFERRED_RUN:
             continue
         stop_id = stops_by_image.get(before.image_id)
         if not stop_id or stop_id != stops_by_image.get(after.image_id):
             continue
         if not before.verified_time or not after.verified_time or before.utc_time is None or after.utc_time is None:
             continue
-        if any(counts[instant] != 1 for instant in (before.utc_time, photo.utc_time, after.utc_time)):
+        run = chronology[start + 1 : end]
+        if any(not isinstance(photo, _UnlocatedCapture) or not photo.eligible for photo in run):
             continue
-        if (
-            timedelta(0) < photo.utc_time - before.utc_time <= _INFERENCE_WINDOW
-            and timedelta(0) < after.utc_time - photo.utc_time <= _INFERENCE_WINDOW
-            and _distance_km(before, after) <= _INFERENCE_RADIUS_KM
-        ):
-            if has_hidden_observation and has_hidden_observation(before.utc_time, after.utc_time):
+        times = [before.utc_time, *(photo.utc_time for photo in run), after.utc_time]
+        if any(instant is None or counts[instant] != 1 for instant in times):
+            continue
+        # A run has fewer measured anchors per photo than an isolated gap.
+        # Require the entire run to fit in the shorter, single-side window.
+        if run_length == 1:
+            instant = run[0].utc_time
+            if not (
+                instant is not None
+                and timedelta(0) < instant - before.utc_time <= _INFERENCE_WINDOW
+                and timedelta(0) < after.utc_time - instant <= _INFERENCE_WINDOW
+            ):
                 continue
-            after_image[before.image_id] = photo.image_id
+        elif not timedelta(0) < after.utc_time - before.utc_time <= _INFERENCE_WINDOW:
+            continue
+        if _distance_km(before, after) > _INFERENCE_RADIUS_KM:
+            continue
+        if has_hidden_observation and has_hidden_observation(before.utc_time, after.utc_time):
+            continue
+        after_image[before.image_id] = [photo.image_id for photo in run]
 
     if not after_image:
         return
@@ -246,13 +258,13 @@ def _infer_stop_membership(
         merged_ids = []
         for photo_id in stop["image_ids"]:
             merged_ids.append(photo_id)
-            if photo_id in after_image:
-                inferred_id = after_image[photo_id]
-                merged_ids.append(inferred_id)
-                stop["inferred_image_ids"].append(inferred_id)
+            inferred_ids = after_image.get(photo_id, ())
+            merged_ids.extend(inferred_ids)
+            stop["inferred_image_ids"].extend(inferred_ids)
         stop["image_ids"] = merged_ids
-    journey["photo_count"] += len(after_image)
-    journey["inferred_location_count"] = len(after_image)
+    inferred_count = sum(map(len, after_image.values()))
+    journey["photo_count"] += inferred_count
+    journey["inferred_location_count"] = inferred_count
 
 
 def _read_capture_time(value: str | None) -> datetime | None:

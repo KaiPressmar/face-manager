@@ -3,6 +3,9 @@ import { API_BASE, apiFetch, readApiError, requestJson } from "./api";
 import { useApiResource } from "../hooks/useApiResource";
 import type { GeoPhotoSelection } from "./geoPhotoSelection";
 
+export const albumKindLabels = { event: "Ereignis", trip: "Reise", vacation: "Urlaub" } as const;
+export type AlbumKind = keyof typeof albumKindLabels;
+
 export interface PhotoAlbum {
   id: string;
   name: string;
@@ -13,6 +16,8 @@ export interface PhotoAlbum {
   created_at: string;
   updated_at: string;
   journey: AlbumJourney | null;
+  kind?: AlbumKind | null;
+  suggestion_id?: string | null;
   layout_draft?: object | null;
 }
 
@@ -26,6 +31,47 @@ export interface AlbumJourney {
 }
 
 export type AlbumPhotos = { image_ids: readonly number[]; expected_library_id?: string };
+
+export interface AlbumSuggestion {
+  id: string;
+  kind: "event" | "trip";
+  possible_vacation: boolean;
+  title: string;
+  from_date: string;
+  to_date: string;
+  photo_count: number;
+  cover_image_id: number;
+  location_hints?: { latitude: number; longitude: number }[];
+  reason: string;
+}
+
+interface AlbumSuggestionList {
+  year: number | null;
+  years: number[];
+  suggestions: AlbumSuggestion[];
+  truncated?: boolean;
+}
+
+export interface AlbumSuggestionDetail extends AlbumSuggestion {
+  image_ids: number[];
+  optional_images: { id: number; reason: string }[];
+  inferred_ids: number[];
+  expected_library_id: string;
+}
+
+export const fetchAlbumSuggestions = (year: number | undefined, signal: AbortSignal) =>
+  requestJson<AlbumSuggestionList>(
+    `${API_BASE}/album-suggestions${year === undefined ? "" : `?year=${year}`}`,
+    { signal },
+    "Die Albumvorschläge konnten nicht geladen werden.",
+  );
+
+export const fetchAlbumSuggestion = (id: string, year: number, signal: AbortSignal) =>
+  requestJson<AlbumSuggestionDetail>(
+    `${API_BASE}/album-suggestions/${encodeURIComponent(id)}?year=${year}`,
+    { signal },
+    "Der Albumvorschlag konnte nicht geladen werden.",
+  );
 
 const albumsEvent = "face-manager:albums-changed";
 
@@ -61,10 +107,15 @@ export const snapshotAlbumPhotos = (selection: GeoPhotoSelection, signal: AbortS
     "Die Fotoauswahl konnte nicht geladen werden.",
   );
 
-export const createPhotoAlbum = (name: string, photos?: AlbumPhotos, journey?: AlbumJourney) =>
+export const createPhotoAlbum = (
+  name: string,
+  photos?: AlbumPhotos,
+  journey?: AlbumJourney,
+  classification?: { kind: AlbumKind; suggestion_id?: string },
+) =>
   albumRequest<PhotoAlbum>("", "Das Album konnte nicht erstellt werden.", {
     method: "POST",
-    body: { name, ...photos, journey },
+    body: { name, ...photos, journey, ...classification },
   });
 
 export const updatePhotoAlbum = (
@@ -73,6 +124,7 @@ export const updatePhotoAlbum = (
     name?: string;
     cover_image_id?: number | null;
     journey?: AlbumJourney | null;
+    kind?: AlbumKind | null;
     layout_draft?: object | null;
   },
 ) =>

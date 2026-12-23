@@ -297,7 +297,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       {
         title: "Album suchen",
         text: "Kombiniere Teile des Albumtitels, des Reisenamens und das Jahr von Reisebeginn oder Reiseende. In kleinen Fenstern öffnet „Alle Alben“ die Auswahl. Wähle „Reisealben“ für gespeicherte Reisen. Öffne das Titelbild, um die Fotos zu sehen. Der Zurück-Pfeil bringt dich zu deiner Suche zurück.",
-        note: "Wenn du bereits in „Bilder“ suchst, wähle dort „Albumfilter“, um deine Suche einzugrenzen.",
+        note: "Unter „Vorschläge“ findest du Ereignisse, Reisen und mögliche Urlaube. Öffne eine Gruppe, prüfe die Fotos und speichere deine Auswahl als Album. „Auswahl in Bilder öffnen“ zeigt die ausgewählten Fotos im normalen Raster.",
         anchors: ["album-search"],
       },
       {

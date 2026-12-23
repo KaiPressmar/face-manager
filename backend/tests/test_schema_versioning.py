@@ -91,6 +91,32 @@ class SchemaVersioningTest(unittest.TestCase):
         self.assertIn("embedding_space", _columns(self.db_path, "face"))
         self.assertEqual(self.snapshots(), [])
 
+    def test_album_categories_migrate_existing_travel_albums_and_survive_reopening(self):
+        with (
+            patch.object(migrations, "MIGRATIONS", migrations.MIGRATIONS[:-1]),
+            patch.object(schema, "SCHEMA_VERSION", 12),
+        ):
+            schema.init_db(scan_sources=False)
+        self.assertEqual(_version(self.db_path), 12)
+        with closing(schema.get_conn()) as conn, conn:
+            conn.executemany(
+                "INSERT INTO album(id, name, journey, layout_draft, created_at, updated_at) VALUES (?, ?, ?, ?, '', '')",
+                [("a", "Reise", '{"detail":"trip"}', "{}"), ("b", "Fest", None, None)],
+            )
+
+        schema.init_db(scan_sources=False)
+        schema.init_db(scan_sources=False)
+        self.assertEqual(_version(self.db_path), SCHEMA_VERSION)
+        self.assertEqual(len(self.snapshots()), 1)
+        with closing(schema.get_conn()) as conn:
+            self.assertEqual(
+                [
+                    tuple(row)
+                    for row in conn.execute("SELECT id, kind, layout_draft, suggestion_id FROM album ORDER BY id")
+                ],
+                [("a", "trip", "{}", None), ("b", None, None, None)],
+            )
+
     def test_unversioned_library_is_saved_before_migration_and_backfilled(self):
         _legacy_library(self.db_path)
 

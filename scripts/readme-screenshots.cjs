@@ -695,6 +695,23 @@ const scenes = {
       await capture(page, name);
     }
   },
+  async "album-suggestions"(browser) {
+    const desktop = await newPage(browser, DESKTOP);
+    await open(desktop, "#/alben/vorschlaege");
+    await desktop.getByRole("combobox", { name: "Aufnahmejahr" }).selectOption("2025");
+    await desktop.getByRole("list", { name: "Albumvorschläge" }).waitFor();
+    await capture(desktop, "album-suggestions");
+
+    const compact = await newPage(browser, COMPACT);
+    await open(compact, "#/alben/vorschlaege");
+    await compact.getByRole("combobox", { name: "Aufnahmejahr" }).selectOption("2025");
+    await compact
+      .getByRole("button", { name: /^Vorschlag .+ prüfen$/ })
+      .first()
+      .click();
+    await compact.getByRole("button", { name: "Auswahl in Bilder öffnen" }).waitFor();
+    await capture(compact, "album-suggestion-compact");
+  },
   async "photo-library"(browser) {
     for (const [name, viewport] of [
       ["photo-library", DESKTOP],
@@ -1722,8 +1739,10 @@ const wlanScenes = {
 };
 
 // Each later phase runs on a copy prepared by readme-screenshot-fixture.py --variant <phase>.
+const { "album-suggestions": albumSuggestionsScene, ...mainScenes } = scenes;
 const phases = {
-  main: { ...scenes, ...indexingScenes },
+  main: { ...mainScenes, ...indexingScenes },
+  "album-suggestions": { "album-suggestions": albumSuggestionsScene },
   "import-review": importReviewScenes,
   "source-offline": sourceOfflineScenes,
   "shared-library": sharedLibraryScenes,

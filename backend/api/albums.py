@@ -223,6 +223,14 @@ class _AlbumCreateBody(_AlbumPhotoSelectionBody):
     name: str
     journey: _AlbumJourneyBody | None = None
     layout_draft: _AlbumLayoutDraftBody | None = None
+    kind: albums.AlbumKind | None = None
+    suggestion_id: Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")] | None = None
+
+    @model_validator(mode="after")
+    def require_suggestion_selection(self):
+        if self.suggestion_id is not None and not (self.kind and self.image_ids and self.expected_library_id):
+            raise ValueError("Ein Albumvorschlag benötigt Fotos, eine Kategorie und die aktive Bibliothek.")
+        return self
 
 
 class _AlbumUpdateBody(BaseModel):
@@ -230,6 +238,7 @@ class _AlbumUpdateBody(BaseModel):
 
     name: str | None = None
     cover_image_id: _AlbumImageId | None = None
+    kind: albums.AlbumKind | None = None
     journey: _AlbumJourneyBody | None = None
     layout_draft: _AlbumLayoutDraftBody | None = None
 
@@ -301,6 +310,8 @@ def create_album(data: _AlbumCreateBody):
         expected_library_id=data.expected_library_id,
         require_visible=data.expected_library_id is not None,
         **data.photo_kwargs(),
+        kind=data.kind,
+        suggestion_id=data.suggestion_id,
         journey=data.journey.metadata() if data.journey is not None else None,
         layout_draft=data.layout_draft.model_dump(exclude_none=True) if data.layout_draft is not None else None,
     )
