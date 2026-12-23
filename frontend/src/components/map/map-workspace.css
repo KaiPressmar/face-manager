@@ -1350,6 +1350,12 @@
   }
 }
 @media (max-width: 370px) {
+  .gps-selection-gallery__actions {
+    gap: 4px;
+  }
+  .gps-selection-gallery__actions button {
+    padding-inline: 4px;
+  }
   .gps-selection-gallery__select-full {
     display: none;
   }
@@ -1450,6 +1456,9 @@
   min-width: 0;
   padding-inline: 7px;
   overflow-wrap: anywhere;
+}
+:root[data-workspace-icons] .gps-page__header .gps-map-options__modes button {
+  padding-inline: 3px;
 }
 :where(.gps-page[data-narrow]) .gps-page__header .gps-page__return {
   grid-column: 1 / -1;

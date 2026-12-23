@@ -443,6 +443,10 @@
 }
 
 /* When text is enlarged, keep all four labels readable, including Personen. */
+:root[data-workspace-icons] .workflow-sidebar__nav {
+  grid-template-columns: 1fr 1.25fr 1fr 1fr;
+}
+
 :root[data-workspace-compact] .sidebar__nav .neon-card strong {
   white-space: normal;
   min-inline-size: 0;

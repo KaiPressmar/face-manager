@@ -173,6 +173,18 @@
   min-block-size: 44px;
 }
 
+/* Keep the search aligned with the other review tabs and leave room for the group list. */
+@media (max-height: 800px) {
+  .review-page:not([data-compact-review]) .cluster-nav-shell,
+  .review-page:not([data-compact-review]) .cluster-nav-search {
+    gap: 2px;
+  }
+
+  .review-page:not([data-compact-review]) .cluster-nav-search {
+    padding-block-end: 2px;
+  }
+}
+
 .review-page .cluster-nav-search__field {
   max-inline-size: 24rem;
   gap: 0;
