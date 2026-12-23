@@ -17,6 +17,14 @@ from backend.services.assignment_review import list_assignment_review_references
 
 
 class InteractiveWriteContentionTest(unittest.TestCase):
+    def setUp(self):
+        # The real routers capture mark_cluster_assignments_dirty at registration.
+        # Keep its background writes from following DB_PATH into the next test.
+        for target, name in ((app.idle_recluster_scheduler, "mark_dirty"), (app, "schedule_inbox_placement")):
+            worker = patch.object(target, name)
+            worker.start()
+            self.addCleanup(worker.stop)
+
     def test_all_reported_writes_can_be_retried_after_a_sqlite_lock(self):
         with tempfile.TemporaryDirectory() as directory:
             db_path = str(Path(directory) / "library.sqlite")

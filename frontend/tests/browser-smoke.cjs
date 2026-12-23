@@ -380,10 +380,17 @@ async function firstAssignmentFlow(browser, errors) {
     await page.locator(".cluster-workspace__sidebar").waitFor();
     assert.equal(await page.locator(".cluster-detail-topbar").isVisible(), false);
     await page.reload();
+    // The loading placeholder also renders the current tab. Wait for the
+    // actual workspace before opening its compact menu.
+    await page.locator(".cluster-workspace__sidebar").waitFor();
     await openTab.waitFor();
     const switcher = page.locator("[data-section-switch]:visible");
     if (await switcher.isVisible()) await switcher.click();
     await page.getByRole("button", { name: /^Mögliche Fehler/ }).click();
+    await page
+      .getByRole("button", { name: /^Mögliche Fehler/ })
+      .and(page.locator('[aria-current="page"]'))
+      .waitFor();
     await page.goBack();
     await openTab.waitFor();
     await page.goBack();
@@ -3764,6 +3771,16 @@ async function denseJourneyReview(browser, errors) {
 async function backgroundActivitiesFlow(browser, errors) {
   const page = await newPage(browser, 1280, 800, errors);
   try {
+    // The seeded library can still have pending reviews. Keep their real
+    // library identity but isolate the single metadata task counted below.
+    await page.route("**/api/person-suggestions/status", async (route) => {
+      const { library_id, generation } = await (await route.fetch()).json();
+      await route.fulfill({ json: { library_id, generation, state: "idle" } });
+    });
+    await page.route("**/api/assignment-review/activity", async (route) => {
+      const { library_id } = await (await route.fetch()).json();
+      await route.fulfill({ json: { library_id, phase: "idle", checked_faces: 0 } });
+    });
     await page.addInitScript(() => {
       window.EventSource = class ActivityEvents extends EventTarget {
         constructor() {
