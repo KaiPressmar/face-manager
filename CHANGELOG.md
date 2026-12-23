@@ -9,6 +9,14 @@ Requests, nicht in diese Versionshinweise.
 
 ### Neu
 
+### Verbessert
+
+### Behoben
+
+## [0.31.0] - 2026-12-23
+
+### Neu
+
 - Unter „Hilfe → Tastenkürzel“ oder mit Alt+K findest du die Tasten für Suche, Filter, Aktivitäten und Navigation.
 - Du kannst auch WebP, AVIF, GIF, TIFF, BMP und JFIF importieren, ansehen und Gesichter darin erkennen lassen.
 - Unter „Bilder“ findest du auch Videos. Spiele Clips und animierte GIFs ab, kopiere Einzelbilder oder speichere sie als PNG. Erkannte Gesichter führen zur passenden Stelle im Video.
@@ -55,7 +63,6 @@ Requests, nicht in diese Versionshinweise.
 - Unter „Dateinamen“ bleiben Auswahl und Dateiaktionen über der Liste. Die Umbenennungsvorschau trennt unveränderte Namen von Konflikten und zeigt genau, welche Dateien geändert werden.
 - Die Rundtour ordnet ihre Schaltflächen übersichtlich an, und unter „Aktivitäten“ zeigen pausierte Aufgaben keine widersprüchliche Restzeit mehr.
 - Die Suche nach Inhalt und nach ähnlichen Fotos zeigt jetzt bis zu 200 statt 24 Treffer. Mit „Weitere Treffer anzeigen“ blendest du sie schrittweise ein, und „In Bilder öffnen“ übernimmt alle gefundenen Treffer.
-
 - Große Bibliotheken mit über 100.000 Gesichtern laden „Ohne Namen“, „Vorschläge“ und die Sammelprüfung deutlich schneller und mit viel weniger Daten. Nach dem Übernehmen eines Vorschlags lädt nur noch der geänderte Teil neu, und nach einem Neustart sind die Sammelvorschläge sofort bereit, solange sich die Bibliothek nicht geändert hat.
 - Nach einer Bestätigung zeigt die Sammelprüfung in großen Bibliotheken die aktualisierten Vorschläge nach etwa 20 Sekunden statt nach bis zu einer Minute. Gesichter ohne Namen ordnet Face Manager im Hintergrund in kleinen Schritten neu, deine Zuordnungen laufen dabei ohne Wartezeit weiter, und neue Gesichtsgruppen aus einem Import landen danach automatisch in passenden vorhandenen Gruppen.
 - „Auffällige Gesichter“ findet fremde Gesichter jetzt auch innerhalb einer gemischten Gruppe, und neue Vorschläge erscheinen früher, während die Reihenfolge noch berechnet wird.
@@ -97,7 +104,6 @@ Requests, nicht in diese Versionshinweise.
 - Die automatische Neuordnung der Gesichtsgruppen bricht nicht mehr ab, wenn du währenddessen Gesichter zuordnest.
 - Neue Gruppen zeigen wieder „Wird einsortiert …“, solange Face Manager sie einsortiert.
 - Wenn du einem Gerät den WLAN-Zugriff entziehst, wird die offene Verbindung zuverlässig beendet.
-
 
 ## [0.30.0] - 2026-12-12
 
