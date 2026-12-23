@@ -209,6 +209,55 @@ class FilenamePersonNameFormTest(unittest.TestCase):
         self.add_photo("Besuch bei Oma.jpg", gerda)
         self.assertEqual(self.proposed(), {"Besuch bei Oma.jpg": "Besuch bei Oma Gerda Schmidt.jpg"})
 
+    def test_legacy_short_appendices_are_replaced_on_disk(self):
+        anna = self.add_person("Anna Maria Müller", "Anna Maria", "Müller", "Anni")
+        tom = self.add_person("Tom Schmidt", "Tom", "Schmidt")
+        other_anna = self.add_person("Anna Sommer", "Anna", "Sommer")
+        photos = (
+            ("IMG_1 Anna.jpg", "IMG_1", (anna,), ["Anna"]),
+            ("IMG_2-Anni.JPG", "IMG_2", (anna,), ["Anni"]),
+            ("IMG_3_Anna Maria_Tom.jpg", "IMG_3", (anna, tom), ["Anna Maria", "Tom"]),
+            ("IMG_4_Anna Tom Schmidt.jpg", "IMG_4", (anna, tom), ["Anna", "Tom Schmidt"]),
+            ("IMG_5 -- Anna . Tom.jpg", "IMG_5 --", (anna, tom), ["Anna", "Tom"]),
+            ("IMG_6_Anna und Tom.jpg", "IMG_6", (anna, tom), ["Anna", "Tom"]),
+            ("IMG_7 Anna M, Anna S..jpg", "IMG_7", (anna, other_anna), ["Anna M", "Anna S."]),
+            ("IMG_8 Müller.jpg", "IMG_8", (anna,), ["Müller"]),
+            ("IMG_9 Anna Müller.jpg", "IMG_9", (anna,), ["Anna Müller"]),
+            ("IMG_10 Anna M..jpg", "IMG_10", (anna,), ["Anna M."]),
+            ("IMG_11 Anni Mü.jpg", "IMG_11", (anna,), ["Anni Mü"]),
+        )
+        proposals = {}
+        names = {anna: "Anna Maria Müller", tom: "Tom Schmidt", other_anna: "Anna Sommer"}
+        for filename, root, people, suffix in photos:
+            image_id = self.add_photo(filename, *people)
+            new_suffix = " " + ", ".join(names[person] for person in people)
+            target = root + new_suffix + Path(filename).suffix
+            proposals[filename] = (image_id, suffix, target, new_suffix)
+
+        candidates = self.proposals()
+        self.assertEqual(candidates.keys(), proposals.keys())
+        for filename, (_, suffix, target, _) in proposals.items():
+            with self.subTest(filename=filename):
+                self.assertEqual(candidates[filename]["current_suffix_person_names"], suffix)
+                self.assertEqual(candidates[filename]["proposed_filename"], target)
+
+        self.rename_all()
+        for filename, (image_id, _, target, new_suffix) in proposals.items():
+            with self.subTest(filename=filename):
+                self.assertFalse((self.photos / filename).exists())
+                self.assertTrue((self.photos / target).is_file())
+                self.assertEqual(tuple(self.suffix(image_id)), (target, new_suffix))
+        self.assertEqual(self.proposed(), {})
+
+    def test_separated_short_suffix_is_replaced_when_the_new_separator_is_empty(self):
+        anna = self.add_person("Anna Müller", "Anna", "Müller")
+        self.add_photo("IMG Anna.jpg", anna)
+        self.add_photo("SchonPassendAnna Müller.jpg", anna)
+        storage.set_filename_person_block_separator("")
+        self.assertEqual(self.proposed(), {"IMG Anna.jpg": "IMGAnna Müller.jpg"})
+        self.rename_all()
+        self.assertEqual(self.proposed(), {})
+
     def test_appendices_from_earlier_versions_are_recognized(self):
         anna = self.add_person("Anna Müller", "Anna", "Müller", "Anni")
         tom = self.add_person("Tom Schmidt", "Tom", "Schmidt")

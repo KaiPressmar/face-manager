@@ -43,12 +43,15 @@ def _dedupe_names_in_order(names):
     return ordered
 
 
-_NAME_SEPARATOR = re.compile(r"[\s,;:+&/|()[\]{}._-]+")
+_NAME_SEPARATOR = re.compile(r"[\s,;:+&/|()[\]{}._\-–—]+")
 # Older versions or hand-written names often join with words instead of commas.
 _JOINER_WORD = re.compile(r"[\s,;]*\s(?:und|and|u\.)\s[\s,;]*", re.IGNORECASE)
 _LIST_SEPARATOR_CHARS = re.compile(r"[,;&+]")
+_LEGACY_LIST_SEPARATOR = re.compile(r"\s+[.]\s+")
 # Separators other programs or older settings used before the appendix.
-_FALLBACK_BLOCK_SEPARATOR = re.compile(r"[\s_-]+")
+_FALLBACK_BLOCK_SEPARATOR = re.compile(r"[\s_\-–—]+")
+_TITLE_PREPOSITION = re.compile(r"(?:^|\s)(?:bei|beim|mit|von|vom|für|ohne|with|for|by|of)\Z", re.IGNORECASE)
+_APPENDIX_PUNCTUATION = re.compile(r"[_\-–—.,;&+]")
 _PHOTO, _SHORT, _LIBRARY = "photo", "short", "library"
 _MAX_PARSE_STEPS = 5000
 
@@ -114,7 +117,8 @@ def _iter_name_parses(text: str, table: dict, lengths: list[int], joiner: str, j
                 yield match.end(), True
         match = _NAME_SEPARATOR.match(text, position)
         if match and match.end() not in seen:
-            yield match.end(), bool(_LIST_SEPARATOR_CHARS.search(match.group()))
+            gap = match.group()
+            yield match.end(), bool(_LIST_SEPARATOR_CHARS.search(gap) or _LEGACY_LIST_SEPARATOR.fullmatch(gap))
 
     def parses_from(position):
         steps[0] += 1
@@ -137,16 +141,19 @@ def _iter_name_parses(text: str, table: dict, lengths: list[int], joiner: str, j
     return parses_from(0)
 
 
-def _acceptable_parse(entries, gaps) -> bool:
-    """Accept names beyond the photo's own only where the block is clearly a list."""
-    kinds = [kind for _, kind in entries]
-    if all(kind == _PHOTO for kind in kinds):
+def _acceptable_parse(entries, gaps, root_stem, separator) -> bool:
+    """Keep title phrases intact and require a list for people outside the photo."""
+    clear_list = bool(gaps) and all(gaps)
+    if (
+        entries[0][1] == _SHORT
+        and not clear_list
+        and separator.isspace()
+        and _TITLE_PREPOSITION.search(root_stem.rstrip())
+    ):
+        return False
+    if all(kind != _LIBRARY for _, kind in entries):
         return True
-    if not all(gaps):
-        return False
-    if _SHORT in kinds and len(entries) < 2:
-        return False
-    return any(kind != _LIBRARY for kind in kinds)
+    return clear_list and any(kind != _LIBRARY for _, kind in entries)
 
 
 def _find_trailing_block(normalized_stem, starts, names, joiner, joiner_words):
@@ -157,7 +164,7 @@ def _find_trailing_block(normalized_stem, starts, names, joiner, joiner_words):
         if not root_stem or not suffix_text:
             continue
         for entries, gaps in _iter_name_parses(suffix_text, table, lengths, joiner, joiner_words):
-            if _acceptable_parse(entries, gaps):
+            if _acceptable_parse(entries, gaps, root_stem, normalized_stem[start:end]):
                 return start, [name for name, _ in entries]
     return None
 
@@ -195,20 +202,17 @@ def _extract_trailing_person_names(
     ``detected_names`` are the photo's people in every recognized form. A
     block can also hold ``short_names`` (other forms of the photo's people)
     and ``library_names`` (other people, for example someone no longer in
-    the photo), but only in a block that reads like a list and names at least
+    the photo). Names outside the photo require a clear list with at least
     one of the photo's people. Older joiner words such as "und", other
     separators before the block and differently normalized Unicode are
-    recognized too. A block that already equals ``expected_names`` is kept
-    exactly where it starts, so correct filenames never change.
+    recognized too. A block that already equals ``expected_names`` keeps
+    its boundary unless an earlier separator identifies a longer list.
     """
     if not stem or not detected_names:
         return stem, []
 
     block_separator = DEFAULT_FILENAME_PERSON_BLOCK_SEPARATOR if block_separator is None else block_separator
     joiner = DEFAULT_FILENAME_PERSON_JOINER if joiner is None else joiner
-    if not block_separator:
-        return stem, []
-
     normalized_stem = _nfc(stem)
     if not _names_occur_in(normalized_stem, detected_names, short_names):
         return stem, []
@@ -219,20 +223,23 @@ def _extract_trailing_person_names(
 
     primary_starts = []
     search_from = 0
-    while (index := normalized_stem.find(block_separator, search_from)) >= 0:
+    while block_separator and (index := normalized_stem.find(block_separator, search_from)) >= 0:
         primary_starts.append((index, index + len(block_separator)))
         search_from = index + len(block_separator)
 
-    found = _find_trailing_block(normalized_stem, primary_starts, strict_table, joiner, False)
+    strict = _find_trailing_block(normalized_stem, primary_starts, strict_table, joiner, False)
     expected = [name.casefold() for name in _dedupe_names_in_order(_nfc(name) for name in expected_names or ())]
-    if not (found and expected and [name.casefold() for name in found[1]] == expected):
-        found = _find_trailing_block(normalized_stem, primary_starts, table, joiner, True) or _find_trailing_block(
-            normalized_stem,
-            [(match.start(), match.end()) for match in _FALLBACK_BLOCK_SEPARATOR.finditer(normalized_stem)],
-            table,
-            joiner,
-            True,
-        )
+    fallback_starts = [(match.start(), match.end()) for match in _FALLBACK_BLOCK_SEPARATOR.finditer(normalized_stem)]
+    # Check earlier name starts first. For the same name start, preserve the
+    # configured split (e.g. the dash in "IMG - Anna" when the separator is a space).
+    starts = sorted([*primary_starts, *fallback_starts], key=lambda boundary: boundary[1])
+    found = _find_trailing_block(normalized_stem, starts, table, joiner, True)
+    if strict and expected and [name.casefold() for name in strict[1]] == expected:
+        # A current appendix outranks extra words separated only by spaces.
+        # Legacy punctuation or a list word can mark an earlier boundary.
+        preceding = normalized_stem[found[0] : strict[0]] if found else ""
+        if not (_APPENDIX_PUNCTUATION.search(preceding) or _JOINER_WORD.search(preceding + " ")):
+            found = strict
     if not found:
         return stem, []
     start, names = found
@@ -292,13 +299,17 @@ def build_person_filename_preview(
         if parsed_root != root_stem:
             current_suffix_names = []
     else:
-        if not block_separator and stem.endswith(names_text):
-            return None
         root_stem, current_suffix_names = _extract_trailing_person_names(
             stem,
             recognized_names,
             **parse_options,
         )
+        if not block_separator:
+            normalized_names = _nfc(names_text)
+            if normalized_stem.endswith(normalized_names) and len(_nfc(root_stem)) >= (
+                len(normalized_stem) - len(normalized_names)
+            ):
+                return None
         if not root_stem:
             root_stem = stem
 

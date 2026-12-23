@@ -24,7 +24,7 @@ from .catalog_visibility import visible_location_sql
 from .cache import app_cache
 from .filename_format import build_person_filename_preview, filename_validation_error
 from .filesystem_paths import filesystem_path, stored_path
-from .person_names import LABEL_BASES, compute_person_labels, given_name
+from .person_names import LABEL_BASES, compute_person_labels, given_name, person_label_abbreviations
 from .photo_identity import RegisteredPhotoChanged, database_file_identity, file_identity, open_registered_photo
 from .search_keys import location_search_keys
 from .storage import (
@@ -546,8 +546,8 @@ def _rename_face_rows_select(from_table: str, sort_by: str, sort_direction: str)
     """
 
 
-def _filename_person_names(location_rows, name_form: str) -> tuple[list[str], list[str]]:
-    """Return the written names and the aligned full names for one photo.
+def _filename_person_names(location_rows, name_form: str) -> tuple[list[str], list[str], list[str]]:
+    """Return the written names, aligned full names and legacy short forms.
 
     People are deduplicated by id. In the first-name and nickname forms, equal
     forms of different people in the same photo are told apart with the label
@@ -565,10 +565,13 @@ def _filename_person_names(location_rows, name_form: str) -> tuple[list[str], li
                 "nickname": row["person_nickname"],
             },
         )
-    if name_form == "full":
+    short_forms = {
+        form: compute_person_labels(people.values(), base=LABEL_BASES[form], abbreviation_dot=False)
+        for form in ("first", "nickname")
+    }
+    forms = short_forms.get(name_form)
+    if forms is None:
         forms = {person_id: person["name"] for person_id, person in people.items()}
-    else:
-        forms = compute_person_labels(people.values(), base=LABEL_BASES[name_form], abbreviation_dot=False)
     written, full_names, seen = [], [], set()
     for person_id, person in people.items():
         form = (forms[person_id] or "").strip()
@@ -577,16 +580,16 @@ def _filename_person_names(location_rows, name_form: str) -> tuple[list[str], li
         seen.add(form.casefold())
         written.append(form)
         full_names.append((person["name"] or "").strip())
-    return written, full_names
-
-
-def _filename_person_short_names(location_rows) -> list[str]:
-    """Return every short form of the photo's people, for older appendices."""
-    names = []
-    for row in location_rows:
-        first_name = row["person_first_name"]
-        names.extend((row["person_nickname"], first_name, given_name(first_name)))
-    return [name for name in names if name]
+    short_names = [name for labels in short_forms.values() for name in labels.values()]
+    for person in people.values():
+        first_name = person["first_name"]
+        last_name = person["last_name"]
+        first = given_name(first_name)
+        short_names.extend((person["nickname"], first_name, first, last_name))
+        short_names.extend(sorted(person_label_abbreviations(person)))
+        if first and first != first_name and last_name:
+            short_names.append(f"{first} {last_name}")
+    return written, full_names, [name for name in short_names if name]
 
 
 def _build_filename_rename_candidates_from_rows(
@@ -642,10 +645,7 @@ def _build_filename_rename_candidates_from_rows(
         )
         names = people_names.get(people_key)
         if names is None:
-            names = people_names[people_key] = (
-                *_filename_person_names(location_rows, name_form),
-                _filename_person_short_names(location_rows),
-            )
+            names = people_names[people_key] = _filename_person_names(location_rows, name_form)
         written_names, full_names, short_names = names
         preview = build_person_filename_preview(
             first_row["filename"],

@@ -243,7 +243,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
     steps: [
       {
         title: "Namensvorschläge vergleichen",
-        text: "Vergleiche die aktuellen und vorgeschlagenen Dateinamen. Über „Benennungsschema ändern“ legst du fest, welche Angaben Face Manager in den Namen übernimmt. Unter „Welcher Name?“ wählst du, ob der vollständige Name, nur der Vorname oder der Spitzname im Dateinamen steht.",
+        text: "Vergleiche die aktuellen und vorgeschlagenen Dateinamen. Über „Benennungsschema ändern“ legst du unter „Welcher Name?“ fest, ob der vollständige Name, der Vorname oder der Spitzname im Dateinamen steht. Erkannte alte Namenszusätze werden ersetzt, etwa ein einzelner Vorname beim Wechsel zum vollständigen Namen.",
         anchors: ["rename-schema"],
       },
       {
