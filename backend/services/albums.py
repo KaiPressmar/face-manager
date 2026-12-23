@@ -6,6 +6,7 @@ import json
 import sqlite3
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
+from typing import Literal
 from uuid import uuid4
 
 from ..db.errors import sqlite_is_busy
@@ -13,6 +14,8 @@ from ..db.schema import get_conn
 from .catalog_visibility import visible_photo_sql
 from .geo_query import GeoPhotoSelection, photo_selection_sql
 from .thumbnail_cache_headers import photo_thumbnail_version
+
+AlbumKind = Literal["event", "trip", "vacation"]
 
 MAX_ALBUM_NAME = 120
 MAX_ALBUM_SELECTION_SNAPSHOT = 50_000
@@ -30,6 +33,7 @@ _ALBUM_COVER = f"""COALESCE(
                       ORDER BY member.position, member.image_id LIMIT 1
                   ))"""
 _ALBUM_SUMMARY = f"""SELECT a.id, a.name, a.journey, a.layout_draft, a.created_at, a.updated_at,
+                          a.kind, a.suggestion_id,
                           (SELECT COUNT(*) FROM album_photo member
                            WHERE member.album_id = a.id AND ({_VISIBLE_MEMBER})) AS photo_count,
                           {_ALBUM_COVER} AS cover_image_id,
@@ -192,18 +196,26 @@ def create_album(
     selection: GeoPhotoSelection | None = None,
     journey: dict | None = None,
     layout_draft: dict | None = None,
+    kind: AlbumKind | None = None,
+    suggestion_id: str | None = None,
     require_visible: bool = False,
 ) -> dict:
     album_id, timestamp = uuid4().hex, _now()
     with _album_write() as conn:
+        if suggestion_id is not None:
+            saved = conn.execute("SELECT id FROM album WHERE suggestion_id = ?", (suggestion_id,)).fetchone()
+            if saved is not None:
+                return _get_album(conn, saved["id"])
         conn.execute(
-            """INSERT INTO album(id, name, journey, layout_draft, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?)""",
+            """INSERT INTO album(id, name, journey, layout_draft, kind, suggestion_id, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 album_id,
                 _name(name),
                 _settings(journey),
                 _settings(layout_draft, max_bytes=MAX_ALBUM_LAYOUT_DRAFT_BYTES),
+                kind or ("trip" if journey is not None else None),
+                suggestion_id,
                 timestamp,
                 timestamp,
             ),
@@ -229,6 +241,8 @@ def update_album(album_id: str, changes: dict) -> dict:
             ):
                 raise ValueError("Das Titelbild muss zum Album gehören.")
             values["cover_image_id"] = cover
+        if "kind" in changes:
+            values["kind"] = changes["kind"]
         if "journey" in changes:
             values["journey"] = _settings(changes["journey"])
         if "layout_draft" in changes:

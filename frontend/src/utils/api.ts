@@ -1303,7 +1303,12 @@ export async function fetchImages({
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        selection: { ...selection, import_job_id: undefined, visual_search: undefined },
+        selection: {
+          ...selection,
+          import_job_id: undefined,
+          visual_search: undefined,
+          album_suggestion_label: undefined,
+        },
       }),
       signal,
     });

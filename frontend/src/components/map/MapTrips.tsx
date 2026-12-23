@@ -10,6 +10,7 @@ import {
 } from "./journeyTrips";
 import type { Journey } from "./mapData";
 import { countWithLabel } from "../../utils/germanFormatting";
+import { navigationHash } from "../../utils/navigation";
 
 const TRIP_PAGE_SIZE = 24;
 const dates = new Intl.DateTimeFormat("de-DE", { dateStyle: "medium", timeZone: "UTC" });
@@ -386,6 +387,12 @@ export default function MapTrips({
                 </button>
               </div>
             )}
+            <a
+              className="gps-map-trips__albums-link"
+              href={navigationHash({ page: "albums", albumSuggestions: true })}
+            >
+              Alle Albumvorschläge ansehen
+            </a>
           </>
         )}
       </div>

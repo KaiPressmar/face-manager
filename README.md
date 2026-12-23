@@ -393,6 +393,14 @@ Mit **Sichtbaren Bereich wählen** übernimmst du den aktuellen Ausschnitt. Übe
 
 ![Albumübersicht im schmalen Fenster](docs/screenshots/albums-compact.webp)
 
+Öffne **Alben → Vorschläge**, um Ereignisse, Reisen und mögliche Urlaube nach Typ und Jahr einzugrenzen. Wähle einen Vorschlag, prüfe die vorausgewählten Fotos und füge bei Bedarf weitere mögliche Treffer hinzu. Ein kurzer Abschnitt ohne GPS kann zur Reise gehören, wenn die Standortaufnahmen davor und danach zusammenpassen. Vorhandene Bildähnlichkeit und bestätigte Personen helfen, weitere passende Fotos anzubieten. Wähle Titel und Kategorie und speichere anschließend das Album mit der angezeigten Fotoanzahl.
+
+![Albumvorschläge mit Filtern für Ereignisse, Reisen, Urlaube und Aufnahmejahr](docs/screenshots/album-suggestions.webp)
+
+![Fotoauswahl eines Albumvorschlags im schmalen Fenster](docs/screenshots/album-suggestion-compact.webp)
+
+Mit **Auswahl in Bilder öffnen** siehst du die ausgewählte Fotogruppe im normalen Raster. Dort kannst du zum Beispiel nach einer Person filtern oder nur Favoriten anzeigen. Den Einstieg findest du auch unter **Bilder → Filter → Ereignis, Reise oder Urlaub auswählen** und in der Karte unter **Reisen entdecken**.
+
 Für ein leeres Album wählst du **Alben → Neues Album**. Gib einen Namen ein und bestätige mit **Album erstellen**. Mit **Schließen** oder **Esc** kehrst du zu derselben Stelle in der Albenliste zurück. Beim Erstellen unter **Alben** öffnen sich die enthaltenen Fotos direkt. Nach dem Hinzufügen von Bildern kannst du **Album anzeigen** in der Meldung wählen.
 
 ![Dialog zum Anlegen des Albums „Meine Favoriten“ mit ausgewähltem Namensfeld](docs/screenshots/album-erstellen.webp)

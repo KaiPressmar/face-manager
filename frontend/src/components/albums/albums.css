@@ -140,3 +140,114 @@
   height: 10px;
   width: 42%;
 }
+
+.album-suggestion-dialog {
+  width: min(840px, 100%);
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  gap: 10px;
+}
+.album-suggestion-details,
+.album-suggestion-form footer > p {
+  margin: 0;
+}
+.album-suggestion-details,
+.album-suggestion-group legend,
+.album-suggestion-grid small {
+  color: var(--theme-text-secondary);
+}
+.album-suggestion-form {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 12px;
+  min-height: 0;
+}
+.album-suggestion-photos {
+  overflow: auto;
+  overscroll-behavior: contain;
+  min-height: 100px;
+  padding: 3px;
+}
+.album-suggestion-group {
+  min-inline-size: 0;
+  padding: 0;
+  margin: 0 0 12px;
+  border: 0;
+}
+.album-suggestion-group legend {
+  margin-bottom: 8px;
+  font-size: var(--font-control);
+  font-weight: 600;
+}
+.album-suggestion-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 78px), 1fr));
+  gap: 8px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+.album-suggestion-grid label {
+  display: grid;
+  position: relative;
+  gap: 3px;
+  cursor: pointer;
+}
+.album-suggestion-grid img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: var(--radius-control);
+  background: var(--theme-canvas);
+}
+.album-suggestion-grid input[type="checkbox"] {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-end: 4px;
+  width: 22px;
+  height: 22px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.album-suggestion-grid label:has(input:checked) img {
+  outline: 2px solid var(--theme-action);
+  outline-offset: -2px;
+}
+.album-suggestion-grid label:has(input:focus-visible) img {
+  outline: 2px solid var(--theme-focus);
+  outline-offset: 2px;
+}
+.album-suggestion-form footer {
+  display: grid;
+  gap: 8px;
+  border-top: 1px solid var(--theme-border);
+  padding-top: 10px;
+}
+.album-suggestion-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+.album-suggestion-fields label {
+  display: grid;
+  min-inline-size: 0;
+  font-size: var(--font-control);
+  gap: 4px;
+}
+.album-suggestion-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+@media (max-width: 420px) {
+  .album-suggestion-actions {
+    justify-content: stretch;
+  }
+  .album-suggestion-actions > button {
+    flex: 1 1 100%;
+  }
+}

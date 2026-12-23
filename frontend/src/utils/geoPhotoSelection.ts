@@ -5,6 +5,8 @@ export interface GeoPhotoSelection {
   image_ids?: number[];
   /** Presentation marker for an exact selection from the visual search. */
   visual_search?: true | "semantic";
+  /** Presentation label for the exact selection from an album suggestion. */
+  album_suggestion_label?: string;
   album_id?: string;
   /** Restrict to favorite photos; removed as undefined, never false. */
   favorites_only?: true;
