@@ -16,7 +16,7 @@ from xml.etree import ElementTree
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from backend.changelog import find_release, load_changelog
+from backend.changelog import find_release, load_changelog  # noqa: E402
 
 
 PACKAGE = "face-manager"
@@ -44,8 +44,7 @@ REQUIRED_THIRD_PARTY_LICENSES = (
 DESKTOP_ICON_SOURCE = PROJECT_ROOT / "packaging/windows/assets/face-manager-icon.svg"
 VISUAL_ASSET_DIR = "backend/models/visual-assets"
 VISUAL_ASSETS = {
-    f"{PREFIX}/{VISUAL_ASSET_DIR}/{filename}"
-    for filename in ("mobilenet.onnx", "mobilenet.json", "LICENSE")
+    f"{PREFIX}/{VISUAL_ASSET_DIR}/{filename}" for filename in ("mobilenet.onnx", "mobilenet.json", "LICENSE")
 }
 COMMON_DISTRIBUTIONS = {
     "onnxruntime-ep-openvino": "1.8.1",
@@ -71,6 +70,7 @@ REQUIRED_FILES = {
     f"{PREFIX}/launch.py",
     f"{PREFIX}/backend/desktop_main.py",
     f"{PREFIX}/frontend/dist/index.html",
+    f"{PREFIX}/frontend/dist/LICENSES.txt",
     f"{PREFIX}/vendor/onnxruntime/capi/libonnxruntime_providers_cuda.so",
     f"{PREFIX}/vendor/onnxruntime/capi/libonnxruntime_providers_shared.so",
     MANIFEST,
@@ -91,6 +91,7 @@ COMMON_RUNTIME_DEPENDENCIES = (
     "python3-gi-cairo",
     "python3-tk",
     "gir1.2-gtk-3.0",
+    "gstreamer1.0-libav",
     "libgl1",
     "libgomp1",
     "librsvg2-common",
@@ -130,8 +131,10 @@ class UbuntuTarget:
 
     @property
     def onnxruntime_extension(self):
-        return (f"{PREFIX}/vendor/onnxruntime/capi/"
-                f"onnxruntime_pybind11_state.cpython-3{self.python_minor}-x86_64-linux-gnu.so")
+        return (
+            f"{PREFIX}/vendor/onnxruntime/capi/"
+            f"onnxruntime_pybind11_state.cpython-3{self.python_minor}-x86_64-linux-gnu.so"
+        )
 
     def artifact_name(self, version):
         suffix = "" if self.release == "26.04" else f"_ubuntu-{self.release}"
@@ -184,7 +187,8 @@ def licenses(vendor, output):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(source, target)
     missing = [
-        f"{name}/{filename}" for name, filename in REQUIRED_THIRD_PARTY_LICENSES
+        f"{name}/{filename}"
+        for name, filename in REQUIRED_THIRD_PARTY_LICENSES
         if not any(output.glob(f"{name}-*/**/{filename}"))
     ]
     if missing:
@@ -244,17 +248,19 @@ def check(artifact, version):
                     raise SystemExit("The desktop launcher is not executable")
                 if name == DESKTOP_ICON:
                     icon = DESKTOP_ICON_SOURCE.read_bytes()
-                    if (not member.isfile() or member.size != len(icon)
-                            or archive.extractfile(member).read() != icon):
+                    if not member.isfile() or member.size != len(icon) or archive.extractfile(member).read() != icon:
                         raise SystemExit("The desktop icon differs from the official Face Manager icon")
                 if name in LICENSE_FILES:
                     source = (PROJECT_ROOT / LICENSE_FILES[name]).read_bytes()
-                    if (not member.isfile() or archive.extractfile(member).read() != source):
+                    if not member.isfile() or archive.extractfile(member).read() != source:
                         raise SystemExit(f"A packaged license file differs from the release source: {name}")
                 if name in VISUAL_ASSETS:
                     source = (PROJECT_ROOT / name.removeprefix(f"{PREFIX}/")).read_bytes()
-                    if (not member.isfile() or member.size != len(source)
-                            or archive.extractfile(member).read() != source):
+                    if (
+                        not member.isfile()
+                        or member.size != len(source)
+                        or archive.extractfile(member).read() != source
+                    ):
                         raise SystemExit(f"A bundled visual encoder asset differs from the release source: {name}")
                 elif name.endswith(".onnx") or "/.insightface/" in name:
                     raise SystemExit(f"An ONNX model was bundled: {name}")
@@ -297,10 +303,7 @@ def check(artifact, version):
     attributes = release.attrib if release is not None else None
     if attributes != appstream_release_attributes(debian_version):
         raise SystemExit("AppStream release does not match the Debian version and changelog date")
-    if not any(
-        name.startswith(f"{PREFIX}/vendor/onnxruntime_ep_openvino/") and name.endswith(".so")
-        for name in files
-    ):
+    if not any(name.startswith(f"{PREFIX}/vendor/onnxruntime_ep_openvino/") and name.endswith(".so") for name in files):
         raise SystemExit("OpenVINO execution-provider library is missing")
     if values[f"{PREFIX}/BUILD_VARIANT"] != "linux":
         raise SystemExit("Unexpected desktop build variant")

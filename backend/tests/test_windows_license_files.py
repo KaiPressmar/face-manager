@@ -16,13 +16,18 @@ class LicenseFilesTest(unittest.TestCase):
 
     def test_requires_license_texts_for_notices_that_name_them(self):
         validate = self.module["validate_license_bundle"]
+        with self.assertRaisesRegex(RuntimeError, "frontend license texts"):
+            validate(self.app)
+        frontend = self.app / "_internal" / "frontend" / "dist" / "LICENSES.txt"
+        frontend.parent.mkdir(parents=True)
+        frontend.write_text("Frontend license texts", encoding="utf-8")
         root = self.app / "_internal" / "licenses"
         for name in ("nvidia_cudnn_cu12-9.1", "nvidia_cuda_runtime_cu12-12.9"):
             (root / name / "licenses").mkdir(parents=True)
             (root / name / "licenses" / "License.txt").touch()
         with self.assertRaisesRegex(RuntimeError, "opencv-python-headless"):
             validate(self.app)
-        (root / "opencv_python_headless-5.1" ).mkdir()
+        (root / "opencv_python_headless-5.1").mkdir()
         (root / "opencv_python_headless-5.1" / "LICENSE-3RD-PARTY.txt").touch()
         validate(self.app)
 

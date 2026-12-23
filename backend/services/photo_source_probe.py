@@ -20,7 +20,10 @@ _children: dict[str, SharedSyncProcess] = {}
 
 
 def probe_photo_source_isolated(
-    path: str | Path, *, expected: SourceExpectation, stop: threading.Event | None = None,
+    path: str | Path,
+    *,
+    expected: SourceExpectation,
+    stop: threading.Event | None = None,
 ) -> PhotoSourceProbe:
     """Kill a slow probe, retaining a bounded registry of children awaiting exit."""
     path = os.fspath(path)
@@ -41,8 +44,10 @@ def probe_photo_source_isolated(
     try:
         with tempfile.TemporaryDirectory(prefix="face-manager-photo-source-") as directory:
             request = Path(directory) / "probe.json"
-            request.write_text(json.dumps({"action": "photo_source_probe", "path": path,
-                                           "expected": asdict(expected)}), encoding="utf-8")
+            request.write_text(
+                json.dumps({"action": "photo_source_probe", "path": path, "expected": asdict(expected)}),
+                encoding="utf-8",
+            )
             child.start([str(request)])
             while not stopped.is_set():
                 result = child.poll()
@@ -51,11 +56,14 @@ def probe_photo_source_isolated(
                         return unavailable
                     data = result.payload
                     return PhotoSourceProbe(
-                        bool(data["available"]), tuple(data["root_identity"]) if data["root_identity"] else None,
-                        data["mountpoint"], data["reason"], observed_mounts=tuple(data["observed_mounts"]),
+                        bool(data["available"]),
+                        tuple(data["root_identity"]) if data["root_identity"] else None,
+                        data["mountpoint"],
+                        data["reason"],
+                        observed_mounts=tuple(data["observed_mounts"]),
                         verified_original=bool(data.get("verified_original", False)),
                     )
-                stopped.wait(.025)
+                stopped.wait(0.025)
         return unavailable
     except (OSError, KeyError, TypeError, ValueError):
         return unavailable

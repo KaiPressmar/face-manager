@@ -42,16 +42,24 @@ def _run_diagnostic_worker():
                 cwd = None
             elif _PROJECT_ROOT == _UBUNTU_APP_ROOT:
                 command = [
-                    sys.executable, "-I", str(_PROJECT_ROOT / "launch.py"),
-                    "--gpu-diagnostic-worker", str(result_path),
+                    sys.executable,
+                    "-I",
+                    str(_PROJECT_ROOT / "launch.py"),
+                    "--gpu-diagnostic-worker",
+                    str(result_path),
                 ]
                 cwd = None
             else:
                 command = [sys.executable, "-E", "-s", "-m", "backend.services.gpu_diagnostics", str(result_path)]
                 cwd = _PROJECT_ROOT
             completed = subprocess.run(
-                command, cwd=cwd, env=env, timeout=_TIMEOUT_SECONDS,
-                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                command,
+                cwd=cwd,
+                env=env,
+                timeout=_TIMEOUT_SECONDS,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             if completed.returncode or result_path.stat().st_size > _MAX_REPLY_BYTES:
@@ -81,17 +89,20 @@ def run_gpu_diagnostic():
 
 def _check_installed_models():
     from backend.models.face_model import (
-        CPU_PROVIDER, FaceModel, _BUFFALO_WEIGHTS, _check_accelerated_sessions,
+        CPU_PROVIDER,
+        FaceModel,
+        FaceModelUnavailable,
+        ModelWeightsInvalid,
+        _check_accelerated_sessions,
         get_runtime_provider_details,
     )
 
-    # Do not start an InsightFace download from a diagnostic action.
-    cache = Path.home() / ".insightface" / "models" / "buffalo_l"
-    if not all((cache / name).is_file() for name in _BUFFALO_WEIGHTS.values()):
-        return _error("diagnostic_models_missing")
     try:
-        # A rejected model is replaced by the next import, not by a diagnostic.
-        model = FaceModel(repair_weights=False)
+        model = FaceModel()
+    except ModelWeightsInvalid:
+        return get_runtime_provider_details()
+    except FaceModelUnavailable:
+        return _error("diagnostic_models_missing")
     except Exception:
         return get_runtime_provider_details()
     if model.execution_provider == CPU_PROVIDER:

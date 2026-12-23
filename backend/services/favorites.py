@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from ..db.errors import sqlite_is_busy
 from ..db.schema import get_conn
 from .events import event_hub
-from .person_suggestions import get_person_suggestion_epoch
+from .library_epoch import get_library_epoch
 from .storage import QUERY_CACHE_TAG_IMAGES, invalidate_query_cache_tags
 
 FAVORITES_TOPIC = "favorites"
@@ -66,9 +66,13 @@ def set_favorites(image_ids: list[int], favorite: bool) -> dict:
         raise ValueError(f"Wähle zwischen 1 und {MAX_FAVORITE_IMAGES} Fotos aus.")
     serialized = json.dumps(unique_ids, separators=(",", ":"))
     with _favorite_write() as conn:
-        found = {row[0] for row in conn.execute(
-            "SELECT id FROM image WHERE id IN (SELECT value FROM json_each(?))", (serialized,),
-        )}
+        found = {
+            row[0]
+            for row in conn.execute(
+                "SELECT id FROM image WHERE id IN (SELECT value FROM json_each(?))",
+                (serialized,),
+            )
+        }
         existing = [image_id for image_id in unique_ids if image_id in found]
         if favorite:
             changed = conn.execute(
@@ -78,7 +82,8 @@ def set_favorites(image_ids: list[int], favorite: bool) -> dict:
             ).rowcount
         else:
             changed = conn.execute(
-                "DELETE FROM image_favorite WHERE image_id IN (SELECT value FROM json_each(?))", (serialized,),
+                "DELETE FROM image_favorite WHERE image_id IN (SELECT value FROM json_each(?))",
+                (serialized,),
             ).rowcount
     return {"favorite": favorite, "image_ids": existing, "changed": changed}
 
@@ -95,11 +100,14 @@ def announce_favorites(result: dict) -> int:
     # Only photo pages carry the heart. Face and group caches stay valid.
     invalidate_query_cache_tags(QUERY_CACHE_TAG_IMAGES)
     revision = _next_revision()
-    event_hub.publish(FAVORITES_TOPIC, {
-        "library_id": get_person_suggestion_epoch(),
-        "revision": revision,
-        # Every ID is sent so other windows update hearts they keep loaded.
-        "image_ids": image_ids,
-        "favorite": result["favorite"],
-    })
+    event_hub.publish(
+        FAVORITES_TOPIC,
+        {
+            "library_id": get_library_epoch(),
+            "revision": revision,
+            # Every ID is sent so other windows update hearts they keep loaded.
+            "image_ids": image_ids,
+            "favorite": result["favorite"],
+        },
+    )
     return revision

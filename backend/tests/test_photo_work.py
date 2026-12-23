@@ -1,3 +1,4 @@
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
@@ -12,8 +13,13 @@ from backend.services.photo_work import PhotoWork, WorkCost
 class PhotoWorkTest(unittest.TestCase):
     def setUp(self):
         self.now = 0.0
-        self.work = PhotoWork(clock=lambda: self.now, wall_time=lambda: 100 + self.now,
-                              boost_workers=2, boost_seconds=10, memory_headroom=lambda: 2048)
+        self.work = PhotoWork(
+            clock=lambda: self.now,
+            wall_time=lambda: 100 + self.now,
+            boost_workers=2,
+            boost_seconds=10,
+            memory_headroom=lambda: 2048,
+        )
 
     def test_budget_is_shared_by_the_indices_and_released_after_exception(self):
         with self.assertRaises(RuntimeError):
@@ -106,9 +112,11 @@ class PhotoWorkTest(unittest.TestCase):
                     done.wait(2)
                 return admitted
 
-        with (ThreadPoolExecutor(max_workers=1) as pool,
-              patch.object(photo_work, "_ADMISSION_WAIT_SECONDS", .5),
-              self.work.slot("recluster", cost=WorkCost(memory_mib=256)) as grouping):
+        with (
+            ThreadPoolExecutor(max_workers=1) as pool,
+            patch.object(photo_work, "_ADMISSION_WAIT_SECONDS", 0.5),
+            self.work.slot("recluster", cost=WorkCost(memory_mib=256)) as grouping,
+        ):
             self.assertTrue(grouping)
             try:
                 with self.work.background_slot(lambda: True, "similarity-index") as first:
@@ -135,6 +143,51 @@ class PhotoWorkTest(unittest.TestCase):
         with work.slot("recluster") as grouping:
             self.assertTrue(grouping)
 
+    def test_held_turn_keeps_a_retrying_pass_ahead_of_short_background_quanta(self):
+        with patch.object(photo_work, "_ADMISSION_WAIT_SECONDS", 0.01):
+            with self.work.slot("assignment-review") as review:
+                self.assertTrue(review)
+                with self.work.slot("person-suggestions", hold_turn=5) as turned_away:
+                    self.assertFalse(turned_away)
+            # The slot is free. Another quantum arriving before the retry must not take it.
+            with self.work.slot("thumbnail-warmup") as intruder:
+                self.assertFalse(intruder)
+            with self.work.slot("person-suggestions", hold_turn=5) as retry:
+                self.assertTrue(retry)
+            self.assertFalse(self.work._waiting_turns)
+            with self.work.slot("thumbnail-warmup") as later:
+                self.assertTrue(later)
+
+    def test_turn_is_not_held_by_default_or_after_the_hold_ran_out(self):
+        with patch.object(photo_work, "_ADMISSION_WAIT_SECONDS", 0.01):
+            with self.work.slot("assignment-review") as review:
+                self.assertTrue(review)
+                with self.work.slot("person-suggestions") as plain:
+                    self.assertFalse(plain)
+            with self.work.slot("thumbnail-warmup") as first:
+                self.assertTrue(first)  # Without a hold the turn is gone.
+            self.assertFalse(self.work._waiting_turns)
+            with self.work.slot("assignment-review") as review:
+                with self.work.slot("person-suggestions", hold_turn=0.05) as held:
+                    self.assertFalse(held)
+            self.assertIn(("held-turn", "person-suggestions"), self.work._waiting_turns)
+            time.sleep(0.08)
+            with self.work.slot("thumbnail-warmup") as expired:
+                self.assertTrue(expired)
+            self.assertFalse(self.work._waiting_turns)
+
+    def test_held_turn_is_released_when_the_pass_is_no_longer_eligible(self):
+        with patch.object(photo_work, "_ADMISSION_WAIT_SECONDS", 0.01):
+            with self.work.slot("assignment-review") as review:
+                self.assertTrue(review)
+                with self.work.slot("person-suggestions", hold_turn=5) as turned_away:
+                    self.assertFalse(turned_away)
+            with self.work.slot("person-suggestions", lambda: False, hold_turn=5) as closed:
+                self.assertFalse(closed)
+            self.assertFalse(self.work._waiting_turns)
+            with self.work.slot("thumbnail-warmup") as other:
+                self.assertTrue(other)
+
     def test_incompatible_waiter_does_not_hold_a_free_cpu_lane(self):
         source_only = WorkCost(cpu=0, memory_mib=32, io=1)
 
@@ -142,9 +195,12 @@ class PhotoWorkTest(unittest.TestCase):
             with self.work.slot("source-inventory", cost=source_only) as admitted:
                 return admitted
 
-        with (ThreadPoolExecutor(max_workers=1) as pool, patch.object(photo_work, "_ADMISSION_WAIT_SECONDS", .5),
-              self.work.slot("import-source", cost=source_only, foreground_job=True) as first,
-              self.work.slot("preview-source", cost=source_only, foreground_job=True) as second):
+        with (
+            ThreadPoolExecutor(max_workers=1) as pool,
+            patch.object(photo_work, "_ADMISSION_WAIT_SECONDS", 0.5),
+            self.work.slot("import-source", cost=source_only, foreground_job=True) as first,
+            self.work.slot("preview-source", cost=source_only, foreground_job=True) as second,
+        ):
             self.assertTrue(first and second)
             waiting = pool.submit(wait_for_source)
             with self.work._lock:
@@ -162,11 +218,16 @@ class PhotoWorkTest(unittest.TestCase):
             with self.work.background_slot(lambda: True, "semantic-index", sharing_import=lambda: True) as next_index:
                 self.assertFalse(next_index)
             # Both independent import stages and the writer can still use their permits.
-            with self.work.slot("import-inference", cost=WorkCost(memory_mib=192), foreground_job=True,
-                                yield_to_foreground=True) as compute:
+            with self.work.slot(
+                "import-inference", cost=WorkCost(memory_mib=192), foreground_job=True, yield_to_foreground=True
+            ) as compute:
                 self.assertTrue(compute)
-                with self.work.slot("import-source", cost=WorkCost(cpu=0, memory_mib=96, io=1), foreground_job=True,
-                                    yield_to_foreground=True) as source:
+                with self.work.slot(
+                    "import-source",
+                    cost=WorkCost(cpu=0, memory_mib=96, io=1),
+                    foreground_job=True,
+                    yield_to_foreground=True,
+                ) as source:
                     self.assertTrue(source)
                     with self.work.import_writer_slot(lambda: True) as write:
                         self.assertTrue(write)
@@ -249,7 +310,6 @@ class PhotoWorkTest(unittest.TestCase):
         self.work.reset_boost()
         self.assertFalse(self.work.boosted())
 
-
     def test_boost_expands_on_a_large_host_and_keeps_inflight_jobs_on_pressure(self):
         available = 8192
         with patch.object(photo_work, "_available_cpus", return_value=32):
@@ -288,7 +348,9 @@ class PhotoWorkTest(unittest.TestCase):
             (root / "memory.current").write_text(str(1500 * photo_work._MIB), encoding="ascii")
             cgroup_paths = photo_work._cgroup_paths
             with (
-                patch.object(photo_work, "_cgroup_paths", side_effect=lambda kind: cgroup_paths(kind, root, membership)),
+                patch.object(
+                    photo_work, "_cgroup_paths", side_effect=lambda kind: cgroup_paths(kind, root, membership)
+                ),
                 patch.object(photo_work.os, "sched_getaffinity", return_value=set(range(32)), create=True),
             ):
                 self.assertEqual(photo_work._available_cpus(), 2)
@@ -316,7 +378,9 @@ class PhotoWorkTest(unittest.TestCase):
             (child / "cpu.cfs_period_us").write_text("100000\n", encoding="ascii")
             cgroup_paths = photo_work._cgroup_paths
             with (
-                patch.object(photo_work, "_cgroup_paths", side_effect=lambda kind: cgroup_paths(kind, root, membership)),
+                patch.object(
+                    photo_work, "_cgroup_paths", side_effect=lambda kind: cgroup_paths(kind, root, membership)
+                ),
                 patch.object(photo_work.os, "sched_getaffinity", return_value=set(range(32)), create=True),
             ):
                 self.assertEqual(photo_work._available_cpus(), 1)
@@ -326,6 +390,87 @@ class PhotoWorkTest(unittest.TestCase):
                 with work.background_slot(lambda: True) as first, work.background_slot(lambda: True) as second:
                     self.assertTrue(first)
                     self.assertFalse(second)
+
+    def _headroom_in(self, root: Path, membership: Path):
+        cgroup_paths = photo_work._cgroup_paths
+        with patch.object(photo_work, "_cgroup_paths", side_effect=lambda kind: cgroup_paths(kind, root, membership)):
+            return photo_work._cgroup_memory_headroom()
+
+    @staticmethod
+    def _write(path: Path, text: object):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(str(text), encoding="ascii")
+
+    @unittest.skipUnless(photo_work.sys.platform == "linux", "cgroups are Linux-specific")
+    def test_cgroup_v2_headroom_ignores_reclaimable_page_cache(self):
+        mib = photo_work._MIB
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._write(root / "membership", "0::/job\n")
+            group = root / "job"
+            self._write(group / "memory.max", 4096 * mib)
+            self._write(group / "memory.current", 1500 * mib)
+            self._write(group / "memory.stat", f"anon 1\nactive_file {900 * mib}\ninactive_file {1000 * mib}\n")
+            self.assertEqual(self._headroom_in(root, root / "membership"), 3596)
+            # Unreadable or missing values subtract nothing.
+            for text in (
+                "",
+                "anon 1\n",
+                "inactive_file\n",
+                "inactive_file abc\n",
+                f"inactive_file {'9' * 21}\n",
+                f"total_inactive_file {1000 * mib}\n",
+            ):
+                self._write(group / "memory.stat", text)
+                self.assertEqual(self._headroom_in(root, root / "membership"), 2596, text)
+            (group / "memory.stat").unlink()
+            self.assertEqual(self._headroom_in(root, root / "membership"), 2596)
+            # More cache than usage never grows the headroom beyond the limit.
+            self._write(group / "memory.stat", f"inactive_file {9000 * mib}\n")
+            self.assertEqual(self._headroom_in(root, root / "membership"), 4096)
+
+    @unittest.skipUnless(photo_work.sys.platform == "linux", "cgroups are Linux-specific")
+    def test_cgroup_v1_headroom_uses_total_inactive_file_only(self):
+        mib = photo_work._MIB
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._write(root / "membership", "4:memory:/job\n")
+            group = root / "memory" / "job"
+            self._write(group / "memory.limit_in_bytes", 4096 * mib)
+            self._write(group / "memory.usage_in_bytes", 1500 * mib)
+            self._write(group / "memory.stat", f"inactive_file {200 * mib}\ntotal_inactive_file {1000 * mib}\n")
+            self.assertEqual(self._headroom_in(root, root / "membership"), 3596)
+            self._write(group / "memory.stat", f"inactive_file {1000 * mib}\n")
+            self.assertEqual(self._headroom_in(root, root / "membership"), 2596)
+
+    @unittest.skipUnless(photo_work.sys.platform == "linux", "cgroups are Linux-specific")
+    def test_cgroup_headroom_subtracts_cache_per_group_and_keeps_the_tightest_limit(self):
+        mib = photo_work._MIB
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._write(root / "membership", "0::/parent/child\n")
+            child, parent = root / "parent" / "child", root / "parent"
+            self._write(child / "memory.max", "max")
+            self._write(child / "memory.current", 500 * mib)
+            self._write(parent / "memory.max", 2000 * mib)
+            self._write(parent / "memory.current", 1800 * mib)
+            self._write(root / "memory.max", "max")
+            self._write(root / "memory.current", 1900 * mib)
+            # Cache of the child must not be credited to the parent.
+            self._write(child / "memory.stat", f"inactive_file {400 * mib}\n")
+            self.assertEqual(self._headroom_in(root, root / "membership"), 200)
+            self._write(parent / "memory.stat", f"inactive_file {1000 * mib}\n")
+            self.assertEqual(self._headroom_in(root, root / "membership"), 1200)
+
+    @unittest.skipUnless(photo_work.sys.platform == "linux", "cgroups are Linux-specific")
+    def test_cgroup_headroom_without_limit_is_unchanged_by_page_cache(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._write(root / "membership", "0::/job\n")
+            self._write(root / "job" / "memory.max", "max")
+            self._write(root / "job" / "memory.current", 100 * photo_work._MIB)
+            self._write(root / "job" / "memory.stat", f"inactive_file {50 * photo_work._MIB}\n")
+            self.assertIsNone(self._headroom_in(root, root / "membership"))
 
     def test_import_retries_a_denied_slot_when_release_precedes_wait(self):
         from contextlib import contextmanager
@@ -380,8 +525,9 @@ class PhotoWorkTest(unittest.TestCase):
                 self.assertFalse(denied)
             with self.work.slot("source", cost=io) as independent:
                 self.assertTrue(independent)
-                self.assertEqual(self.work.measurements()["active_resources"],
-                                 {"cpu": 0, "memory_mib": 128, "gpu": 1, "io": 1})
+                self.assertEqual(
+                    self.work.measurements()["active_resources"], {"cpu": 0, "memory_mib": 128, "gpu": 1, "io": 1}
+                )
         self.assertTrue(self.work.drain_background(timeout=0))
 
     def test_import_compute_yields_to_the_normal_ui_but_can_be_boosted(self):
@@ -456,7 +602,7 @@ class PhotoWorkTest(unittest.TestCase):
         self.now = 2.1
         with work.background_slot(lambda: True, "semantic") as admitted:
             self.assertTrue(admitted)
-            self.now += .1
+            self.now += 0.1
         durations = work.measurements()["durations"]["semantic"]
         self.assertEqual(durations["wait"]["p95_ms"], 2100)
         self.assertEqual(durations["execution"]["p95_ms"], 100)
@@ -474,8 +620,9 @@ class PhotoWorkTest(unittest.TestCase):
             try:
                 with work.reserve_model_memory("text-model", 1280) as admitted:
                     self.assertTrue(admitted)
-                    self.assertEqual(work.measurements()["active_resources"],
-                                     {"cpu": 1, "memory_mib": 1472, "gpu": 0, "io": 1})
+                    self.assertEqual(
+                        work.measurements()["active_resources"], {"cpu": 1, "memory_mib": 1472, "gpu": 0, "io": 1}
+                    )
                     self.assertFalse(work.drain_background(timeout=0))
                     available = 500
                 # The loaded tower is now resident. The next caller must see
@@ -496,8 +643,9 @@ class PhotoWorkTest(unittest.TestCase):
             self.assertTrue(preparing)
             with work.reserve_model_memory("semantic-image-model", 512) as model:
                 self.assertTrue(model)
-                self.assertEqual(work.measurements()["active_resources"],
-                                 {"cpu": 1, "memory_mib": 512, "gpu": 0, "io": 1})
+                self.assertEqual(
+                    work.measurements()["active_resources"], {"cpu": 1, "memory_mib": 512, "gpu": 0, "io": 1}
+                )
                 with work.background_slot(lambda: True, "similarity-index") as denied:
                     self.assertFalse(denied)
         with work.background_slot(lambda: True, "similarity-index") as decoding:
@@ -544,6 +692,7 @@ class PhotoWorkRequestTest(unittest.IsolatedAsyncioTestCase):
             ("GET", "/api/images", [], (1, 0, 0), True),
             ("GET", "/api/images", [(b"sec-purpose", b"prefetch;anonymous-client-ip")], (0, 0, 0), True),
             ("GET", "/api/assignment-review/status", [], (0, 0, 0), True),
+            ("GET", "/api/assignment-review/activity", [], (0, 0, 0), True),
             ("GET", "/api/images/5/file", [], (1, 1, 0), True),
             ("POST", "/api/images/search", [], (1, 0, 0), True),
             ("POST", "/api/semantic-search/query", [], (1, 1, 0), True),
@@ -558,9 +707,17 @@ class PhotoWorkRequestTest(unittest.IsolatedAsyncioTestCase):
 
                     async def handler(_request):
                         status = work.status()
-                        self.assertEqual(tuple(status[field] for field in (
-                            "foreground_reads", "interactive_reads", "foreground_writes",
-                        )), counters)
+                        self.assertEqual(
+                            tuple(
+                                status[field]
+                                for field in (
+                                    "foreground_reads",
+                                    "interactive_reads",
+                                    "foreground_writes",
+                                )
+                            ),
+                            counters,
+                        )
                         self.assertEqual(library.start_read.called, reader)
                         self.assertFalse(library.finish_read.called)
                         return Response(status_code=204)
@@ -570,8 +727,9 @@ class PhotoWorkRequestTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(response.status_code, 204)
                     self.assertEqual(library.finish_read.called, reader)
                     status = work.status()
-                    self.assertEqual(status["foreground_reads"] + status["interactive_reads"] +
-                                     status["foreground_writes"], 0)
+                    self.assertEqual(
+                        status["foreground_reads"] + status["interactive_reads"] + status["foreground_writes"], 0
+                    )
 
     async def test_status_reports_restore_without_taking_a_library_read_lease(self):
         from starlette.requests import Request
@@ -588,8 +746,11 @@ class PhotoWorkRequestTest(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(app._visual_analysis_may_run())
             return JSONResponse(status)
 
-        with (patch.object(app, "photo_work", work), patch.object(app, "library", library),
-              patch.object(app.import_queue, "has_work", return_value=False)):
+        with (
+            patch.object(app, "photo_work", work),
+            patch.object(app, "library", library),
+            patch.object(app.import_queue, "has_work", return_value=False),
+        ):
             request = Request({"type": "http", "method": "GET", "path": "/api/photo-work/status", "headers": []})
             response = await app.log_unhandled_request_errors(request, handler)
             self.assertEqual(response.status_code, 200)
@@ -601,8 +762,11 @@ class PhotoWorkRequestTest(unittest.IsolatedAsyncioTestCase):
 
         work = PhotoWork(boost_workers=2, memory_headroom=lambda: 2048)
         library = Mock(restoring=False, recovery_required=False)
-        with (patch.object(app, "photo_work", work), patch.object(app, "library", library),
-              patch.object(app.import_queue, "has_work", return_value=True)):
+        with (
+            patch.object(app, "photo_work", work),
+            patch.object(app, "library", library),
+            patch.object(app.import_queue, "has_work", return_value=True),
+        ):
             self.assertTrue(app._visual_analysis_may_run())
             self.assertFalse(app._visual_scan_may_run())
             self.assertEqual(app._visual_index_parallelism(), 1)
@@ -613,3 +777,28 @@ class PhotoWorkRequestTest(unittest.IsolatedAsyncioTestCase):
             with patch.object(app, "_imports_finalizing", 1):
                 self.assertFalse(app._visual_analysis_may_run())
                 self.assertEqual(app.photo_work_status()["index_blocked_reason"], "import_finalizing")
+
+    def test_link_to_one_import_never_waits_for_the_library_writer(self):
+        from backend import app
+
+        writer = Mock()
+        with (
+            patch.object(app.library, "write_lock", writer),
+            patch.object(app.import_queue, "single_running_job_id", return_value="active-import") as lookup,
+        ):
+            writer.acquire.return_value = False
+            self.assertIsNone(app._suggestion_blocking_import_job_id())
+            writer.acquire.assert_called_once_with(blocking=False)
+            writer.release.assert_not_called()
+            lookup.assert_not_called()
+
+            writer.acquire.return_value = True
+            with patch.object(app, "_imports_finalizing", 2):
+                self.assertIsNone(app._suggestion_blocking_import_job_id())
+            writer.release.assert_called_once_with()
+            lookup.assert_not_called()
+
+            with patch.object(app, "_imports_finalizing", 0):
+                self.assertEqual(app._suggestion_blocking_import_job_id(), "active-import")
+            lookup.assert_called_once_with()
+            self.assertEqual(writer.release.call_count, 2)

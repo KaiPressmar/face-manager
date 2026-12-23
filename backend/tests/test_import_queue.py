@@ -15,7 +15,7 @@ from backend.services.import_queue import (
     StableEta,
     WAITING_FOR_SOURCE,
 )
-from backend.services.pipeline import ImportCancelled, ImportSourceUnavailable
+from backend.services.pipeline import ImportCancelled, ImportFaceAnalysisPending, ImportSourceUnavailable
 
 
 class RecordingProcessor:
@@ -83,10 +83,11 @@ class ImportQueueTest(unittest.TestCase):
     def test_jobs_run_serially_in_queue_order(self):
         first = self.queue.enqueue("/photos/first")
         second = self.queue.enqueue("/photos/second")
-        self.wait_for(lambda: any(
-            job["id"] == first["id"] and job["stage"] == "processing"
-            for job in self.queue.snapshot()["jobs"]
-        ))
+        self.wait_for(
+            lambda: any(
+                job["id"] == first["id"] and job["stage"] == "processing" for job in self.queue.snapshot()["jobs"]
+            )
+        )
         self.assertEqual(self.processor.started, ["/photos/first"])
         self.assertTrue(self.queue.has_work(include_paused=False))
 
@@ -99,9 +100,7 @@ class ImportQueueTest(unittest.TestCase):
         self.assertEqual(running["stage_current"], 1)
         self.assertEqual(running["current_file"], "/photos/first/photo.jpg")
         self.assertIsNotNone(running["elapsed_seconds"])
-        self.assertTrue(
-            all(station["job_id"] == first["id"] for station in running["stations"])
-        )
+        self.assertTrue(all(station["job_id"] == first["id"] for station in running["stations"]))
 
         self.processor.release.set()
         self.wait_for(lambda: len(self.processor.started) == 2)
@@ -140,10 +139,16 @@ class ImportQueueTest(unittest.TestCase):
                 self.assertTrue(attempted.wait(1.0))
                 self.assertEqual(self.processor.started, [])
                 pending = self.queue.snapshot()["jobs"]
-                self.assertEqual([(job["id"], job["status"]) for job in pending], [(first, "queued"), (second, "queued")])
-                self.assertEqual(pending[0]["issues"], [{"path": "/photos/first/broken.jpg", "kind": "image_unreadable"}])
+                self.assertEqual(
+                    [(job["id"], job["status"]) for job in pending], [(first, "queued"), (second, "queued")]
+                )
+                self.assertEqual(
+                    pending[0]["issues"], [{"path": "/photos/first/broken.jpg", "kind": "image_unreadable"}]
+                )
                 self.assertEqual(pending[0]["issue_counts"], {"image_unreadable": 1})
-                self.assertEqual(writer.execute("SELECT status FROM import_job WHERE id = ?", (first,)).fetchone()[0], "queued")
+                self.assertEqual(
+                    writer.execute("SELECT status FROM import_job WHERE id = ?", (first,)).fetchone()[0], "queued"
+                )
             self.processor.release.set()
             self.wait_for(lambda: all(job["status"] == "completed" for job in self.queue.snapshot()["jobs"]))
         self.assertEqual(self.processor.started, ["/photos/first", "/photos/second"])
@@ -178,8 +183,15 @@ class ImportQueueTest(unittest.TestCase):
         def process(folder, update, _control):
             self.processor.started.append(folder)
             if folder == "/photos/offline" and not reconnect.is_set():
-                update({"total_images": 3, "processed_images": 2, "added_images": 2, "known_images": 0,
-                        "processed_faces_increment": 1})
+                update(
+                    {
+                        "total_images": 3,
+                        "processed_images": 2,
+                        "added_images": 2,
+                        "known_images": 0,
+                        "processed_faces_increment": 1,
+                    }
+                )
                 raise ImportSourceUnavailable(folder)
             if folder == "/photos/offline":
                 update({"total_images": 2, "processed_images": 2, "added_images": 0, "known_images": 2})
@@ -201,16 +213,18 @@ class ImportQueueTest(unittest.TestCase):
             self.assertEqual(self.queue.snapshot()["waiting_for_source_count"], 1)
             self.assertEqual(self.queue.snapshot()["running_count"], 0)
             online = self.queue.enqueue("/photos/online")
-            self.wait_for(lambda: any(
-                job["id"] == online["id"] and job["status"] == "completed"
-                for job in self.queue.snapshot()["jobs"]
-            ))
+            self.wait_for(
+                lambda: any(
+                    job["id"] == online["id"] and job["status"] == "completed" for job in self.queue.snapshot()["jobs"]
+                )
+            )
             self.assertEqual(self.processor.started, ["/photos/offline", "/photos/online"])
             reconnect.set()
-            self.wait_for(lambda: any(
-                job["id"] == waiting["id"] and job["status"] == "completed"
-                for job in self.queue.snapshot()["jobs"]
-            ))
+            self.wait_for(
+                lambda: any(
+                    job["id"] == waiting["id"] and job["status"] == "completed" for job in self.queue.snapshot()["jobs"]
+                )
+            )
         self.assertEqual(self.processor.started, ["/photos/offline", "/photos/online", "/photos/offline"])
         self.assertEqual(attempted_probes, ["/photos/offline", "/photos/offline"])
         self.queue.stop()
@@ -218,7 +232,9 @@ class ImportQueueTest(unittest.TestCase):
         completed = next(job for job in self.queue.snapshot()["jobs"] if job["id"] == waiting["id"])
         self.assertTrue(completed["has_earlier_run"])
         self.assertEqual((completed["earlier_runs_added_images"], completed["earlier_runs_processed_faces"]), (2, 1))
-        self.assertEqual((completed["added_images"], completed["known_images"], completed["processed_faces"]), (0, 2, 0))
+        self.assertEqual(
+            (completed["added_images"], completed["known_images"], completed["processed_faces"]), (0, 2, 0)
+        )
 
     def test_parked_job_survives_restart_and_pauses_after_restore(self):
         self.queue.stop()
@@ -296,21 +312,38 @@ class ImportQueueTest(unittest.TestCase):
 
         self.assertEqual(self.queue.relocate_source("/old", "/new", persist=save), 2)
         [waiting, paused], pending = self.repository.load()
-        self.assertEqual([(job.folder_path, job.status) for job in (waiting, paused)], [
-            ("/new", "queued"), ("/new", "paused"),
-        ])
-        self.assertEqual(paused.retry_paths, [{
-            "path": str(Path("/new") / "nested" / "photo.jpg"), "kind": "image_unavailable",
-        }])
+        self.assertEqual(
+            [(job.folder_path, job.status) for job in (waiting, paused)],
+            [
+                ("/new", "queued"),
+                ("/new", "paused"),
+            ],
+        )
+        self.assertEqual(
+            paused.retry_paths,
+            [
+                {
+                    "path": str(Path("/new") / "nested" / "photo.jpg"),
+                    "kind": "image_unavailable",
+                }
+            ],
+        )
         self.assertEqual(pending, ["wait"])
         self.assertEqual(self.queue.snapshot()["waiting_for_source_count"], 0)
-        self.assertEqual(self.queue.relocate_source("/unused", "/new", persist=lambda c: c.execute(
-            "INSERT INTO registry_change VALUES ('/second')"
-        )), 0)
+        self.assertEqual(
+            self.queue.relocate_source(
+                "/unused", "/new", persist=lambda c: c.execute("INSERT INTO registry_change VALUES ('/second')")
+            ),
+            0,
+        )
         with sqlite3.connect(self.db_path) as connection:
-            self.assertEqual(connection.execute("SELECT source_path FROM registry_change").fetchall(), [
-                ("/new",), ("/second",),
-            ])
+            self.assertEqual(
+                connection.execute("SELECT source_path FROM registry_change").fetchall(),
+                [
+                    ("/new",),
+                    ("/second",),
+                ],
+            )
 
     def test_relocation_rejects_active_source_without_changing_queued_jobs(self):
         self.queue.enqueue("/old")
@@ -328,9 +361,10 @@ class ImportQueueTest(unittest.TestCase):
         old_root = Path(self.temp_dir.name) / "old"
         new_root = old_root.with_name("new")
         filenames = [f"photo-{index}.jpg" for index in range(64)]
-        job = self.queue.enqueue(str(old_root), retry_paths=[
-            {"path": str(old_root / filename), "kind": "image_unavailable"} for filename in filenames
-        ])
+        job = self.queue.enqueue(
+            str(old_root),
+            retry_paths=[{"path": str(old_root / filename), "kind": "image_unavailable"} for filename in filenames],
+        )
         self.assertNotIn("retry_paths", job)
 
         self.queue = ImportQueue(self.processor, repository=self.repository, auto_start=False)
@@ -341,9 +375,10 @@ class ImportQueueTest(unittest.TestCase):
             self.wait_for(lambda: self.queue.snapshot()["jobs"][0]["status"] == "completed")
         self.assertEqual(process.call_count, 1)
         self.assertEqual(process.call_args.args[0], str(new_root))
-        self.assertEqual(process.call_args.kwargs["retry_paths"], [
-            {"path": str(new_root / filename), "kind": "image_unavailable"} for filename in filenames
-        ])
+        self.assertEqual(
+            process.call_args.kwargs["retry_paths"],
+            [{"path": str(new_root / filename), "kind": "image_unavailable"} for filename in filenames],
+        )
 
     def test_user_pause_and_cancel_take_precedence_over_worker_source_failure(self):
         for action, expected in [(self.queue.pause, "paused"), (self.queue.cancel, "cancelled")]:
@@ -410,6 +445,32 @@ class ImportQueueTest(unittest.TestCase):
         self.assertEqual(snapshot["running_count"], 2)
         self.assertEqual(snapshot["max_concurrent_jobs"], 2)
         self.assertEqual(self.processor.max_active_count, 2)
+        self.assertIsNone(self.queue.single_running_job_id())
+
+    def test_only_one_running_import_without_other_work_can_be_linked(self):
+        self.assertIsNone(self.queue.single_running_job_id())
+        running = self.queue.enqueue("/photos/running")
+        self.wait_for(lambda: self.queue.snapshot()["jobs"][0]["stage"] == "processing")
+
+        # A nonblocking lookup may skip a dispatcher's brief lock acquisition.
+        # Hold the reentrant condition while asserting exact, uncontended states.
+        with self.queue._condition:
+            self.assertEqual(self.queue.single_running_job_id(), running["id"])
+
+        with patch.object(self.queue._condition, "acquire", return_value=False) as acquire:
+            self.assertIsNone(self.queue.single_running_job_id())
+        acquire.assert_called_once_with(False)
+
+        with self.queue._condition:
+            queued = self.queue.enqueue("/photos/queued")
+            self.assertIsNone(self.queue.single_running_job_id())
+            self.queue.pause(queued["id"])
+            self.assertEqual(self.queue.single_running_job_id(), running["id"])
+
+            self.queue._progress_callback(running["id"])({"stage": "finalizing"})
+            self.assertIsNone(self.queue.single_running_job_id())
+            self.queue._progress_callback(running["id"])({"stage": "unknown"})
+            self.assertIsNone(self.queue.single_running_job_id())
 
     def test_overall_eta_uses_parallel_critical_path_instead_of_sum(self):
         self.queue.stop()
@@ -632,8 +693,15 @@ class ImportQueueTest(unittest.TestCase):
             self.queue._active_job_ids.add(job_id)
             self.queue._jobs[job_id].status = "running"
             report = self.queue._progress_callback(job_id)
-            report({"stage": "hashing", "total_images": total, "processed_images": known,
-                    "known_images": known, "added_images": 0})
+            report(
+                {
+                    "stage": "hashing",
+                    "total_images": total,
+                    "processed_images": known,
+                    "known_images": known,
+                    "added_images": 0,
+                }
+            )
             observed_at += 1.0
             report({"stage": "processing", "stage_total": total})
             for added in range(1, 31):
@@ -678,8 +746,12 @@ class ImportQueueTest(unittest.TestCase):
 
     def test_mixed_processing_eta_remains_visible_near_the_admission_threshold(self):
         tracker = LiveStageTiming(
-            stage="processing", last_progress=1000, last_sample_at=100.0,
-            last_outcomes=(975, 25), known_rates=[0.01] * 3, new_rates=[0.6] * 3,
+            stage="processing",
+            last_progress=1000,
+            last_sample_at=100.0,
+            last_outcomes=(975, 25),
+            known_rates=[0.01] * 3,
+            new_rates=[0.6] * 3,
             recent_outcomes=[(1, 0), (0, 1)] + [(1, 0)] * 23,
         )
         tracker.observe(1001, 100.01, (976, 25))
@@ -738,7 +810,10 @@ class ImportQueueTest(unittest.TestCase):
         )
         self.queue._stage_stats["processing"].avg_seconds_per_unit = 0.6
         self.queue._live_stage_timing[job.id] = LiveStageTiming(
-            stage="hashing", last_progress=100, last_sample_at=12.0, samples=[0.02] * 5,
+            stage="hashing",
+            last_progress=100,
+            last_sample_at=12.0,
+            samples=[0.02] * 5,
         )
         with patch("backend.services.import_queue.time.monotonic", return_value=12.0):
             etas = self.queue._estimate_station_etas(job)
@@ -767,7 +842,9 @@ class ImportQueueTest(unittest.TestCase):
             self.queue.pause(job["id"])
             reached_checkpoint.set()
             try:
+                self.assertIsNone(self.queue.single_running_job_id())
                 self.assertEqual(self.queue.resume(job["id"])["status"], "queued")
+                self.assertIsNone(self.queue.single_running_job_id())
                 self.assertEqual(len(attempts), 1)
             finally:
                 leave_checkpoint.set()
@@ -851,15 +928,89 @@ class ImportQueueTest(unittest.TestCase):
         jobs = {job["id"]: job for job in self.queue.snapshot()["jobs"]}
         self.assertIn(jobs[later_job["id"]]["status"], {"running", "completed"})
 
+    def test_face_analysis_parks_without_rescanning_until_explicit_resume(self):
+        self.queue.stop()
+        calls = []
+
+        def process(folder_path, progress_callback, _cancel_event, *, pending_analysis_only=False):
+            calls.append(pending_analysis_only)
+            with closing(sqlite3.connect(self.db_path)) as connection, connection:
+                if pending_analysis_only:
+                    connection.execute("DELETE FROM pending_face_analysis")
+                else:
+                    connection.execute("CREATE TABLE image(id INTEGER PRIMARY KEY)")
+                    connection.execute("INSERT INTO image VALUES (1)")
+                    connection.execute(
+                        """
+                        INSERT INTO pending_face_analysis(image_id, job_id, content_hash, path)
+                        SELECT 1, id, 'face-pending-digest', ? FROM import_job WHERE folder_path = ?
+                    """,
+                        (f"{folder_path}/photo.jpg", folder_path),
+                    )
+            if not pending_analysis_only:
+                progress_callback({"total_images": 1, "processed_images": 1, "added_images": 1})
+                raise ImportFaceAnalysisPending()
+
+        self.processor.process = process
+        self.queue = ImportQueue(self.processor, repository=self.repository)
+        job_id = self.queue.enqueue("/photos/deferred")["id"]
+        self.wait_for(lambda: self.queue.snapshot()["jobs"][0]["status"] == "paused")
+        self.assertFalse(self.queue.has_work())
+        self.assertEqual(self.queue.snapshot()["jobs"][0]["pending_face_analysis"], 1)
+        self.queue.stop()
+
+        self.queue = ImportQueue(self.processor, repository=self.repository)
+        restored = self.queue.snapshot()
+        job = restored["jobs"][0]
+        self.assertEqual(restored["queued_count"], 0)
+        self.assertEqual(job["status"], "paused")
+        self.assertEqual(job["added_images"], 1)
+        self.assertTrue(job["face_analysis_only"])
+        self.assertEqual(job["pending_face_analysis"], 1)
+        self.assertEqual(calls, [False])
+        self.assertEqual(self.queue.resume(job_id)["status"], "queued")
+        self.wait_for(lambda: self.queue.snapshot()["jobs"][0]["status"] == "completed")
+        self.assertEqual(calls, [False, True])
+        self.assertEqual(self.queue.snapshot()["jobs"][0]["pending_face_analysis"], 0)
+
+    def test_cancelling_deferred_analysis_preserves_photos_and_protects_history(self):
+        self.queue.stop()
+        job = ImportJob("pending", "/photos/deferred", status="paused")
+        self.repository.insert(job)
+        with closing(sqlite3.connect(self.db_path)) as connection, connection:
+            connection.execute("PRAGMA foreign_keys = ON")
+            connection.execute("CREATE TABLE image(id INTEGER PRIMARY KEY)")
+            connection.execute("INSERT INTO image VALUES (1)")
+            connection.execute("""
+                INSERT INTO pending_face_analysis VALUES (1, 'pending', 'digest', '/photos/deferred/photo.jpg')
+            """)
+            with self.assertRaises(sqlite3.IntegrityError):
+                connection.execute("DELETE FROM import_job WHERE id = 'pending'")
+
+        self.queue = ImportQueue(self.processor, repository=self.repository, auto_start=False)
+        self.assertEqual(self.queue.cancel(job.id)["status"], "cancelled")
+        self.assertIsNone(self.queue.cancel_or_remove(job.id))
+        self.assertIsNone(self.queue.delete_terminal(job.id))
+        self.assertEqual(self.queue.clear_history(), 0)
+        self.assertEqual(self.repository.trim_terminal_history(0), set())
+        stopped = self.queue.snapshot()["jobs"][0]
+        self.assertEqual(stopped["pending_face_analysis"], 1)
+        self.assertFalse(stopped["face_analysis_only"])
+        self.assertEqual(self.queue.resume(job.id)["status"], "queued")
+        self.assertTrue(self.queue.snapshot()["jobs"][0]["face_analysis_only"])
+
+        with closing(sqlite3.connect(self.db_path)) as connection, connection:
+            connection.execute("PRAGMA foreign_keys = ON")
+            connection.execute("DELETE FROM image WHERE id = 1")
+        self.assertEqual(self.queue.snapshot()["jobs"][0]["pending_face_analysis"], 0)
+        self.assertEqual(self.queue.cancel(job.id)["status"], "cancelled")
+        self.assertEqual(self.queue.clear_history(), 1)
+
     def test_terminal_history_can_be_deleted_individually_or_together(self):
         self.processor.release.set()
         first = self.queue.enqueue("/photos/first")
-        second = self.queue.enqueue("/photos/second")
-        self.wait_for(
-            lambda: all(
-                job["status"] == "completed" for job in self.queue.snapshot()["jobs"]
-            )
-        )
+        self.queue.enqueue("/photos/second")
+        self.wait_for(lambda: all(job["status"] == "completed" for job in self.queue.snapshot()["jobs"]))
 
         self.assertEqual(self.queue.delete_terminal(first["id"])["status"], "removed")
         self.assertEqual(self.queue.clear_history(), 1)
@@ -877,17 +1028,8 @@ class ImportQueueTest(unittest.TestCase):
         for index in range(4):
             self.queue.enqueue(f"/photos/{index}")
 
-        self.wait_for(
-            lambda: (
-                len(self.processor.started) >= 4
-                and self.queue.snapshot()["queued_count"] == 0
-            )
-        )
-        self.wait_for(
-            lambda: all(
-                job["status"] == "completed" for job in self.queue.snapshot()["jobs"]
-            )
-        )
+        self.wait_for(lambda: len(self.processor.started) >= 4 and self.queue.snapshot()["queued_count"] == 0)
+        self.wait_for(lambda: all(job["status"] == "completed" for job in self.queue.snapshot()["jobs"]))
 
         jobs = self.queue.snapshot()["jobs"]
         self.assertEqual(len(jobs), 2)
@@ -955,9 +1097,13 @@ class ImportQueueTest(unittest.TestCase):
         self.queue.stop()
 
         jobs, pending = self.repository.load()
-        self.assertEqual([(job.id, job.status) for job in jobs], [
-            (running["id"], "queued"), (paused["id"], "paused"),
-        ])
+        self.assertEqual(
+            [(job.id, job.status) for job in jobs],
+            [
+                (running["id"], "queued"),
+                (paused["id"], "paused"),
+            ],
+        )
         self.assertEqual(pending, [running["id"]])
         self.assertIsNone(jobs[0].finished_at)
 
@@ -985,8 +1131,8 @@ class ImportQueueTest(unittest.TestCase):
             self.assertTrue(entered.wait(2))
             started = time.monotonic()
             try:
-                self.assertFalse(self.queue.stop(timeout=.05))
-                self.assertLess(time.monotonic() - started, .5)
+                self.assertFalse(self.queue.stop(timeout=0.05))
+                self.assertLess(time.monotonic() - started, 0.5)
             finally:
                 release.set()
             self.assertTrue(self.queue.stop(timeout=2))
@@ -1014,9 +1160,13 @@ class ImportQueueTest(unittest.TestCase):
         self.queue.reload_from_library()
 
         snapshot = self.queue.snapshot()
-        self.assertEqual([(job["id"], job["status"]) for job in snapshot["jobs"]], [
-            ("saved", "completed"), ("restored", "paused"),
-        ])
+        self.assertEqual(
+            [(job["id"], job["status"]) for job in snapshot["jobs"]],
+            [
+                ("saved", "completed"),
+                ("restored", "paused"),
+            ],
+        )
         self.assertEqual(snapshot["queued_count"], 0)
         self.assertEqual(self.processor.started, ["/photos/old"])
         self.assertEqual(self.queue.resume("restored")["status"], "queued")
@@ -1027,11 +1177,16 @@ class ImportQueueTest(unittest.TestCase):
         self.queue = ImportQueue(self.processor, repository=self.repository, auto_start=False)
         issue = {"path": "/photos/partial/damaged.jpg", "kind": "image_unreadable"}
         formats = {"counts": {"heic": 4}, "scope": "folder", "complete": True}
-        self.repository.insert(ImportJob(
-            id="partial", folder_path="/photos/partial", status="completed",
-            issues=[issue], issue_counts={"image_unreadable": 1},
-            unsupported_format_scan=formats,
-        ))
+        self.repository.insert(
+            ImportJob(
+                id="partial",
+                folder_path="/photos/partial",
+                status="completed",
+                issues=[issue],
+                issue_counts={"image_unreadable": 1},
+                unsupported_format_scan=formats,
+            )
+        )
         self.queue.reload_from_library()
 
         self.assertTrue(self.queue.snapshot()["jobs"][0]["can_retry_issues"])
@@ -1049,6 +1204,7 @@ class ImportQueueTest(unittest.TestCase):
         def report_skips(_folder, update, _cancel):
             for index in range(46):
                 update({"issue": {"path": f"/photos/partial/{index}", "kind": "directory_unavailable"}})
+
         with patch.object(self.processor, "process", side_effect=report_skips):
             job = self.queue.enqueue("/photos/partial")
             self.wait_for(lambda: self.queue.snapshot()["jobs"][0]["status"] == "completed")
@@ -1074,11 +1230,18 @@ class ImportQueueTest(unittest.TestCase):
 
     def test_running_import_outcomes_are_retained_once_on_recovery(self):
         self.queue.stop()
-        self.repository.insert(ImportJob(
-            id="interrupted-outcomes", folder_path="/photos/outcomes", status="running",
-            started_at="2026-01-01T00:00:00+00:00", added_images=2, known_images=1, processed_faces=4,
-            unsupported_format_scan={"counts": {"tiff": 1}, "scope": "retry", "complete": False},
-        ))
+        self.repository.insert(
+            ImportJob(
+                id="interrupted-outcomes",
+                folder_path="/photos/outcomes",
+                status="running",
+                started_at="2026-01-01T00:00:00+00:00",
+                added_images=2,
+                known_images=1,
+                processed_faces=4,
+                unsupported_format_scan={"counts": {"tiff": 1}, "scope": "retry", "complete": False},
+            )
+        )
 
         for _ in range(2):
             jobs, pending = self.repository.load()
@@ -1125,11 +1288,10 @@ class ImportQueueTest(unittest.TestCase):
         self.assertEqual(jobs[0].processed_images, 9)
         self.assertIsNone(jobs[0].added_images)
         self.assertIsNone(jobs[0].known_images)
+        self.assertFalse(jobs[0].face_analysis_only)
+        self.assertEqual(jobs[0].pending_face_analysis, 0)
         connection = legacy_connection_factory()
-        columns = {
-            row["name"]
-            for row in connection.execute("PRAGMA table_info(import_job)").fetchall()
-        }
+        columns = {row["name"] for row in connection.execute("PRAGMA table_info(import_job)").fetchall()}
         connection.close()
 
         self.assertTrue(

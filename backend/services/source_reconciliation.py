@@ -15,7 +15,13 @@ from threading import Event
 from ..db.schema import HASH_CHUNK_SIZE
 from .filesystem_paths import filesystem_path, stored_path
 from .photo_identity import file_identity
-from .source_availability import SOURCE_WITNESS_LIMIT, SourceExpectation, SourceWitness, missing_source_mount, probe_photo_source
+from .source_availability import (
+    SOURCE_WITNESS_LIMIT,
+    SourceExpectation,
+    SourceWitness,
+    missing_source_mount,
+    probe_photo_source,
+)
 
 logger = logging.getLogger("face_manager.import_sources")
 Identity = tuple[int, int, int, int, int]
@@ -131,17 +137,24 @@ def inspect_source(
     expected_mountpoint: str | None = None,
     known_mounts: tuple[str, ...] = (),
     work_slot=lambda: nullcontext(True),
+    excluded=lambda _path: False,
 ) -> Inventory:
-    expected = SourceExpectation(expected_root, expected_mountpoint, tuple(
-        SourceWitness(location.path, location.digest, location.identity[0])
-        for location in islice(locations.values(), SOURCE_WITNESS_LIMIT)
-    ), known_mounts)
+    expected = SourceExpectation(
+        expected_root,
+        expected_mountpoint,
+        tuple(
+            SourceWitness(location.path, location.digest, location.identity[0])
+            for location in islice(locations.values(), SOURCE_WITNESS_LIMIT)
+        ),
+        known_mounts,
+    )
     probe = probe_photo_source(root, expected=expected, stop=stop)
     _raise_if_stopped(stop)
     if not probe.available or probe.root_identity is None:
         raise SourceUnavailable(probe.reason or "Der Bilderordner ist nicht erreichbar.")
     anchor = probe.root_identity
-    inventory = Inventory(anchor, mountpoint=probe.mountpoint, observed_mounts=probe.observed_mounts)
+    observed_mounts = tuple(path for path in probe.observed_mounts if not excluded(path))
+    inventory = Inventory(anchor, mountpoint=probe.mountpoint, observed_mounts=observed_mounts)
 
     def on_error(error: OSError) -> None:
         path = stored_path(error.filename or root)
@@ -152,9 +165,14 @@ def inspect_source(
 
     for directory, subdirectories, filenames in os.walk(filesystem_path(root), onerror=on_error, followlinks=False):
         _raise_if_stopped(stop)
-        subdirectories[:] = [name for name in subdirectories if name.casefold() != ".fm"
-                             and not name.casefold().startswith(".face-manager-rename-")]
         stored_directory = stored_path(directory)
+        subdirectories[:] = [
+            name
+            for name in subdirectories
+            if name.casefold() != ".fm"
+            and not name.casefold().startswith(".face-manager-rename-")
+            and not excluded(os.path.join(stored_directory, name))
+        ]
         if path_key(stored_directory) != path_key(root):
             inventory.directories.add(os.path.relpath(stored_directory, root))
         for filename in filenames:
@@ -193,7 +211,7 @@ def inspect_source(
                 inventory.failed_paths.add(key)
         progress(len(inventory.seen))
 
-    if missing_source_mount((*known_mounts, *probe.observed_mounts)) or root_identity(root) != anchor:
+    if missing_source_mount((*known_mounts, *observed_mounts)) or root_identity(root) != anchor:
         raise SourceUnavailable("Der Bilderordner wurde während der Prüfung getrennt oder ersetzt.")
     return inventory
 
@@ -273,8 +291,7 @@ def find_moves(
             if available > 0:
                 paths = sorted(photo.path for photo in new_locations)[:20]
                 result.choices.extend(
-                    {"original_path": location.path, "candidate_paths": paths}
-                    for location in old_locations[:available]
+                    {"original_path": location.path, "candidate_paths": paths} for location in old_locations[:available]
                 )
     result.unresolved = missing - len(result.moves) - verified_destinations
     result.ambiguities = ambiguities

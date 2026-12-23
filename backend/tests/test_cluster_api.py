@@ -36,9 +36,7 @@ class ClusterApiTest(unittest.TestCase):
     @patch("backend.services.cluster_overview._library_generation", return_value=1)
     @patch("backend.services.cluster_overview.load_cluster_summaries")
     def test_clusters_returns_compact_summaries(self, load_cluster_summaries, _generation):
-        load_cluster_summaries.return_value = [
-            {"cluster_id": 7, "person_name": "Anna", "face_count": 12}
-        ]
+        load_cluster_summaries.return_value = [{"cluster_id": 7, "person_name": "Anna", "face_count": 12}]
 
         with closing(TestClient(app.app)) as client:
             result = client.get("/api/clusters").json()
@@ -80,8 +78,10 @@ class ClusterApiTest(unittest.TestCase):
                 now = 100.0
                 schedule = Mock(return_value={"status": "running"})
                 scheduler = IdleReclusterScheduler(
-                    app.is_backend_idle_for_reclustering, schedule,
-                    debounce_seconds=60, retry_seconds=60,
+                    app.is_backend_idle_for_reclustering,
+                    schedule,
+                    debounce_seconds=60,
+                    retry_seconds=60,
                 )
                 try:
                     with (
@@ -100,7 +100,9 @@ class ClusterApiTest(unittest.TestCase):
                         for face_id in range(1, 6):
                             now += 1
                             decision = {"proposal_token": f"reviewed-{face_id}", "face_ids": [face_id]}
-                            result = suggestion_endpoints()["api_accept_person_suggestions"]({"assignments": [decision]})
+                            result = suggestion_endpoints()["api_accept_person_suggestions"](
+                                {"assignments": [decision]}
+                            )
                             self.assertEqual(result["accepted_count"], 1)
                             self.assertFalse(scheduler.check_now())
                         self.assertEqual(accept.call_count, 5)
@@ -108,6 +110,7 @@ class ClusterApiTest(unittest.TestCase):
                         schedule.assert_not_called()
 
                         queue.snapshot.return_value = {"task": {"status": "completed"}}
+                        queue.blocks_background_work.return_value = False
                         now += app.REVIEW_QUIET_SECONDS - 1
                         self.assertFalse(app._person_suggestion_work_ready())
                         now += 1
@@ -119,13 +122,17 @@ class ClusterApiTest(unittest.TestCase):
                     scheduler.stop()
 
     @patch("backend.app.assign_faces_to_person")
-    @patch("backend.app.get_person_suggestion_epoch", return_value="current-library")
+    @patch("backend.app.get_library_epoch", return_value="current-library")
     def test_batch_assignment_rejects_ids_from_prior_library(self, epoch, assign):
         with self.assertRaises(HTTPException) as rejected:
-            app.api_batch_update_faces({
-                "action": "assign_person", "face_ids": [22], "person_name": "Andrea",
-                "expected_library_id": "prior-library",
-            })
+            app.api_batch_update_faces(
+                {
+                    "action": "assign_person",
+                    "face_ids": [22],
+                    "person_name": "Andrea",
+                    "expected_library_id": "prior-library",
+                }
+            )
         self.assertEqual(rejected.exception.status_code, 409)
         assign.assert_not_called()
 
@@ -138,22 +145,24 @@ class ClusterApiTest(unittest.TestCase):
             with (
                 self.subTest(action=action),
                 patch.object(app, writer) as mutate,
-                patch.object(app, "get_person_suggestion_epoch", return_value="restored-library"),
+                patch.object(app, "get_library_epoch", return_value="restored-library"),
             ):
                 with self.assertRaises(HTTPException) as rejected:
-                    app.api_batch_update_faces({
-                        "action": action, "face_ids": [22], "cluster_id": 3,
-                        "expected_library_id": "old-library",
-                    })
+                    app.api_batch_update_faces(
+                        {
+                            "action": action,
+                            "face_ids": [22],
+                            "cluster_id": 3,
+                            "expected_library_id": "old-library",
+                        }
+                    )
                 self.assertEqual(rejected.exception.status_code, 409)
                 mutate.assert_not_called()
 
     @patch("backend.app.idle_recluster_scheduler")
     @patch("backend.app.auto_cluster_queue")
     @patch("backend.app.schedule_full_recluster")
-    def test_manual_recluster_schedules_full_rebuild(
-        self, schedule, auto_cluster_queue, idle_recluster_scheduler
-    ):
+    def test_manual_recluster_schedules_full_rebuild(self, schedule, auto_cluster_queue, idle_recluster_scheduler):
         schedule.return_value = {"id": "task-1", "status": "running"}
 
         result = recluster_endpoints()["api_recluster_clusters"]()
@@ -374,9 +383,10 @@ class ClusterApiTest(unittest.TestCase):
         mark_dirty.assert_called_once_with("import_completed")
         schedule_version_upgrade.assert_called_once_with()
         self.assertEqual(publish.call_count, 3)
-        publish.assert_any_call(
-            "clusters",
-            {"reason": "import_completed", "library_id": app.get_person_suggestion_epoch()},
+        cluster_events = [call.args[1] for call in publish.call_args_list if call.args[0] == "clusters"]
+        self.assertIn(
+            {"reason": "import_completed", "library_id": app.get_library_epoch()},
+            [{key: event.get(key) for key in ("reason", "library_id")} for event in cluster_events],
         )
 
     @patch.object(app, "auto_cluster_queue")
@@ -406,6 +416,7 @@ class ClusterApiTest(unittest.TestCase):
             repair_callable=app._apply_version_clustering_upgrade,
             priority=app.PRIORITY_VERSION_UPGRADE,
             run_when_empty=False,
+            yields_to_writes=True,
         )
         self.assertFalse(app._version_clustering_pending)
 
@@ -454,9 +465,28 @@ class ClusterApiTest(unittest.TestCase):
             commit_callback=app._notify_recluster_commit,
             work_slot=app._recluster_work_slot,
             observe=unittest.mock.ANY,
+            may_write=app._pool_regroup_may_write,
+            regroup_activity=None,
         )
         prepare_recipe.assert_called_once_with()
         complete_recipe.assert_called_once_with()
+
+    @patch.object(app, "idle_recluster_scheduler")
+    @patch("backend.app.get_clustering_recipe_state", return_value="pending")
+    @patch("backend.app.complete_clustering_recipe", return_value=False)
+    @patch("backend.app.recluster_all_active_faces", return_value=3)
+    def test_upgrade_interrupted_by_review_stays_pending_without_failing(
+        self,
+        recluster,
+        complete_recipe,
+        get_state,
+        scheduler,
+    ):
+        # Review writes do not cancel the upgrade, so a group that kept changing
+        # leaves the recipe pending; the task must end normally and resume later.
+        self.assertEqual(app._apply_version_clustering_upgrade(), 3)
+        complete_recipe.assert_called_once_with()
+        scheduler.mark_dirty.assert_called_once_with(f"clustering_recipe:{app.CLUSTERING_RECIPE_VERSION}")
 
     @patch.object(app, "auto_cluster_queue")
     @patch.object(app, "import_queue")
@@ -492,9 +522,7 @@ class ClusterApiTest(unittest.TestCase):
         task = app.run_startup_repairs()
 
         self.assertEqual(task["id"], "autocluster-1")
-        auto_cluster_queue.start.assert_called_once_with(
-            "startup", priority=app.PRIORITY_STARTUP_REPAIR
-        )
+        auto_cluster_queue.start.assert_called_once_with("startup", priority=app.PRIORITY_STARTUP_REPAIR)
 
     @patch.object(app, "auto_cluster_queue")
     def test_run_startup_repairs_returns_none_when_no_cleanup_is_needed(
@@ -506,9 +534,7 @@ class ClusterApiTest(unittest.TestCase):
         task = app.run_startup_repairs()
 
         self.assertIsNone(task)
-        auto_cluster_queue.start.assert_called_once_with(
-            "startup", priority=app.PRIORITY_STARTUP_REPAIR
-        )
+        auto_cluster_queue.start.assert_called_once_with("startup", priority=app.PRIORITY_STARTUP_REPAIR)
 
     @patch.object(app, "auto_cluster_queue")
     def test_autocluster_tasks_returns_snapshot(self, auto_cluster_queue):

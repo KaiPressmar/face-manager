@@ -37,7 +37,26 @@
   border-bottom: 1px solid var(--border);
 }
 
-.gps-album-dialog__header h2 { margin: 0; font-size: clamp(1.125rem, 3vw, 1.5rem); letter-spacing: -.02em; }
+.gps-album-dialog__header .review-action-popover {
+  margin-inline-start: auto;
+}
+.gps-album-dialog__header .review-action-popover__panel {
+  max-inline-size: calc(100vw / var(--app-view-scale, 1) - 16px);
+}
+.gps-album-dialog__option-group h3:focus-visible {
+  outline: 2px solid var(--theme-focus);
+  outline-offset: 2px;
+}
+.gps-album-dialog__header h2 {
+  margin: 0;
+  font-size: clamp(1.125rem, 3vw, 1.5rem);
+  letter-spacing: -0.02em;
+}
+.gps-album-dialog__heading {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
 
 .gps-album-dialog__body {
   grid-area: body;
@@ -77,12 +96,13 @@
 .gps-album-dialog__pane-switch {
   grid-area: switch;
   display: flex;
-  gap: 4px;
-  padding: 5px var(--photobook-padding);
-  border-bottom: 1px solid var(--border);
+  margin: 4px var(--photobook-padding);
 }
 
-.gps-album-dialog__pane-switch button { flex: 1; min-height: 40px; }
+.gps-album-dialog__pane-switch button {
+  flex: 1;
+  min-height: 40px;
+}
 .gps-album-dialog__pane-switch button[aria-pressed="true"] {
   color: var(--theme-selected-text);
   background: var(--theme-selected);
@@ -137,41 +157,96 @@
   outline-offset: 2px;
 }
 
-.gps-album-dialog fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
-.gps-album-dialog__options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: 10px 12px; }
-.gps-album-dialog__options label { display: grid; min-width: 0; gap: 5px; color: var(--text-muted); font-size: .875rem; }
-.gps-album-dialog__options input, .gps-album-dialog__options select { width: 100%; min-width: 0; }
-.gps-album-dialog__title-field { grid-column: 1 / -1; }
-.gps-album-dialog button, .gps-album-dialog input:not([type="checkbox"]):not([type="range"]), .gps-album-dialog select {
+.gps-album-dialog fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.gps-album-dialog__options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 10px 12px;
+}
+.gps-album-dialog__options label {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+  color: var(--text-muted);
+  font-size: 0.875rem;
+}
+.gps-album-dialog__options input,
+.gps-album-dialog__options select {
+  width: 100%;
+  min-width: 0;
+}
+.gps-album-dialog__title-field {
+  grid-column: 1 / -1;
+}
+/* Format names such as „Fotobuch quer (28 × 21 cm)“ need the full width. */
+.gps-album-dialog__format-field {
+  grid-column: 1 / -1;
+}
+.gps-album-dialog button,
+.gps-album-dialog input:not([type="checkbox"]):not([type="range"]):not([type="search"]),
+.gps-album-dialog select {
   min-height: 40px;
   padding: 6px 10px;
   border: 1px solid var(--theme-control-border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   background: var(--theme-panel);
   color: var(--text-strong);
   font: inherit;
   font-size: var(--font-control);
 }
-.gps-album-dialog button { border-color: transparent; background: transparent; font-weight: 600; }
-.gps-album-dialog button:not(:disabled, .gps-album-dialog__export-primary):hover { background: var(--theme-group); }
-.gps-album-dialog__pages { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; font-size: .8125rem; }
+.gps-album-dialog button {
+  border-color: transparent;
+  background: transparent;
+  font-weight: 600;
+}
+.gps-album-dialog button:not(:disabled, .gps-album-dialog__export-primary):hover {
+  background: var(--theme-group);
+}
+.gps-album-dialog__pages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px;
+  font-size: 0.8125rem;
+}
 .gps-album-dialog__exports {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 7px 9px;
 }
-.gps-album-dialog__usage { margin: 0; color: var(--text-muted); font-size: .8125rem; }
+.gps-album-dialog__usage {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+}
 .gps-album-dialog .gps-album-dialog__export-primary:not(:disabled) {
   border-color: var(--theme-action);
   background: var(--theme-action);
   color: var(--theme-on-action);
   font-weight: 700;
 }
-.gps-album-dialog .gps-album-dialog__export-primary:hover:not(:disabled) { background: var(--theme-action-hover); }
-.gps-album-dialog .gps-album-dialog__export-primary:not(:disabled):focus-visible { box-shadow: 0 0 0 2px var(--theme-focus-on-action); }
-.gps-album-dialog button:disabled { opacity: .55; cursor: default; }
-.gps-album-dialog__details { border-block-start: 1px solid var(--theme-border); color: var(--text-muted); font-size: var(--font-control); }
+.gps-album-dialog .gps-album-dialog__export-primary:hover:not(:disabled) {
+  background: var(--theme-action-hover);
+}
+.gps-album-dialog .gps-album-dialog__export-primary:not(:disabled):focus-visible {
+  box-shadow: 0 0 0 2px var(--theme-focus-on-action);
+}
+.gps-album-dialog button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.gps-album-dialog__details {
+  border-block-start: 1px solid var(--theme-border);
+  color: var(--text-muted);
+  font-size: var(--font-control);
+}
 .gps-album-dialog__details summary {
   min-height: 38px;
   padding: 8px 6px;
@@ -180,55 +255,185 @@
   font-weight: 650;
   cursor: pointer;
 }
-.gps-album-dialog__details summary:hover { background: var(--theme-group); }
-.gps-album-dialog__details[open] > summary { background: var(--theme-selected); color: var(--theme-selected-text); }
-.gps-album-dialog__details fieldset { display: flex; flex-wrap: wrap; align-items: center; gap: var(--toolbar-gap, 8px) 16px; margin: 8px 0; }
-.gps-album-dialog__details label { display: inline-flex; align-items: center; max-width: 100%; min-width: 0; gap: 6px; }
-.gps-album-dialog__details label select, .gps-album-dialog__details label input { min-width: 0; }
-.gps-album-dialog label:has(input[type="checkbox"]) { min-height: 40px; }
-.gps-album-dialog__details input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); }
-.gps-album-dialog__swatch { width: 14px; height: 14px; flex: none; border: 1px solid var(--border-strong); border-radius: 50%; background: var(--accent); }
-.gps-album-dialog__dimensions { font-variant-numeric: tabular-nums; }
-.gps-album-dialog__scope { font-weight: 650; overflow-wrap: anywhere; }
-.gps-album-dialog__pan { display: flex; gap: 6px; }
-.gps-album-dialog__pan button { min-width: 40px; padding-inline: 8px; }
-.gps-album-dialog .gps-album-dialog__stop-names { display: grid; }
-.gps-album-dialog__stop-names label { display: grid; }
-.gps-album-dialog__stop-names select, .gps-album-dialog__stop-names input { width: 100%; }
-.gps-album-dialog__field-error { grid-column: 1 / -1; width: 100%; margin: 3px 0; color: var(--theme-danger); font-size: var(--font-control); }
-.gps-album-dialog__slider { width: 100%; min-height: 32px; }
-.gps-album-dialog__slider input[type="range"] { width: 145px; min-width: 60px; accent-color: var(--accent); }
-.gps-album-dialog__slider span:last-child { min-width: 3em; font-variant-numeric: tabular-nums; }
-.gps-album-dialog__fold-options { grid-column: 1 / -1; display: grid; gap: 7px; }
+.gps-album-dialog__details summary:hover {
+  background: var(--theme-group);
+}
+.gps-album-dialog__details[open] > summary {
+  background: var(--theme-selected);
+  color: var(--theme-selected-text);
+}
+.gps-album-dialog__details fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--toolbar-gap, 8px) 16px;
+  margin: 8px 0;
+}
+.gps-album-dialog__details label {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-width: 0;
+  gap: 6px;
+}
+.gps-album-dialog__details label select,
+.gps-album-dialog__details label input {
+  min-width: 0;
+}
+.gps-album-dialog label:has(input[type="checkbox"]) {
+  min-height: 40px;
+}
+.gps-album-dialog__details input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+}
+.gps-album-dialog__swatch {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  background: var(--accent);
+}
+.gps-album-dialog__dimensions {
+  font-variant-numeric: tabular-nums;
+}
+.gps-album-dialog__scope {
+  margin: 0;
+  color: var(--theme-text-secondary);
+  font-size: var(--font-control);
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.gps-album-dialog__pan {
+  display: flex;
+  gap: 6px;
+}
+.gps-album-dialog__pan button {
+  min-width: 40px;
+  padding-inline: 8px;
+}
+.gps-album-dialog .gps-album-dialog__stop-names {
+  display: grid;
+}
+.gps-album-dialog__stop-names label {
+  display: grid;
+}
+.gps-album-dialog__stop-names select,
+.gps-album-dialog__stop-names input {
+  width: 100%;
+}
+.gps-album-dialog__field-error {
+  grid-column: 1 / -1;
+  width: 100%;
+  margin: 3px 0;
+  color: var(--theme-danger);
+  font-size: var(--font-control);
+}
+.gps-album-dialog__slider {
+  width: 100%;
+  min-height: 32px;
+}
+.gps-album-dialog__slider input[type="range"] {
+  width: 145px;
+  min-width: 60px;
+  accent-color: var(--accent);
+}
+.gps-album-dialog__slider span:last-child {
+  min-width: 3em;
+  font-variant-numeric: tabular-nums;
+}
+.gps-album-dialog__fold-options {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 7px;
+}
 .gps-album-dialog__options .gps-album-dialog__fold-toggle {
   display: flex;
   align-items: center;
   gap: 8px;
   min-height: 32px;
 }
-.gps-album-dialog__fold-toggle input { width: 18px; height: 18px; accent-color: var(--accent); }
+.gps-album-dialog__fold-toggle input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+}
 .gps-album-dialog__options .gps-album-dialog__fold-width {
   display: grid;
   grid-template-columns: minmax(0, 1fr) max-content;
   align-items: center;
   gap: 5px 10px;
 }
-.gps-album-dialog__fold-width span { grid-column: 1 / -1; }
-.gps-album-dialog__fold-width input { width: 100%; min-width: 0; accent-color: var(--accent); }
-.gps-album-dialog__fold-width output { font-variant-numeric: tabular-nums; }
-.gps-album-dialog__colors fieldset { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-.gps-album-dialog__colors button { justify-self: start; grid-column: 1 / -1; }
-.gps-album-dialog__color { display: grid; grid-template-columns: 46px minmax(0, 1fr); gap: 5px 7px; min-width: 0; }
-.gps-album-dialog__color span { grid-column: 1 / -1; }
-.gps-album-dialog__color input { width: 100%; min-width: 0; }
-.gps-album-dialog__color input[type="text"] { font: 12px ui-monospace, monospace; }
-.gps-album-dialog__color input[type="color"] { padding: 3px; cursor: pointer; }
-.gps-album-dialog input[aria-invalid="true"] { border-color: var(--danger); }
-.gps-album-dialog__route fieldset { display: grid; gap: 6px; max-height: 220px; overflow-y: auto; }
-.gps-album-dialog__route label { display: grid; grid-template-columns: minmax(0, 1fr) minmax(125px, 190px); padding: 5px; }
-.gps-album-dialog__route label span { overflow-wrap: anywhere; }
-.gps-album-dialog__transport-hint { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin: 0 5px 5px; }
-.gps-album-dialog__transport-hint button { font-size: 12px; }
+.gps-album-dialog__fold-width span {
+  grid-column: 1 / -1;
+}
+.gps-album-dialog__fold-width input {
+  width: 100%;
+  min-width: 0;
+  accent-color: var(--accent);
+}
+.gps-album-dialog__fold-width output {
+  font-variant-numeric: tabular-nums;
+}
+.gps-album-dialog__colors fieldset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.gps-album-dialog__colors button {
+  justify-self: start;
+  grid-column: 1 / -1;
+}
+.gps-album-dialog__color {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr);
+  gap: 5px 7px;
+  min-width: 0;
+}
+.gps-album-dialog__color span {
+  grid-column: 1 / -1;
+}
+.gps-album-dialog__color input {
+  width: 100%;
+  min-width: 0;
+}
+.gps-album-dialog__color input[type="text"] {
+  font:
+    12px ui-monospace,
+    monospace;
+}
+.gps-album-dialog__color input[type="color"] {
+  padding: 3px;
+  cursor: pointer;
+}
+.gps-album-dialog input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+.gps-album-dialog__route fieldset {
+  display: grid;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.gps-album-dialog__route label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(125px, 190px);
+  padding: 5px;
+}
+.gps-album-dialog__route label span {
+  overflow-wrap: anywhere;
+}
+.gps-album-dialog__transport-hint {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  align-items: center;
+  margin: 0 5px 5px;
+}
+.gps-album-dialog__transport-hint button {
+  font-size: 12px;
+}
 .gps-album-dialog__preview {
   display: grid;
   place-items: center;
@@ -239,7 +444,10 @@
   background: var(--theme-canvas);
 }
 
-.gps-album-dialog__preview-image { position: relative; max-width: 100%; }
+.gps-album-dialog__preview-image {
+  position: relative;
+  max-width: 100%;
+}
 .gps-album-dialog__fold-guide {
   position: absolute;
   inset-block: 0;
@@ -250,84 +458,152 @@
   background: rgb(25 34 39 / 38%);
   box-shadow: 0 0 0 1px rgb(25 34 39 / 60%);
 }
-.gps-album-dialog__preview-context { display: flex; align-items: center; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap; color: var(--text-muted); font-size: .8125rem; }
-.gps-album-dialog__feedback { margin: 0; color: var(--text-muted); font-size: .875rem; }
-.gps-album-dialog__feedback[role="alert"] { color: var(--danger-soft-text, var(--text-strong)); }
-.gps-album-dialog__feedback button { margin-block: 4px; }
+.gps-album-dialog__preview-context {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+}
+.gps-album-dialog__feedback {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.875rem;
+}
+.gps-album-dialog__feedback[role="alert"] {
+  color: var(--danger-soft-text, var(--text-strong));
+}
+.gps-album-dialog__feedback button {
+  margin-block: 4px;
+}
 
-.gps-album-confirm-overlay { background: var(--theme-scrim); }
-.gps-album-confirm { width: min(460px, 100%); max-height: calc(100dvh - 24px); overflow: auto; padding: clamp(14px, 3vw, 22px); border: 1px solid var(--theme-border); border-radius: var(--radius-lg); background: var(--surface-1); color: var(--text); box-shadow: var(--shadow-dialog); }
-.gps-album-confirm h2 { margin: 0; font-size: 1.125rem; }
-.gps-album-confirm p { color: var(--text-muted); line-height: 1.5; }
-.gps-album-confirm > div { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
-.gps-album-confirm button { min-height: 40px; }
+.gps-album-confirm-overlay {
+  background: var(--theme-scrim);
+}
+.gps-album-confirm {
+  width: min(460px, 100%);
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  padding: clamp(14px, 3vw, 22px);
+  border: 1px solid var(--theme-border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-1);
+  color: var(--text);
+  box-shadow: var(--shadow-dialog);
+}
+.gps-album-confirm h2 {
+  margin: 0;
+  font-size: 1.125rem;
+}
+.gps-album-confirm p {
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+.gps-album-confirm > div {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.gps-album-confirm button {
+  min-height: 40px;
+}
 .gps-album-dialog__preview img {
   display: block;
   max-width: 100%;
   max-height: min(calc(43vh / var(--app-view-scale, 1)), 500px);
   border-radius: 2px;
-  box-shadow: 0 8px 30px rgb(0 0 0 / .18);
+  box-shadow: 0 8px 30px rgb(0 0 0 / 0.18);
 }
 
 .gps-album-dialog:where(:not([data-compact])) {
-    grid-template-rows: auto minmax(0, 1fr) auto;
-    grid-template-areas: "header" "body" "footer";
-  }
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-areas: "header" "body" "footer";
+}
 :where(.gps-album-dialog:not([data-compact])) .gps-album-dialog__body {
-    grid-template-columns: minmax(0, 1fr) minmax(340px, .86fr);
-    align-items: start;
-  }
+  grid-template-columns: minmax(0, 1fr) minmax(340px, 0.86fr);
+  align-items: start;
+}
 :where(.gps-album-dialog:not([data-compact])) .gps-album-dialog__preview-area {
-    position: sticky;
-    top: 6px;
-  }
+  position: sticky;
+  top: 6px;
+}
 :where(.gps-album-dialog:not([data-compact])) .gps-album-dialog__editor {
-    padding-inline-start: var(--photobook-padding);
-    border-inline-start: 1px solid var(--theme-border);
-  }
+  padding-inline-start: var(--photobook-padding);
+  border-inline-start: 1px solid var(--theme-border);
+}
 :where(.gps-album-dialog:not([data-compact])) .gps-album-dialog__pane-switch {
-    display: none;
-  }
-:where(.gps-album-dialog:not([data-compact])) .gps-album-dialog__footer > .gps-album-dialog__feedback {
-    order: -1;
-    flex: 1 1 15rem;
-  }
+  display: none;
+}
+:where(.gps-album-dialog:not([data-compact]))
+  .gps-album-dialog__footer
+  > .gps-album-dialog__feedback {
+  order: -1;
+  flex: 1 1 15rem;
+}
 :where(.gps-album-dialog:not([data-compact])) .gps-album-dialog__preview img {
-    max-height: min(calc(54vh / var(--app-view-scale, 1)), 560px);
-  }
-
+  max-height: min(calc(54vh / var(--app-view-scale, 1)), 560px);
+}
 
 .gps-album-dialog[data-compact][data-pane="preview"] .gps-album-dialog__editor,
-.gps-album-dialog[data-compact][data-pane="design"] .gps-album-dialog__preview-area { display: none; }
+.gps-album-dialog[data-compact][data-pane="design"] .gps-album-dialog__preview-area {
+  display: none;
+}
 
-
-:where(.gps-album-dialog[data-narrow]) .gps-album-dialog__header { flex-wrap: nowrap; }
-:where(.gps-album-dialog[data-narrow]) .gps-album-dialog__header button { flex-shrink: 0; }
-:where(.gps-album-dialog[data-narrow]) .gps-album-dialog__options { grid-template-columns: 1fr; }
+:where(.gps-album-dialog[data-narrow]) .gps-album-dialog__heading {
+  flex-basis: 100%;
+}
+:where(.gps-album-dialog[data-narrow]) .gps-album-dialog__header button {
+  flex-shrink: 0;
+}
+:where(.gps-album-dialog[data-narrow]) .gps-album-dialog__options {
+  grid-template-columns: 1fr;
+}
 .gps-album-dialog:where([data-narrow]) button,
 .gps-album-dialog:where([data-narrow]) input:not([type="checkbox"]):not([type="range"]),
-.gps-album-dialog:where([data-narrow]) select { min-height: 44px; max-width: 100%; }
-:where(.gps-album-dialog[data-narrow]) .gps-album-dialog__slider { min-height: 44px; }
-:where(.gps-album-dialog[data-narrow]) .gps-album-dialog__slider input[type="range"] { height: 44px; flex: 1; }
-:where(.gps-album-dialog[data-narrow]) .gps-album-dialog__preview { min-height: 130px; padding: 8px; }
-:where(.gps-album-dialog[data-narrow]) .gps-album-dialog__preview img { max-height: min(calc(37vh / var(--app-view-scale, 1)), 330px); }
-:where(.gps-album-dialog[data-narrow]) .gps-album-dialog__route label { grid-template-columns: 1fr; }
+.gps-album-dialog:where([data-narrow]) select {
+  min-height: 44px;
+  max-width: 100%;
+}
+:where(.gps-album-dialog[data-narrow]) .gps-album-dialog__slider {
+  min-height: 44px;
+}
+:where(.gps-album-dialog[data-narrow]) .gps-album-dialog__slider input[type="range"] {
+  height: 44px;
+  flex: 1;
+}
+:where(.gps-album-dialog[data-narrow]) .gps-album-dialog__preview {
+  min-height: 130px;
+  padding: 8px;
+}
+:where(.gps-album-dialog[data-narrow]) .gps-album-dialog__preview img {
+  max-height: min(calc(37vh / var(--app-view-scale, 1)), 330px);
+}
+:where(.gps-album-dialog[data-narrow]) .gps-album-dialog__route label {
+  grid-template-columns: 1fr;
+}
+:where(.gps-album-dialog[data-narrow]) .gps-album-dialog__header .review-action-popover {
+  margin-inline-start: 0;
+}
 :where(.gps-album-dialog[data-narrow]) .gps-album-dialog__header h2 {
-    font-size: 1rem;
-    overflow-wrap: anywhere;
-  }
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
 :where(.gps-album-dialog[data-narrow]) .gps-album-dialog__footer .gps-album-dialog__exports {
-    flex: 1 0 100%;
-  }
+  flex: 1 0 100%;
+}
 :where(.gps-album-dialog[data-narrow]) .gps-album-dialog__footer .gps-album-dialog__exports button {
-    flex: 1 1 40%;
-  }
+  flex: 1 1 40%;
+}
 :where(.gps-album-dialog[data-narrow]) .gps-album-dialog__option-group summary {
-    min-height: 44px;
-    align-content: center;
-  }
-.gps-album-dialog:where([data-narrow]) label:has(input[type="checkbox"]) { min-height: 44px; }
-
+  min-height: 44px;
+  align-content: center;
+}
+.gps-album-dialog:where([data-narrow]) label:has(input[type="checkbox"]) {
+  min-height: 44px;
+}
 
 @media (max-height: 420px) {
   .gps-album-dialog__preview-area {
@@ -337,7 +613,10 @@
 
 @media (pointer: coarse) {
   .gps-album-dialog :is(button, input:not([type="checkbox"], [type="range"]), select, summary),
-  .gps-album-dialog label:has(input[type="checkbox"]), .gps-album-confirm button { min-height: 44px; }
+  .gps-album-dialog label:has(input[type="checkbox"]),
+  .gps-album-confirm button {
+    min-height: 44px;
+  }
 }
 
 .gps-album-dialog .gps-album-dialog__stop-overrides {
@@ -352,7 +631,9 @@
   gap: 8px;
 }
 
-.gps-album-dialog__stop-visibility input { width: auto; }
+.gps-album-dialog__stop-visibility input {
+  width: auto;
+}
 
 .gps-album-dialog__stop-position {
   display: grid;
@@ -364,4 +645,20 @@
   grid-column: 1 / -1;
 }
 
-.gps-album-dialog__stop-position input { min-width: 0; width: 100%; }
+.gps-album-dialog__stop-position input {
+  min-width: 0;
+  width: 100%;
+}
+
+.gps-album-dialog__search {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+  color: var(--text-muted);
+  font-size: 0.875rem;
+}
+.gps-album-dialog .search-field__clear {
+  border-radius: var(--radius-control);
+  min-height: 0;
+  padding: 0;
+}

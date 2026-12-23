@@ -111,9 +111,7 @@ class FaceThumbnailWarmupQueue:
         self._wake_event.set()
         self._state.status = "paused" if self._state.user_paused else "idle"
         self._state.started_at = _utc_now()
-        self._thread = threading.Thread(
-            target=self._run_worker, name="face-thumbnail-warmup", daemon=True
-        )
+        self._thread = threading.Thread(target=self._run_worker, name="face-thumbnail-warmup", daemon=True)
         self._thread.start()
 
     def request_stop(self) -> None:
@@ -152,9 +150,7 @@ class FaceThumbnailWarmupQueue:
         with self._lock:
             self._generation += 1
             paused = self._state.user_paused
-            self._state = FaceThumbnailWarmupState(
-                status="paused" if paused else "idle", user_paused=paused
-            )
+            self._state = FaceThumbnailWarmupState(status="paused" if paused else "idle", user_paused=paused)
             self._last_completed_signature = None
             self._fully_warm = False
             self._retry_at = 0.0
@@ -232,10 +228,7 @@ class FaceThumbnailWarmupQueue:
     def dismiss_history(self) -> bool:
         """Clear a terminal warmup result while preserving the cache fingerprint."""
         with self._lock:
-            if not (
-                self._state.cache_complete
-                or self._state.status in {"failed", "cancelled"}
-            ):
+            if not (self._state.cache_complete or self._state.status in {"failed", "cancelled"}):
                 return False
             user_paused = self._state.user_paused
             status = "cancelled" if user_paused else "idle"
@@ -338,19 +331,24 @@ class FaceThumbnailWarmupQueue:
         self._wake_event.clear()
 
     def _warm_gallery(
-        self, generation: int, after: int, targets: tuple[int, ...],
+        self,
+        generation: int,
+        after: int,
+        targets: tuple[int, ...],
         source: tuple[str, int] | None = None,
     ) -> None:
         def can_continue() -> bool:
             with self._lock:
-                if (generation != self._generation or self._state.user_paused
-                        or self._stop_event.is_set()):
+                if generation != self._generation or self._state.user_paused or self._stop_event.is_set():
                     return False
             return self._is_idle() and cache_warmup_has_room()
 
         next_id, reached_end = warm_missing_image_thumbnails(
-            after_image_id=0 if targets else source[1] if source else after, can_continue=can_continue,
-            source_available=self._source_available, limit=_GALLERY_BATCH_SIZE, image_ids=targets or None,
+            after_image_id=0 if targets else source[1] if source else after,
+            can_continue=can_continue,
+            source_available=self._source_available,
+            limit=_GALLERY_BATCH_SIZE,
+            image_ids=targets or None,
             source_root=source[0] if source else None,
         )
         with self._lock:
@@ -416,8 +414,7 @@ class FaceThumbnailWarmupQueue:
                         self._wait(self._busy_poll_seconds)
                         continue
                     with self._lock:
-                        if (generation != self._generation or self._state.user_paused
-                                or self._stop_event.is_set()):
+                        if generation != self._generation or self._state.user_paused or self._stop_event.is_set():
                             continue
                         self._active_batch = True
                     try:
@@ -461,9 +458,7 @@ class FaceThumbnailWarmupQueue:
                             self._retry_at = monotonic() + max(_CACHE_AUDIT_SECONDS, self._retry_interval)
                         else:
                             self._retry_at = monotonic() + self._retry_interval
-                            self._retry_interval = min(
-                                self._retry_interval * 2, max(900.0, self._retry_seconds)
-                            )
+                            self._retry_interval = min(self._retry_interval * 2, max(900.0, self._retry_seconds))
                         self._state.cycle_scanned_faces = 0
                         self._state.eta_seconds = None
                         self._state.cache_complete = self._fully_warm

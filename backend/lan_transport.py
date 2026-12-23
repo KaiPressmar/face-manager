@@ -11,7 +11,7 @@ from typing import Callable
 
 from aioquic.asyncio import QuicConnectionProtocol
 from aioquic.asyncio.server import QuicServer
-from aioquic.buffer import Buffer
+from aioquic.buffer import Buffer, encode_uint_var
 from aioquic.h3.connection import H3_ALPN, H3Connection
 from aioquic.h3.events import DataReceived, HeadersReceived, WebTransportStreamDataReceived
 from aioquic.h3.exceptions import H3Error
@@ -48,8 +48,12 @@ def _configuration(address: ipaddress.IPv4Address) -> tuple[QuicConfiguration, s
     now = datetime.now(timezone.utc)
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Face Manager LAN")])
     cert = (
-        x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
-        .serial_number(x509.random_serial_number()).not_valid_before(now - timedelta(minutes=5))
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(minutes=5))
         .not_valid_after(now + timedelta(days=1))
         .add_extension(x509.SubjectAlternativeName([x509.IPAddress(address)]), critical=False)
         .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
@@ -57,8 +61,12 @@ def _configuration(address: ipaddress.IPv4Address) -> tuple[QuicConfiguration, s
         .sign(key, hashes.SHA256())
     )
     config = QuicConfiguration(
-        is_client=False, alpn_protocols=H3_ALPN, idle_timeout=45,
-        max_data=128 * 1024, max_stream_data=16 * 1024, max_datagram_frame_size=65536,
+        is_client=False,
+        alpn_protocols=H3_ALPN,
+        idle_timeout=45,
+        max_data=128 * 1024,
+        max_stream_data=16 * 1024,
+        max_datagram_frame_size=65536,
     )
     config.certificate = cert
     config.private_key = key
@@ -141,12 +149,18 @@ class _LanProtocol(QuicConnectionProtocol):
     def _connect(self, event: HeadersReceived) -> None:
         headers = dict(event.headers)
         allowed = {
-            b":method": b"CONNECT", b":protocol": b"webtransport", b":scheme": b"https",
-            b":path": b"/lan", b":authority": self._authority().encode("ascii"),
+            b":method": b"CONNECT",
+            b":protocol": b"webtransport",
+            b":scheme": b"https",
+            b":path": b"/lan",
+            b":authority": self._authority().encode("ascii"),
             b"origin": self._browser_origin,
         }
         if (
-            self._ending or self._session is not None or event.stream_ended or not self._access.is_active()
+            self._ending
+            or self._session is not None
+            or event.stream_ended
+            or not self._access.is_active()
             or any(
                 headers.get(name) != value or sum(key == name for key, _ in event.headers) != 1
                 for name, value in allowed.items()
@@ -155,13 +169,14 @@ class _LanProtocol(QuicConnectionProtocol):
             self._http.send_headers(event.stream_id, [(b":status", b"403")], end_stream=True)
             if self._session is None and not self._ending:
                 self._ending = True
-                self._loop.call_later(.15, self.disconnect)
+                self._loop.call_later(0.15, self.disconnect)
             return
         agent = headers.get(b"user-agent", b"")[:256].decode(errors="replace")
         self._session = TransportSession(self._peer[0], agent, self.end_session)
         self._session_stream = event.stream_id
         self._http.send_headers(
-            event.stream_id, [(b":status", b"200"), (b"sec-webtransport-http3-draft", b"draft02")],
+            event.stream_id,
+            [(b":status", b"200"), (b"sec-webtransport-http3-draft", b"draft02")],
         )
 
     def _read_stream(self, event: WebTransportStreamDataReceived) -> None:
@@ -197,8 +212,10 @@ class _LanProtocol(QuicConnectionProtocol):
         try:
             query = json.loads(message.decode("utf-8"))
             if (
-                not isinstance(query, dict) or set(query) - {"method", "path", "body"}
-                or not isinstance(query.get("method"), str) or not isinstance(query.get("path"), str)
+                not isinstance(query, dict)
+                or set(query) - {"method", "path", "body"}
+                or not isinstance(query.get("method"), str)
+                or not isinstance(query.get("path"), str)
                 or (query.get("body") is not None and not isinstance(query["body"], dict))
             ):
                 raise ValueError
@@ -206,7 +223,10 @@ class _LanProtocol(QuicConnectionProtocol):
             self._respond(stream_id, 400, "application/json", '{"detail":"Ungültige Anfrage."}'.encode())
             return
         status, content_type, body = await self._access.dispatch(
-            self._session, query["method"], query["path"], query.get("body"),
+            self._session,
+            query["method"],
+            query["path"],
+            query.get("body"),
         )
         if len(body) > _MAX_RESPONSE:
             status, content_type, body = 413, "application/json", b'{"detail":"Antwort ist zu gross."}'
@@ -245,17 +265,15 @@ class _LanProtocol(QuicConnectionProtocol):
             for stream_id in self._quic._streams:
                 if stream_id % 4 == 0 and stream_id != self._session_stream:
                     self._quic.reset_stream(stream_id, 0)
-            capsule = Buffer(capacity=16)
-            capsule.push_uint_var(_CLOSE_SESSION_CAPSULE)
-            capsule.push_uint_var(4)
-            capsule.push_uint32(_SESSION_ENDED)
-            self._http.send_data(self._session_stream, capsule.data, end_stream=True)
+            payload = _SESSION_ENDED.to_bytes(4, "big")
+            capsule = encode_uint_var(_CLOSE_SESSION_CAPSULE) + encode_uint_var(len(payload)) + payload
+            self._http.send_data(self._session_stream, capsule, end_stream=True)
         except (H3Error, ValueError, AssertionError):
             # The peer can close its CONNECT stream just before we revoke it.
             self.close()
             return
         self.transmit()
-        self._loop.call_later(.2, self.close)
+        self._loop.call_later(0.2, self.close)
 
     def close(self, *args, **kwargs) -> None:
         self._finish()

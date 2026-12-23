@@ -23,10 +23,12 @@ LIBRARY = shared_library_scope({"version": 1, "scope": "a" * 32, "generation": "
 PHOTO = "1" * 64
 SUBJECT = "2" * 64
 ANNA = BranchDecision(
-    "3" * 64, Assignment("person", "11111111-1111-1111-1111-111111111111", "Anna", provenance="legacy"),
+    "3" * 64,
+    Assignment("person", "11111111-1111-1111-1111-111111111111", "Anna", provenance="legacy"),
 )
 BEA = BranchDecision(
-    "4" * 64, Assignment("person", "22222222-2222-2222-2222-222222222222", "Bea", provenance="confirmed"),
+    "4" * 64,
+    Assignment("person", "22222222-2222-2222-2222-222222222222", "Bea", provenance="confirmed"),
 )
 REMOVED = BranchDecision("5" * 64, Assignment("unassigned", provenance="confirmed"))
 
@@ -46,9 +48,7 @@ class SharedSyncResolutionTests(unittest.TestCase):
         wire["parents"].reverse()
         self.assertEqual(decode_resolution(wire), left)
         self.assertEqual(left.as_branch(), BranchDecision(left.event_id, ANNA.decision))
-        self.assertNotEqual(
-            LIBRARY, shared_library_scope({"version": 1, "scope": "a" * 32, "generation": "c" * 32})
-        )
+        self.assertNotEqual(LIBRARY, shared_library_scope({"version": 1, "scope": "a" * 32, "generation": "c" * 32}))
 
     def test_wire_rejects_unsupported_or_modified_content(self):
         wire = encode_resolution(resolution())

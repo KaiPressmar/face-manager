@@ -12,15 +12,25 @@ export default function LibraryBusyNotice() {
   useEffect(() => {
     const onRetry = (event: Event) => {
       const detail = (event as CustomEvent<LibraryBusyRetryDetail>).detail;
-      setRetrying((count) => detail?.settled ? Math.max(0, count - 1) : detail?.attempt === 1 ? count + 1 : Math.max(1, count));
+      setRetrying((count) =>
+        detail?.settled
+          ? Math.max(0, count - 1)
+          : detail?.attempt === 1
+            ? count + 1
+            : Math.max(1, count),
+      );
     };
     window.addEventListener(LIBRARY_BUSY_RETRY_EVENT, onRetry);
     return () => window.removeEventListener(LIBRARY_BUSY_RETRY_EVENT, onRetry);
   }, []);
   return (
     <div className="library-busy-notice" role="status" aria-live="polite">
-      {retrying > 0 && <span><span className="library-busy-notice__pulse" aria-hidden="true" />
-        Bibliothek ist kurz beschäftigt – wird wiederholt …</span>}
+      {retrying > 0 && (
+        <span>
+          <span className="library-busy-notice__pulse" aria-hidden="true" />
+          Bibliothek ist kurz beschäftigt – wird wiederholt …
+        </span>
+      )}
     </div>
   );
 }

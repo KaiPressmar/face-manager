@@ -1,0 +1,34 @@
+.holiday-settings {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 14px;
+  margin-block: 1.25rem;
+  background: color-mix(in srgb, var(--theme-panel), #429d9f 8%);
+  border: 1px solid var(--theme-border);
+  border-radius: var(--radius-xl);
+}
+.holiday-settings__copy {
+  flex: 1 1 17rem;
+  min-width: 0;
+}
+.holiday-settings .holiday-settings__copy :is(h3, p) {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.holiday-settings__copy p {
+  padding-block: 6px 12px;
+  color: var(--theme-text-secondary);
+  min-height: 2.8em;
+}
+.holiday-settings__actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.holiday-settings__actions button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

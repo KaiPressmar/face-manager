@@ -17,46 +17,58 @@
 }
 
 .person-directory--overview {
-  max-inline-size: 58rem;
-  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
 }
 
-.person-directory__review-overview > summary:not([hidden]) {
-  min-block-size: 40px;
-  padding: 8px 0;
-  color: var(--text);
-  cursor: pointer;
+.person-directory__layout {
+  min-inline-size: 0;
 }
 
-.person-directory__review-overview > summary[hidden] {
-  display: none;
+.person-directory__heading {
+  min-block-size: 44px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-bottom: 8px;
+}
+
+.person-directory__heading .face-action-history {
+  margin: 0;
+}
+
+.person-directory__hits {
+  margin: 0 0 8px;
+  color: var(--theme-text-secondary);
+  font-size: var(--font-control);
+  font-variant-numeric: tabular-nums;
 }
 
 .person-directory__toolbar {
-  display: grid;
-  grid-template-columns: minmax(0, 29rem) max-content;
-  align-items: end;
-  gap: var(--toolbar-gap, 8px) 16px;
-  padding-block-end: 12px;
-  border-block-end: 1px solid var(--theme-border);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--toolbar-gap, 8px);
+  margin-bottom: 12px;
 }
 
-.person-directory__toolbar .person-directory__review {
-  min-block-size: 44px;
-}
-
-@media (max-width: 550px) {
-  .person-directory__toolbar {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .person-directory__toolbar .person-directory__review {
-    justify-self: start;
-  }
+.person-directory .person-directory__name-filter[aria-pressed="true"] {
+  background: var(--theme-selected);
+  color: var(--theme-selected-text);
+  border-color: var(--theme-action);
 }
 
 .person-directory > p,
-.person-directory :is(.person-directory__heading, .person-directory__identity, .person-directory__profile-meta, .person-directory__photos, .person-directory__paging) > :is(h1, p) {
+.person-directory
+  :is(
+    .person-directory__heading,
+    .person-directory__identity,
+    .person-directory__profile-meta,
+    .person-directory__photos,
+    .person-directory__paging
+  )
+  > :is(h1, p) {
   margin: 0;
   overflow-wrap: anywhere;
 }
@@ -68,29 +80,28 @@
 .person-directory :is(.person-directory__heading, .person-directory__identity) > h1 {
   font-size: var(--font-title);
   line-height: 1.15;
-  letter-spacing: -.025em;
+  letter-spacing: -0.025em;
 }
 
 .person-directory__profile {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) max-content;
   align-items: center;
   gap: clamp(10px, 2vw, 16px);
-  padding-block-end: 10px;
-  border-block-end: 1px solid var(--theme-border);
+  padding-block-end: 4px;
 }
 
-.person-directory__identity { min-width: 0; }
+.person-directory__identity {
+  min-width: 0;
+}
 .person-directory .person-directory__identity > h1 {
-  font-size: clamp(1.35rem, calc(1.15rem + .8vw), 2rem);
+  font-size: clamp(1.35rem, calc(1.15rem + 0.8vw), 2rem);
 }
 
 .person-directory__profile-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  column-gap: 12px;
+  margin-block-start: 4px;
   color: var(--theme-text-secondary);
-  font-size: .875rem;
+  font-size: 0.875rem;
 }
 
 .person-directory__manage {
@@ -110,23 +121,13 @@
   color: var(--theme-text);
 }
 
-.person-directory :is(.person-directory__search, .person-directory__paging) :is(.primary-button, .secondary-button) {
+.person-directory__profile > .person-directory__manage {
+  justify-self: end;
+}
+
+.person-directory .person-directory__paging :is(.primary-button, .secondary-button) {
   min-height: 44px;
   max-inline-size: 100%;
-}
-
-.person-directory__review {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.person-directory__review span {
-  padding: 2px 6px;
-  border-radius: var(--radius-sm);
-  background: var(--theme-panel);
-  color: var(--theme-selected-text);
-  font-variant-numeric: tabular-nums;
 }
 
 .person-directory__search,
@@ -137,35 +138,7 @@
 }
 
 .person-directory__photos {
-  gap: 12px;
-}
-
-.person-directory__search label {
-  font-size: .875rem;
-  color: var(--text-muted);
-}
-
-.person-directory__search > div {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-items: center;
-  gap: var(--toolbar-gap, 8px);
-}
-
-.person-directory__search > div:has(button) {
-  grid-template-columns: minmax(0, 1fr) max-content;
-}
-
-.person-directory__search input {
-  width: 100%;
-  min-width: 0;
-  min-height: 44px;
-  padding: 7px 10px;
-  border: 1px solid var(--theme-control-border);
-  border-radius: var(--radius-md);
-  background: var(--surface-1);
-  color: var(--text);
-  font: inherit;
+  gap: 8px;
 }
 
 .person-directory__grid {
@@ -176,46 +149,47 @@
 }
 
 .person-directory__grid:not(.person-directory__grid--photos) {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
-  column-gap: 16px;
-  align-items: start;
-}
-
-.person-directory__grid:not(.person-directory__grid--photos) > li {
-  border-block-end: 1px solid var(--theme-border);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--tile-size, 8rem)), 1fr));
+  gap: clamp(8px, 1.6vw, 20px);
 }
 
 .person-directory__grid:not(.person-directory__grid--photos) .person-directory__tile {
-  grid-template-columns: 52px minmax(0, 1fr);
-  grid-template-rows: none;
-  grid-auto-rows: auto;
-  align-content: center;
-  column-gap: 12px;
-  row-gap: 2px;
-  align-items: center;
-  margin-block: 3px;
-  padding: 8px;
+  padding: 5px;
+  border-radius: var(--radius-lg);
+  text-align: center;
 }
 
 .person-directory__grid:not(.person-directory__grid--photos) .person-directory__preview {
-  grid-row: 1 / span 4;
+  margin-block-end: 4px;
+}
+
+.person-directory__grid:not(.person-directory__grid--photos) .person-directory__preview,
+.person-directory__profile .person-directory__preview {
+  border-radius: 50%;
+  color: var(--theme-selected-text);
+  background: var(--theme-selected);
+}
+
+.person-directory__grid:not(.person-directory__grid--photos) .person-directory__preview-fallback,
+.person-directory__profile .person-directory__preview-fallback {
+  color: inherit;
 }
 
 .person-directory__grid:not(.person-directory__grid--photos) .person-directory__preview-fallback {
-  font-size: .95rem;
-}
-
-.person-directory__grid:not(.person-directory__grid--photos) .person-directory__tile > strong {
-  align-self: end;
-}
-
-.person-directory__grid:not(.person-directory__grid--photos) .person-directory__tile > span:not(.person-directory__preview) {
-  align-self: start;
+  font-size: clamp(1.2rem, 3vw, 2rem);
 }
 
 .person-directory__grid--photos {
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr));
-  gap: clamp(10px, 2vw, 22px);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--tile-size, 9rem)), 1fr));
+  gap: 6px;
+}
+
+:is(.person-directory__grid, .review-placeholder__portraits)[data-size="small"] {
+  --tile-size: 6rem;
+}
+
+:is(.person-directory__grid, .review-placeholder__portraits)[data-size="large"] {
+  --tile-size: 12rem;
 }
 
 .person-directory__grid > li {
@@ -243,7 +217,9 @@
   background: var(--theme-group);
 }
 
-.person-directory :is(.person-directory__identity, .person-directory__search, .person-directory__paging) :is(button, input):focus-visible,
+.person-directory
+  :is(.person-directory__profile, .person-directory__search, .person-directory__paging)
+  :is(button, input):focus-visible,
 .person-directory__tile:focus-visible {
   outline: 2px solid var(--theme-focus);
   outline-offset: 3px;
@@ -251,7 +227,7 @@
 
 .person-directory__tile > span:not(.person-directory__preview) {
   color: var(--text-muted);
-  font-size: .82rem;
+  font-size: 0.82rem;
 }
 
 .person-directory__grid--photos .person-directory__tile {
@@ -282,18 +258,17 @@
 
 .person-directory__preview-fallback {
   color: var(--text-muted);
-  font-size: clamp(.85rem, 2.7vw, 1.6rem);
+  font-size: clamp(0.85rem, 2.7vw, 1.6rem);
   font-weight: 650;
   padding: 6px;
   text-align: center;
 }
 
 .person-directory__grid--photos .person-directory__preview-fallback {
-  font-size: .85rem;
+  font-size: 0.85rem;
 }
 
 .person-directory__profile .person-directory__preview {
-  flex: none;
   width: clamp(44px, 7vw, 76px);
 }
 
@@ -312,6 +287,7 @@
 .person-directory__photo-tools {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
 }
 
@@ -327,7 +303,24 @@
   color: var(--theme-favorite);
 }
 
-.person-directory__grid--photos > li { position: relative; }
+.person-directory__grid--photos > li {
+  position: relative;
+}
+
+.person-directory__tile > .person-directory__video-duration {
+  position: absolute;
+  inset-inline-start: 10px;
+  inset-block-start: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  border-radius: var(--radius-sm);
+  color: #fff;
+  background: #17191f;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.78rem;
+}
 
 /* Heart at the bottom-right of a photo tile; sibling of the tile button, never nested in it. */
 .person-directory__favorite {
@@ -338,7 +331,7 @@
 
 .person-directory__favorite.favorite-toggle--overlay:not(.favorite-toggle--active) {
   opacity: 0;
-  transition: opacity .18s ease;
+  transition: opacity 0.18s ease;
 }
 
 .person-directory__grid--photos > li:hover .person-directory__favorite,
@@ -347,7 +340,9 @@
 }
 
 @media (hover: none) {
-  .person-directory__favorite.favorite-toggle--overlay:not(.favorite-toggle--active) { opacity: 1; }
+  .person-directory__favorite.favorite-toggle--overlay:not(.favorite-toggle--active) {
+    opacity: 1;
+  }
 }
 
 .person-directory__grid--photos .favorite-toggle__error {
@@ -360,32 +355,177 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .person-directory__favorite.favorite-toggle--overlay:not(.favorite-toggle--active) { transition: none; }
+  .person-directory__favorite.favorite-toggle--overlay:not(.favorite-toggle--active) {
+    transition: none;
+  }
 }
 
 .person-directory__full-name {
-  grid-column: 2;
   color: var(--text-muted);
-  font-size: .8rem;
+  font-size: 0.8rem;
   font-weight: 400;
   margin: 0;
 }
 
-.person-directory__review-mark {
-  grid-column: 2;
-  justify-self: start;
-  color: var(--accent-text, var(--accent));
-  font-size: .72rem;
-  font-style: normal;
-  font-weight: 700;
+/* A portrait keeps its initials underneath until the image has loaded, then fades in over them. */
+.person-directory__preview {
+  position: relative;
 }
 
-.person-directory__name-hint {
+.person-directory__preview--layered img {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity var(--dur-fast, 150ms) var(--ease, ease-out);
+}
+
+.person-directory__preview--layered img[data-loaded] {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .person-directory__preview--layered img {
+    transition: none;
+  }
+}
+
+.person-directory__notice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--theme-border);
+  border-radius: var(--radius-md);
+  background: var(--theme-panel);
+}
+
+.person-directory__notice[role="status"] {
+  position: fixed;
+  z-index: 4;
+  inset-inline-end: 8px;
+  inset-block-end: 8px;
+  max-inline-size: min(28rem, calc(100vw - 16px));
+  box-shadow: var(--shadow-card);
+}
+
+.person-directory__notice p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.person-directory__show-photos {
+  margin-inline-start: auto;
+  min-block-size: 40px;
+  white-space: pre-wrap;
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+.person-directory__show-photos:hover {
+  background: var(--theme-group);
+  color: var(--theme-text);
+}
+
+.person-directory__show-photos:focus-visible,
+.person-directory__notice button:focus-visible,
+.person-dismissals :is(summary, button):focus-visible {
+  outline: 2px solid var(--theme-focus);
+  outline-offset: 3px;
+}
+
+@media (max-width: 425px) {
+  .person-directory__grid--photos {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--tile-size, 8.5rem)), 1fr));
+  }
+}
+
+.person-dismissals {
+  padding: 8px 10px;
+  border: 1px solid var(--theme-border);
+  border-radius: var(--radius-md);
+}
+
+.person-dismissals > summary {
+  min-block-size: 36px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+
+.person-dismissals > p {
+  max-inline-size: 70ch;
+  margin: 6px 0;
+  color: var(--text-muted);
+}
+
+.person-dismissals__list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 8rem), 1fr));
+  gap: 8px;
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.person-dismissals__list li {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  min-width: 0;
+}
+
+.person-dismissals__list img {
+  inline-size: 72px;
+  block-size: 72px;
+  border-radius: var(--radius-md);
+  object-fit: cover;
+  background: var(--theme-group);
+}
+
+.person-dismissals__list .secondary-button,
+.person-dismissals__actions .secondary-button {
+  min-height: 44px;
+  max-inline-size: 100%;
+  white-space: normal;
+}
+
+.person-dismissals__actions {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
   gap: 8px;
-  margin: 0 0 12px;
-  color: var(--text-muted);
-  font-size: .85rem;
+}
+
+/* Short phones: the profile actions stay close, so the first photo remains reachable without scrolling. */
+@media (max-width: 550px) and (max-height: 650px) {
+  .person-directory:not(.person-directory--overview),
+  .person-directory__photos {
+    gap: 8px;
+  }
+
+  .person-directory__profile-meta {
+    column-gap: 2px;
+    font-size: 0.8125rem;
+  }
+
+  .person-directory__profile-meta .person-directory__manage {
+    padding-inline: 5px;
+  }
+}
+
+@media (max-width: 470px) {
+  .person-directory__link-verb {
+    display: none;
+  }
+
+  .person-directory__photo-tools {
+    gap: 4px;
+  }
+
+  .person-directory__photo-tools :is(button, a) {
+    padding-inline: 5px;
+    font-size: var(--font-control);
+  }
 }

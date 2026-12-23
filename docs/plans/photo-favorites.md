@@ -75,11 +75,11 @@ Neues Modul `backend/services/favorites.py`:
 
 Neuer Router `backend/api/favorites.py`:
 
-| Route | Zweck |
-| --- | --- |
-| `PUT /api/images/{id}/favorite` | Herz setzen (idempotent, 404 für unbekanntes Foto) |
-| `DELETE /api/images/{id}/favorite` | Herz entfernen (idempotent, 404 für unbekanntes Foto) |
-| `POST /api/favorites` mit `{favorite, image_ids}` | Mehrfachauswahl |
+| Route                                             | Zweck                                                 |
+| ------------------------------------------------- | ----------------------------------------------------- |
+| `PUT /api/images/{id}/favorite`                   | Herz setzen (idempotent, 404 für unbekanntes Foto)    |
+| `DELETE /api/images/{id}/favorite`                | Herz entfernen (idempotent, 404 für unbekanntes Foto) |
+| `POST /api/favorites` mit `{favorite, image_ids}` | Mehrfachauswahl                                       |
 
 Gemeinsame Auswahl:
 
@@ -101,16 +101,16 @@ Antwortfeld `is_favorite: bool`:
 
 Filter je Endpunkt (`favorites_only`):
 
-| Endpunkt | Änderung |
-| --- | --- |
-| `GET /api/images` (baut die Auswahl heute nur für Ausschnitt, Datum, Album), `POST /api/images/search` | Query bzw. `selection.favorites_only` |
-| `GET /api/person-directory/{id}/photos` | Query |
+| Endpunkt                                                                                                         | Änderung                                                                                                                                                                                                                                  |
+| ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/images` (baut die Auswahl heute nur für Ausschnitt, Datum, Album), `POST /api/images/search`           | Query bzw. `selection.favorites_only`                                                                                                                                                                                                     |
+| `GET /api/person-directory/{id}/photos`                                                                          | Query                                                                                                                                                                                                                                     |
 | `/api/map/years`, `/points`, `/points/selection`, `/images`, `/images/selection`, `/journey`, `/observed-places` | mit Schlüsselwortparametern statt positionsweise durchreichen; `_status`-Summen der Karte und `has_hidden_observation` / `undated_filter` im Reiseverlauf berücksichtigen den Filter, damit Routen nicht durch ausgeblendete Fotos führen |
-| Inhaltssuche (`SemanticQuery`, `_scope`) | Feld ergänzen, Favoritenfilter zählt als Bereich |
-| Ähnlichkeitssuche (`VisualSearchPhoto`, `/example`-Query, `_scope`) | Feld ergänzen, Favoritenfilter zählt als Bereich; `PhotoSearchScope.sources()` startet bei Favoriten von `image_favorite` |
-| Album hinzufügen per Auswahl | über die Auswahl (siehe oben) |
-| Fotobuch-Entwurf (`_AlbumDraftSource`, `extra=forbid`) | Feld `favoritesOnly` wie die übrigen Entwurfsfelder |
-| Gespeicherte Filter (`ui_preferences._valid_saved_filter`) | Schlüssel `favoritesOnly` (bool) erlauben |
+| Inhaltssuche (`SemanticQuery`, `_scope`)                                                                         | Feld ergänzen, Favoritenfilter zählt als Bereich                                                                                                                                                                                          |
+| Ähnlichkeitssuche (`VisualSearchPhoto`, `/example`-Query, `_scope`)                                              | Feld ergänzen, Favoritenfilter zählt als Bereich; `PhotoSearchScope.sources()` startet bei Favoriten von `image_favorite`                                                                                                                 |
+| Album hinzufügen per Auswahl                                                                                     | über die Auswahl (siehe oben)                                                                                                                                                                                                             |
+| Fotobuch-Entwurf (`_AlbumDraftSource`, `extra=forbid`)                                                           | Feld `favoritesOnly` wie die übrigen Entwurfsfelder                                                                                                                                                                                       |
+| Gespeicherte Filter (`ui_preferences._valid_saved_filter`)                                                       | Schlüssel `favoritesOnly` (bool) erlauben                                                                                                                                                                                                 |
 
 ## Frontend
 
@@ -118,14 +118,14 @@ Filter je Endpunkt (`favorites_only`):
 
 - `utils/api.ts`: `FaceImage.is_favorite?`, `MapImage.is_favorite?`,
   Suchtreffer ebenso; `MapFilters.favorites_only?`; `setImageFavorite(id,
-  favorite)` und `setFavorites(imageIds, favorite)` mit deutschen
+favorite)` und `setFavorites(imageIds, favorite)` mit deutschen
   Fehlertexten. `fetchImages` überträgt den Filter im GET- und POST-Zweig.
 - `utils/geoPhotoSelection.ts`: `favorites_only?: true`; `hasGeoPhotoSelection`
   beachtet es. Entfernen setzt `undefined`, nie `false`.
 - `utils/events.ts`: Thema `favorites` in `EventTopic` und `ALL_TOPICS`.
 - `utils/favorites.ts` (Favoritenspeicher): Überschreibungen
   `Map<imageId, boolean>` je verifizierter Bibliotheks-ID, `useFavorite(id,
-  serverValue)`, `subscribeToFavoriteChanges`. Quelle sind eigene Änderungen
+serverValue)`, `subscribeToFavoriteChanges`. Quelle sind eigene Änderungen
   (optimistisch, Rücksprung bei Fehler, jeweils letzter gewünschter Zustand je
   Foto) und `favorites`-Ereignisse (nur mit passender `library_id`). Springt
   `revision` oder ist `image_ids` leer, melden die Abonnenten „unbekannte
@@ -145,20 +145,20 @@ Filter je Endpunkt (`favorites_only`):
 
 ### Bedienstellen für das Herz
 
-| Ansicht | Herz setzen | Anzeige / Filter |
-| --- | --- | --- |
-| Bilder (`ImageGrid`) | Herz **unten rechts** auf der Kachel (oben rechts sitzt „n Speicherorte“, oben links Pfad/Ordner und Auswahl): bei Favoriten dauerhaft gefüllt, sonst bei Hover/Fokus; bei `hover: none` immer sichtbar. Im Auswahlmodus nur Anzeige (`badge`). | Filter „Favoriten“ |
-| Kontextmenü „Fotoaktionen“ | „Als Favorit markieren“ / „Aus Favoriten entfernen“; bei Mehrfachauswahl „Auswahl zu Favoriten hinzufügen (n)“ und „Auswahl aus Favoriten entfernen (n)“ | – |
-| Auswahlleiste „Fotoauswahl“ | „Zu Favoriten“ / „Aus Favoriten“ für alle ausgewählten Fotos, auch nicht geladene IDs | – |
-| Galerie (`FullscreenImageGallery`, alle fünf Gastgeber) | Herz in der Kopfzeile vor „Zum Album“; Taste **F** ohne Modifikatoren, nicht bei `isComposing`/`repeat`, nicht in Eingaben, Auswahllisten und `.gallery-details`; `aria-keyshortcuts="F"` | – |
-| Personenprofil (Fotos, `PersonDirectory`) | über Kachel und Galerie | Umschalter „Favoriten“ in der Fotoliste |
-| Gesichtsgruppen, Zuordnungsprüfung, Importprüfung | kein Herz an Gesichtsausschnitten; die geöffnete Galerie bietet es (gleicher Zustand für mehrere Gesichter desselben Fotos über den Speicher) | – |
-| Karte (`MapGallery`, Stoppliste) | Herz als Geschwister-Overlay neben dem Kachelknopf in `MapPhotoTile` (kein verschachtelter Knopf; Raster und Fokusrückgabe `data-gallery-index` erhalten) | Kartenfilter „Favoriten“; wirkt auf Punkte, Jahre, Summen, Fotos, Reiseverlauf, Reisen und beobachtete Orte; Chip und Zurücksetzen wie beim Album; Zustand in `MapWorkspace` |
-| Fotobuch (`MapAlbumDialog`) | – | Übernimmt den Favoritenfilter der Karte im Entwurf |
-| Inhalts- und Ähnlichkeitssuche | Herz als Anzeige an Treffern | Suche innerhalb der aktuellen Auswahl inklusive Favoritenfilter; „In Bilder öffnen“ behält ihn |
-| Fotovergleich | Herz je Foto, nur wenn vollständige Fotodaten vorliegen (Bilder); in der Zuordnungsprüfung nicht | – |
-| Alben | Alben öffnen in Bilder; dort Herz und Filter | Album + Favoriten kombinierbar |
-| Dateinamen | – (bewusst zurückgestellt, siehe unten) | – |
+| Ansicht                                                 | Herz setzen                                                                                                                                                                                                                                     | Anzeige / Filter                                                                                                                                                             |
+| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Bilder (`ImageGrid`)                                    | Herz **unten rechts** auf der Kachel (oben rechts sitzt „n Speicherorte“, oben links Pfad/Ordner und Auswahl): bei Favoriten dauerhaft gefüllt, sonst bei Hover/Fokus; bei `hover: none` immer sichtbar. Im Auswahlmodus nur Anzeige (`badge`). | Filter „Favoriten“                                                                                                                                                           |
+| Kontextmenü „Fotoaktionen“                              | „Als Favorit markieren“ / „Aus Favoriten entfernen“; bei Mehrfachauswahl „Auswahl zu Favoriten hinzufügen (n)“ und „Auswahl aus Favoriten entfernen (n)“                                                                                        | –                                                                                                                                                                            |
+| Auswahlleiste „Fotoauswahl“                             | „Zu Favoriten“ / „Aus Favoriten“ für alle ausgewählten Fotos, auch nicht geladene IDs                                                                                                                                                           | –                                                                                                                                                                            |
+| Galerie (`FullscreenImageGallery`, alle fünf Gastgeber) | Herz in der Kopfzeile vor „Zum Album“; Taste **F** ohne Modifikatoren, nicht bei `isComposing`/`repeat`, nicht in Eingaben, Auswahllisten und `.gallery-details`; `aria-keyshortcuts="F"`                                                       | –                                                                                                                                                                            |
+| Personenprofil (Fotos, `PersonDirectory`)               | über Kachel und Galerie                                                                                                                                                                                                                         | Umschalter „Favoriten“ in der Fotoliste                                                                                                                                      |
+| Gesichtsgruppen, Zuordnungsprüfung, Importprüfung       | kein Herz an Gesichtsausschnitten; die geöffnete Galerie bietet es (gleicher Zustand für mehrere Gesichter desselben Fotos über den Speicher)                                                                                                   | –                                                                                                                                                                            |
+| Karte (`MapGallery`, Stoppliste)                        | Herz als Geschwister-Overlay neben dem Kachelknopf in `MapPhotoTile` (kein verschachtelter Knopf; Raster und Fokusrückgabe `data-gallery-index` erhalten)                                                                                       | Kartenfilter „Favoriten“; wirkt auf Punkte, Jahre, Summen, Fotos, Reiseverlauf, Reisen und beobachtete Orte; Chip und Zurücksetzen wie beim Album; Zustand in `MapWorkspace` |
+| Fotobuch (`MapAlbumDialog`)                             | –                                                                                                                                                                                                                                               | Übernimmt den Favoritenfilter der Karte im Entwurf                                                                                                                           |
+| Inhalts- und Ähnlichkeitssuche                          | Herz als Anzeige an Treffern                                                                                                                                                                                                                    | Suche innerhalb der aktuellen Auswahl inklusive Favoritenfilter; „In Bilder öffnen“ behält ihn                                                                               |
+| Fotovergleich                                           | Herz je Foto, nur wenn vollständige Fotodaten vorliegen (Bilder); in der Zuordnungsprüfung nicht                                                                                                                                                | –                                                                                                                                                                            |
+| Alben                                                   | Alben öffnen in Bilder; dort Herz und Filter                                                                                                                                                                                                    | Album + Favoriten kombinierbar                                                                                                                                               |
+| Dateinamen                                              | – (bewusst zurückgestellt, siehe unten)                                                                                                                                                                                                         | –                                                                                                                                                                            |
 
 ### Filter in der Bilder-Ansicht (`PeoplePage`, `LibraryFilterBar`)
 

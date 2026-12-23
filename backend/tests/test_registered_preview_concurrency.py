@@ -65,7 +65,7 @@ class RegisteredPreviewConcurrencyTest(unittest.IsolatedAsyncioTestCase):
     @staticmethod
     def request(etag=None):
         headers = [] if etag is None else [(b"if-none-match", etag.encode("ascii"))]
-        return Request({"type": "http", "headers": headers})
+        return Request({"type": "http", "headers": headers, "query_string": b""})
 
     def expected_previews(self):
         """Render reference bytes in a separate cache using the normal writers."""
@@ -79,12 +79,19 @@ class RegisteredPreviewConcurrencyTest(unittest.IsolatedAsyncioTestCase):
                 raw, (orientation, _, _) = decode_verified_preview(str(path), self.hashes[image_id])
                 with raw:
                     previews[(image_id, False)] = image_thumbnails.write_image_thumbnail(
-                        image_id, self.hashes[image_id], raw, orientation,
+                        image_id,
+                        self.hashes[image_id],
+                        raw,
+                        orientation,
                     )
                     if image_id == 1:
                         for face_id in (1, 2):
                             previews[(face_id, True)] = face_thumbnails.write_face_thumbnail(
-                                face_id, self.hashes[image_id], self.boxes[face_id], raw, orientation,
+                                face_id,
+                                self.hashes[image_id],
+                                self.boxes[face_id],
+                                raw,
+                                orientation,
                             )
         return previews
 
@@ -259,7 +266,7 @@ class RegisteredPreviewConcurrencyTest(unittest.IsolatedAsyncioTestCase):
 
         # A cancelled coroutine must not terminate the shared thread after the
         # uninterruptible source call returns to the blocking worker.
-        await asyncio.to_thread(workers[0].join, .25)
+        await asyncio.to_thread(workers[0].join, 0.25)
         self.assertTrue(workers[0].is_alive())
         self.assertIsNone(image_thumbnails.get_cached_image_thumbnail(1, self.hashes[1]))
         retried = await app._serve_thumbnail(1, self.request())

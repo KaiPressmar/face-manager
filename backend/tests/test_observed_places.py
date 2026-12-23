@@ -12,7 +12,10 @@ from backend.services.observed_places import list_observed_places
 
 class ObservedPlacesTest(unittest.TestCase):
     def test_repeated_visits_keep_year_counts_and_respect_photo_scope(self):
-        with tempfile.TemporaryDirectory() as folder, patch.object(schema, "DB_PATH", str(Path(folder) / "places.sqlite")):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(schema, "DB_PATH", str(Path(folder) / "places.sqlite")),
+        ):
             schema.init_db(scan_sources=False)
             album_id = "a" * 32
             with closing(schema.get_conn()) as connection:
@@ -29,7 +32,8 @@ class ObservedPlacesTest(unittest.TestCase):
                     ],
                 )
                 connection.execute(
-                    "INSERT INTO album (id, name, created_at, updated_at) VALUES (?, 'Sommer', '', '')", (album_id,),
+                    "INSERT INTO album (id, name, created_at, updated_at) VALUES (?, 'Sommer', '', '')",
+                    (album_id,),
                 )
                 connection.executemany(
                     "INSERT INTO album_photo (album_id, image_id, position) VALUES (?, ?, ?)",
@@ -38,10 +42,22 @@ class ObservedPlacesTest(unittest.TestCase):
                 connection.commit()
 
             first_page = list_observed_places(GeoPhotoSelection(), 1, 0)
-            self.assertEqual(first_page, {"places": [{
-                "latitude": 52.52, "longitude": 13.4, "photo_count": 4, "year_counts": {"2021": 1, "2024": 2},
-                "first_day": "2021-06-20", "last_day": "2024-07-29",
-            }], "next_offset": 1})
+            self.assertEqual(
+                first_page,
+                {
+                    "places": [
+                        {
+                            "latitude": 52.52,
+                            "longitude": 13.4,
+                            "photo_count": 4,
+                            "year_counts": {"2021": 1, "2024": 2},
+                            "first_day": "2021-06-20",
+                            "last_day": "2024-07-29",
+                        }
+                    ],
+                    "next_offset": 1,
+                },
+            )
             next_page = list_observed_places(GeoPhotoSelection(), 1, first_page["next_offset"])
             self.assertIsNone(next_page["next_offset"])
             self.assertEqual(next_page["places"][0]["year_counts"], {"2024": 1})

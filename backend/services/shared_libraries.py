@@ -49,8 +49,9 @@ class SharedLibraries:
 
     def _forget_manifest(self, folder_id: str) -> None:
         with self._manifest_lock:
-            self._manifest_owners = {key: owners - {folder_id} for key, owners in self._manifest_owners.items()
-                                     if owners - {folder_id}}
+            self._manifest_owners = {
+                key: owners - {folder_id} for key, owners in self._manifest_owners.items() if owners - {folder_id}
+            }
 
     def start(self) -> None:
         if not self.available():
@@ -62,8 +63,11 @@ class SharedLibraries:
                 SharedLibraryPreview._journal().initialize()
             except (OSError, sqlite3.Error):
                 logger.warning("Could not prepare the shared-folder journal", exc_info=True)
-            folder_ids = [path.stem for path in sorted((get_data_root() / "shared-libraries").glob("*.json"))
-                          if _ID.fullmatch(path.stem)]
+            folder_ids = [
+                path.stem
+                for path in sorted((get_data_root() / "shared-libraries").glob("*.json"))
+                if _ID.fullmatch(path.stem)
+            ]
             for folder_id in (_LEGACY, *folder_ids):
                 profile = self._profile(folder_id)
                 profile.load()
@@ -144,7 +148,8 @@ class SharedLibraries:
             state = states[key]
             boundaries = set(state["blocked_paths"])
             boundaries.update(
-                other["source_path"] for other_key, other in states.items()
+                other["source_path"]
+                for other_key, other in states.items()
                 if other_key != key and contains_path(state["source_path"], other["source_path"])
             )
             profile.set_exclusions(tuple(sorted(boundaries)))
@@ -187,13 +192,17 @@ class SharedLibraries:
         with self._lock:
             if self._restoring:
                 return None
-            return next((profile.analysis_share() for profile in self._profiles.values() if profile.contains_source(path)), None)
+            return next(
+                (profile.analysis_share() for profile in self._profiles.values() if profile.contains_source(path)), None
+            )
 
     def analysis_shares(self) -> tuple:
         with self._lock:
             if self._restoring:
                 return ()
-            return tuple(share for profile in self._profiles.values() if (share := profile.analysis_share()) is not None)
+            return tuple(
+                share for profile in self._profiles.values() if (share := profile.analysis_share()) is not None
+            )
 
     def note_analysis_peer(self, binding, name) -> None:
         with self._lock:
@@ -227,8 +236,10 @@ class SharedLibraries:
                 lane.process.poll()
                 if not lane.process.busy:
                     self._analysis_requests.pop(token, None)
-        return any(source is None or contains_path(root, source) or contains_path(source, root)
-                   for _, root, _ in self._analysis_requests.values())
+        return any(
+            source is None or contains_path(root, source) or contains_path(source, root)
+            for _, root, _ in self._analysis_requests.values()
+        )
 
     def library_changed(self, *, restoring=None) -> None:
         with self._lock:
@@ -243,8 +254,10 @@ class SharedLibraries:
                 return resume
             for profile in self._profiles.values():
                 locks.enter_context(profile._lock)
-            if self._analysis_busy() or any(profile._preparing_backup or (profile._mutating and profile._process.busy)
-                                      for profile in self._profiles.values()):
+            if self._analysis_busy() or any(
+                profile._preparing_backup or (profile._mutating and profile._process.busy)
+                for profile in self._profiles.values()
+            ):
                 return False
             if not (resume and not self._started):
                 try:
@@ -291,13 +304,18 @@ class SharedLibraries:
             existing = [profile.snapshot() for profile in self._profiles.values()]
         candidates = {
             (parent["source_path"], child["source_path"])
-            for state in existing for parent, child in ((state, desired), (desired, state))
+            for state in existing
+            for parent, child in ((state, desired), (desired, state))
             if parent["source_path"] != child["source_path"]
-            and child["sync_path"] != parent["sync_path"] and self._link_compatible(child, parent)
+            and child["sync_path"] != parent["sync_path"]
+            and self._link_compatible(child, parent)
         }
         return {
-            (parent, child) for parent, child in sorted(candidates)
-            if self._folder_probe.request({"action": "inspect_nested_scope", "parent": parent, "child": child}).get("status")
+            (parent, child)
+            for parent, child in sorted(candidates)
+            if self._folder_probe.request({"action": "inspect_nested_scope", "parent": parent, "child": child}).get(
+                "status"
+            )
             == "ordinary_child"
         }
 
@@ -348,7 +366,8 @@ class SharedLibraries:
             if profile is None:
                 parents = sorted(
                     ((key, state) for key, state in states.items() if self._ordinary_link(desired, state, witnessed)),
-                    key=lambda pair: len(pair[1]["source_path"]), reverse=True,
+                    key=lambda pair: len(pair[1]["source_path"]),
+                    reverse=True,
                 )
                 if parents:
                     parent_id, parent = parents[0]
@@ -360,7 +379,8 @@ class SharedLibraries:
                         if source not in links and len(links) >= _MAX_LINKS:
                             raise ValueError("Für diesen Fotoordner sind bereits zu viele Unterordner verknüpft.")
                         self._profiles[parent_id].configure(
-                            parent, linked_paths=list(dict.fromkeys([*links, source])),
+                            parent,
+                            linked_paths=list(dict.fromkeys([*links, source])),
                             blocked_paths=[path for path in blocked if path != source],
                         )
                         self._rebuild_exclusions()
@@ -370,14 +390,19 @@ class SharedLibraries:
                     if not self._ordinary_link(child, desired, witnessed) or child["source_path"] == source:
                         continue
                     if any(
-                        key != child_id and contains_path(state["sync_path"], desired["sync_path"])
+                        key != child_id
+                        and contains_path(state["sync_path"], desired["sync_path"])
                         and contains_path(desired["sync_path"], state["sync_path"])
                         for key, state in states.items()
                     ):
                         continue
                     scope = SharedLibraryPreview._scope(child)
                     child_profile = self._profiles[child_id]
-                    if child_profile._mutating or child_profile._publication_pending(journal, scope) or journal.bound_manifest(scope):
+                    if (
+                        child_profile._mutating
+                        or child_profile._publication_pending(journal, scope)
+                        or journal.bound_manifest(scope)
+                    ):
                         continue
                     if self._analysis_busy(source):
                         raise ValueError("Warte auf den laufenden Analyseauftrag dieses Ordners.")
@@ -391,14 +416,18 @@ class SharedLibraries:
                     raise ValueError("Entferne zuerst einen der acht eingerichteten gemeinsamen Ordner.")
             for key, state in states.items():
                 if key != folder_id and (
-                    contains_path(state["source_path"], source) and contains_path(source, state["source_path"])
-                    or contains_path(state["sync_path"], desired["sync_path"]) and contains_path(desired["sync_path"], state["sync_path"])
+                    contains_path(state["source_path"], source)
+                    and contains_path(source, state["source_path"])
+                    or contains_path(state["sync_path"], desired["sync_path"])
+                    and contains_path(desired["sync_path"], state["sync_path"])
                 ):
                     raise ValueError("Dieser Foto- oder Abgleichordner ist bereits eingerichtet.")
 
             old = states.get(folder_id)
             changed_path = not old or any(desired[key] != old[key] for key in ("source_path", "sync_path"))
-            changes_access = old and any(desired[key] != old[key] for key in ("write_enabled", "share_embeddings", "paused"))
+            changes_access = old and any(
+                desired[key] != old[key] for key in ("write_enabled", "share_embeddings", "paused")
+            )
             if (changed_path or changes_access) and (
                 self._analysis_busy(source) or (old and self._analysis_busy(old["source_path"]))
             ):

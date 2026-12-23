@@ -30,9 +30,7 @@ from .ubuntu_update import launch_ubuntu_installer, terminal_command
 logger = logging.getLogger("face_manager.updates")
 
 GITHUB_REPOSITORY = "KaiPressmar/face-manager"
-GITHUB_LATEST_RELEASE_URL = (
-    f"https://api.github.com/repos/{GITHUB_REPOSITORY}/releases/latest"
-)
+GITHUB_LATEST_RELEASE_URL = f"https://api.github.com/repos/{GITHUB_REPOSITORY}/releases/latest"
 UPDATE_CHECK_INTERVAL_SECONDS = 60 * 60
 SEMVER_PATTERN = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$", re.ASCII)
 SHA256_PATTERN = re.compile(r"([a-fA-F0-9]{64}) [ *](\S+)")
@@ -40,8 +38,10 @@ _UBUNTU_PACKAGE_SUFFIXES = {(3, 10): "_ubuntu-22.04", (3, 12): "_ubuntu-24.04", 
 CACHE_PACKAGE_PATTERNS = (
     re.compile(r"FaceManager-Setup-(\d+\.\d+\.\d+)\.exe", re.ASCII),
     re.compile(r"FaceManager-Setup-GPU-(\d+\.\d+\.\d+)\.exe", re.ASCII),
-    *(re.compile(rf"face-manager_(\d+\.\d+\.\d+){re.escape(suffix)}_amd64\.deb", re.ASCII)
-      for suffix in _UBUNTU_PACKAGE_SUFFIXES.values()),
+    *(
+        re.compile(rf"face-manager_(\d+\.\d+\.\d+){re.escape(suffix)}_amd64\.deb", re.ASCII)
+        for suffix in _UBUNTU_PACKAGE_SUFFIXES.values()
+    ),
 )
 PARTIAL_SUFFIX = re.compile(r"(?:\.[a-z0-9_]{8})?\.part$")
 PARTIAL_MAX_AGE_SECONDS = 24 * 60 * 60
@@ -113,11 +113,7 @@ def parse_latest_release(
     raw_assets = payload.get("assets", [])
     if not isinstance(raw_assets, list):
         raise UpdateError("GitHub lieferte eine ungültige Paketliste.")
-    assets = {
-        str(asset.get("name")): asset
-        for asset in raw_assets
-        if isinstance(asset, dict) and asset.get("name")
-    }
+    assets = {str(asset.get("name")): asset for asset in raw_assets if isinstance(asset, dict) and asset.get("name")}
     candidate = None
     signed = update_signing.signing_required()
     signature_name = f"{installer_name}{update_signing.SIGNATURE_SUFFIX}"
@@ -192,9 +188,12 @@ def _check_cache_directory(directory: Path) -> None:
 
 
 def _same_cache_file(current: os.stat_result, observed: os.stat_result) -> bool:
-    return _is_cache_file(current) and (
-        current.st_dev, current.st_ino, current.st_size, current.st_mtime_ns
-    ) == (observed.st_dev, observed.st_ino, observed.st_size, observed.st_mtime_ns)
+    return _is_cache_file(current) and (current.st_dev, current.st_ino, current.st_size, current.st_mtime_ns) == (
+        observed.st_dev,
+        observed.st_ino,
+        observed.st_size,
+        observed.st_mtime_ns,
+    )
 
 
 def _inspect_cache_file(path: Path) -> tuple[str, os.stat_result]:
@@ -241,12 +240,13 @@ class UpdateManager:
         )
         return urllib.request.build_opener(_UpdateRedirectHandler()).open(request, timeout=timeout)
 
-    def check(
-        self, current_version: str, variant: str, *, force: bool = False
-    ) -> dict[str, object]:
+    def check(self, current_version: str, variant: str, *, force: bool = False) -> dict[str, object]:
         def matches(result: dict[str, object] | None) -> bool:
-            return (result is not None and result.get("current_version") == current_version
-                    and result.get("build_variant") == variant)
+            return (
+                result is not None
+                and result.get("current_version") == current_version
+                and result.get("build_variant") == variant
+            )
 
         with self._check_lock:
             observed = self._cached_result
@@ -271,13 +271,9 @@ class UpdateManager:
                     payload = json.loads(response.read().decode("utf-8"))
                 if not isinstance(payload, dict):
                     raise UpdateError("GitHub lieferte ungültige Release-Informationen.")
-                result, candidate = parse_latest_release(
-                    payload, current_version, variant
-                )
+                result, candidate = parse_latest_release(payload, current_version, variant)
             except (OSError, ValueError, urllib.error.URLError) as exc:
-                raise UpdateError(
-                    "Die aktuelle Version konnte nicht von GitHub abgerufen werden."
-                ) from exc
+                raise UpdateError("Die aktuelle Version konnte nicht von GitHub abgerufen werden.") from exc
             with self._check_lock:
                 self._cached_result = result
                 self._candidate = candidate
@@ -308,7 +304,7 @@ class UpdateManager:
         newest_pending = {}
         for path in entries:
             partial = PARTIAL_SUFFIX.search(path.name)
-            name = path.name[:partial.start()] if partial else path.name
+            name = path.name[: partial.start()] if partial else path.name
             for variant, pattern in enumerate(CACHE_PACKAGE_PATTERNS):
                 match = pattern.fullmatch(name)
                 if match:
@@ -405,9 +401,7 @@ class UpdateManager:
         except Exception:
             logger.exception("Could not publish update download activity")
 
-    def _download(
-        self, candidate: dict[str, str], target_directory: Path, current_version: str
-    ) -> None:
+    def _download(self, candidate: dict[str, str], target_directory: Path, current_version: str) -> None:
         final_path = target_directory / candidate["installer_name"]
         try:
             target_directory.mkdir(parents=True, exist_ok=True)
@@ -421,9 +415,7 @@ class UpdateManager:
             else:
                 if cached_checksum == expected_checksum:
                     os.utime(final_path, None, follow_symlinks=False)
-                    self._set_download_ready(
-                        candidate, final_path, info.st_size, expected_checksum, signature
-                    )
+                    self._set_download_ready(candidate, final_path, info.st_size, expected_checksum, signature)
                     self.cleanup_cache(target_directory, current_version)
                     return
 
@@ -434,9 +426,7 @@ class UpdateManager:
             logger.exception("Face Manager update download failed")
             self._set_download_error(candidate, exc)
 
-    def _download_file(
-        self, candidate: dict[str, str], final_path: Path, expected_checksum: str
-    ) -> int:
+    def _download_file(self, candidate: dict[str, str], final_path: Path, expected_checksum: str) -> int:
         partial_path = None
         digest = hashlib.sha256()
         try:
@@ -449,8 +439,11 @@ class UpdateManager:
                     self._notify_download_change()
                 downloaded = 0
                 with tempfile.NamedTemporaryFile(
-                    mode="wb", prefix=f"{final_path.name}.", suffix=".part",
-                    dir=final_path.parent, delete=False,
+                    mode="wb",
+                    prefix=f"{final_path.name}.",
+                    suffix=".part",
+                    dir=final_path.parent,
+                    delete=False,
                 ) as output:
                     partial_path = Path(output.name)
                     while True:
@@ -525,11 +518,7 @@ class UpdateManager:
 
     def _public_download_state(self) -> dict[str, object]:
         with self._download_lock:
-            return {
-                key: value
-                for key, value in self._download_state.items()
-                if key not in {"path", "signature"}
-            }
+            return {key: value for key, value in self._download_state.items() if key not in {"path", "signature"}}
 
     def download_state(self) -> dict[str, object]:
         return self._public_download_state()
@@ -542,9 +531,7 @@ class UpdateManager:
 
     def launch_downloaded_installer(self, version: str) -> None:
         if not self.can_install():
-            raise UpdateError(
-                "Öffne die Release-Seite, um das Paket für dein System zu installieren."
-            )
+            raise UpdateError("Öffne die Release-Seite, um das Paket für dein System zu installieren.")
         with self._check_lock, self._download_lock:
             if self._desktop_install_started:
                 raise UpdateError("Die Installation wurde bereits gestartet.")
@@ -564,9 +551,7 @@ class UpdateManager:
             try:
                 checksum, observed = _inspect_cache_file(installer_path)
                 digest = candidate["installer_digest"]
-                if checksum != state.get("sha256") or (
-                    digest and digest.lower() != f"sha256:{checksum}"
-                ):
+                if checksum != state.get("sha256") or (digest and digest.lower() != f"sha256:{checksum}"):
                     raise UpdateError("Der Installer wurde nach dem Download verändert.")
                 if update_signing.signing_required() and not update_signing.verify_update_signature(
                     candidate["installer_name"], checksum, str(state.get("signature") or "")

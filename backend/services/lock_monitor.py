@@ -64,8 +64,11 @@ class MonitoredLock:
             remaining = -1 if budget is None else max(0.0, budget - (monotonic() - started))
             acquired = self._lock.acquire(True, remaining)
             logger.warning(
-                "%s %s after %.1f s in %s", self.name, "acquired" if acquired else "not acquired",
-                monotonic() - started, _thread_name(threading.get_ident()),
+                "%s %s after %.1f s in %s",
+                self.name,
+                "acquired" if acquired else "not acquired",
+                monotonic() - started,
+                _thread_name(threading.get_ident()),
             )
         if acquired:
             self._acquired()
@@ -104,8 +107,11 @@ class MonitoredLock:
             self._last_holder_stack = now
             stack = _stack(holder)
         logger.warning(
-            "%s waited %.1f s in %s; held by %s%s", self.name, waited,
-            _thread_name(threading.get_ident()), _thread_name(holder),
+            "%s waited %.1f s in %s; held by %s%s",
+            self.name,
+            waited,
+            _thread_name(threading.get_ident()),
+            _thread_name(holder),
             f"\nHolder stack:\n{stack}" if stack else "",
         )
 
@@ -118,7 +124,10 @@ class SlowRequestWatchdog:
     """
 
     def __init__(
-        self, *, threshold_seconds: float = SLOW_REQUEST_SECONDS, interval_seconds: float = 1.0,
+        self,
+        *,
+        threshold_seconds: float = SLOW_REQUEST_SECONDS,
+        interval_seconds: float = 1.0,
         min_dump_interval_seconds: float = 300.0,
     ) -> None:
         self._threshold = threshold_seconds
@@ -156,7 +165,8 @@ class SlowRequestWatchdog:
             if now - self._last_dump < self._min_dump_interval:
                 continue
             slow = sorted(
-                (now - started, label) for started, label in self._requests.copy().values()
+                (now - started, label)
+                for started, label in self._requests.copy().values()
                 if now - started >= self._threshold
             )
             if slow:

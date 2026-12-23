@@ -7,6 +7,7 @@ build
 dist
 backend/.venv
 backend/db/logs/
+backend/db/cache/
 __pycache__
 *.sqlite
 *.sqlite-*
@@ -15,3 +16,27 @@ backend/db/thumbnails/*
 backend/db/preview-cache-policy.json
 backend/db/.preview-cache-policy.lock
 backend/db/.preview-cache-policy-*
+
+# Installed and downloaded model data
+/backend/db/models/
+/backend/db/semantic-models/
+/backend/db/visual-model/
+/backend/db/model-weight-hashes.json
+/backend/db/semantic-search-settings.json
+/backend/db/visual-search-settings.json
+/.insightface/models/
+
+# Standalone model downloads; keep the two intentional repository assets
+*.onnx
+*.onnx.data
+*.pt
+*.pth
+*.safetensors
+*.ckpt
+*.tflite
+*.weights
+buffalo_l*.zip
+semantic-model.zip
+siglip2-base-224-block-int8-*.zip
+!/backend/models/visual-assets/mobilenet.onnx
+!/model-assets/siglip2-base-224-block-int8-124a5ea25819.zip

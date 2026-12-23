@@ -1,0 +1,79 @@
+/* „?“ button with a one-sentence explanation (GlossaryHint, #321). The repeated classes win over
+   host rules for every `span` in a list header (e.g. `.review-page .cluster-nav-search__meta span`). */
+.glossary-hint.glossary-hint.glossary-hint {
+  position: relative;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  vertical-align: middle;
+  font-size: var(--font-control);
+  font-weight: normal;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.glossary-hint__button {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  inline-size: 24px;
+  block-size: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 1px solid var(--theme-control-border, var(--border));
+  border-radius: var(--radius-pill);
+  background: var(--surface-raise, transparent);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--font-meta, 0.85em);
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.glossary-hint__button:hover,
+.glossary-hint__button[aria-expanded="true"] {
+  color: var(--theme-info, var(--text));
+  border-color: currentColor;
+  background: var(--theme-info-surface, var(--theme-group));
+}
+
+@media (pointer: coarse) {
+  /* The visible circle stays small; the touch target grows to 44 px around it. */
+  .glossary-hint__button::after {
+    content: "";
+    position: absolute;
+    inset: -10px;
+  }
+}
+
+.glossary-hint .glossary-hint__panel.glossary-hint__panel {
+  position: absolute;
+  z-index: 30;
+  inset-block-start: calc(100% + 6px);
+  inset-inline-start: 0;
+  display: block;
+  inline-size: max-content;
+  max-inline-size: min(20rem, calc(100vw - 16px));
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong, var(--border));
+  border-radius: var(--radius-md);
+  background: var(--panel-solid);
+  box-shadow: var(--shadow-floating);
+  color: var(--text);
+  font-size: var(--font-control);
+  font-weight: normal;
+  line-height: 1.45;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: break-word;
+  translate: var(--glossary-shift, 0px) 0;
+}
+
+.glossary-hint .glossary-hint__panel.glossary-hint__panel[hidden] {
+  display: none;
+}

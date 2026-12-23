@@ -2,7 +2,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
-  gap: 14px;
+  gap: 10px;
   min-inline-size: 0;
 }
 
@@ -21,7 +21,7 @@
 
 :is(.assignment-review, .assignment-review__dialog) .secondary-button {
   border-color: transparent;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-muted);
   box-shadow: none;
@@ -36,7 +36,7 @@
 }
 
 .assignment-review__heading,
-.assignment-review__filters {
+.assignment-review__controls {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -47,12 +47,39 @@
   justify-content: space-between;
 }
 
+.assignment-review:has(> .person-review-navigation) {
+  row-gap: 8px;
+}
+
+.assignment-review > .person-review-navigation {
+  margin-bottom: 0;
+}
+
+.assignment-review__heading:has(+ .person-review-navigation) {
+  min-block-size: 44px;
+}
+
+.assignment-review__heading:has(+ .person-review-navigation) h1 {
+  font-size: var(--font-title);
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+}
+
+.assignment-review__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .assignment-review__heading .face-action-history {
   margin: 0;
 }
 
+.assignment-review__controls:empty {
+  display: none;
+}
+
 .assignment-review__actions,
-.assignment-review__tabs,
 .assignment-review__scope {
   display: flex;
   flex-wrap: wrap;
@@ -66,21 +93,15 @@
   color: var(--text-muted);
 }
 
-.assignment-review__tabs {
-  padding-block: 2px 9px;
-  border-block-end: 1px solid var(--border);
+.assignment-review__explanation {
+  padding: 8px 10px;
+  color: var(--theme-text-secondary);
+  font-size: var(--font-control);
+  border-top: 1px solid var(--theme-border);
 }
 
-.assignment-review :is(.assignment-review__tabs button, .assignment-review__mode)[aria-pressed="true"]:not(:disabled) {
-  border-block-end-color: var(--theme-action);
-  background: var(--theme-selected);
-  color: var(--theme-selected-text);
-}
-
-.assignment-review__tabs button span {
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-  margin-inline-start: 4px;
+.assignment-review__controls .cluster-person-combobox {
+  min-inline-size: 0;
 }
 
 .assignment-review__cases,
@@ -102,18 +123,12 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(225px, 100%), 1fr));
   gap: 12px;
-  max-inline-size: 700px;
 }
 
 .assignment-review__neutral-comparison {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: clamp(8px, 2vw, 16px);
-  max-inline-size: 760px;
-}
-
-.assignment-review__single-comparison {
-  max-inline-size: 380px;
 }
 
 .assignment-review__comparison-group {
@@ -125,9 +140,35 @@
   border-block-start: 1px solid var(--theme-border);
 }
 
+@supports (grid-template-rows: subgrid) {
+  .assignment-review__neutral-comparison .assignment-review__comparison-group {
+    grid-row: span 3;
+    grid-template-rows: subgrid;
+  }
+}
+
+.assignment-review__comparison-count {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: start;
+  gap: 2px 6px;
+  color: var(--text-muted);
+  font-size: var(--font-control);
+}
+
+.assignment-review__comparison-count span {
+  white-space: nowrap;
+}
+
+.assignment-review__comparison-count span + span::before {
+  margin-inline-end: 6px;
+  content: "·";
+}
+
 .assignment-review__comparison-crops {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(clamp(48px, 7vw, 82px), 100%), 1fr));
+  align-content: start;
   gap: 6px;
   margin: 0;
   padding: 0;
@@ -179,16 +220,23 @@
   text-align: start;
 }
 
+.assignment-review__case-open > svg {
+  color: var(--theme-text-secondary);
+  margin-inline-start: auto;
+  flex: none;
+}
+
 .assignment-review__case-open:hover {
   background: var(--theme-group);
 }
 
-.assignment-review :is(.assignment-review__case-open, .assignment-review__face-photo):focus-visible {
+.assignment-review
+  :is(.assignment-review__case-open, .assignment-review__face-photo):focus-visible {
   outline: 2px solid var(--theme-focus);
   outline-offset: -2px;
 }
 
-.assignment-review__case-open > span:last-child {
+.assignment-review__case-open > span:last-of-type {
   min-inline-size: 0;
   display: grid;
   gap: 4px;
@@ -198,7 +246,7 @@
 .assignment-review__case-open > span > span,
 .assignment-review__face small {
   color: var(--text-muted);
-  font-size: .82rem;
+  font-size: 0.82rem;
 }
 
 .assignment-review__case-open :is(img, .assignment-review__crop-missing) {
@@ -226,14 +274,13 @@
   padding: 4px;
   color: var(--text-muted);
   background: var(--surface-2);
-  font-size: .75rem;
+  font-size: 0.75rem;
   text-align: center;
   overflow-wrap: anywhere;
 }
 
 .assignment-review__archive-mark,
-.assignment-review__face-choice,
-.assignment-review__weak-pair-filter {
+.assignment-review__face-choice {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -242,16 +289,9 @@
   overflow-wrap: anywhere;
 }
 
-.assignment-review :is(.assignment-review__archive-mark, .assignment-review__face-choice, .assignment-review__weak-pair-filter) input {
+.assignment-review :is(.assignment-review__archive-mark, .assignment-review__face-choice) input {
   accent-color: var(--accent);
   flex-shrink: 0;
-}
-
-.assignment-review__weak-pair-filter {
-  justify-self: start;
-  padding-inline: 8px;
-  font-size: var(--font-control);
-  font-weight: 650;
 }
 
 .assignment-review__detail,
@@ -278,7 +318,7 @@
   gap: 8px;
 }
 
-.assignment-review[data-case-open] .assignment-review__heading h1 {
+.assignment-review[data-case-open] .assignment-review__title {
   position: absolute;
   inline-size: 1px;
   block-size: 1px;
@@ -287,7 +327,6 @@
   white-space: nowrap;
 }
 
-.assignment-review__coverage,
 .assignment-review__evidence,
 .assignment-review__feedback {
   display: grid;
@@ -296,20 +335,66 @@
   min-inline-size: 0;
 }
 
-.assignment-review__coverage .assignment-review__references[open] {
-  gap: 4px;
+.assignment-review__coverage {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 6px 12px;
+  border-radius: var(--radius-control);
+  background: var(--theme-group);
+  font-size: var(--font-control);
 }
 
-.assignment-review__coverage summary {
-  color: var(--text);
+.assignment-review__coverage-status {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-weight: 600;
+}
+
+.assignment-review__coverage-status svg {
+  color: var(--theme-action);
+  flex: none;
+}
+
+.assignment-review__coverage .review-action-popover > button {
+  min-block-size: var(--control-height);
+  color: var(--theme-selected-text);
+}
+
+.assignment-review__coverage .review-action-popover__panel {
+  inline-size: min(22rem, calc(var(--workspace-effective-width, 100vw) - 16px));
+  min-inline-size: 0;
+}
+
+.assignment-review__limits {
+  display: grid;
+  gap: 10px;
+  padding: 8px;
+  overflow-wrap: anywhere;
+  font-size: var(--font-control);
+  line-height: 1.5;
+}
+.assignment-review__limits ul {
+  margin: 0;
+  padding-inline-start: 1.15rem;
 }
 
 .assignment-review__feedback .face-action-history {
   margin: 0;
 }
 
+.assignment-review__feedback > [role="status"] {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+}
+
 .assignment-review__back {
-  justify-self: start;
+  margin-inline-end: auto;
 }
 
 .assignment-review__faces {
@@ -370,16 +455,26 @@
 }
 
 .assignment-review__references > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
   min-block-size: 44px;
-  align-content: center;
+  border-radius: var(--radius-control);
+  background: var(--theme-group);
+  list-style: none;
   cursor: pointer;
+  font-weight: 600;
+  font-size: var(--font-control);
 }
-
-.assignment-review__diagnostics {
-  padding-inline: 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  overflow-wrap: anywhere;
+.assignment-review__references > summary::-webkit-details-marker {
+  display: none;
+}
+.assignment-review__references > summary svg:last-child {
+  margin-inline-start: auto;
+}
+.assignment-review__references[open] > summary svg:last-child {
+  rotate: 180deg;
 }
 
 .assignment-review__dialog {
@@ -417,18 +512,20 @@
     gap: 10px;
   }
 
-  .assignment-review__heading > h1 {
+  .assignment-review__heading h1 {
     font-size: 1.55rem;
   }
 
-  .assignment-review__tabs {
+  .assignment-review__comparison-actions {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px;
+    align-items: stretch;
+    gap: 4px;
   }
+}
 
-  .assignment-review__tabs button {
-    min-inline-size: 0;
-    padding-inline: 5px;
+@media (max-width: 480px) and (max-height: 740px) {
+  .assignment-review {
+    gap: 6px;
   }
 }

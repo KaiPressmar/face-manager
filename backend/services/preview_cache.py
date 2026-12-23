@@ -32,6 +32,9 @@ _TRANSPOSE = {
 
 
 def get_image_geometry(image: Image.Image) -> tuple[int, int, int]:
+    # Pillow reports upright TIFF dimensions and applies orientation during loading.
+    if image.format == "TIFF":
+        return 1, image.width, image.height
     try:
         orientation = image.getexif().get(274, 1)
     except (OSError, ValueError, TypeError):
@@ -68,7 +71,10 @@ def correct_bbox_for_orientation(geometry, x, y, w, h):
 
 @contextmanager
 def snapshot_preview_source(
-    path: str, *, maximum_bytes: int | None = None, require_stable_path: bool = False,
+    path: str,
+    *,
+    maximum_bytes: int | None = None,
+    require_stable_path: bool = False,
 ):
     """Make a stable snapshot of the exact bytes a preview will decode."""
     digest = hashlib.sha256()
@@ -119,16 +125,16 @@ def bounded_upright_face_preview(source):
                     upright.close()
 
 
-def decode_verified_preview(
-    path: str, content_hash: str
-) -> tuple[Image.Image, tuple[int, int, int]]:
+def decode_verified_preview(path: str, content_hash: str) -> tuple[Image.Image, tuple[int, int, int]]:
     """Decode the exact original bytes checked against the registered hash."""
     with _verified_preview_source(path, content_hash) as source, Image.open(source) as image:
         return image.convert("RGB"), get_image_geometry(image)
 
 
 def decode_verified_thumbnail(
-    path: str, content_hash: str, size: int,
+    path: str,
+    content_hash: str,
+    size: int,
 ) -> tuple[Image.Image, tuple[int, int, int]]:
     """Read small thumbnail pixels for low-priority warmup from exact source bytes."""
     with _verified_preview_source(path, content_hash, maximum_bytes=FACE_PREVIEW_MAX_SOURCE_BYTES) as source:

@@ -35,11 +35,19 @@ class UbuntuUpdateTest(unittest.TestCase):
             self.assertEqual(args[3:], ["/bin/sh", str(script)])
             self.assertNotIn("$", str(script))
             self.assertNotIn("LD_LIBRARY_PATH", options["env"])
-            script.write_bytes(script.read_bytes().replace(
-                b"/usr/bin/sudo -- /usr/bin/apt install --", b"printf 'APT package: %s\\n'",
-            ))
+            script.write_bytes(
+                script.read_bytes().replace(
+                    b"/usr/bin/sudo -- /usr/bin/apt install --",
+                    b"printf 'APT package: %s\\n'",
+                )
+            )
             terminal_process = run_terminal(
-                args[3:], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, errors="surrogateescape", **options,
+                args[3:],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                text=True,
+                errors="surrogateescape",
+                **options,
             )
             return terminal_process
 
@@ -65,16 +73,23 @@ class UbuntuUpdateTest(unittest.TestCase):
                 stdout, _ = terminal_process.communicate(input="\n", timeout=5)
             self.assertEqual(terminal_process.returncode, 0)
             self.assertIn(f"APT package: {package}\n", stdout)
-            self.assertEqual(read_ubuntu_install_result(path), {
-                "version": "1.2.0", "status": "installed", "exit_code": 0,
-            })
+            self.assertEqual(
+                read_ubuntu_install_result(path),
+                {
+                    "version": "1.2.0",
+                    "status": "installed",
+                    "exit_code": 0,
+                },
+            )
 
     def test_failed_terminal_launch_raises_before_app_shutdown(self):
         with patch("backend.services.ubuntu_update.subprocess.Popen") as terminal:
             terminal.return_value.poll.return_value = 1
 
             with self.assertRaisesRegex(OSError, "Terminal"):
-                launch_ubuntu_installer(("/usr/bin/ptyxis", "--new-window", "--"), Path("/tmp/example.deb"), "checksum", "1.2.0")
+                launch_ubuntu_installer(
+                    ("/usr/bin/ptyxis", "--new-window", "--"), Path("/tmp/example.deb"), "checksum", "1.2.0"
+                )
 
     def test_terminal_failure_falls_back_and_invalidates_previous_claim(self):
         primary = ("/usr/bin/ptyxis", "--new-window", "--")
@@ -118,15 +133,13 @@ class UbuntuUpdateTest(unittest.TestCase):
             }
             manager._set_download_ready(manager._candidate, package, 8, checksum)
 
-            with patch(
-                "backend.services.update_manager.get_project_root", return_value=Path("/opt/face-manager")
-            ), patch(
-                "backend.services.update_manager.get_build_variant", return_value="linux"
-            ), patch(
-                "backend.services.update_manager.terminal_command", return_value=command
-            ), patch(
-                "backend.services.update_signing.UPDATE_SIGNING_PUBLIC_KEYS", ()
-            ), patch("backend.services.update_manager.launch_ubuntu_installer") as handoff:
+            with (
+                patch("backend.services.update_manager.get_project_root", return_value=Path("/opt/face-manager")),
+                patch("backend.services.update_manager.get_build_variant", return_value="linux"),
+                patch("backend.services.update_manager.terminal_command", return_value=command),
+                patch("backend.services.update_signing.UPDATE_SIGNING_PUBLIC_KEYS", ()),
+                patch("backend.services.update_manager.launch_ubuntu_installer") as handoff,
+            ):
                 with patch("backend.services.update_manager._shutdown_callback", None):
                     self.assertFalse(manager.can_install())
                 with patch("backend.services.update_manager._shutdown_callback"):
@@ -146,10 +159,20 @@ class UbuntuUpdateTest(unittest.TestCase):
             with subprocess.Popen(["/usr/bin/sleep", "10"]) as application:
                 with subprocess.Popen(
                     [
-                        "/bin/sh", "-c", _INSTALL_SCRIPT, "face-manager-update",
-                        str(application.pid), str(package), "bad", str(claim), str(result), "1.2.0",
+                        "/bin/sh",
+                        "-c",
+                        _INSTALL_SCRIPT,
+                        "face-manager-update",
+                        str(application.pid),
+                        str(package),
+                        "bad",
+                        str(claim),
+                        str(result),
+                        "1.2.0",
                     ],
-                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    text=True,
                 ) as terminal:
                     try:
                         with self.assertRaises(subprocess.TimeoutExpired):
@@ -162,9 +185,14 @@ class UbuntuUpdateTest(unittest.TestCase):
             self.assertTrue(claim.is_dir())
             self.assertEqual(terminal.returncode, 1)
             self.assertIn("nicht verifiziert", stdout)
-            self.assertEqual(read_ubuntu_install_result(Path(directory)), {
-                "version": "1.2.0", "status": "checksum_failed", "exit_code": 1,
-            })
+            self.assertEqual(
+                read_ubuntu_install_result(Path(directory)),
+                {
+                    "version": "1.2.0",
+                    "status": "checksum_failed",
+                    "exit_code": 1,
+                },
+            )
 
     def test_apt_failure_retains_the_exit_code_for_the_next_application_start(self):
         script = _INSTALL_SCRIPT.replace("/usr/bin/sudo -- /usr/bin/apt install --", "/bin/sh -c 'exit 100' --")
@@ -176,14 +204,32 @@ class UbuntuUpdateTest(unittest.TestCase):
             # There is no process with this PID on Linux, so the script may continue.
             nonexistent_pid = str(1 << 30)
             terminal = subprocess.run(
-                ["/bin/sh", "-c", script, "face-manager-update", nonexistent_pid, str(package),
-                 checksum, str(path / "claim"), str(path / "ubuntu-update-result"), "1.2.0"],
-                input="\n", capture_output=True, text=True, timeout=5,
+                [
+                    "/bin/sh",
+                    "-c",
+                    script,
+                    "face-manager-update",
+                    nonexistent_pid,
+                    str(package),
+                    checksum,
+                    str(path / "claim"),
+                    str(path / "ubuntu-update-result"),
+                    "1.2.0",
+                ],
+                input="\n",
+                capture_output=True,
+                text=True,
+                timeout=5,
             )
             self.assertEqual(terminal.returncode, 1)
-            self.assertEqual(read_ubuntu_install_result(path), {
-                "version": "1.2.0", "status": "apt_failed", "exit_code": 100,
-            })
+            self.assertEqual(
+                read_ubuntu_install_result(path),
+                {
+                    "version": "1.2.0",
+                    "status": "apt_failed",
+                    "exit_code": 100,
+                },
+            )
 
     def test_install_result_rejects_symlink_and_invalid_content(self):
         with tempfile.TemporaryDirectory() as directory:

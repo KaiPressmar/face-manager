@@ -1,9 +1,5 @@
 {
-  "seeds": [
-    11,
-    23,
-    47
-  ],
+  "seeds": [11, 23, 47],
   "mean": {
     "bcubed_precision": 0.9798,
     "bcubed_recall": 0.9551,

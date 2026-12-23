@@ -1,20 +1,23 @@
 import asyncio
-from contextlib import ExitStack, contextmanager
 import hashlib
+import shutil
+import sys
+import tempfile
+import types
+import unittest
+from contextlib import ExitStack, contextmanager
 from io import BytesIO
 from pathlib import Path
-import shutil
-import sqlite3
-import tempfile
-import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
+import numpy as np
 from fastapi import HTTPException
+from starlette.requests import ClientDisconnect
 
 from backend.api import semantic_search
+from backend.db import schema
 from backend.models import semantic_model
-
 
 _ASSETS = {
     "models/image.onnx": b"image",
@@ -37,21 +40,21 @@ class RawUpload:
 
 
 class SearchService:
-    def __init__(self):
+    def __init__(self, root):
         self.enabled = False
         self.last_query = None
         self.generation = 1
         self.replace_during_query = False
-        self.conn = sqlite3.connect(":memory:", check_same_thread=False)
+        with patch.object(schema, "DB_PATH", str(root / "library.sqlite")):
+            schema.init_db(scan_sources=False)
+            self.conn = schema.get_conn()
         self.conn.executescript(f"""
-            CREATE TABLE image(id INTEGER PRIMARY KEY, path TEXT, captured_at TEXT);
-            INSERT INTO image VALUES
-              (1, '/photos/a.jpg', '2025-01-03T23:59:59'),
-              (2, '/photos/b.jpg', '2025-01-04T00:00:00'),
-              (3, '/photos/c.jpg', '2025-01-03T12:00:00');
-            CREATE TABLE album_photo(album_id TEXT, image_id INTEGER);
-            CREATE TABLE image_favorite(image_id INTEGER PRIMARY KEY, favorited_at TEXT NOT NULL);
-            INSERT INTO album_photo VALUES ('{_ALBUM_ID}', 1), ('{_ALBUM_ID}', 2);
+            INSERT INTO image(id, path, directory, filename, captured_at) VALUES
+              (1, '/photos/a.jpg', '/photos', 'a.jpg', '2025-01-03T23:59:59'),
+              (2, '/photos/b.jpg', '/photos', 'b.jpg', '2025-01-04T00:00:00'),
+              (3, '/photos/c.jpg', '/photos', 'c.jpg', '2025-01-03T12:00:00');
+            INSERT INTO album(id, name, created_at, updated_at) VALUES ('{_ALBUM_ID}', 'Album', 'now', 'now');
+            INSERT INTO album_photo(album_id, image_id, position) VALUES ('{_ALBUM_ID}', 1, 0), ('{_ALBUM_ID}', 2, 1);
         """)
 
     def get_generation(self, expected=None):
@@ -80,14 +83,14 @@ class SearchService:
     def wake(self):
         pass
 
-    def search_text(self, text, *, eligible_ids):
+    def search_text(self, text, *, eligible_ids, limit=24):
         if eligible_ids is not None:
             where, params = eligible_ids.sql()
             eligible_ids = {row[0] for row in self.conn.execute(f"SELECT id FROM image WHERE {where}", params)}
         self.last_query = text, eligible_ids
         if self.replace_during_query:
             self.generation += 1
-        return {"items": [{"id": 1, "score": .5}], "status": self.status(), "coverage": {"indexed": 1, "total": 1}}
+        return {"items": [{"id": 1, "score": 0.5}], "status": self.status(), "coverage": {"indexed": 1, "total": 1}}
 
 
 class SemanticModelTest(unittest.TestCase):
@@ -128,7 +131,9 @@ class SemanticModelTest(unittest.TestCase):
             semantic_model._verified_asset(self.root, "models/image.onnx")
         semantic_model.install_semantic_model(self.root, BytesIO(self.zipped))
         self.assertEqual(semantic_model._verified_asset(self.root, "models/image.onnx"), _ASSETS["models/image.onnx"])
-        self.assertNotEqual(corrupted.parent.parent, semantic_model._active_bundle(semantic_model._model_root(self.root)))
+        self.assertNotEqual(
+            corrupted.parent.parent, semantic_model._active_bundle(semantic_model._model_root(self.root))
+        )
 
     def test_repeated_replacement_keeps_one_verified_rollback_without_directory_sync(self):
         root = semantic_model._model_root(self.root)
@@ -174,6 +179,65 @@ class SemanticModelTest(unittest.TestCase):
         session.assert_not_called()
         self.assertEqual(reservations, [("semantic-text-model", 1280), ("semantic-image-model", 512)])
 
+    def test_prepare_text_loads_the_text_tower_once_and_search_reuses_it(self):
+        reservations = []
+
+        @contextmanager
+        def reserve(name, memory_mib):
+            reservations.append(name)
+            yield True
+
+        class Tokens:
+            ids = [1, 2, 3]
+
+        class Tokenizer:
+            enabled = []
+
+            @classmethod
+            def from_str(cls, content):
+                return cls()
+
+            def token_to_id(self, token):
+                return 0
+
+            def enable_truncation(self, **kwargs):
+                self.enabled.append("truncation")
+
+            def enable_padding(self, **kwargs):
+                self.enabled.append("padding")
+
+            def encode_batch(self, texts):
+                return [Tokens() for _ in texts]
+
+        class Input:
+            shape = [1, 64]
+
+        class Session:
+            runs = 0
+
+            def get_inputs(self):
+                return [Input()]
+
+            def run(self, outputs, inputs):
+                type(self).runs += 1
+                return [np.ones((1, 768), dtype=np.float32)]
+
+        encoder = semantic_model.SemanticEncoder(self.root, reserve)
+        fake_tokenizers = types.SimpleNamespace(Tokenizer=Tokenizer)
+        with (
+            patch.dict(sys.modules, {"tokenizers": fake_tokenizers}),
+            patch.object(semantic_model, "_verified_asset", return_value=b"{}") as asset,
+            patch.object(semantic_model, "_create_session", return_value=Session()) as create,
+        ):
+            encoder.prepare_text()
+            encoder.prepare_text()
+            self.assertEqual(Session.runs, 0)  # Preparing runs no inference.
+            self.assertEqual(encoder.encode_text(["Hund"]).shape, (1, 768))
+        self.assertEqual(reservations, ["semantic-text-model"])
+        create.assert_called_once()
+        self.assertEqual(asset.call_count, 2)  # Tokenizer and text tower, once each.
+        self.assertIsNone(encoder._image)  # The image tower stays unloaded.
+
     def test_pinned_download_checks_length_digest_and_preserves_a_valid_model(self):
         class FakeResponse(BytesIO):
             def __init__(self, content, length=None):
@@ -188,13 +252,25 @@ class SemanticModelTest(unittest.TestCase):
                 FakeResponse(b"x" * len(self.zipped), len(self.zipped)),
                 FakeResponse(self.zipped + b"x"),
             ]
-            semantic_model.download_semantic_model(self.root)
+            progress = []
+            semantic_model.download_semantic_model(self.root, lambda *step: progress.append(step))
+            self.assertEqual(
+                progress,
+                [
+                    ("transferring", 0),
+                    ("transferring", len(self.zipped)),
+                    ("installing", len(self.zipped)),
+                ],
+            )
             installed = next(self.root.rglob("image.onnx"))
-            self.assertEqual(open_response.call_args.args[0].full_url, semantic_model._DOWNLOAD_URL)
-            self.assertRegex(semantic_model._DOWNLOAD_URL, r"/face-manager/[0-9a-f]{40}/model-assets/")
+            self.assertEqual(open_response.call_args.args[0].full_url, semantic_model.SEMANTIC_ARCHIVE_URL)
+            self.assertRegex(semantic_model.SEMANTIC_ARCHIVE_URL, r"/face-manager/[0-9a-f]{40}/model-assets/")
             self.assertEqual(semantic_model.semantic_model_health(self.root), "ready")
-            for error in (semantic_model.SemanticModelError, semantic_model.SemanticModelError,
-                          semantic_model.SemanticModelDownloadError):
+            for error in (
+                semantic_model.SemanticModelDownloadError,
+                semantic_model.SemanticModelError,
+                semantic_model.SemanticModelDownloadError,
+            ):
                 with self.assertRaises(error):
                     semantic_model.download_semantic_model(self.root)
                 self.assertEqual(list(self.root.rglob("image.onnx")), [installed])
@@ -202,7 +278,12 @@ class SemanticModelTest(unittest.TestCase):
     def test_redirect_to_another_model_host_is_rejected(self):
         with self.assertRaises(semantic_model.SemanticModelDownloadError):
             semantic_model._ModelRedirects().redirect_request(
-                None, None, 302, "", {}, "https://example.com/model.zip",
+                None,
+                None,
+                302,
+                "",
+                {},
+                "https://example.com/model.zip",
             )
 
     def test_failed_publication_keeps_previous_model(self):
@@ -215,17 +296,21 @@ class SemanticModelTest(unittest.TestCase):
         self.assertEqual(list(self.root.rglob("image.onnx")), [original])
 
     def test_api_size_validation_album_date_scope_and_generation_fence(self):
-        service = SearchService()
+        service = SearchService(self.root)
         self.addCleanup(service.conn.close)
         self.patches.enter_context(patch.object(semantic_search, "SEMANTIC_ARCHIVE_BYTES", len(self.zipped)))
         self.patches.enter_context(patch.object(semantic_search.library, "get_generation", service.get_generation))
+
         async def run_disk_operation(operation, *args):
             return operation(*args)
 
         self.patches.enter_context(patch.object(semantic_search, "run_in_threadpool", run_disk_operation))
         router = semantic_search.create_semantic_search_router(service, self.root)
-        routes = {(method, route.path.removeprefix("/api/semantic-search")): route.endpoint
-                  for route in router.routes for method in route.methods}
+        routes = {
+            (method, route.path.removeprefix("/api/semantic-search")): route.endpoint
+            for route in router.routes
+            for method in route.methods
+        }
         status = routes["GET", "/status"]
         change = routes["PATCH", "/status"]
         query = routes["POST", "/query"]
@@ -244,13 +329,23 @@ class SemanticModelTest(unittest.TestCase):
                 asyncio.run(upload(request))
             self.assertEqual(error.exception.status_code, expected)
         response = asyncio.run(upload(RawUpload([self.zipped[:23], self.zipped[23:]])))
-        self.assertEqual(response, {
-            "enabled": False, "model_installed": True, "model_health": "ready", "model_bytes": len(self.zipped),
-        })
+        self.assertEqual(
+            response,
+            {
+                "enabled": False,
+                "model_installed": True,
+                "model_health": "ready",
+                "model_bytes": len(self.zipped),
+                "model_download_url": semantic_model.SEMANTIC_ARCHIVE_URL,
+            },
+        )
         next(self.root.rglob("image.onnx")).write_bytes(b"other")
         self.assertEqual(status()["model_health"], "damaged")
-        with patch.object(semantic_search, "download_semantic_model", side_effect=lambda root:
-                          semantic_model.install_semantic_model(root, BytesIO(self.zipped))):
+        with patch.object(
+            semantic_search,
+            "download_semantic_model",
+            side_effect=lambda root, _progress: semantic_model.install_semantic_model(root, BytesIO(self.zipped)),
+        ):
             self.assertEqual(asyncio.run(routes["POST", "/model/download"]())["model_health"], "ready")
         self.assertTrue(change(semantic_search.VisualSearchOptions(enabled=True))["enabled"])
         for invalid in (
@@ -260,14 +355,78 @@ class SemanticModelTest(unittest.TestCase):
             with self.assertRaises(HTTPException) as error:
                 query(invalid)
             self.assertEqual(error.exception.status_code, 422)
-        scoped = semantic_search.SemanticQuery(text="  roter Kreis  ", album_id=_ALBUM_ID,
-                                               from_date="2025-01-03", to_date="2025-01-03")
+        scoped = semantic_search.SemanticQuery(
+            text="  roter Kreis  ", album_id=_ALBUM_ID, from_date="2025-01-03", to_date="2025-01-03"
+        )
         result = query(scoped)
         self.assertEqual(service.last_query, ("roter Kreis", {1}))
         self.assertEqual(result["coverage"], {"indexed": 1, "total": 1})
-        self.assertEqual(result["items"], [{"id": 1, "score": .5, "filename": "a.jpg", "is_favorite": False}])
+        self.assertEqual(
+            result["items"],
+            [{"id": 1, "score": 0.5, "filename": "a.jpg", "is_favorite": False, "thumbnail_version": None}],
+        )
         service.replace_during_query = True
         with self.assertRaises(HTTPException) as error:
             query(scoped)
         self.assertEqual(error.exception.status_code, 409)
         self.assertEqual(routes["DELETE", "/index"]()["indexed"], 0)
+
+    def test_api_exposes_one_model_transfer_and_clears_it_after_end(self):
+        service = SearchService(self.root)
+        self.addCleanup(service.conn.close)
+        total = len(self.zipped)
+        self.patches.enter_context(patch.object(semantic_search, "SEMANTIC_ARCHIVE_BYTES", total))
+        router = semantic_search.create_semantic_search_router(service, self.root)
+        routes = {
+            (method, route.path.removeprefix("/api/semantic-search")): route.endpoint
+            for route in router.routes
+            for method in route.methods
+        }
+        status = routes["GET", "/status"]
+        upload = routes["POST", "/model"]
+        download = routes["POST", "/model/download"]
+        snapshots = []
+
+        def fake_download(root, progress):
+            snapshots.append(status()["model_operation"])
+            progress("transferring", 23)
+            snapshots.append(status()["model_operation"])
+            progress("installing", total)
+            snapshots.append(status()["model_operation"])
+            semantic_model.install_semantic_model(root, BytesIO(self.zipped))
+
+        class InterruptedUpload(RawUpload):
+            async def stream(self):
+                snapshots.append(status()["model_operation"])
+                with self_test.assertRaises(HTTPException) as busy:
+                    await download()
+                self_test.assertEqual(busy.exception.status_code, 409)
+                yield self.chunks[0]
+                snapshots.append(status()["model_operation"])
+                raise ClientDisconnect()
+
+        self_test = self
+        with patch.object(semantic_search, "download_semantic_model", side_effect=fake_download):
+            result = asyncio.run(download())
+            self.assertTrue(result["model_installed"])
+            self.assertNotIn("model_operation", result)
+            self.assertNotIn("model_operation", status())
+            with self.assertRaises(HTTPException) as interrupted:
+                asyncio.run(upload(InterruptedUpload([self.zipped[:23]])))
+            self.assertEqual(interrupted.exception.status_code, 400)
+            self.assertTrue(status()["model_installed"])
+            self.assertNotIn("model_operation", status())
+        self.assertEqual(
+            [(item["method"], item["phase"], item["received_bytes"]) for item in snapshots],
+            [
+                ("download", "connecting", 0),
+                ("download", "transferring", 23),
+                ("download", "installing", total),
+                ("file", "transferring", 0),
+                ("file", "transferring", 23),
+            ],
+        )
+        self.assertEqual({item["total_bytes"] for item in snapshots}, {total})
+        self.assertEqual(len({item["id"] for item in snapshots[:3]}), 1)
+        self.assertEqual(snapshots[3]["id"], snapshots[4]["id"])
+        self.assertNotEqual(snapshots[0]["id"], snapshots[3]["id"])

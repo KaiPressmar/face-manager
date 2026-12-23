@@ -15,6 +15,7 @@ from PIL import Image
 from backend import app
 from backend.api import library
 from backend.db import schema
+from backend.services import library_recovery, library_restore
 from backend.services import preview_cache_budget as budget
 from backend.services.import_queue import ImportJob, ImportJobRepository, ImportQueue
 from backend.tests.router_endpoints import image_rename_endpoints
@@ -62,7 +63,9 @@ class DatabaseRestoreTest(unittest.TestCase):
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.headers["Content-Type"], "application/octet-stream")
             self.assertEqual(response.headers["Content-Length"], str(len(response.content)))
-            self.assertEqual(response.headers["Content-Disposition"], 'attachment; filename="face-manager-database.sqlite"')
+            self.assertEqual(
+                response.headers["Content-Disposition"], 'attachment; filename="face-manager-database.sqlite"'
+            )
             self.assertEqual(list(root.glob("face-manager-export-*.sqlite")), [])
             self.assertTrue(status.json()["generated_at"])
             downloaded = root / "downloaded.sqlite"
@@ -137,7 +140,7 @@ class DatabaseRestoreTest(unittest.TestCase):
 
     def test_stale_theme_save_does_not_overwrite_restored_library(self):
         with (
-            patch.object(app, "get_person_suggestion_epoch", return_value="new-library"),
+            patch.object(app, "get_library_epoch", return_value="new-library"),
             patch.object(app.auto_cluster_queue, "request_cancel"),
             patch.object(app, "set_ui_theme", return_value="dark") as set_ui_theme,
         ):
@@ -160,14 +163,16 @@ class DatabaseRestoreTest(unittest.TestCase):
             self.assertEqual(index_epoch_at(incoming), before)
             self._isolate_restore(patches, current)
             patches.enter_context(patch.object(app, "init_db"))
-            commit_restore = app.commit_restore
+            commit_restore = library_restore.commit_restore
 
             def commit_with_rotated_epoch(path):
                 self.assertTrue(library.restoring)
                 self.assertNotEqual(index_epoch_at(path), before)
                 return commit_restore(path)
 
-            commit = patches.enter_context(patch.object(app, "commit_restore", side_effect=commit_with_rotated_epoch))
+            commit = patches.enter_context(
+                patch.object(library_restore, "commit_restore", side_effect=commit_with_rotated_epoch)
+            )
             self.assertEqual(app.api_import_database(incoming.read_bytes()), {"status": "imported"})
             commit.assert_called_once_with(current)
             self.assertNotEqual(index_epoch_at(current), before)
@@ -203,11 +208,20 @@ class DatabaseRestoreTest(unittest.TestCase):
             make_database(incoming, "new")
             self._isolate_restore(patches, current)
             initialize = patches.enter_context(patch.object(app, "init_db"))
-            quarantine = patches.enter_context(patch.object(
-                app, "quarantine_restored_rename_intents",
-                side_effect=lambda: initialize.assert_called_once_with(recover=False, scan_sources=False),
-            ))
-            paths = [{"source_path": "/mnt/c/Trip.jpg", "target_path": "/mnt/c/Trip 2.jpg", "staging_path": "/mnt/c/Stage.jpg"}]
+            quarantine = patches.enter_context(
+                patch.object(
+                    app,
+                    "quarantine_restored_rename_intents",
+                    side_effect=lambda: initialize.assert_called_once_with(recover=False, scan_sources=False),
+                )
+            )
+            paths = [
+                {
+                    "source_path": "/mnt/c/Trip.jpg",
+                    "target_path": "/mnt/c/Trip 2.jpg",
+                    "staging_path": "/mnt/c/Stage.jpg",
+                }
+            ]
             interrupted = {"pending_count": 0, "pending": [], "quarantined_count": 1, "quarantined": paths}
             patches.enter_context(patch.object(app, "list_interrupted_image_renames", return_value=interrupted))
             schedule = patches.enter_context(patch.object(app.image_path_cleanup, "schedule"))
@@ -216,9 +230,11 @@ class DatabaseRestoreTest(unittest.TestCase):
             quarantine.assert_called_once_with()
             schedule.assert_not_called()
 
-            with (patch.object(app, "get_display_platform", return_value="windows"),
-                  patch("backend.api.image_renames.list_interrupted_image_renames", return_value=interrupted),
-                  patch("backend.api.image_renames.to_display_path", side_effect=lambda path: "converted:" + path)):
+            with (
+                patch.object(app, "get_display_platform", return_value="windows"),
+                patch("backend.api.image_renames.list_interrupted_image_renames", return_value=interrupted),
+                patch("backend.api.image_renames.to_display_path", side_effect=lambda path: "converted:" + path),
+            ):
                 recovery = image_rename_endpoints()["api_list_interrupted_image_renames"](None)
             self.assertEqual(recovery["quarantined"][0]["source_path"], "converted:/mnt/c/Trip.jpg")
 
@@ -227,7 +243,8 @@ class DatabaseRestoreTest(unittest.TestCase):
         self.addCleanup(client.close)
         with patch.object(app, "_restore_work_file") as create_staging_file:
             response = client.post(
-                "/api/database/restore-preview", content=b"",
+                "/api/database/restore-preview",
+                content=b"",
                 headers={"Content-Type": "application/octet-stream"},
             )
         self.assertEqual(response.status_code, 400)
@@ -249,8 +266,9 @@ class DatabaseRestoreTest(unittest.TestCase):
                 app.api_preview_database_restore(invalid.read_bytes())
             self.assertEqual(bad_preview.exception.status_code, 400)
             preview = app.api_preview_database_restore(incoming.read_bytes())
-            self.assertEqual({key: preview[key] for key in ("photos", "people", "albums")},
-                             {"photos": 0, "people": 0, "albums": 0})
+            self.assertEqual(
+                {key: preview[key] for key in ("photos", "people", "albums")}, {"photos": 0, "people": 0, "albums": 0}
+            )
             make_database(root / "other.sqlite", "other")
             with self.assertRaises(HTTPException) as changed:
                 app.api_import_database((root / "other.sqlite").read_bytes(), preview["checksum"])
@@ -290,9 +308,18 @@ class DatabaseRestoreTest(unittest.TestCase):
         patches.enter_context(patch.object(app.shared_library_preview, "_restoring", False))
         patches.enter_context(patch.object(app, "get_conn", side_effect=lambda: sqlite3.connect(current)))
         patches.enter_context(patch.object(app, "quarantine_restored_rename_intents", return_value=0))
-        patches.enter_context(patch.object(app, "list_interrupted_image_renames", return_value={
-            "pending_count": 0, "pending": [], "quarantined_count": 0, "quarantined": [],
-        }))
+        patches.enter_context(
+            patch.object(
+                app,
+                "list_interrupted_image_renames",
+                return_value={
+                    "pending_count": 0,
+                    "pending": [],
+                    "quarantined_count": 0,
+                    "quarantined": [],
+                },
+            )
+        )
         patches.enter_context(patch.object(app, "ensure_database_is_idle"))
         patches.enter_context(patch.object(app.auto_cluster_queue, "request_cancel", return_value=True))
         patches.enter_context(patch.object(app.auto_cluster_queue, "snapshot", return_value={"task": None}))
@@ -361,8 +388,11 @@ class DatabaseRestoreTest(unittest.TestCase):
             patches.enter_context(patch.object(app, "import_queue", queue))
             client = patches.enter_context(closing(TestClient(app.app)))
 
-            response = client.post("/api/database/import", content=incoming.read_bytes(),
-                                   headers={"Content-Type": "application/octet-stream"})
+            response = client.post(
+                "/api/database/import",
+                content=incoming.read_bytes(),
+                headers={"Content-Type": "application/octet-stream"},
+            )
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual([(job["id"], job["status"]) for job in queue.snapshot()["jobs"]], [("restored", "paused")])
 
@@ -370,8 +400,10 @@ class DatabaseRestoreTest(unittest.TestCase):
             self.assertEqual(queued.status_code, 202, queued.text)
             schema.init_db(scan_sources=False)
             reopened = ImportQueue(repository=repository, auto_start=False)
-            self.assertEqual({job["id"]: job["status"] for job in reopened.snapshot()["jobs"]},
-                             {"restored": "paused", queued.json()["id"]: "queued"})
+            self.assertEqual(
+                {job["id"]: job["status"] for job in reopened.snapshot()["jobs"]},
+                {"restored": "paused", queued.json()["id"]: "queued"},
+            )
             with closing(schema.get_conn()) as conn:
                 self.assertEqual(conn.execute("SELECT name FROM person").fetchone()[0], "Anna")
                 self.assertEqual({row[0] for row in conn.execute("SELECT hashed_images FROM import_job")}, {0})
@@ -391,10 +423,9 @@ class DatabaseRestoreTest(unittest.TestCase):
             self.assertEqual(raised.exception.status_code, 500)
             self.assertEqual(marker_at(current), "old")
             self.assertFalse(list(current.parent.glob("*.pre-import-backup-*.sqlite")))
-            self.assertTrue(all(
-                call.kwargs == {"recover": False, "scan_sources": False}
-                for call in app.init_db.call_args_list
-            ))
+            self.assertTrue(
+                all(call.kwargs == {"recover": False, "scan_sources": False} for call in app.init_db.call_args_list)
+            )
 
     def test_incomplete_snapshot_keeps_live_database_and_older_recovery_copy(self):
         with tempfile.TemporaryDirectory() as folder, ExitStack() as patches:
@@ -439,10 +470,10 @@ class DatabaseRestoreTest(unittest.TestCase):
                 app.api_import_database(incoming.read_bytes())
 
             self.assertEqual(raised.exception.status_code, 500)
-            backup, = current.parent.glob("*.pre-import-backup-*.sqlite")
+            (backup,) = current.parent.glob("*.pre-import-backup-*.sqlite")
             self.assertEqual(marker_at(backup), "old")
             self.assertIn(str(backup), raised.exception.detail)
-            self.assertTrue(app.has_pending_restore(current))
+            self.assertTrue(library_recovery.has_pending_restore(current))
             self.assertTrue(library.recovery_required)
             with self.assertRaises(HTTPException) as unavailable:
                 app.api_library_identity(Response())
@@ -456,17 +487,21 @@ class DatabaseRestoreTest(unittest.TestCase):
             make_database(current, "old")
             make_database(incoming, "new")
             self._isolate_restore(patches, current)
-            patches.enter_context(patch.object(
-                app, "init_db", side_effect=[RuntimeError("new failed"), RuntimeError("old failed"), None, None],
-            ))
+            patches.enter_context(
+                patch.object(
+                    app,
+                    "init_db",
+                    side_effect=[RuntimeError("new failed"), RuntimeError("old failed"), None, None],
+                )
+            )
             with self.assertRaises(HTTPException):
                 app.api_import_database(incoming.read_bytes())
 
             self.assertTrue(library.recovery_required)
-            self.assertTrue(app.has_pending_restore(current))
+            self.assertTrue(library_recovery.has_pending_restore(current))
             self.assertEqual(app.api_import_database(incoming.read_bytes()), {"status": "imported"})
             self.assertFalse(library.recovery_required)
-            self.assertFalse(app.has_pending_restore(current))
+            self.assertFalse(library_recovery.has_pending_restore(current))
             self.assertEqual(marker_at(current), "new")
             self.assertEqual(marker_at(app._latest_restore_backup()), "old")
             self.assertFalse(app.person_suggestion_worker.running)
@@ -483,7 +518,7 @@ class DatabaseRestoreTest(unittest.TestCase):
             make_database(incoming, "external")
             self._isolate_restore(patches, current)
             patches.enter_context(patch.object(app, "init_db"))
-            app.arm_restore(current, previous, app.validate_database_file)
+            library_recovery.arm_restore(current, previous, app.validate_database_file)
             marker = root / "database.sqlite.restore-recovery.json"
             saved_marker = marker.read_bytes()
             previous.unlink()
@@ -500,7 +535,7 @@ class DatabaseRestoreTest(unittest.TestCase):
             self.assertFalse(library.recovery_required)
             self.assertFalse(marker.exists())
             self.assertEqual(marker_at(current), "external")
-            evidence, = root.glob("restore-unresolved-*")
+            (evidence,) = root.glob("restore-unresolved-*")
             self.assertEqual(marker_at(evidence / current.name), "unresolved")
             self.assertEqual((evidence / marker.name).read_bytes(), saved_marker)
             self.assertEqual(list(root.glob("*.pre-import-backup-*.sqlite")), [])
@@ -534,7 +569,7 @@ class DatabaseRestoreTest(unittest.TestCase):
             worker = patches.enter_context(patch.object(app, "person_suggestion_worker"))
             worker.stop.return_value = True
             original_replace = app.os.replace
-            old_epoch = app.get_person_suggestion_epoch()
+            old_epoch = app.get_library_epoch()
 
             def assert_drained_then_replace(source, destination):
                 worker.stop.assert_called_once()
@@ -546,7 +581,7 @@ class DatabaseRestoreTest(unittest.TestCase):
 
             self.assertEqual(app.api_import_database(incoming.read_bytes()), {"status": "imported"})
             self.assertEqual(marker_at(current), "new")
-            self.assertNotEqual(app.get_person_suggestion_epoch(), old_epoch)
+            self.assertNotEqual(app.get_library_epoch(), old_epoch)
             worker.start.assert_called_once()
 
     def test_library_identity_survives_coalescing_of_the_restore_event(self):
@@ -580,10 +615,17 @@ class DatabaseRestoreTest(unittest.TestCase):
             app.api_import_database(incoming.read_bytes())
             current_identity = app.api_library_identity(Response())["library_id"]
             self.assertNotEqual(current_identity, previous)
-            self.assertEqual(latest["clusters"], {"reason": "database_import", "library_id": current_identity})
+            self.assertEqual(
+                {key: latest["clusters"][key] for key in ("reason", "library_id")},
+                {"reason": "database_import", "library_id": current_identity},
+            )
+            self.assertIn("persons_revision", latest["clusters"])
 
             app.notify_clusters_changed("background_progress")
-            self.assertEqual(latest["clusters"], {"reason": "background_progress", "library_id": current_identity})
+            self.assertEqual(
+                {key: latest["clusters"][key] for key in ("reason", "library_id")},
+                {"reason": "background_progress", "library_id": current_identity},
+            )
 
     def test_inflight_clustering_prevents_replacing_database(self):
         with tempfile.TemporaryDirectory() as folder, ExitStack() as patches:

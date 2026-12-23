@@ -52,9 +52,12 @@ def _blocks_path(root: str, state: _SourceState, path: str) -> bool:
 
 class PhotoSourceMonitor:
     def __init__(
-        self, *, roots: Callable[[], tuple[int, list[str]]],
+        self,
+        *,
+        roots: Callable[[], tuple[int, list[str]]],
         probe: Callable[[int, str, threading.Event], PhotoSourceProbe | None],
-        publish: Callable[[dict], None], recovered: Callable[[int, str], None],
+        publish: Callable[[dict], None],
+        recovered: Callable[[int, str], None],
         media_recovered: Callable[[int, str], None] | None = None,
     ) -> None:
         self._roots = roots
@@ -95,7 +98,9 @@ class PhotoSourceMonitor:
                 return False
             # A positively verified, separately mounted subtree may still work.
             return not any(
-                not source.unavailable and source.mountpoint and _contains(source.mountpoint, path)
+                not source.unavailable
+                and source.mountpoint
+                and _contains(source.mountpoint, path)
                 and all(other.mountpoint and other.mountpoint != source.mountpoint for other in blocked)
                 for _, source in matches
             )
@@ -137,10 +142,14 @@ class PhotoSourceMonitor:
             if root not in self._sources:
                 if root not in self._registered:
                     if len(self._observed) >= _MAX_DISCOVERED_ROOTS:
-                        healthy = next((
-                            candidate for candidate in self._observed
-                            if not self._sources[candidate].unavailable and candidate not in self._active
-                        ), None)
+                        healthy = next(
+                            (
+                                candidate
+                                for candidate in self._observed
+                                if not self._sources[candidate].unavailable and candidate not in self._active
+                            ),
+                            None,
+                        )
                         if healthy is None:
                             return
                         self._observed.pop(healthy)
@@ -198,8 +207,10 @@ class PhotoSourceMonitor:
                 if state.reason:
                     reasons.add(state.reason)
         return {
-            "unavailable": [{"path": label, "folders": paths, **({"reasons": sorted(reasons)} if reasons else {})}
-                            for label, (paths, reasons) in groups.items()],
+            "unavailable": [
+                {"path": label, "folders": paths, **({"reasons": sorted(reasons)} if reasons else {})}
+                for label, (paths, reasons) in groups.items()
+            ],
             **({"rechecking": True} if any(state.rechecking for state in self._sources.values()) else {}),
         }
 
@@ -239,28 +250,33 @@ class PhotoSourceMonitor:
             self._refresh_roots()
             with self._lock:
                 now = monotonic()
-                for path, state in sorted(self._sources.items(), key=lambda entry: (
-                    not entry[1].rechecking, entry[1].due, entry[0],
-                )):
+                for path, state in sorted(
+                    self._sources.items(),
+                    key=lambda entry: (
+                        not entry[1].rechecking,
+                        entry[1].due,
+                        entry[0],
+                    ),
+                ):
                     network = _network_path(path)
                     lane_active = sum(uses_network == network for uses_network in self._active.values())
                     if path in self._active:
                         if state.started is not None and now - state.started >= _SLOW_PROBE:
                             state.unavailable = True
-                    elif (self._generation is not None and state.due <= now
-                          and lane_active < (1 if network else 3)):
+                    elif self._generation is not None and state.due <= now and lane_active < (1 if network else 3):
                         self._active[path] = network
                         state.started = now
                         state.retry_requested = False
                         threading.Thread(
-                            target=self._check, args=(self._generation, self._revision, path, state, self._stop),
-                            name="photo-source-probe", daemon=True,
+                            target=self._check,
+                            args=(self._generation, self._revision, path, state, self._stop),
+                            name="photo-source-probe",
+                            daemon=True,
                         ).start()
                 self._publish_locked()
             self._signal.wait(1)
 
-    def _check(self, generation: int, revision: int, path: str, state: _SourceState,
-               stop: threading.Event) -> None:
+    def _check(self, generation: int, revision: int, path: str, state: _SourceState, stop: threading.Event) -> None:
         result = None
         completed = False
         try:
@@ -271,8 +287,12 @@ class PhotoSourceMonitor:
         resume = False
         media_scope = path
         with self._lock:
-            current = (self._sources.get(path) is state and revision == self._revision
-                       and self._generation == generation and not stop.is_set())
+            current = (
+                self._sources.get(path) is state
+                and revision == self._revision
+                and self._generation == generation
+                and not stop.is_set()
+            )
             if current and completed and result is None:
                 # The folder was removed or its last photo was relinked.
                 self._observed.pop(path, None)

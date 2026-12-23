@@ -53,15 +53,18 @@ class SharedSyncSmbTest(unittest.TestCase):
                 return None
 
         claims = self._race("claim.json", [lambda: claim(first), lambda: claim(second)])
-        accepted, = [record for record in claims if record is not None]
+        (accepted,) = [record for record in claims if record is not None]
         self.assertEqual(first.get_claim(job_id, 1), accepted)
         self.assertEqual(second.get_claim(job_id, 1), accepted)
 
         producer = uuid.uuid4().hex
         events = [{"operation": "identical retry"}]
-        alpha, beta = self._race("00000000000000000001.json", [
-            lambda: first.append_events(producer, 1, 1, events),
-            lambda: second.append_events(producer, 1, 1, events),
-        ])
+        alpha, beta = self._race(
+            "00000000000000000001.json",
+            [
+                lambda: first.append_events(producer, 1, 1, events),
+                lambda: second.append_events(producer, 1, 1, events),
+            ],
+        )
         self.assertEqual(alpha, beta)
         self.assertEqual(second.get_event_batch(producer, 1), alpha)

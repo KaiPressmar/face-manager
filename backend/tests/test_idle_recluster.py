@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from backend.services.idle_recluster import IdleReclusterScheduler
 
@@ -25,6 +25,19 @@ class IdleReclusterSchedulerTest(unittest.TestCase):
         self.assertTrue(scheduler.check_now())
         schedule.assert_called_once_with("idle:remove_face")
         self.assertFalse(scheduler.check_now())
+
+    def test_seconds_until_settled_counts_down_from_the_last_change(self):
+        scheduler = IdleReclusterScheduler(lambda: False, Mock(), debounce_seconds=60, retry_seconds=60)
+        self.addCleanup(scheduler.stop)
+        self.assertEqual(scheduler.seconds_until_settled(4.0), 0.0)
+        with patch("backend.services.idle_recluster.monotonic", return_value=1000.0):
+            scheduler.mark_dirty("assign_person")
+        with patch("backend.services.idle_recluster.monotonic", return_value=1001.5):
+            self.assertAlmostEqual(scheduler.seconds_until_settled(4.0), 2.5)
+            self.assertFalse(scheduler.changes_settled(4.0))
+        with patch("backend.services.idle_recluster.monotonic", return_value=1004.0):
+            self.assertEqual(scheduler.seconds_until_settled(4.0), 0.0)
+            self.assertTrue(scheduler.changes_settled(4.0))
 
     def test_clear_prevents_pending_automatic_run(self):
         schedule = Mock()

@@ -16,7 +16,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from typing import BinaryIO, ContextManager
+from typing import BinaryIO, ContextManager, Literal
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import uuid4
@@ -30,12 +30,11 @@ SEMANTIC_ENCODER_VERSION = "siglip2-base-patch16-224-block-int8-124a5ea25819"
 SEMANTIC_ARCHIVE_BYTES = 377_366_538
 SEMANTIC_ARCHIVE_SHA256 = "124a5ea25819f276ac9cd1cfe43a82a73e5c14f7f171b5841378a8e2014e320d"
 SEMANTIC_ARCHIVE_FILENAME = f"siglip2-base-224-block-int8-{SEMANTIC_ARCHIVE_SHA256[:12]}.zip"
-_DOWNLOAD_URL = (
+SEMANTIC_ARCHIVE_URL = (
     "https://media.githubusercontent.com/media/KaiPressmar/face-manager/"
-    "2912872c15560f472343ad0cc7dc08b3cfaebbbf/model-assets/"
-    + SEMANTIC_ARCHIVE_FILENAME
+    "2912872c15560f472343ad0cc7dc08b3cfaebbbf/model-assets/" + SEMANTIC_ARCHIVE_FILENAME
 )
-_DOWNLOAD_TIMEOUT = 300
+_DOWNLOAD_TIMEOUT = 1800
 _IMAGE = "models/image.onnx"
 _TEXT = "models/text.onnx"
 _TOKENIZER = "tokenizer/tokenizer.json"
@@ -77,8 +76,12 @@ class _ModelRedirects(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         try:
             destination = urlsplit(newurl)
-            trusted = (destination.scheme == "https" and destination.hostname == "media.githubusercontent.com"
-                       and destination.port in (None, 443) and destination.username is None)
+            trusted = (
+                destination.scheme == "https"
+                and destination.hostname == "media.githubusercontent.com"
+                and destination.port in (None, 443)
+                and destination.username is None
+            )
         except ValueError:
             trusted = False
         if not trusted:
@@ -86,14 +89,23 @@ class _ModelRedirects(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def download_semantic_model(data_root: Path) -> None:
+ModelTransferPhase = Literal["transferring", "installing"]
+
+
+def download_semantic_model(
+    data_root: Path,
+    on_progress: Callable[[ModelTransferPhase, int], None] | None = None,
+) -> None:
     """Fetch only the advertised first-party archive and run the local installer."""
     data_root.mkdir(parents=True, exist_ok=True)
     deadline = time.monotonic() + _DOWNLOAD_TIMEOUT
-    request = Request(_DOWNLOAD_URL, headers={
-        "User-Agent": "Face Manager model download",
-        "Accept-Encoding": "identity",
-    })
+    request = Request(
+        SEMANTIC_ARCHIVE_URL,
+        headers={
+            "User-Agent": "Face Manager model download",
+            "Accept-Encoding": "identity",
+        },
+    )
     opener = build_opener(_ModelRedirects())
     with tempfile.TemporaryFile(dir=data_root) as archive:
         try:
@@ -107,6 +119,8 @@ def download_semantic_model(data_root: Path) -> None:
             if response.headers.get("Content-Encoding", "identity").lower() != "identity":
                 raise SemanticModelDownloadError("Die Modellquelle liefert ein unerwartetes Dateiformat.")
             received = 0
+            if on_progress is not None:
+                on_progress("transferring", received)
             read_chunk = getattr(response, "read1", response.read)
             while True:
                 try:
@@ -121,6 +135,12 @@ def download_semantic_model(data_root: Path) -> None:
                 if received > SEMANTIC_ARCHIVE_BYTES:
                     raise SemanticModelDownloadError("Die heruntergeladene Datei ist zu groß.")
                 archive.write(chunk)
+                if on_progress is not None:
+                    on_progress("transferring", received)
+        if received != SEMANTIC_ARCHIVE_BYTES:
+            raise SemanticModelDownloadError("Der Download des Modellpakets wurde unterbrochen.")
+        if on_progress is not None:
+            on_progress("installing", received)
         install_semantic_model(data_root, archive)
 
 
@@ -138,7 +158,11 @@ def _regular_size(path: Path) -> int:
 def _published_bundles(root: Path) -> tuple[Path, ...]:
     marker = root / "active"
     try:
-        if root.is_symlink() or root.parent.is_symlink() or _regular_size(marker) not in (_MARKER_BYTES, 2 * _MARKER_BYTES):
+        if (
+            root.is_symlink()
+            or root.parent.is_symlink()
+            or _regular_size(marker) not in (_MARKER_BYTES, 2 * _MARKER_BYTES)
+        ):
             return ()
         names = marker.read_text(encoding="ascii").splitlines()
         if len(names) in (1, 2) and all(_BUNDLE_NAME.fullmatch(name) for name in names):
@@ -315,7 +339,9 @@ def _install_bundle(root: Path, archive: BinaryIO) -> None:
         for directory in directories:
             _sync_directory(directory)
         with _BUNDLE_LOCK:
-            previous = next((candidate for candidate in _published_bundles(root) if _bundle_is_verified(candidate)), None)
+            previous = next(
+                (candidate for candidate in _published_bundles(root) if _bundle_is_verified(candidate)), None
+            )
             with tempfile.NamedTemporaryFile(mode="wb", dir=root, delete=False) as marker:
                 marker_path = Path(marker.name)
                 names = (bundle.name, previous.name) if previous is not None else (bundle.name,)
@@ -328,8 +354,12 @@ def _install_bundle(root: Path, archive: BinaryIO) -> None:
             # The last verified bundle stays usable even if a filesystem cannot
             # sync directories and restores the preceding marker after a crash.
             for candidate in root.iterdir():
-                if (candidate not in (bundle, previous) and _BUNDLE_NAME.fullmatch(candidate.name)
-                        and candidate.is_dir() and not candidate.is_symlink()):
+                if (
+                    candidate not in (bundle, previous)
+                    and _BUNDLE_NAME.fullmatch(candidate.name)
+                    and candidate.is_dir()
+                    and not candidate.is_symlink()
+                ):
                     try:
                         shutil.rmtree(candidate)
                     except OSError:
@@ -411,9 +441,8 @@ class SemanticEncoder:
         batch = np.ascontiguousarray(pixels.transpose(2, 0, 1)[None])
         return self._image.run(["image_embeds"], {"pixel_values": batch})[0][0]
 
-    def encode_text(self, texts: list[str]) -> np.ndarray:
-        if not texts:
-            return np.empty((0, 768), dtype=np.float32)
+    def prepare_text(self) -> None:
+        """Load the text tower and tokenizer, as the first text search would."""
         if self._text is None:
             with self._cold_load(self._text_lock, "semantic-text-model", _TEXT_LOAD_MIB):
                 if self._text is None:
@@ -428,6 +457,11 @@ class SemanticEncoder:
                     session = _create_session(_verified_asset(self._data_root, _TEXT))
                     self._tokenizer = tokenizer
                     self._text = session
+
+    def encode_text(self, texts: list[str]) -> np.ndarray:
+        if not texts:
+            return np.empty((0, 768), dtype=np.float32)
+        self.prepare_text()
         tokens = self._tokenizer.encode_batch([text.lower() for text in texts])
         inputs = np.asarray([token.ids for token in tokens], dtype=np.int64)
         if self._text.get_inputs()[0].shape[0] == 1:
@@ -435,8 +469,9 @@ class SemanticEncoder:
         return self._text.run(["text_embeds"], {"input_ids": inputs})[0]
 
 
-def load_semantic_encoder(data_root: Path, *,
-                          reserve_memory: Callable[[str, int], ContextManager[bool]] | None = None) -> SemanticEncoder:
+def load_semantic_encoder(
+    data_root: Path, *, reserve_memory: Callable[[str, int], ContextManager[bool]] | None = None
+) -> SemanticEncoder:
     if not semantic_model_installed(data_root):
         raise SemanticModelError("Installiere zuerst das Suchmodell.")
     return SemanticEncoder(Path(data_root), reserve_memory)

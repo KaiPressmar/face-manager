@@ -19,8 +19,9 @@ class SharedLibrariesTest(unittest.TestCase):
         stack = ExitStack()
         self.addCleanup(stack.close)
         self.root = Path(stack.enter_context(TemporaryDirectory()))
-        stack.enter_context(patch.dict(os.environ, FACE_MANAGER_SHARED_LIBRARY_PREVIEW="1",
-                                       FACE_MANAGER_SHARED_LIBRARY_WRITE_TEST="1"))
+        stack.enter_context(
+            patch.dict(os.environ, FACE_MANAGER_SHARED_LIBRARY_PREVIEW="1", FACE_MANAGER_SHARED_LIBRARY_WRITE_TEST="1")
+        )
         for module in ("shared_libraries", "shared_sync_preview"):
             stack.enter_context(patch(f"backend.services.{module}.get_data_root", return_value=self.root))
         stack.enter_context(patch.object(SharedLibraryPreview, "start"))
@@ -35,8 +36,8 @@ class SharedLibrariesTest(unittest.TestCase):
         return self.manager.configure({"folder_id": "new", "source_path": str(root), **options})
 
     def test_child_selected_after_parent_keeps_one_witness_and_removable_shortcut(self):
-        parent, = self.add(self.parent)["folders"]
-        combined, = self.add(self.child)["folders"]
+        (parent,) = self.add(self.parent)["folders"]
+        (combined,) = self.add(self.child)["folders"]
         self.assertEqual(parent["folder_id"], combined["folder_id"])
         self.assertEqual(combined["linked_paths"], [str(self.child)])
         self.assertTrue(self.manager.contains_source(str(self.child / "test.jpg")))
@@ -45,8 +46,8 @@ class SharedLibrariesTest(unittest.TestCase):
         self.assertTrue(self.manager.contains_source(str(self.child / "test.jpg")))
 
     def test_uninitialized_child_is_promoted_into_parent_and_survives_restart(self):
-        child, = self.add(self.child)["folders"]
-        parent, = self.add(self.parent)["folders"]
+        (child,) = self.add(self.child)["folders"]
+        (parent,) = self.add(self.parent)["folders"]
         self.assertEqual(parent["folder_id"], child["folder_id"])
         self.assertEqual(parent["source_path"], str(self.parent))
         self.assertEqual(parent["linked_paths"], [str(self.child)])
@@ -55,7 +56,7 @@ class SharedLibrariesTest(unittest.TestCase):
         self.assertEqual(self.manager.snapshot()["folders"][0]["linked_paths"], [str(self.child)])
 
     def test_established_child_excluded_from_parent_even_after_child_is_removed(self):
-        child, = self.add(self.child)["folders"]
+        (child,) = self.add(self.child)["folders"]
         journal = SharedLibraryPreview._journal()
         journal.bind(SharedLibraryPreview._scope(child), {"version": 1, "scope": "a" * 32, "generation": "b" * 32})
         parent = next(item for item in self.add(self.parent)["folders"] if item["source_path"] == str(self.parent))
@@ -68,7 +69,9 @@ class SharedLibrariesTest(unittest.TestCase):
         self.manager.stop()
         self.manager.start()
         self.assertFalse(self.manager.contains_source(photo))
-        self.assertEqual(self.add(self.child, sync_path=str(self.parent))["folders"][0]["linked_paths"], [str(self.child)])
+        self.assertEqual(
+            self.add(self.child, sync_path=str(self.parent))["folders"][0]["linked_paths"], [str(self.child)]
+        )
         self.assertTrue(self.manager.contains_source(photo))
 
     def test_existing_independent_child_manifest_is_not_linked_by_defaults(self):
@@ -76,14 +79,14 @@ class SharedLibrariesTest(unittest.TestCase):
         if not transport.probe_writes():
             self.skipTest("Local filesystem does not support no-replace publication")
         transport.open(create=True)
-        parent, = self.add(self.parent, write_enabled=True)["folders"]
+        (parent,) = self.add(self.parent, write_enabled=True)["folders"]
         joined = self.add(self.child, write_enabled=True)["folders"]
         self.assertEqual(len(joined), 2)
         self.assertEqual(joined[0]["linked_paths"], [])
         self.assertFalse(self.manager._profiles[parent["folder_id"]].contains_source(str(self.child / "private.jpg")))
 
     def test_duplicate_manifest_cannot_be_claimed_by_two_local_profiles(self):
-        first, = self.add(self.parent)["folders"]
+        (first,) = self.add(self.parent)["folders"]
         second = self.add(self.root / "Alternative")["folders"][1]
         manifest = {"version": 1, "scope": "d" * 32, "generation": "e" * 32}
         self.assertTrue(self.manager._profiles[first["folder_id"]]._claim_manifest(manifest))
@@ -99,20 +102,28 @@ class SharedLibrariesTest(unittest.TestCase):
         if not transport.probe_writes():
             self.skipTest("Local filesystem does not support no-replace publication")
         transport.open(create=True)
-        result = run_request({
-            "action": "probe", "sync_root": str(self.child), "allow_writes": True,
-            "initialize_share": True, "find_parent": True,
-        })
+        result = run_request(
+            {
+                "action": "probe",
+                "sync_root": str(self.child),
+                "allow_writes": True,
+                "initialize_share": True,
+                "find_parent": True,
+            }
+        )
         self.assertEqual(result, {"status": "parent_share", "parent": str(self.parent)})
         self.assertFalse((self.child / ".fm").exists())
 
     def test_conflict_route_and_retry_revision_are_bound_to_folder(self):
-        first, = self.add(self.parent)["folders"]
+        (first,) = self.add(self.parent)["folders"]
         second = self.add(self.root / "Alternative")["folders"][1]
         profiles = [self.manager._profiles[folder["folder_id"]] for folder in (first, second)]
         for profile in profiles:
-            profile._status = {"status": "online", "conflict_count": 1,
-                               "conflicts": [{"id": "same-local-id", "revision": "revision"}]}
+            profile._status = {
+                "status": "online",
+                "conflict_count": 1,
+                "conflicts": [{"id": "same-local-id", "revision": "revision"}],
+            }
         cases = self.manager.snapshot()["conflicts"]
         self.assertNotEqual(cases[0]["id"], cases[1]["id"])
         with patch.object(profiles[1], "select_conflict") as select:
@@ -122,7 +133,7 @@ class SharedLibrariesTest(unittest.TestCase):
     def test_restore_waits_for_guarded_analysis_i_o_and_revokes_new_requests(self):
         manifest = {"version": 1, "scope": "a" * 32, "generation": "b" * 32}
         with patch.dict(os.environ, FACE_MANAGER_SHARED_LIBRARY_ANALYSIS_TEST="1"):
-            state, = self.add(self.parent, write_enabled=True, share_embeddings=True)["folders"]
+            (state,) = self.add(self.parent, write_enabled=True, share_embeddings=True)["folders"]
             profile = self.manager._profiles[state["folder_id"]]
             profile._analysis_share = ImportShare(str(self.parent), str(self.parent), manifest, "a" * 32, "b" * 32)
             binding = profile.analysis_share()
@@ -165,6 +176,18 @@ class SharedLibrariesTest(unittest.TestCase):
             patch("backend.services.shared_sync_preview.apply_unambiguous") as apply,
             patch.object(profile, "_request", return_value={"status": "verified", "photo_sha256": photo_hash}),
         ):
-            profile._review(journal, "scope", "a" * 32, 1, str(self.parent), {}, {}, "b" * 32, profile._revision,
-                            decision_scope="scope", apply=True, stats={})
+            profile._review(
+                journal,
+                "scope",
+                "a" * 32,
+                1,
+                str(self.parent),
+                {},
+                {},
+                "b" * 32,
+                profile._revision,
+                decision_scope="scope",
+                apply=True,
+                stats={},
+            )
         apply.assert_not_called()

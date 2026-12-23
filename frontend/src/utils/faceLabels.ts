@@ -6,6 +6,21 @@ interface LabelledFace {
   review_status?: "active" | "unknown_person" | "not_face";
 }
 
+/** Unnamed faces beyond this many get one count chip instead of badges that would sit on top of each other. */
+export const UNNAMED_LABEL_LIMIT = 3;
+
+/**
+ * Ids of the unnamed faces that a picture shows as one "N Gesichter" chip, or null when
+ * there are few enough to label each. Named faces always keep their own badge.
+ */
+export function collapsedUnnamedFaces(
+  faces: Pick<LabelledFace, "id" | "person_name">[],
+  limit = UNNAMED_LABEL_LIMIT,
+): Set<number> | null {
+  const unnamed = faces.filter((face) => !face.person_name);
+  return unnamed.length > limit ? new Set(unnamed.map((face) => face.id)) : null;
+}
+
 /** Maps a person's full name to its short display name. */
 export type PersonLabeler = (name: string) => string;
 
@@ -16,7 +31,7 @@ export function faceLabelText(
 ): string {
   if (face.review_status === "unknown_person") return "Als unbekannt aussortiert";
   if (face.review_status === "not_face") return "Kein Gesicht";
-  return face.person_name ? labelOf?.(face.person_name) ?? face.person_name : "Nicht zugewiesen";
+  return face.person_name ? (labelOf?.(face.person_name) ?? face.person_name) : "Nicht zugewiesen";
 }
 
 /**
@@ -72,10 +87,7 @@ export function assignLabelLanes(
       } else {
         // All lanes busy: use the one that frees up earliest, so badges stay
         // spread out instead of piling back onto the first lane.
-        lane = laneEnds.reduce(
-          (best, end, index) => (end < laneEnds[best] ? index : best),
-          0,
-        );
+        lane = laneEnds.reduce((best, end, index) => (end < laneEnds[best] ? index : best), 0);
       }
     }
     // Never shrink a lane's occupancy — that would make it look free again.

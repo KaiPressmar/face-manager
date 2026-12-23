@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Body, HTTPException, Query, Request
+from fastapi import APIRouter, Body, HTTPException, Query, Request, Response
 from fastapi import Path as ApiPath
 
 from . import library
@@ -18,12 +18,14 @@ from ..services.person_directory import (
     get_person_faces,
     list_person_directory,
     list_persons,
+    person_list_revision,
+    person_review_counts,
     preview_person_names,
     rename_person,
     update_person_names,
 )
 from ..services.person_names import clean_person_name_part
-from ..services.person_suggestions import get_person_suggestion_epoch
+from ..services.library_epoch import get_library_epoch
 from ..services.storage import normalize_face_review_group
 
 _PERSON_NAME_CONFLICT_MESSAGE = (
@@ -31,6 +33,7 @@ _PERSON_NAME_CONFLICT_MESSAGE = (
     "Führe die Personen zusammen oder ergänze den vollständigen Namen."
 )
 MAX_PERSON_NAME_LENGTH = 255
+PERSONS_REVISION_HEADER = "X-Persons-Revision"
 
 
 def _person_name_parts_from_body(data: dict) -> dict:
@@ -45,7 +48,8 @@ def _person_name_parts_from_body(data: dict) -> dict:
         cleaned = clean_person_name_part(value)
         if cleaned is not None and len(cleaned) > MAX_PERSON_NAME_LENGTH:
             raise HTTPException(
-                status_code=400, detail=f"Ein Name darf höchstens {MAX_PERSON_NAME_LENGTH} Zeichen lang sein.",
+                status_code=400,
+                detail=f"Ein Name darf höchstens {MAX_PERSON_NAME_LENGTH} Zeichen lang sein.",
             )
         parts[field] = cleaned
     return parts
@@ -73,11 +77,12 @@ def _person_change_response(person_id: int, history_action: dict | None) -> dict
 
 
 def _require_person_management_library(expected_library_id: str) -> None:
-    if expected_library_id != get_person_suggestion_epoch():
+    if expected_library_id != get_library_epoch():
         raise HTTPException(
             status_code=409,
             detail="Die Bibliothek hat sich geändert. Öffne das Personenprofil erneut.",
         )
+
 
 def create_persons_router(
     *,
@@ -94,14 +99,15 @@ def create_persons_router(
     router = APIRouter()
 
     @router.get("/api/persons")
-    def api_persons():
+    def api_persons(response: Response):
         """List known people.
 
         Returns:
-            Person identifier and name dictionaries.
+            Person identifier and name dictionaries; ``X-Persons-Revision`` tells
+            when the list changed.
         """
+        response.headers[PERSONS_REVISION_HEADER] = person_list_revision()
         return list_persons()
-
 
     @router.get("/api/person-directory")
     def api_person_directory(
@@ -109,23 +115,26 @@ def create_persons_router(
         limit: Annotated[int, Query(ge=1, le=MAX_PERSON_DIRECTORY_PAGE_SIZE)] = 24,
         offset: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
         needs_review: bool = False,
+        sort: Annotated[str, Query(pattern="^(name|faces)$")] = "name",
     ):
         generation = library.get_generation()
-        result = list_person_directory(search, limit, offset, needs_review=needs_review)
+        # The page is shared through the cache, so the counts are added to a copy.
+        result = {
+            **list_person_directory(search, limit, offset, needs_review=needs_review, sort=sort),
+            "review_counts": person_review_counts(),
+        }
         library.get_generation(generation)
         return result
-
 
     @router.get("/api/person-directory/{person_id}")
     def api_person_profile(person_id: Annotated[int, ApiPath(ge=1, le=2**63 - 1)]):
         generation = library.get_generation()
-        library_id = get_person_suggestion_epoch()
+        library_id = get_library_epoch()
         profile = get_person_directory_entry(person_id)
         library.get_generation(generation)
         if profile is None:
             raise HTTPException(status_code=404, detail="Diese Person wurde nicht gefunden.")
         return {**profile, "assignment_library_id": library_id}
-
 
     @router.get("/api/person-directory/{person_id}/photos")
     def api_person_photos(
@@ -140,16 +149,21 @@ def create_persons_router(
             library.get_generation(generation)
             raise HTTPException(status_code=404, detail="Diese Person wurde nicht gefunden.")
         rows, total = list_images_page(
-            limit=limit, offset=offset, person_id=person_id,
+            limit=limit,
+            offset=offset,
+            person_id=person_id,
             **({"selection": GeoPhotoSelection(favorites_only=True)} if favorites_only else {}),
         )
         items = group_image_rows(rows, get_display_platform(request))
         library.get_generation(generation)
         return {
-            "items": items, "total": total, "offset": offset, "limit": limit,
-            "has_more": offset + len(items) < total, "available_persons": [],
+            "items": items,
+            "total": total,
+            "offset": offset,
+            "limit": limit,
+            "has_more": offset + len(items) < total,
+            "available_persons": [],
         }
-
 
     @router.get("/api/persons/{person_id}/faces")
     def api_person_faces(person_id: int):
@@ -162,7 +176,6 @@ def create_persons_router(
             Face dictionaries assigned through clusters.
         """
         return get_person_faces(person_id)
-
 
     @router.patch("/api/persons/{person_id}")
     @safe_cluster_mutation(interactive=True)
@@ -177,7 +190,10 @@ def create_persons_router(
             raise HTTPException(status_code=400, detail="Gib einen Namen ein.")
         options = _rename_person_options(data)
         try:
-            with handle_sqlite_write_contention(), shared_library_preview.local_face_history_allowed() as record_history:
+            with (
+                handle_sqlite_write_contention(),
+                shared_library_preview.local_face_history_allowed() as record_history,
+            ):
                 result = rename_person(person_id, str(name), record_history=record_history, **options)
             next_person_id, history_action = result if record_history else (result, None)
         except StalePersonRenameTargetError as exc:
@@ -190,7 +206,6 @@ def create_persons_router(
         person_suggestion_worker.wake()
         notify_clusters_changed("rename_person")
         return _person_change_response(next_person_id, history_action)
-
 
     def _update_person_names(person_id: int, data: dict):
         parts = _person_name_parts_from_body(data)
@@ -212,17 +227,25 @@ def create_persons_router(
         # New clients rename in place; a merge needs an explicit target.
         options.setdefault("expected_target_person_id", None)
         try:
-            with handle_sqlite_write_contention(), shared_library_preview.local_face_history_allowed() as record_history:
+            with (
+                handle_sqlite_write_contention(),
+                shared_library_preview.local_face_history_allowed() as record_history,
+            ):
                 next_person_id, renamed, *recorded = update_person_names(
-                    person_id, expected_name=expected_name, name_parts=parts, name=name,
-                    record_history=record_history, **options,
+                    person_id,
+                    expected_name=expected_name,
+                    name_parts=parts,
+                    name=name,
+                    record_history=record_history,
+                    **options,
                 )
         except PersonChangedError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except StalePersonRenameTargetError as exc:
             if exc.conflict is not None and options["expected_target_person_id"] is None:
                 raise HTTPException(
-                    status_code=409, detail={"message": _PERSON_NAME_CONFLICT_MESSAGE, "conflict": exc.conflict},
+                    status_code=409,
+                    detail={"message": _PERSON_NAME_CONFLICT_MESSAGE, "conflict": exc.conflict},
                 ) from exc
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:
@@ -236,7 +259,6 @@ def create_persons_router(
         else:
             notify_clusters_changed("person_names")
         return _person_change_response(next_person_id, recorded[0] if recorded else None)
-
 
     @router.post("/api/persons/name-preview")
     def api_preview_person_name(data: dict = Body(...)):
@@ -255,7 +277,6 @@ def create_persons_router(
             raise HTTPException(status_code=404, detail="Diese Person wurde nicht gefunden.") from exc
         library.get_generation(generation)
         return result
-
 
     @router.delete("/api/persons/{person_id}")
     @safe_cluster_mutation(interactive=True)

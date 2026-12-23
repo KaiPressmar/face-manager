@@ -23,6 +23,7 @@ import subprocess
 import sys
 import threading
 from contextlib import contextmanager
+from dataclasses import asdict
 from multiprocessing import shared_memory
 from pathlib import Path
 from typing import Callable
@@ -67,6 +68,10 @@ class ImageDecodeError(OSError):
 
 class DecodeWorkerCrashed(AnalysisInterrupted):
     """Decoding this photo ended two helper processes in a row."""
+
+
+class VideoDecodeInterrupted(AnalysisInterrupted, OSError):
+    """Video reads repeatedly ended their isolated helper process."""
 
 
 class IsolationUnavailable(Exception):
@@ -141,7 +146,10 @@ def _error_reply(exc: BaseException) -> dict:
         return {"error": "decode", "message": str(exc)}
     if isinstance(exc, OSError):
         return {
-            "error": "os", "message": str(exc), "errno": exc.errno, "strerror": exc.strerror,
+            "error": "os",
+            "message": str(exc),
+            "errno": exc.errno,
+            "strerror": exc.strerror,
             "filename": exc.filename if isinstance(exc.filename, str) else None,
             "winerror": getattr(exc, "winerror", None),
         }
@@ -190,14 +198,7 @@ def _attach_buffer(name: str) -> shared_memory.SharedMemory:
         resource_tracker.register = register
 
 
-def _serve(request: dict, reader, writer) -> None:
-    try:
-        pixels, geometry, visual_hash = decode_file(
-            request["path"], request.get("identity"), describe=bool(request.get("describe")),
-        )
-    except Exception as exc:
-        _send(writer, _error_reply(exc))
-        return
+def _send_pixels(reader, writer, pixels: np.ndarray, **fields) -> None:
     _send(writer, {"need": pixels.nbytes})
     block = _receive(reader)
     if block.get("abort"):
@@ -209,10 +210,66 @@ def _serve(request: dict, reader, writer) -> None:
         del target
     finally:
         buffer.close()
-    _send(writer, {
-        "shape": list(pixels.shape), "dtype": pixels.dtype.str,
-        "geometry": list(geometry) if geometry is not None else None, "visual_hash": visual_hash,
-    })
+    _send(
+        writer,
+        {
+            "shape": list(pixels.shape),
+            "dtype": pixels.dtype.str,
+            **fields,
+        },
+    )
+
+
+def _serve(request: dict, reader, writer) -> None:
+    try:
+        pixels, geometry, visual_hash = decode_file(
+            request["path"],
+            request.get("identity"),
+            describe=bool(request.get("describe")),
+        )
+    except Exception as exc:
+        _send(writer, _error_reply(exc))
+        return
+    _send_pixels(reader, writer, pixels, geometry=geometry, visual_hash=visual_hash)
+
+
+def _serve_video(request: dict, reader, writer) -> None:
+    from .photo_identity import RegisteredPhotoChanged, file_identity, open_registered_photo
+    from .video_decode import _NativeVideoReader
+
+    identity = tuple(request["identity"])
+    try:
+        source, _ = open_registered_photo(request["path"], None, identity)
+    except RegisteredPhotoChanged:
+        _send(writer, _error_reply(SourceChangedError(_CHANGED_MESSAGE)))
+        return
+    except OSError as exc:
+        _send(writer, _error_reply(exc))
+        return
+    with source:
+
+        def verify():
+            if file_identity(os.fstat(source.fileno())) != identity:
+                raise SourceChangedError(_CHANGED_MESSAGE)
+
+        try:
+            with _NativeVideoReader(source) as video:
+                verify()
+                _send(writer, {"metadata": asdict(video.metadata)})
+                while True:
+                    frame_request = _receive(reader)
+                    if frame_request.get("op") != "video_frame":
+                        return
+                    try:
+                        verify()
+                        frame = video.frame_at(frame_request["time_ms"], step=frame_request["step"])
+                        verify()
+                    except (OSError, ValueError) as exc:
+                        _send(writer, _error_reply(exc))
+                    else:
+                        _send_pixels(reader, writer, frame.pixels, time_ms=frame.timestamp_ms)
+        except (OSError, ValueError) as exc:
+            _send(writer, _error_reply(exc))
 
 
 def _binary_stream(fd: int, mode: str):
@@ -246,9 +303,13 @@ def worker_main(args: list[str]) -> int:
                 request = _receive(reader)
             except EOFError:
                 return 0
-            if request.get("op") != "decode":
+            operation = request.get("op")
+            if operation == "decode":
+                _serve(request, reader, writer)
+            elif operation == "video":
+                _serve_video(request, reader, writer)
+            else:
                 return 2
-            _serve(request, reader, writer)
     except (EOFError, BrokenPipeError):
         return 0
 
@@ -296,8 +357,13 @@ class _Worker:
         self.timed_out = False
         self.generation = generation
         self.process = subprocess.Popen(
-            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            close_fds=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), **options,
+            command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            close_fds=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            **options,
         )
         try:
             with self._deadline(start_timeout):
@@ -331,14 +397,22 @@ class _Worker:
 
     def decode(self, path: str, identity, describe: bool, timeout: float) -> dict:
         """Return the helper's reply with the pixels it wrote into a fresh block."""
+        return self.request(
+            {
+                "op": "decode",
+                "path": path,
+                "describe": describe,
+                "identity": list(identity) if identity is not None else None,
+            },
+            timeout,
+        )
+
+    def request(self, request: dict, timeout: float, *, expect_pixels: bool = True) -> dict:
         stdin, stdout = self.process.stdin, self.process.stdout
         block = None
         try:
             with self._deadline(timeout):
-                _send(stdin, {
-                    "op": "decode", "path": path, "describe": describe,
-                    "identity": list(identity) if identity is not None else None,
-                })
+                _send(stdin, request)
                 reply = _receive(stdout)
                 if "need" in reply:
                     try:
@@ -348,7 +422,7 @@ class _Worker:
                         raise IsolationUnavailable("No shared memory for decoded pixels") from None
                     _send(stdin, {"buffer": block.name})
                     reply = _receive(stdout)
-                if "error" in reply:
+                if "error" in reply or not expect_pixels:
                     return reply
                 if block is None:
                     raise ValueError("Decode helper sent pixels without a block")
@@ -379,13 +453,75 @@ class _Worker:
             self.process.wait()
 
 
+class VideoDecoderSession:
+    """Keep one open video in a dedicated helper, retrying a lost frame once."""
+
+    def __init__(self, path: str, identity):
+        self._path = path
+        self._identity = identity
+        self._worker: _Worker | None = None
+
+    def _open(self) -> dict:
+        command, options = _worker_command()
+        try:
+            self._worker = _Worker(command, options, START_TIMEOUT_SECONDS)
+        except (OSError, EOFError, ValueError, subprocess.SubprocessError) as exc:
+            raise OSError("Der Videodecoder konnte nicht gestartet werden.") from exc
+        reply = self._worker.request(
+            {"op": "video", "path": self._path, "identity": self._identity},
+            DECODE_TIMEOUT_SECONDS,
+            expect_pixels=False,
+        )
+        if "error" in reply:
+            _raise_reply(reply)
+        return reply["metadata"]
+
+    def _retry(self, operation):
+        for attempt in (1, 2):
+            try:
+                return operation()
+            except (_WorkerLost, IsolationUnavailable) as exc:
+                worker, self._worker = self._worker, None
+                reason = "did not finish in time" if worker and worker.timed_out else f"stopped ({exc})"
+                if worker is not None:
+                    worker.stop(wait_seconds=0)
+                logger.warning("Video decoding helper %s on attempt %d for %s", reason, attempt, self._path)
+        raise VideoDecodeInterrupted("Die Videoanalyse wurde wiederholt abgebrochen.")
+
+    def open(self) -> dict:
+        return self._retry(self._open)
+
+    def frame(self, time_ms: int, step: int) -> dict:
+        def read():
+            if self._worker is None:
+                self._open()
+            assert self._worker is not None
+            reply = self._worker.request(
+                {"op": "video_frame", "time_ms": time_ms, "step": step},
+                DECODE_TIMEOUT_SECONDS,
+            )
+            if "error" in reply:
+                _raise_reply(reply)
+            return reply
+
+        return self._retry(read)
+
+    def close(self) -> None:
+        worker, self._worker = self._worker, None
+        if worker is not None:
+            worker.stop()
+
+
 class DecodeWorkerPool:
     """Lazily started helpers shared by concurrent imports."""
 
     def __init__(
-        self, *, max_workers: int = 2,
+        self,
+        *,
+        max_workers: int = 2,
         command: Callable[[], tuple[list[str], dict]] = _worker_command,
-        timeout: float = DECODE_TIMEOUT_SECONDS, start_timeout: float = START_TIMEOUT_SECONDS,
+        timeout: float = DECODE_TIMEOUT_SECONDS,
+        start_timeout: float = START_TIMEOUT_SECONDS,
     ):
         self._command = command
         self._timeout = timeout

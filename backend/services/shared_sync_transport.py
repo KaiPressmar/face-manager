@@ -82,9 +82,9 @@ def _exact_keys(value, *keys):
 
 def _canonical(value) -> bytes:
     try:
-        data = json.dumps(
-            value, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":")
-        ).encode("utf-8")
+        data = json.dumps(value, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":")).encode(
+            "utf-8"
+        )
     except (ValueError, TypeError, RecursionError) as exc:
         raise InvalidTransportData("Share record cannot be encoded") from exc
     if len(data) > MAX_RECORD_BYTES:
@@ -113,8 +113,10 @@ def _digest(data: bytes) -> str:
 
 
 def _regular_file(info):
-    return stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and not (
-        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    return (
+        stat.S_ISREG(info.st_mode)
+        and info.st_nlink == 1
+        and not (getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
     )
 
 
@@ -125,13 +127,20 @@ def _windows_handle(path: Path, *, directory: bool):
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     create_file = kernel.CreateFileW
     create_file.argtypes = (
-        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
-        wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.HANDLE,
     )
     create_file.restype = wintypes.HANDLE
+
     class AttributeTagInformation(ctypes.Structure):
         _fields_ = [
-            ("attributes", wintypes.DWORD), ("reparse_tag", wintypes.DWORD),
+            ("attributes", wintypes.DWORD),
+            ("reparse_tag", wintypes.DWORD),
         ]
 
     info = kernel.GetFileInformationByHandleEx
@@ -273,9 +282,7 @@ class _Directory:
             pass
 
     def replace(self, source: str, destination: str):
-        os.replace(
-            self.target(source), self.target(destination), src_dir_fd=self.fd, dst_dir_fd=self.fd
-        )
+        os.replace(self.target(source), self.target(destination), src_dir_fd=self.fd, dst_dir_fd=self.fd)
 
 
 def _rename_no_replace(directory: _Directory, source: str, destination: str):
@@ -333,9 +340,7 @@ class ShareTransport:
         self._manifest: dict | None = None
 
     @contextmanager
-    def _directory(
-        self, parts: tuple[str, ...], *, create: bool = False, verify_manifest: bool = False
-    ):
+    def _directory(self, parts: tuple[str, ...], *, create: bool = False, verify_manifest: bool = False):
         path = Path(self._root.anchor)
         components = (*self._root.parts[1:], ".fm", *parts)
         first_managed = len(self._root.parts) - 1
@@ -420,7 +425,12 @@ class ShareTransport:
             raise ReadOnlyTransportError("Share publication is unavailable")
 
     def _publish(
-        self, parts: tuple[str, ...], name: str, data: bytes, *, immutable: bool = True,
+        self,
+        parts: tuple[str, ...],
+        name: str,
+        data: bytes,
+        *,
+        immutable: bool = True,
         verify_publication: Callable[[], bool] | None = None,
     ) -> None:
         self._ensure_writable()
@@ -531,8 +541,9 @@ class ShareTransport:
         return record["payload"]
 
     def _save_record(self, parts, name, kind, payload, *, immutable=True, verify_publication=None):
-        self._publish(parts, name, self._encode_record(kind, payload), immutable=immutable,
-                      verify_publication=verify_publication)
+        self._publish(
+            parts, name, self._encode_record(kind, payload), immutable=immutable, verify_publication=verify_publication
+        )
 
     def _load_record(self, parts, name, kind):
         raw = self._read(parts, name, immutable=kind != "work-heartbeat")
@@ -561,7 +572,8 @@ class ShareTransport:
         _counter(batch_no)
         _counter(first_sequence)
         if (
-            not isinstance(events, list) or not 1 <= len(events) <= MAX_EVENTS_PER_BATCH
+            not isinstance(events, list)
+            or not 1 <= len(events) <= MAX_EVENTS_PER_BATCH
             or not all(isinstance(event, dict) for event in events)
         ):
             raise InvalidTransportData("Invalid shared event batch")
@@ -569,9 +581,12 @@ class ShareTransport:
             raise InvalidTransportData("Shared event batch exceeds the payload limit")
         last_sequence = _counter(first_sequence + len(events) - 1)
         return {
-            "producer_id": producer_id, "batch_no": batch_no,
-            "first_sequence": first_sequence, "last_sequence": last_sequence,
-            "events": events, "previous_digest": previous_digest,
+            "producer_id": producer_id,
+            "batch_no": batch_no,
+            "first_sequence": first_sequence,
+            "last_sequence": last_sequence,
+            "events": events,
+            "previous_digest": previous_digest,
         }
 
     @staticmethod
@@ -589,9 +604,7 @@ class ShareTransport:
         if item is None:
             return None
         payload, digest = item
-        _exact_keys(
-            payload, "producer_id", "batch_no", "first_sequence", "last_sequence", "events", "previous_digest"
-        )
+        _exact_keys(payload, "producer_id", "batch_no", "first_sequence", "last_sequence", "events", "previous_digest")
         previous = payload["previous_digest"]
         if (batch_no == 1 and previous is not None) or (batch_no > 1 and previous is None):
             raise InvalidTransportData("Invalid shared event predecessor")
@@ -610,16 +623,28 @@ class ShareTransport:
             raise InvalidTransportData("The previous event batch is unavailable")
         return previous[0]["last_sequence"], previous[1]
 
-    def append_events(self, producer_id: str, batch_no: int, first_sequence: int, events: list[dict], *,
-                      verify_publication: Callable[[], bool] | None = None) -> dict:
+    def append_events(
+        self,
+        producer_id: str,
+        batch_no: int,
+        first_sequence: int,
+        events: list[dict],
+        *,
+        verify_publication: Callable[[], bool] | None = None,
+    ) -> dict:
         _check_id(producer_id)
         _counter(batch_no)
         last_sequence, previous = self._event_predecessor(producer_id, batch_no)
         payload = self._event_payload(producer_id, batch_no, first_sequence, events, previous)
         if first_sequence != last_sequence + 1:
             raise InvalidTransportData("Shared events must follow the previous sequence")
-        self._save_record(self._event_directory(producer_id, batch_no), f"{batch_no:020}.json", "event-batch", payload,
-                          verify_publication=verify_publication)
+        self._save_record(
+            self._event_directory(producer_id, batch_no),
+            f"{batch_no:020}.json",
+            "event-batch",
+            payload,
+            verify_publication=verify_publication,
+        )
         return payload
 
     def _directory_names(self, parts: tuple[str, ...]):
@@ -659,7 +684,11 @@ class ShareTransport:
         return False
 
     def audit_event_stream(
-        self, producer_id: str, *, after_batch: int = 0, limit: int = 64,
+        self,
+        producer_id: str,
+        *,
+        after_batch: int = 0,
+        limit: int = 64,
     ) -> dict:
         """Audit one chain page. Start at zero for a full prefix audit.
 
@@ -755,8 +784,11 @@ class ShareTransport:
         _check_id(session_id)
         previous = self._expired_predecessor(job_id, attempt)
         payload = {
-            "job_id": job_id, "attempt": attempt, "device_id": device_id,
-            "session_id": session_id, "previous_digest": previous,
+            "job_id": job_id,
+            "attempt": attempt,
+            "device_id": device_id,
+            "session_id": session_id,
+            "previous_digest": previous,
         }
         self._save_record(parts, "claim.json", "work-claim", payload)
         return payload
@@ -778,14 +810,17 @@ class ShareTransport:
         _exact_keys(payload, "job_id", "attempt", "claim_digest", "state", "result_digest", "result_kind")
         _, claim_digest = self._get_required_claim(job_id, attempt)
         if (
-            payload["job_id"] != job_id or _counter(payload["attempt"], max_value=MAX_ATTEMPTS) != attempt
+            payload["job_id"] != job_id
+            or _counter(payload["attempt"], max_value=MAX_ATTEMPTS) != attempt
             or payload["claim_digest"] != claim_digest
         ):
             raise InvalidTransportData("Shared decision does not match its claim")
         if payload["state"] == "completed":
             _check_id(payload["result_digest"], _HASH)
             _check_id(payload["result_kind"], _KIND)
-        elif payload["state"] != "expired" or payload["result_digest"] is not None or payload["result_kind"] is not None:
+        elif (
+            payload["state"] != "expired" or payload["result_digest"] is not None or payload["result_kind"] is not None
+        ):
             raise InvalidTransportData("Invalid shared completion state")
         return payload, digest
 
@@ -802,15 +837,25 @@ class ShareTransport:
 
     def _decide(self, job_id, attempt, claim_digest, state, result_digest=None, result_kind=None):
         payload = {
-            "job_id": job_id, "attempt": attempt, "claim_digest": claim_digest,
-            "state": state, "result_digest": result_digest, "result_kind": result_kind,
+            "job_id": job_id,
+            "attempt": attempt,
+            "claim_digest": claim_digest,
+            "state": state,
+            "result_digest": result_digest,
+            "result_kind": result_kind,
         }
         self._save_record(self._attempt_parts(job_id, attempt), "decision.json", "work-decision", payload)
         return payload
 
     def finish_attempt(
-        self, job_id: str, attempt: int, device_id: str, session_id: str,
-        result_digest: str, *, result_kind: str = "analysis",
+        self,
+        job_id: str,
+        attempt: int,
+        device_id: str,
+        session_id: str,
+        result_digest: str,
+        *,
+        result_kind: str = "analysis",
     ) -> dict:
         _check_id(device_id)
         _check_id(session_id)
@@ -845,12 +890,19 @@ class ShareTransport:
         if counter == previous:
             return
         self._save_record(
-            parts, "heartbeat.json", "work-heartbeat",
-            {"claim_digest": claim_digest, "counter": counter}, immutable=False,
+            parts,
+            "heartbeat.json",
+            "work-heartbeat",
+            {"claim_digest": claim_digest, "counter": counter},
+            immutable=False,
         )
 
     def observe_heartbeat(
-        self, job_id: str, attempt: int, previous: HeartbeatObservation | None = None, *,
+        self,
+        job_id: str,
+        attempt: int,
+        previous: HeartbeatObservation | None = None,
+        *,
         server_fresh: bool = False,
     ) -> HeartbeatObservation:
         if server_fresh is not True:
@@ -862,7 +914,13 @@ class ShareTransport:
         identity = (manifest["scope"], manifest["generation"], job_id, attempt, claim_digest)
         unchanged_since = checked_at
         if previous is not None:
-            prior_identity = (previous.scope, previous.generation, previous.job_id, previous.attempt, previous.claim_digest)
+            prior_identity = (
+                previous.scope,
+                previous.generation,
+                previous.job_id,
+                previous.attempt,
+                previous.claim_digest,
+            )
             if prior_identity != identity or counter < previous.counter or checked_at < previous.checked_at:
                 raise InvalidTransportData("Discard an incompatible or stale heartbeat observation")
             if counter == previous.counter:
@@ -870,8 +928,13 @@ class ShareTransport:
         return HeartbeatObservation(*identity, counter, unchanged_since, checked_at)
 
     def expire_attempt(
-        self, job_id: str, attempt: int, observation: HeartbeatObservation, *,
-        server_fresh: bool = False, lease_seconds: float = 60.0,
+        self,
+        job_id: str,
+        attempt: int,
+        observation: HeartbeatObservation,
+        *,
+        server_fresh: bool = False,
+        lease_seconds: float = 60.0,
     ) -> dict:
         if type(lease_seconds) not in (int, float) or not 1 <= lease_seconds <= 86400:
             raise InvalidTransportData("Invalid lease duration")

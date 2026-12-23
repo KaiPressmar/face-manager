@@ -5,19 +5,20 @@ import os
 import shutil
 import sqlite3
 import threading
-import unicodedata
-from contextlib import contextmanager
-from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 
-from ..services.library_recovery import has_pending_restore
-from ..services.person_names import person_search_text, sync_person_name_parts
+from ..services.person_names import (
+    normalize_person_name_key,
+    person_name_sort_key as person_name_sort_key,
+    sync_person_name_parts,
+)
 from ..config import DB_PATH
 from ..error_logging import configure_error_logging
 from ..services.face_geometry import face_boxes_overlap
 from ..services.photo_index_changes import initialize_photo_index_changes
 from ..services.search_keys import register_search_key_functions
+from .connection import open_library_connection, sqlite_busy_timeout as sqlite_busy_timeout
 from .import_sources import create_import_source_tables
 from .migrations import (
     SCHEMA_VERSION,
@@ -37,11 +38,9 @@ logger = logging.getLogger("face_manager.db")
 
 HASH_CHUNK_SIZE = 1024 * 1024
 _IMAGE_CONTENT_HASH_INDEX_SQL = (
-    "CREATE UNIQUE INDEX idx_image_content_hash "
-    "ON image(content_hash) WHERE content_hash IS NOT NULL"
+    "CREATE UNIQUE INDEX idx_image_content_hash ON image(content_hash) WHERE content_hash IS NOT NULL"
 )
 DATABASE_RECOVERY_LOCK = threading.Lock()
-_connection_busy_timeout = ContextVar[int | None]("connection_busy_timeout", default=None)
 FACE_REVIEW_STATUS_ACTIVE = "active"
 FACE_REVIEW_STATUS_UNKNOWN_PERSON = "unknown_person"
 FACE_REVIEW_STATUS_NOT_FACE = "not_face"
@@ -58,23 +57,9 @@ RECOVERABLE_DATABASE_ERROR_MARKERS = (
 )
 
 
-def normalize_person_name_key(name: str | None) -> str:
-    """Normalize person names consistently in Python and SQLite."""
-    """Normalize a person name for case-insensitive deduplication."""
-    return (name or "").strip().casefold()
-
-
-def person_name_sort_key(name: str | None) -> str:
-    """Group accented names with their base letters in the person directory."""
-    decomposed = unicodedata.normalize("NFD", normalize_person_name_key(name))
-    return "".join(char for char in decomposed if not unicodedata.combining(char))
-
-
 def _repair_person_name_duplicates(cur):
     """Merge duplicate people that differ only by case or surrounding whitespace."""
-    rows = cur.execute(
-        "SELECT id, name FROM person ORDER BY id"
-    ).fetchall()
+    rows = cur.execute("SELECT id, name FROM person ORDER BY id").fetchall()
     grouped = {}
     for row in rows:
         normalized_name = (row["name"] or "").strip()
@@ -162,9 +147,7 @@ def _reassign_zero_cluster_id(cur):
         LIMIT 1
         """
     ).fetchone()
-    zero_cluster = cur.execute(
-        "SELECT id, label, person_id FROM cluster WHERE id = 0"
-    ).fetchone()
+    zero_cluster = cur.execute("SELECT id, label, person_id FROM cluster WHERE id = 0").fetchone()
     if references_zero is None and zero_cluster is None:
         return
 
@@ -234,33 +217,8 @@ def _repair_cluster_integrity(cur):
     )
 
 
-@contextmanager
-def sqlite_busy_timeout(milliseconds: int):
-    """Set the wait budget for SQLite connections opened by this operation."""
-    token = _connection_busy_timeout.set(milliseconds)
-    try:
-        yield
-    finally:
-        _connection_busy_timeout.reset(token)
-
-
-def _open_connection():
-    """Open a configured SQLite connection without recovery side effects."""
-    Path(DB_PATH).parent.mkdir(parents=True, exist_ok=True)
-    budget = _connection_busy_timeout.get()
-    conn = sqlite3.connect(DB_PATH, timeout=30 if budget is None else budget / 1000)
-    try:
-        conn.row_factory = sqlite3.Row
-        conn.create_function("person_name_key", 1, normalize_person_name_key, deterministic=True)
-        conn.create_function("person_name_sort_key", 1, person_name_sort_key, deterministic=True)
-        conn.create_function("person_search_text", 4, person_search_text, deterministic=True)
-        conn.execute("PRAGMA journal_mode = WAL")
-        conn.execute(f"PRAGMA busy_timeout = {5000 if budget is None else budget}")
-        conn.execute("PRAGMA foreign_keys = ON")
-    except BaseException:
-        conn.close()
-        raise
-    return conn
+def _open_connection() -> sqlite3.Connection:
+    return open_library_connection(DB_PATH)
 
 
 def _is_recoverable_database_error(exc: sqlite3.DatabaseError) -> bool:
@@ -317,19 +275,9 @@ def recover_database(exc: sqlite3.DatabaseError, context: str) -> Path | None:
     return archived_path
 
 
-def get_conn():
-    """Open a configured SQLite connection.
-
-    Returns:
-        SQLite connection with row mapping, WAL, and foreign keys enabled.
-    """
-    try:
-        return _open_connection()
-    except sqlite3.DatabaseError as exc:
-        if not _is_recoverable_database_error(exc) or has_pending_restore(Path(DB_PATH)):
-            raise
-        recover_database(exc, "connection open")
-        return _open_connection()
+def get_conn() -> sqlite3.Connection:
+    """Open a configured connection, leaving file recovery to initialization."""
+    return _open_connection()
 
 
 def _split_image_path(image_path: str):
@@ -469,9 +417,7 @@ def _ensure_content_hash_column(cur):
     Args:
         cur: SQLite cursor executing migration statements.
     """
-    columns = {
-        row["name"] for row in cur.execute("PRAGMA table_info(image)").fetchall()
-    }
+    columns = {row["name"] for row in cur.execute("PRAGMA table_info(image)").fetchall()}
     if "content_hash" not in columns:
         cur.execute("ALTER TABLE image ADD COLUMN content_hash TEXT")
 
@@ -491,7 +437,9 @@ def _manual_pair_compatible(manual, automatic):
     if manual["person_id"] == automatic["person_id"] and manual["label"] == automatic["label"]:
         return True
     has_default_label = automatic["label"] in (
-        None, f'Cluster {automatic["cluster_id"]}', "Neue Gesichtsgruppe",
+        None,
+        f"Cluster {automatic['cluster_id']}",
+        "Neue Gesichtsgruppe",
     )
     return has_default_label and automatic["person_id"] in (None, manual["person_id"])
 
@@ -530,14 +478,16 @@ def _merge_duplicate_image_faces(cur, canonical_id, duplicate_id):
             # Different boxes may describe the same face. Only coalesce
             # manual/automatic pairs with a unique match in both directions.
             matches = [
-                candidate for other_box, candidates in canonical_by_box.items()
+                candidate
+                for other_box, candidates in canonical_by_box.items()
                 if face_boxes_overlap(box, other_box, minimum_iou=0.55)
                 for candidate in candidates
             ]
             if len(matches) == 1:
                 candidate = matches[0]
                 reverse_matches = sum(
-                    len(incoming) for alias_box, incoming in alias_by_box.items()
+                    len(incoming)
+                    for alias_box, incoming in alias_by_box.items()
                     if face_boxes_overlap(_face_box(candidate), alias_box, minimum_iou=0.55)
                 )
                 if reverse_matches != 1 or candidate["is_manual"] == face["is_manual"]:
@@ -598,9 +548,12 @@ def _merge_duplicate_image_metadata(cur, canonical_id, duplicate_id):
         latitude, longitude = duplicate["latitude"], duplicate["longitude"]
     captured_at = canonical["captured_at"] or duplicate["captured_at"]
     timing = canonical
-    if (captured_at == duplicate["captured_at"] and
-            (canonical["captured_at"] is None or canonical["capture_time_source"] in (None, "unavailable") or
-             canonical["captured_at_utc"] is None and duplicate["captured_at_utc"] is not None)):
+    if captured_at == duplicate["captured_at"] and (
+        canonical["captured_at"] is None
+        or canonical["capture_time_source"] in (None, "unavailable")
+        or canonical["captured_at_utc"] is None
+        and duplicate["captured_at_utc"] is not None
+    ):
         timing = duplicate
     scanned_at = canonical["metadata_scanned_at"]
     if scanned_at in (None, "missing") and duplicate["metadata_scanned_at"] not in (None, "missing"):
@@ -616,8 +569,16 @@ def _merge_duplicate_image_metadata(cur, canonical_id, duplicate_id):
                             capture_time_source = ?, metadata_scanned_at = ?,
                             raw_width = ?, raw_height = ?, exif_orientation = ?
            WHERE id = ?""",
-        (latitude, longitude, captured_at, timing["captured_at_utc"], timing["capture_time_source"],
-         scanned_at, *geometry, canonical_id),
+        (
+            latitude,
+            longitude,
+            captured_at,
+            timing["captured_at_utc"],
+            timing["capture_time_source"],
+            scanned_at,
+            *geometry,
+            canonical_id,
+        ),
     )
 
 
@@ -655,9 +616,7 @@ def _migrate_image_locations(conn, *, scan_sources: bool):
     cur = conn.cursor()
     _ensure_content_hash_column(cur)
     _create_image_location_table(cur)
-    location_columns = {
-        row["name"] for row in cur.execute("PRAGMA table_info(image_location)").fetchall()
-    }
+    location_columns = {row["name"] for row in cur.execute("PRAGMA table_info(image_location)").fetchall()}
     if "created_at" not in location_columns:
         cur.execute("ALTER TABLE image_location ADD COLUMN created_at TEXT")
     if "file_size" not in location_columns:
@@ -706,9 +665,7 @@ def _migrate_image_locations(conn, *, scan_sources: bool):
     # Backfilling file hashes may reveal duplicates even when the index is current.
     cur.execute("DROP INDEX IF EXISTS idx_image_content_hash")
     if scan_sources:
-        unhashed = cur.execute(
-            "SELECT id, path FROM image WHERE content_hash IS NULL"
-        ).fetchall()
+        unhashed = cur.execute("SELECT id, path FROM image WHERE content_hash IS NULL").fetchall()
         for row in unhashed:
             if not os.path.isfile(row["path"]):
                 continue
@@ -758,9 +715,7 @@ def _migrate_image_locations(conn, *, scan_sources: bool):
     cur.execute(_IMAGE_CONTENT_HASH_INDEX_SQL)
 
     if scan_sources:
-        missing_created_at = cur.execute(
-            "SELECT id, path FROM image_location WHERE created_at IS NULL"
-        ).fetchall()
+        missing_created_at = cur.execute("SELECT id, path FROM image_location WHERE created_at IS NULL").fetchall()
         for row in missing_created_at:
             cur.execute(
                 "UPDATE image_location SET created_at = ? WHERE id = ?",
@@ -798,10 +753,7 @@ def _create_face_table(cur, table_name="face"):
 
 def _ensure_face_review_columns(cur):
     """Ensure the face review lifecycle columns exist and contain valid values."""
-    columns = {
-        row["name"]
-        for row in cur.execute("PRAGMA table_info(face)").fetchall()
-    }
+    columns = {row["name"] for row in cur.execute("PRAGMA table_info(face)").fetchall()}
     if "review_status" not in columns:
         cur.execute(
             f"""
@@ -860,10 +812,7 @@ def create_import_job_table(cur):
         )
         """
     )
-    columns = {
-        row["name"]
-        for row in cur.execute("PRAGMA table_info(import_job)").fetchall()
-    }
+    columns = {row["name"] for row in cur.execute("PRAGMA table_info(import_job)").fetchall()}
     additions = {
         "stage": "TEXT",
         "stage_started_at": "TEXT",
@@ -878,9 +827,7 @@ def create_import_job_table(cur):
     }
     for column, definition in additions.items():
         if column not in columns:
-            cur.execute(
-                f"ALTER TABLE import_job ADD COLUMN {column} {definition}"
-            )
+            cur.execute(f"ALTER TABLE import_job ADD COLUMN {column} {definition}")
     cur.execute(
         """
         CREATE INDEX IF NOT EXISTS idx_import_job_queue_order
@@ -988,34 +935,52 @@ def _create_person_suggestion_generation(cur):
     triggers = (
         ("face_insert", "AFTER INSERT ON face"),
         ("face_delete", "AFTER DELETE ON face"),
-        ("face_update", """AFTER UPDATE OF image_id, cluster_id, review_status, embedding,
+        (
+            "face_update",
+            """AFTER UPDATE OF image_id, cluster_id, review_status, embedding,
                             bbox_x, bbox_y, bbox_w, bbox_h ON face
                          WHEN OLD.image_id IS NOT NEW.image_id
                            OR OLD.cluster_id IS NOT NEW.cluster_id
                            OR OLD.review_status IS NOT NEW.review_status
                            OR OLD.embedding IS NOT NEW.embedding
                            OR OLD.bbox_x IS NOT NEW.bbox_x OR OLD.bbox_y IS NOT NEW.bbox_y
-                           OR OLD.bbox_w IS NOT NEW.bbox_w OR OLD.bbox_h IS NOT NEW.bbox_h"""),
-        ("cluster_person", """AFTER UPDATE OF person_id ON cluster
-                               WHEN OLD.person_id IS NOT NEW.person_id"""),
+                           OR OLD.bbox_w IS NOT NEW.bbox_w OR OLD.bbox_h IS NOT NEW.bbox_h""",
+        ),
+        (
+            "cluster_person",
+            """AFTER UPDATE OF person_id ON cluster
+                               WHEN OLD.person_id IS NOT NEW.person_id""",
+        ),
         ("person_insert", "AFTER INSERT ON person"),
-        ("person_rename", """AFTER UPDATE OF name ON person
-                              WHEN OLD.name IS NOT NEW.name"""),
+        (
+            "person_rename",
+            """AFTER UPDATE OF name ON person
+                              WHEN OLD.name IS NOT NEW.name""",
+        ),
         ("person_delete", "AFTER DELETE ON person"),
-        ("face_comparison_quality", """AFTER UPDATE OF comparison_quality ON face
-                                        WHEN OLD.comparison_quality IS NOT NEW.comparison_quality"""),
+        (
+            "face_comparison_quality",
+            """AFTER UPDATE OF comparison_quality ON face
+                                        WHEN OLD.comparison_quality IS NOT NEW.comparison_quality""",
+        ),
         ("image_capture_evidence", IMAGE_CAPTURE_EVIDENCE_TRIGGER),
-        ("image_review_filename", """AFTER UPDATE OF filename ON image
+        (
+            "image_review_filename",
+            """AFTER UPDATE OF filename ON image
                                       WHEN OLD.filename IS NOT NEW.filename AND EXISTS (
                                           SELECT 1 FROM face f JOIN cluster c ON c.id = f.cluster_id
                                           WHERE f.image_id = NEW.id AND f.review_status = 'active'
                                             AND c.person_id IS NOT NULL
-                                      )"""),
+                                      )""",
+        ),
         ("settings_insert", f"AFTER INSERT ON app_settings WHEN NEW.key IN {settings_keys}"),
         ("settings_delete", f"AFTER DELETE ON app_settings WHEN OLD.key IN {settings_keys}"),
-        ("settings_update", f"""AFTER UPDATE OF key, value ON app_settings
+        (
+            "settings_update",
+            f"""AFTER UPDATE OF key, value ON app_settings
                                 WHEN (OLD.key IN {settings_keys} OR NEW.key IN {settings_keys})
-                                 AND (OLD.key IS NOT NEW.key OR OLD.value IS NOT NEW.value)"""),
+                                 AND (OLD.key IS NOT NEW.key OR OLD.value IS NOT NEW.value)""",
+        ),
     )
     for name, condition in triggers:
         cur.execute(
@@ -1142,9 +1107,7 @@ def _initialize_schema(conn, *, scan_sources: bool):
         if name not in image_columns:
             cur.execute(f"ALTER TABLE image ADD COLUMN {name} {column_type}")
 
-    face_exists = cur.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'face'"
-    ).fetchone()
+    face_exists = cur.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'face'").fetchone()
     if face_exists:
         _migrate_legacy_faces(conn)
     else:
@@ -1212,40 +1175,24 @@ def _initialize_schema(conn, *, scan_sources: bool):
         "ON image(latitude, longitude, captured_at) "
         "WHERE latitude IS NOT NULL AND longitude IS NOT NULL"
     )
-    cur.execute(
-        "CREATE INDEX IF NOT EXISTS idx_image_metadata_pending "
-        "ON image(id) WHERE metadata_scanned_at IS NULL"
-    )
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_image_metadata_pending ON image(id) WHERE metadata_scanned_at IS NULL")
     cur.execute(
         "CREATE INDEX IF NOT EXISTS idx_image_timing_pending "
         "ON image(id) WHERE capture_time_source IS NULL AND latitude IS NOT NULL AND longitude IS NOT NULL"
     )
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_image_capture_date ON image(captured_at) WHERE captured_at IS NOT NULL")
     cur.execute(
-        "CREATE INDEX IF NOT EXISTS idx_image_capture_date "
-        "ON image(captured_at) WHERE captured_at IS NOT NULL"
+        "CREATE INDEX IF NOT EXISTS idx_image_capture_utc_day "
+        "ON image(substr(captured_at_utc, 1, 10)) WHERE captured_at_utc IS NOT NULL"
     )
-    cur.execute("CREATE INDEX IF NOT EXISTS idx_image_capture_utc_day "
-                "ON image(substr(captured_at_utc, 1, 10)) WHERE captured_at_utc IS NOT NULL")
-    cur.execute(
-        "CREATE INDEX IF NOT EXISTS idx_image_location_image_id "
-        "ON image_location(image_id)"
-    )
-    cur.execute(
-        "CREATE INDEX IF NOT EXISTS idx_image_location_directory "
-        "ON image_location(directory)"
-    )
-    cur.execute(
-        "CREATE INDEX IF NOT EXISTS idx_image_location_image_path "
-        "ON image_location(image_id, path)"
-    )
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_image_location_image_id ON image_location(image_id)")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_image_location_directory ON image_location(directory)")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_image_location_image_path ON image_location(image_id, path)")
     cur.execute(
         "CREATE INDEX IF NOT EXISTS idx_image_location_content_hash "
         "ON image_location(content_hash) WHERE content_hash IS NOT NULL"
     )
-    cur.execute(
-        "CREATE INDEX IF NOT EXISTS idx_image_location_created_at "
-        "ON image_location(created_at)"
-    )
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_image_location_created_at ON image_location(created_at)")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_face_image_id ON face(image_id)")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_face_cluster_id ON face(cluster_id)")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_cluster_person_id ON cluster(person_id)")
@@ -1257,13 +1204,8 @@ def _initialize_schema(conn, *, scan_sources: bool):
         "CREATE INDEX IF NOT EXISTS idx_cluster_review_suggestion_status "
         "ON cluster_review_suggestion(review_status, status, confidence DESC)"
     )
-    cur.execute(
-        "CREATE INDEX IF NOT EXISTS idx_face_review_status ON face(review_status)"
-    )
-    cur.execute(
-        "CREATE INDEX IF NOT EXISTS idx_face_review_cluster "
-        "ON face(review_status, cluster_id)"
-    )
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_face_review_status ON face(review_status)")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_face_review_cluster ON face(review_status, cluster_id)")
     _repair_cluster_integrity(cur)
     _ensure_person_name_indexes(cur)
     _ensure_person_name_part_columns(cur)
@@ -1325,9 +1267,12 @@ def _initialize_versioned_schema(conn, *, scan_sources: bool):
 
 def repair_missing_search_keys(conn) -> int:
     """Fill photo search keys that a writer left NULL and return how many rows changed."""
-    if conn.execute(
-        "SELECT 1 FROM image_location WHERE search_filename_key IS NULL OR search_path_key IS NULL LIMIT 1"
-    ).fetchone() is None:
+    if (
+        conn.execute(
+            "SELECT 1 FROM image_location WHERE search_filename_key IS NULL OR search_path_key IS NULL LIMIT 1"
+        ).fetchone()
+        is None
+    ):
         return 0
     try:
         changed = backfill_search_keys(conn)

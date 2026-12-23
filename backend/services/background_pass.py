@@ -100,8 +100,11 @@ class YieldingPass:
                 self.stop_reason = "write"
                 return False
             if not strict and (self._may_progress is None or self._may_progress()):
-                if (not self._yield_to_reads or paused + 1e-9 >= self._owed_pause
-                        or self.paused_seconds >= self._max_pause):
+                if (
+                    not self._yield_to_reads
+                    or paused + 1e-9 >= self._owed_pause
+                    or self.paused_seconds >= self._max_pause
+                ):
                     return self._grant()
             started = self._clock()
             self._wait(self._check_seconds)

@@ -46,7 +46,9 @@ const UpdateAvailableModal: React.FC<Props> = ({ update, onClose, onSkip }) => {
         if (active && request === downloadRequest.current) setDownload(state);
       })
       .catch(() => undefined);
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, [canDownload, version]);
 
   useEffect(() => {
@@ -99,7 +101,9 @@ const UpdateAvailableModal: React.FC<Props> = ({ update, onClose, onSkip }) => {
       await installDownloadedUpdate(version);
     } catch (installError) {
       // Revalidation can invalidate a cached installer and make it downloadable again.
-      await fetchUpdateDownloadState().then(setDownload).catch(() => undefined);
+      await fetchUpdateDownloadState()
+        .then(setDownload)
+        .catch(() => undefined);
       setBusy(false);
       setConfirmInstall(false);
       setError(installError instanceof Error ? installError.message : "Update fehlgeschlagen.");
@@ -113,7 +117,11 @@ const UpdateAvailableModal: React.FC<Props> = ({ update, onClose, onSkip }) => {
       await skipUpdate(version);
       onSkip();
     } catch (skipError) {
-      setError(skipError instanceof Error ? skipError.message : "Version konnte nicht übersprungen werden.");
+      setError(
+        skipError instanceof Error
+          ? skipError.message
+          : "Version konnte nicht übersprungen werden.",
+      );
       setBusy(false);
     }
   };
@@ -123,58 +131,110 @@ const UpdateAvailableModal: React.FC<Props> = ({ update, onClose, onSkip }) => {
     try {
       await openUpdateRelease(version);
     } catch (openError) {
-      setError(openError instanceof Error ? openError.message : "Die GitHub-Seite ist nicht verfügbar.");
+      setError(
+        openError instanceof Error ? openError.message : "Die GitHub-Seite ist nicht verfügbar.",
+      );
     }
   };
 
   return (
-    <div className="modal-backdrop update-modal-backdrop" onMouseDown={(event) => {
-      if (event.target === event.currentTarget) onClose();
-    }}>
-      <section ref={dialogRef} tabIndex={-1} className="update-modal" role="dialog" aria-modal="true" aria-labelledby="update-title">
+    <div
+      className="modal-backdrop update-modal-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <section
+        ref={dialogRef}
+        tabIndex={-1}
+        className="update-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="update-title"
+      >
         <header className="update-modal__header">
           <div>
             <span className="update-modal__eyebrow">Neue Version verfügbar</span>
             <h2 id="update-title">Face Manager {version}</h2>
-            <p>Installiert: Version {update.current_version}{update.build_variant && ` · Ausgabe für ${update.build_variant.toUpperCase()}`}</p>
+            <p>
+              Installiert: Version {update.current_version}
+              {update.build_variant && ` · Ausgabe für ${update.build_variant.toUpperCase()}`}
+            </p>
           </div>
-          <button type="button" className="modal-close-button" onClick={onClose} aria-label="Update-Hinweis schließen">×</button>
+          <button
+            type="button"
+            className="modal-close-button"
+            onClick={onClose}
+            aria-label="Update-Hinweis schließen"
+          >
+            ×
+          </button>
         </header>
 
         <div className="update-modal__content">
           {(update.sections ?? []).map((section) => (
             <section className="whats-new-section" key={section.title}>
               <h3>{section.title}</h3>
-              <ul>{section.items.map((item) => <li key={item}>{item}</li>)}</ul>
+              <ul>
+                {section.items.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
             </section>
           ))}
 
           {download.status === "downloading" && (
             <div className="update-download" role="status">
-              <div><strong>Update wird heruntergeladen…</strong><span>{progress === null ? formatBytes(download.downloaded_bytes) : `${progress} %`}</span></div>
-              <progress value={download.downloaded_bytes ?? 0} max={download.total_bytes ?? undefined} />
+              <div>
+                <strong>Update wird heruntergeladen…</strong>
+                <span>
+                  {progress === null ? formatBytes(download.downloaded_bytes) : `${progress} %`}
+                </span>
+              </div>
+              <progress
+                value={download.downloaded_bytes ?? 0}
+                max={download.total_bytes ?? undefined}
+              />
             </div>
           )}
           {download.status === "ready" && (
             <div className="update-download update-download--ready" role="status">
               <strong>Update vollständig heruntergeladen und geprüft</strong>
-              <span>{download.installer_name} · {formatBytes(download.total_bytes)}</span>
+              <span>
+                {download.installer_name} · {formatBytes(download.total_bytes)}
+              </span>
             </div>
           )}
           {(error || (download.status === "error" && download.error)) && (
-            <div className="update-modal__error" role="alert">{error || download.error}</div>
+            <div className="update-modal__error" role="alert">
+              {error || download.error}
+            </div>
           )}
           <UbuntuUpdateOutcome result={ubuntuOutcome} />
 
           {confirmInstall && (
             <div className="update-confirm">
               <strong>Update jetzt starten?</strong>
-              <p>{isLinux
-                ? "Face Manager wird geschlossen. Folge anschließend den Anweisungen im Ubuntu-Terminal. Ubuntu kann dich nach deinem Administratorkennwort fragen."
-                : "Face Manager wird geschlossen und die Installation geöffnet. Da die Installationsdatei noch nicht digital signiert ist, kann Windows weiterhin eine Sicherheitswarnung anzeigen."}</p>
+              <p>
+                {isLinux
+                  ? "Face Manager wird geschlossen. Folge anschließend den Anweisungen im Ubuntu-Terminal. Ubuntu kann dich nach deinem Administratorkennwort fragen."
+                  : "Face Manager wird geschlossen und die Installation geöffnet. Da die Installationsdatei noch nicht digital signiert ist, kann Windows weiterhin eine Sicherheitswarnung anzeigen."}
+              </p>
               <div className="update-confirm__actions">
-                <button type="button" className="settings-text-button" onClick={() => setConfirmInstall(false)} disabled={busy}>Abbrechen</button>
-                <button type="button" className="primary-button" onClick={handleInstall} disabled={busy}>
+                <button
+                  type="button"
+                  className="settings-text-button"
+                  onClick={() => setConfirmInstall(false)}
+                  disabled={busy}
+                >
+                  Abbrechen
+                </button>
+                <button
+                  type="button"
+                  className="primary-button"
+                  onClick={handleInstall}
+                  disabled={busy}
+                >
                   {busy ? "Wird gestartet…" : "Face Manager schließen und installieren"}
                 </button>
               </div>
@@ -185,16 +245,42 @@ const UpdateAvailableModal: React.FC<Props> = ({ update, onClose, onSkip }) => {
         {!confirmInstall && (
           <footer className="update-modal__footer">
             <div className="update-modal__secondary-actions">
-              <button type="button" className="settings-text-button" onClick={handleSkip} disabled={busy || download.status === "downloading"}>Diese Version überspringen</button>
-              <button type="button" className="settings-text-button" onClick={onClose}>Später</button>
-              <button type="button" className="settings-text-button" onClick={handleOpenRelease}>GitHub öffnen</button>
+              <button
+                type="button"
+                className="settings-text-button"
+                onClick={handleSkip}
+                disabled={busy || download.status === "downloading"}
+              >
+                Diese Version überspringen
+              </button>
+              <button type="button" className="settings-text-button" onClick={onClose}>
+                Später
+              </button>
+              <button type="button" className="settings-text-button" onClick={handleOpenRelease}>
+                GitHub öffnen
+              </button>
             </div>
             {canDownload ? (
               download.status === "ready" ? (
-                <button type="button" className="primary-button" onClick={() => setConfirmInstall(true)}>Update installieren</button>
+                <button
+                  type="button"
+                  className="primary-button"
+                  onClick={() => setConfirmInstall(true)}
+                >
+                  Update installieren
+                </button>
               ) : (
-                <button type="button" className="primary-button" onClick={handleDownload} disabled={busy || isDownloading}>
-                  {isDownloading ? "Download läuft…" : download.status === "error" ? "Erneut herunterladen" : "Update herunterladen"}
+                <button
+                  type="button"
+                  className="primary-button"
+                  onClick={handleDownload}
+                  disabled={busy || isDownloading}
+                >
+                  {isDownloading
+                    ? "Download läuft…"
+                    : download.status === "error"
+                      ? "Erneut herunterladen"
+                      : "Update herunterladen"}
                 </button>
               )
             ) : (

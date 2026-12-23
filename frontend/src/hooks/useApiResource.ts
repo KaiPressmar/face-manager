@@ -23,9 +23,19 @@ export interface UseApiResourceOptions {
 export function useApiResource<T>(
   key: string,
   loader: (signal: AbortSignal) => Promise<T>,
-  { topics, shouldReload, debounceMs = 100, active = true, fallbackError }: UseApiResourceOptions = {},
+  {
+    topics,
+    shouldReload,
+    debounceMs = 100,
+    active = true,
+    fallbackError,
+  }: UseApiResourceOptions = {},
 ) {
-  const [state, setState] = useState<ApiResourceState<T>>({ data: undefined, error: "", loading: true });
+  const [state, setState] = useState<ApiResourceState<T>>({
+    data: undefined,
+    error: "",
+    loading: true,
+  });
   const latest = useRef({ loader, shouldReload });
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -41,13 +51,20 @@ export function useApiResource<T>(
       topics: topicKey ? (topicKey.split(",") as EventTopic[]) : [],
       subscribe: subscribeToTopic,
       shouldReload: (topic, payload) => latest.current.shouldReload?.(topic, payload) ?? true,
-      debounceMs, fallbackError, onChange: setState,
+      debounceMs,
+      fallbackError,
+      onChange: setState,
     });
     reloadRef.current = resource.reload;
     // A reactivated view keeps showing its last data; a new key starts empty.
-    resource.start(startedKey.current === key ? stateRef.current : { data: undefined, error: "", loading: true });
+    resource.start(
+      startedKey.current === key ? stateRef.current : { data: undefined, error: "", loading: true },
+    );
     startedKey.current = key;
-    return () => { reloadRef.current = () => undefined; resource.stop(); };
+    return () => {
+      reloadRef.current = () => undefined;
+      resource.stop();
+    };
   }, [key, active, topicKey, debounceMs, fallbackError]);
 
   const reload = useCallback(() => reloadRef.current(), []);

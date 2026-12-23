@@ -51,9 +51,13 @@ _PENDING_GROUPS_SQL = f"""
 
 
 def _table_exists(cur, name: str) -> bool:
-    return cur.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,),
-    ).fetchone() is not None
+    return (
+        cur.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+            (name,),
+        ).fetchone()
+        is not None
+    )
 
 
 def placement_available(cur) -> bool:
@@ -82,6 +86,37 @@ def queue_inbox_placement(cur, excluded_by_face: Mapping[int, int | None]) -> No
     )
 
 
+def queue_import_placement(cur, face_ids: Iterable[int]) -> None:
+    """Queue freshly imported faces of a temporary import group (#294)."""
+    queue_inbox_placement(cur, dict.fromkeys((int(face_id) for face_id in face_ids)))
+
+
+def cluster_is_pending(cur, cluster_id: int) -> bool:
+    """Tell whether a group is an unnamed, unlabelled group whose faces all wait for placement.
+
+    A group without any face counts as pending: it is a fresh import group.
+    """
+    row = cur.execute("SELECT person_id, label FROM cluster WHERE id = ?", (int(cluster_id),)).fetchone()
+    if row is None or row[0] is not None or row[1] is not None:
+        return False
+    if not placement_available(cur):
+        return cur.execute("SELECT 1 FROM face WHERE cluster_id = ? LIMIT 1", (int(cluster_id),)).fetchone() is None
+    return (
+        cur.execute(
+            f"""
+        SELECT NOT EXISTS (
+            SELECT 1 FROM face f
+            WHERE f.cluster_id = ?
+              AND NOT (f.review_status = '{FACE_REVIEW_STATUS_ACTIVE}'
+                       AND EXISTS (SELECT 1 FROM {PLACEMENT_TABLE} p WHERE p.face_id = f.id))
+        )
+    """,
+            (int(cluster_id),),
+        ).fetchone()[0]
+        == 1
+    )
+
+
 def clear_inbox_placement(cur, face_ids: Iterable[int]) -> None:
     """Forget queued placements after a person decided about the faces."""
     selected = [int(face_id) for face_id in face_ids]
@@ -103,9 +138,11 @@ def count_pending_inbox_placements(conn) -> int:
     """Count faces in groups that still wait for placement."""
     if not placement_available(conn):
         return 0
-    return int(conn.execute(f"""
+    return int(
+        conn.execute(f"""
         SELECT COUNT(*) FROM face WHERE cluster_id IN ({_PENDING_GROUPS_SQL})
-    """).fetchone()[0])
+    """).fetchone()[0]
+    )
 
 
 def annotate_placement_pending(conn, summaries: list[dict]) -> list[dict]:
@@ -209,8 +246,7 @@ def read_placement_inputs(cur) -> PlacementInputs | None:
         cluster_id = row["cluster_id"]
         if cluster_id in pending:
             queued_by_cluster[cluster_id].append((row["face_id"], row["excluded_cluster_id"], row["queued_at"]))
-        elif (cluster_id is not None and row["person_id"] is None
-              and row["review_status"] == FACE_REVIEW_STATUS_ACTIVE):
+        elif cluster_id is not None and row["person_id"] is None and row["review_status"] == FACE_REVIEW_STATUS_ACTIVE:
             settled.append((int(row["face_id"]), int(cluster_id)))
     units = [PlacementUnit(cluster_id, tuple(queued)) for cluster_id, queued in sorted(queued_by_cluster.items())]
     inputs = PlacementInputs(units, settled)
@@ -224,19 +260,30 @@ def read_placement_inputs(cur) -> PlacementInputs | None:
     inputs.labels = dict(cur.execute("SELECT id, label FROM cluster WHERE person_id IS NULL").fetchall())
     selected = json.dumps(unit_face_ids)
     if _table_exists(cur, "face_pair_separation"):
-        inputs.separations = [tuple(row) for row in cur.execute("""
+        inputs.separations = [
+            tuple(row)
+            for row in cur.execute(
+                """
             SELECT first_face_id, second_face_id FROM face_pair_separation
             WHERE first_face_id IN (SELECT value FROM json_each(?)) OR second_face_id IN (SELECT value FROM json_each(?))
-        """, (selected, selected)).fetchall()]
+        """,
+                (selected, selected),
+            ).fetchall()
+        ]
     if _table_exists(cur, "face_person_rejection"):
-        for face_id, person_id in cur.execute("""
+        for face_id, person_id in cur.execute(
+            """
             SELECT face_id, person_id FROM face_person_rejection WHERE face_id IN (SELECT value FROM json_each(?))
-        """, (selected,)).fetchall():
+        """,
+            (selected,),
+        ).fetchall():
             inputs.rejections.setdefault(int(face_id), set()).add(int(person_id))
     if inputs.rejections and _table_exists(cur, "cluster_person_suggestion"):
-        inputs.suggestions = dict(cur.execute(
-            "SELECT cluster_id, person_id FROM cluster_person_suggestion WHERE status = 'pending'"
-        ).fetchall())
+        inputs.suggestions = dict(
+            cur.execute(
+                "SELECT cluster_id, person_id FROM cluster_person_suggestion WHERE status = 'pending'"
+            ).fetchall()
+        )
     inputs.profile = get_clustering_profile(cur)
     return inputs
 
@@ -261,13 +308,19 @@ def plan_inbox_placement(inputs: PlacementInputs, check_cancelled=lambda: None) 
     unit_rows, unit_matrix = _unit_vectors(inputs.unit_rows)
     unit_context = _clustering_capture_context(unit_rows)
     unit_position = {int(row["id"]): index for index, row in enumerate(unit_rows)}
-    unit_keys = [_photo_keys(photo, capture, box) for photo, capture, box in zip(
-        unit_context["photo_ids"], _capture_keys(unit_context["capture_ids"], unit_context["photo_ids"]),
-        unit_context["boxes"])]
+    unit_keys = [
+        _photo_keys(photo, capture, box)
+        for photo, capture, box in zip(
+            unit_context["photo_ids"],
+            _capture_keys(unit_context["capture_ids"], unit_context["photo_ids"]),
+            unit_context["boxes"],
+        )
+    ]
 
     candidate_rows, candidates = _unit_vectors(inputs.candidate_rows)
-    candidate_clusters = np.fromiter((row["cluster_id"] for row in candidate_rows), dtype=np.int64,
-                                     count=len(candidate_rows))
+    candidate_clusters = np.fromiter(
+        (row["cluster_id"] for row in candidate_rows), dtype=np.int64, count=len(candidate_rows)
+    )
     candidate_ids = np.fromiter((row["id"] for row in candidate_rows), dtype=np.int64, count=len(candidate_rows))
     members_by_cluster: dict[int, np.ndarray] = {}
     if len(candidate_rows):
@@ -287,8 +340,11 @@ def plan_inbox_placement(inputs: PlacementInputs, check_cancelled=lambda: None) 
         rows = [candidate_rows[row] for row in members_by_cluster[cluster_id]]
         context = _clustering_capture_context(rows)
         captures = _capture_keys(context["capture_ids"], context["photo_ids"])
-        return [(key, box) for photo, capture, box in zip(context["photo_ids"], captures, context["boxes"])
-                for key in _photo_keys(photo, capture, box)]
+        return [
+            (key, box)
+            for photo, capture, box in zip(context["photo_ids"], captures, context["boxes"])
+            for key in _photo_keys(photo, capture, box)
+        ]
 
     totals: dict[int, tuple[int, int]] = {}
 
@@ -322,11 +378,17 @@ def plan_inbox_placement(inputs: PlacementInputs, check_cancelled=lambda: None) 
             if centroid_distance > threshold or float(np.max(1.0 - vectors @ group_centroid)) > outlier:
                 continue
             supporting = [int(row) for row in members[nearest[members] <= threshold]]
-            if len(members) >= 3 and len(_independent_rows(supporting, _row_captures(candidate_rows, supporting), 2)) < 2:
+            if (
+                len(members) >= 3
+                and len(_independent_rows(supporting, _row_captures(candidate_rows, supporting), 2)) < 2
+            ):
                 continue
             known = group_keys(cluster_id) + added_keys[cluster_id]
-            if any(key == other_key and _distinct_boxes(box, other_box)
-                   for key, box in own_keys for other_key, other_box in known):
+            if any(
+                key == other_key and _distinct_boxes(box, other_box)
+                for key, box in own_keys
+                for other_key, other_box in known
+            ):
                 continue
             score = (float(nearest[members].min()) + centroid_distance) / 2.0
             scored.append((score, cluster_id, group_centroid))
@@ -334,17 +396,24 @@ def plan_inbox_placement(inputs: PlacementInputs, check_cancelled=lambda: None) 
             plan.units.append(unit)
             return
         scored.sort(key=lambda item: (item[0], item[1]))
-        if len(scored) > 1 and scored[1][0] - scored[0][0] < required_margin \
-                and float(1.0 - scored[0][2] @ scored[1][2]) > tie_threshold:
+        if (
+            len(scored) > 1
+            and scored[1][0] - scored[0][0] < required_margin
+            and float(1.0 - scored[0][2] @ scored[1][2]) > tie_threshold
+        ):
             plan.units.append(unit)  # Two different appearances fit equally well.
             return
         target = scored[0][1]
         added_keys[target].extend(own_keys)
         added_faces[target].update(unit.face_ids)
-        plan.units.append(PlacementUnit(
-            unit.source_cluster_id, unit.queued, target,
-            _target_state(inputs.labels.get(target), *member_totals().get(target, (0, 0))),
-        ))
+        plan.units.append(
+            PlacementUnit(
+                unit.source_cluster_id,
+                unit.queued,
+                target,
+                _target_state(inputs.labels.get(target), *member_totals().get(target, (0, 0))),
+            )
+        )
 
     placeable = []
     for unit in inputs.units:
@@ -354,9 +423,10 @@ def plan_inbox_placement(inputs: PlacementInputs, check_cancelled=lambda: None) 
         else:
             plan.units.append(unit)  # A face without a usable vector stays in its own group.
     for chunk_start in range(0, len(placeable), _UNIT_CHUNK):
-        chunk = placeable[chunk_start:chunk_start + _UNIT_CHUNK]
-        nearest_by_unit = _nearest_distances(unit_matrix, [positions for _, positions in chunk], candidates,
-                                             check_cancelled)
+        chunk = placeable[chunk_start : chunk_start + _UNIT_CHUNK]
+        nearest_by_unit = _nearest_distances(
+            unit_matrix, [positions for _, positions in chunk], candidates, check_cancelled
+        )
         for (unit, positions), nearest in zip(chunk, nearest_by_unit):
             place_unit(unit, positions, nearest)
     return plan
@@ -385,8 +455,8 @@ def _nearest_distances(unit_matrix, unit_positions, candidates, check_cancelled)
     nearest = np.empty((len(unit_positions), len(candidates)), dtype=np.float32)
     for start in range(0, len(candidates), _DISTANCE_BLOCK):
         check_cancelled()
-        similarities = vectors @ candidates[start:start + _DISTANCE_BLOCK].T
-        nearest[:, start:start + similarities.shape[1]] = 1.0 - np.maximum.reduceat(similarities, starts, axis=0)
+        similarities = vectors @ candidates[start : start + _DISTANCE_BLOCK].T
+        nearest[:, start : start + similarities.shape[1]] = 1.0 - np.maximum.reduceat(similarities, starts, axis=0)
     return nearest
 
 
@@ -410,29 +480,37 @@ def apply_inbox_placement(cur, plan: PlacementPlan) -> tuple[int, int]:
     resolved = conflicts = 0
     emptied = set()
     for face_id, cluster_id in plan.settled:
-        if cur.execute(f"""
+        if cur.execute(
+            f"""
             SELECT 1 FROM face f JOIN cluster c ON c.id = f.cluster_id
             WHERE f.id = ? AND f.cluster_id = ? AND c.person_id IS NULL AND f.review_status = ?
               AND f.cluster_id NOT IN ({_PENDING_GROUPS_SQL})
-        """, (face_id, cluster_id, FACE_REVIEW_STATUS_ACTIVE)).fetchone():
+        """,
+            (face_id, cluster_id, FACE_REVIEW_STATUS_ACTIVE),
+        ).fetchone():
             cur.execute(f"DELETE FROM {PLACEMENT_TABLE} WHERE face_id = ?", (face_id,))
     for unit in plan.units:
         selected = json.dumps(unit.face_ids)
-        current = cur.execute(f"""
+        current = cur.execute(
+            f"""
             SELECT f.id, f.cluster_id, f.review_status, p.excluded_cluster_id, p.queued_at
             FROM face f JOIN {PLACEMENT_TABLE} p ON p.face_id = f.id
             WHERE f.id IN (SELECT value FROM json_each(?)) ORDER BY f.id
-        """, (selected,)).fetchall()
+        """,
+            (selected,),
+        ).fetchall()
         source = cur.execute(
             "SELECT person_id, label, (SELECT COUNT(*) FROM face WHERE cluster_id = cluster.id) FROM cluster WHERE id = ?",
             (unit.source_cluster_id,),
         ).fetchone()
         unchanged = (
-            [tuple(row) for row in current] == [
+            [tuple(row) for row in current]
+            == [
                 (face_id, unit.source_cluster_id, FACE_REVIEW_STATUS_ACTIVE, excluded, queued_at)
                 for face_id, excluded, queued_at in sorted(unit.queued)
             ]
-            and source is not None and tuple(source) == (None, None, len(unit.queued))
+            and source is not None
+            and tuple(source) == (None, None, len(unit.queued))
         )
         if unchanged and unit.target_cluster_id is not None:
             unchanged = _target_unchanged(cur, unit, selected)
@@ -456,17 +534,26 @@ def _target_unchanged(cur, unit: PlacementUnit, selected: str) -> bool:
     target = cur.execute("SELECT person_id, label FROM cluster WHERE id = ?", (unit.target_cluster_id,)).fetchone()
     if target is None or target[0] is not None:
         return False
-    members = cur.execute(f"""
+    members = cur.execute(
+        f"""
         SELECT COUNT(*), COALESCE(SUM(f.id), 0) FROM face f
         WHERE f.cluster_id = ? AND f.review_status = ? AND {comparable_embedding_condition()}
-    """, (unit.target_cluster_id, FACE_REVIEW_STATUS_ACTIVE)).fetchone()
+    """,
+        (unit.target_cluster_id, FACE_REVIEW_STATUS_ACTIVE),
+    ).fetchone()
     if (target[1], int(members[0]), int(members[1])) != unit.target_state:
         return False
-    if _table_exists(cur, "face_pair_separation") and cur.execute("""
+    if (
+        _table_exists(cur, "face_pair_separation")
+        and cur.execute(
+            """
         SELECT 1 FROM face_pair_separation s JOIN face f ON f.id IN (s.first_face_id, s.second_face_id)
         WHERE f.cluster_id = ?
           AND (s.first_face_id IN (SELECT value FROM json_each(?)) OR s.second_face_id IN (SELECT value FROM json_each(?)))
         LIMIT 1
-    """, (unit.target_cluster_id, selected, selected)).fetchone():
+    """,
+            (unit.target_cluster_id, selected, selected),
+        ).fetchone()
+    ):
         return False
     return True

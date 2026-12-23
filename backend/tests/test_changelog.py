@@ -76,9 +76,7 @@ class ChangelogTest(unittest.TestCase):
         self.assertEqual(find_release(reparsed, "Unreleased")["sections"], [])
 
     def test_release_notes_are_high_level_markdown(self):
-        finalized = finalize_unreleased(
-            parse_changelog(SAMPLE_CHANGELOG), "1.2.0", "2026-07-20"
-        )
+        finalized = finalize_unreleased(parse_changelog(SAMPLE_CHANGELOG), "1.2.0", "2026-07-20")
         release = find_release(finalized, "1.2.0")
 
         self.assertEqual(
@@ -131,16 +129,19 @@ class ChangelogTest(unittest.TestCase):
                 connection.commit()
             finally:
                 connection.close()
-            with patch.object(app_module, "APP_VERSION", version), patch.object(
-                app_module, "get_changelog_path", return_value=path
-            ), patch.object(
-                app_module,
-                "get_last_seen_changelog_version",
-                return_value=last_seen,
-            ), patch.object(
-                app_module,
-                "get_conn",
-                side_effect=lambda: sqlite3.connect(database),
+            with (
+                patch.object(app_module, "APP_VERSION", version),
+                patch.object(app_module, "get_changelog_path", return_value=path),
+                patch.object(
+                    app_module,
+                    "get_last_seen_changelog_version",
+                    return_value=last_seen,
+                ),
+                patch.object(
+                    app_module,
+                    "get_conn",
+                    side_effect=lambda: sqlite3.connect(database),
+                ),
             ):
                 return app_module.api_current_changelog()
 
@@ -171,7 +172,10 @@ class ChangelogTest(unittest.TestCase):
 
     def test_current_changelog_retains_upgrade_notice_for_older_nonempty_library(self):
         response = self._current_changelog(
-            MULTI_VERSION_CHANGELOG, "1.2.0", None, has_photos=True,
+            MULTI_VERSION_CHANGELOG,
+            "1.2.0",
+            None,
+            has_photos=True,
         )
         self.assertFalse(response["seen"])
         self.assertFalse(response["fresh_install"])
@@ -189,9 +193,10 @@ class ChangelogTest(unittest.TestCase):
         )
 
     def test_acknowledging_current_changelog_persists_running_version(self):
-        with patch.object(app_module, "APP_VERSION", "1.2.0"), patch.object(
-            app_module, "set_last_seen_changelog_version", return_value="1.2.0"
-        ) as persist:
+        with (
+            patch.object(app_module, "APP_VERSION", "1.2.0"),
+            patch.object(app_module, "set_last_seen_changelog_version", return_value="1.2.0") as persist,
+        ):
             response = app_module.api_acknowledge_current_changelog()
 
         persist.assert_called_once_with("1.2.0")

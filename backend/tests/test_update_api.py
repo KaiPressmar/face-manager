@@ -13,7 +13,11 @@ class UpdateApiTest(unittest.TestCase):
     @patch("backend.app.get_build_variant", return_value="linux")
     @patch("backend.app.update_manager.download_state", return_value={"status": "idle"})
     def test_download_status_includes_previous_ubuntu_installation(
-        self, _download, _variant, _root, read_result,
+        self,
+        _download,
+        _variant,
+        _root,
+        read_result,
     ):
         outcome = {"version": "1.2.0", "status": "apt_failed", "exit_code": 100}
         read_result.return_value = outcome
@@ -35,9 +39,7 @@ class UpdateApiTest(unittest.TestCase):
     @patch("backend.app.get_build_variant", return_value="gpu")
     @patch("backend.app.get_automatic_update_checks", return_value=True)
     @patch("backend.app.update_manager.check")
-    def test_check_marks_skipped_release_and_build_variant(
-        self, check, _enabled, _variant, _skipped, _can_install
-    ):
+    def test_check_marks_skipped_release_and_build_variant(self, check, _enabled, _variant, _skipped, _can_install):
         check.return_value = {
             "current_version": "1.1.0",
             "latest_version": "1.2.0",
@@ -71,9 +73,7 @@ class UpdateApiTest(unittest.TestCase):
     @patch("backend.app.schedule_process_exit")
     @patch("backend.app.update_manager.launch_downloaded_installer")
     @patch("backend.app._describe_background_activity", return_value=None)
-    def test_verified_installer_launch_schedules_app_exit(
-        self, _activity, launch, schedule_exit
-    ):
+    def test_verified_installer_launch_schedules_app_exit(self, _activity, launch, schedule_exit):
         self.addCleanup(app.photo_work.release_installer)
         result = app.api_install_update({"version": "1.2.0"})
 

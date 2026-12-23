@@ -15,9 +15,7 @@ class ClusterConsolidationTest(unittest.TestCase):
         return np.array([np.cos(angle), np.sin(angle)], dtype=np.float32)
 
     def test_singleton_joins_larger_cluster_with_neighbor_consensus(self):
-        embeddings = np.vstack(
-            [self._vector(0), self._vector(5), self._vector(10), self._vector(18)]
-        )
+        embeddings = np.vstack([self._vector(0), self._vector(5), self._vector(10), self._vector(18)])
 
         result = consolidate_small_clusters(
             embeddings,
@@ -68,9 +66,7 @@ class ClusterConsolidationTest(unittest.TestCase):
         self.assertEqual(result[-1], 3)
 
     def test_immovable_existing_cluster_is_not_changed(self):
-        embeddings = np.vstack(
-            [self._vector(0), self._vector(5), self._vector(10), self._vector(18)]
-        )
+        embeddings = np.vstack([self._vector(0), self._vector(5), self._vector(10), self._vector(18)])
 
         result = consolidate_small_clusters(
             embeddings,
@@ -96,7 +92,10 @@ class ClusterConsolidationTest(unittest.TestCase):
 
         with patch("backend.models.clustering.hnswlib.Index", return_value=index):
             result = consolidate_small_clusters(
-                embeddings, labels, 0.02, movable_mask=np.array([True, True, True, True, False]),
+                embeddings,
+                labels,
+                0.02,
+                movable_mask=np.array([True, True, True, True, False]),
             )
 
         self.assertEqual(result.tolist(), [1, 1, 1, 1, 3])

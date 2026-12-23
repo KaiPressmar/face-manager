@@ -35,7 +35,7 @@
 .import-sources-modal .folder-picker-modal__header h2 {
   margin-block-start: 0;
   font-size: clamp(1.2rem, 4vw, 1.5rem);
-  letter-spacing: -.025em;
+  letter-spacing: -0.025em;
 }
 
 .import-sources-modal .folder-picker-modal__header p,
@@ -76,14 +76,14 @@
   min-width: 0;
   min-block-size: 40px;
   border: 1px solid var(--theme-control-border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   color: var(--theme-text);
   font-size: var(--font-control);
 }
 
 .import-sources-modal :is(.primary-button, .secondary-button, .modal-close-button) {
   min-block-size: 40px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   font-size: var(--font-control);
 }
 
@@ -269,15 +269,16 @@
   font-weight: 650;
 }
 
-.managed-sources h3,
+.managed-sources h2,
 .managed-sources__path {
   overflow-wrap: anywhere;
 }
 
-.managed-sources h3 {
+.managed-sources h2 {
+  margin: 0;
   color: var(--theme-text);
   font-size: var(--font-section);
-  letter-spacing: -.02em;
+  letter-spacing: -0.02em;
 }
 
 .managed-sources__identity {
@@ -306,7 +307,11 @@
   font-weight: 650;
 }
 
-.managed-sources__status:is([data-status="queued"], [data-status="running"], [data-status="preview_ready"]) {
+.managed-sources__status:is(
+  [data-status="queued"],
+  [data-status="running"],
+  [data-status="preview_ready"]
+) {
   color: var(--theme-selected-text);
 }
 
@@ -357,7 +362,7 @@
 
 .managed-sources label:has([aria-disabled="true"]),
 .managed-sources button[aria-disabled="true"] {
-  opacity: .65;
+  opacity: 0.65;
   cursor: default;
 }
 
@@ -453,9 +458,94 @@
   gap: 8px 16px;
 }
 
+.managed-sources-workspace__content {
+  display: grid;
+  gap: var(--toolbar-gap, 8px);
+  max-inline-size: 64rem;
+  margin-inline: auto;
+  padding: clamp(12px, 2vw, 24px);
+}
+
+.managed-sources-workspace .managed-sources-workspace__link {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+.managed-sources-workspace__content > p,
+.managed-sources-workspace__content li p {
+  margin-block: 0;
+}
+
+.source-folders__branches,
+.source-folders__form {
+  display: grid;
+  gap: 6px;
+}
+
+.source-folders__branches {
+  margin: 0;
+  padding-inline-start: 0.75rem;
+  list-style: none;
+}
+
+.source-folders__branches .source-folders__branches {
+  margin-block-start: 4px;
+  margin-inline-start: min(2vw, 0.5rem);
+  padding-inline-start: 0;
+  border-inline-start: 1px solid var(--theme-border);
+}
+
+.source-folders__row {
+  display: flex;
+  gap: 4px;
+}
+
+.source-folders__row button {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.source-folders__row button[aria-pressed="true"] {
+  border-color: var(--theme-action);
+  background: var(--theme-selected);
+  color: var(--theme-selected-text);
+}
+
+.source-folders__row .source-folders__disclosure {
+  flex: 0 0 44px;
+  padding-inline: 0;
+}
+
+.source-folders__form {
+  padding-top: 8px;
+  min-inline-size: 0;
+}
+
+.source-folders__form input {
+  min-inline-size: 0;
+  min-block-size: 40px;
+  padding: 6px 8px;
+  border: 1px solid var(--theme-control-border);
+  border-radius: var(--radius-control);
+  background: var(--theme-overlay);
+  color: var(--theme-text);
+}
+
 @media (pointer: coarse), (max-width: 700px) {
-  .import-sources-modal :is(.primary-button, .secondary-button, .modal-close-button, .folder-picker-modal__dev-input input),
-  .managed-sources :is(.managed-sources__settings label, .managed-sources__conflict label, .managed-sources__editor > summary) {
+  .import-sources-modal
+    :is(
+      .primary-button,
+      .secondary-button,
+      .modal-close-button,
+      .folder-picker-modal__dev-input input
+    ),
+  .managed-sources
+    :is(
+      .managed-sources__settings label,
+      .managed-sources__conflict label,
+      .managed-sources__editor > summary
+    ) {
     min-block-size: 44px;
   }
 

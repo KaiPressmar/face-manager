@@ -275,10 +275,7 @@ def _reveal_with_windows_shell(path: str) -> None:
     initialized = co_initialize(None, 2)  # COINIT_APARTMENTTHREADED
     should_uninitialize = initialized in (0, 1)
     if initialized < 0 and initialized != rpc_changed_mode:
-        raise OSError(
-            "Could not initialize the Windows Shell "
-            f"(0x{initialized & 0xFFFFFFFF:08X})"
-        )
+        raise OSError(f"Could not initialize the Windows Shell (0x{initialized & 0xFFFFFFFF:08X})")
 
     item_id = ctypes.c_void_p()
     try:
@@ -291,16 +288,10 @@ def _reveal_with_windows_shell(path: str) -> None:
             ctypes.byref(attributes),
         )
         if result < 0:
-            raise OSError(
-                "Windows could not resolve the image path "
-                f"(0x{result & 0xFFFFFFFF:08X})"
-            )
+            raise OSError(f"Windows could not resolve the image path (0x{result & 0xFFFFFFFF:08X})")
         result = open_and_select(item_id, 0, None, 0)
         if result < 0:
-            raise OSError(
-                "Windows Explorer could not select the image "
-                f"(0x{result & 0xFFFFFFFF:08X})"
-            )
+            raise OSError(f"Windows Explorer could not select the image (0x{result & 0xFFFFFFFF:08X})")
     finally:
         if item_id.value:
             free_item_id(item_id)

@@ -19,6 +19,7 @@ from ..services.image_thumbnails import (
     write_image_thumbnail,
 )
 from ..services.manual_face_preview import render_face_preview
+from ..services.motion_media import encode_video_poster
 from ..services.preview_cache import FACE_PREVIEW_MAX_SOURCE_BYTES, bounded_upright_face_preview
 from ..services.preview_cache_budget import read_preview_bytes
 from ..services.storage import get_image_preview_source, list_image_locations, open_available_image_file
@@ -90,9 +91,12 @@ def _photos(conn, rows) -> list[dict]:
             ORDER BY p.name COLLATE NOCASE, p.id""",
         [*result, FACE_REVIEW_STATUS_ACTIVE],
     ):
-        result[person["image_id"]]["people"].append({
-            "id": person["id"], "name": labels.get(person["id"], person["name"]),
-        })
+        result[person["image_id"]]["people"].append(
+            {
+                "id": person["id"],
+                "name": labels.get(person["id"], person["name"]),
+            }
+        )
     return list(result.values())
 
 
@@ -102,10 +106,14 @@ def _representative_photos(items: list[dict]) -> list[dict]:
     if face_ids:
         placeholders = ",".join("?" for _ in face_ids)
         with closing(get_conn()) as conn:
-            representatives = dict(conn.execute(f"SELECT id, image_id FROM face WHERE id IN ({placeholders})", face_ids))
+            representatives = dict(
+                conn.execute(f"SELECT id, image_id FROM face WHERE id IN ({placeholders})", face_ids)
+            )
     return [
         {
-            "id": item["id"], "name": item["label"], "photo_count": item["photo_count"],
+            "id": item["id"],
+            "name": item["label"],
+            "photo_count": item["photo_count"],
             "photo_id": representatives.get(item["representative_face_id"]),
         }
         for item in items
@@ -146,10 +154,25 @@ def _photo_preview(photo_id: int, size: str, generation: int) -> bytes:
             if 0 < len(cached) <= _JPEG_MAX_BYTES:
                 return cached
 
+    if "media_type" in image.keys() and image["media_type"] == "video":
+        try:
+            available = open_available_image_file(photo_id)
+            body = (
+                encode_video_poster(available, IMAGE_THUMBNAIL_MAX_SIZE if size == "grid" else 1536)
+                if available
+                else None
+            )
+        except (OSError, ValueError):
+            body = None
+        if not body or len(body) > _JPEG_MAX_BYTES:
+            raise HTTPException(404, "Die Videovorschau ist nicht verfügbar.")
+        return body
+
     locations = list_image_locations([photo_id], include_source_hash=True).get(photo_id, [])
     sources = [
         (location["path"], location.get("source_hash", content_hash))
-        for location in locations if location.get("source_hash", content_hash)
+        for location in locations
+        if location.get("source_hash", content_hash)
     ]
     if sources:
         preview = render_face_preview(sources, content_hash)
@@ -164,7 +187,11 @@ def _photo_preview(photo_id: int, size: str, generation: int) -> bytes:
             if content_hash:
                 try:
                     write_image_thumbnail(
-                        photo_id, content_hash, pixels, 1, before_publish=lambda: library.get_generation(generation),
+                        photo_id,
+                        content_hash,
+                        pixels,
+                        1,
+                        before_publish=lambda: library.get_generation(generation),
                     )
                 except OSError:
                     pass
@@ -191,12 +218,14 @@ def create_lan_library_router() -> APIRouter:
         south: _LATITUDE = None,
         north: _LATITUDE = None,
     ):
-        selection = validated_photo_selection(GeoPhotoSelection(
-            bounds=optional_map_bounds(west, east, south, north),
-            from_date=date(year, 1, 1) if year is not None else None,
-            to_date=date(year, 12, 31) if year is not None else None,
-            favorites_only=favorites_only,
-        ))
+        selection = validated_photo_selection(
+            GeoPhotoSelection(
+                bounds=optional_map_bounds(west, east, south, north),
+                from_date=date(year, 1, 1) if year is not None else None,
+                to_date=date(year, 12, 31) if year is not None else None,
+                favorites_only=favorites_only,
+            )
+        )
         where, parameters = photo_selection_sql(selection)
         if person_id is not None:
             where += """ AND EXISTS (

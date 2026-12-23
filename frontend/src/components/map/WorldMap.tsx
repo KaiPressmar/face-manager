@@ -1,4 +1,12 @@
-import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { MapPoint } from "../../utils/api";
 import borders from "./world-borders.json";
 import countries from "./world-countries.json";
@@ -76,7 +84,8 @@ const scaleDistance = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 1 
 
 export function mapScale(bounds: MapBounds, width: number) {
   const latitude = (bounds.north + bounds.south) / 2;
-  const metersPerPixel = 40075017 * ((bounds.east - bounds.west) / 360) * Math.cos(latitude * Math.PI / 180) / width;
+  const metersPerPixel =
+    (40075017 * ((bounds.east - bounds.west) / 360) * Math.cos((latitude * Math.PI) / 180)) / width;
   const target = metersPerPixel * 82;
   const unit = 10 ** Math.floor(Math.log10(target));
   const meters = (target >= 5 * unit ? 5 : target >= 2 * unit ? 2 : 1) * unit;
@@ -144,16 +153,25 @@ export function groupJourneyStops(stops: readonly JourneyStop[], bounds: MapBoun
   const groups: { stops: JourneyStop[]; pixel: Point }[] = [];
   const cells = new Map<string, typeof groups>();
   for (const stop of stops) {
-    if (stop.longitude < bounds.west || stop.longitude > bounds.east ||
-        stop.latitude < bounds.south || stop.latitude > bounds.north) continue;
+    if (
+      stop.longitude < bounds.west ||
+      stop.longitude > bounds.east ||
+      stop.latitude < bounds.south ||
+      stop.latitude > bounds.north
+    )
+      continue;
     const pixel = viewportPoint(stop, bounds, size);
     const column = Math.floor(pixel.x / JOURNEY_GROUP_DISTANCE);
     const row = Math.floor(pixel.y / JOURNEY_GROUP_DISTANCE);
     let match: (typeof groups)[number] | undefined;
     for (let y = row - 1; y <= row + 1 && !match; y++) {
       for (let x = column - 1; x <= column + 1 && !match; x++) {
-        match = cells.get(`${x}:${y}`)?.find((group) =>
-          Math.hypot(group.pixel.x - pixel.x, group.pixel.y - pixel.y) < JOURNEY_GROUP_DISTANCE);
+        match = cells
+          .get(`${x}:${y}`)
+          ?.find(
+            (group) =>
+              Math.hypot(group.pixel.x - pixel.x, group.pixel.y - pixel.y) < JOURNEY_GROUP_DISTANCE,
+          );
       }
     }
     if (match) {
@@ -178,12 +196,21 @@ export function layoutMapLabels(
   markers: readonly Point[],
 ) {
   const occupied: Box[] = markers.map(({ x, y }) => ({
-    left: x - MARKER_HIT_RADIUS, right: x + MARKER_HIT_RADIUS,
-    top: y - MARKER_HIT_RADIUS, bottom: y + MARKER_HIT_RADIUS,
+    left: x - MARKER_HIT_RADIUS,
+    right: x + MARKER_HIT_RADIUS,
+    top: y - MARKER_HIT_RADIUS,
+    bottom: y + MARKER_HIT_RADIUS,
   }));
-  const labels = candidates.filter((label) => label.minZoom <= zoom &&
-    label.longitude >= bounds.west && label.longitude <= bounds.east &&
-    label.latitude >= bounds.south && label.latitude <= bounds.north).sort((left, right) => {
+  const labels = candidates
+    .filter(
+      (label) =>
+        label.minZoom <= zoom &&
+        label.longitude >= bounds.west &&
+        label.longitude <= bounds.east &&
+        label.latitude >= bounds.south &&
+        label.latitude <= bounds.north,
+    )
+    .sort((left, right) => {
       if (left.kind !== right.kind) return left.kind === "country" ? -1 : 1;
       return right.priority - left.priority;
     });
@@ -192,13 +219,23 @@ export function layoutMapLabels(
   for (const label of labels) {
     const { x, y } = viewportPoint(label, bounds, size);
     const textWidth = label.name.length * (label.kind === "country" ? 7.4 : 6.5);
-    const [left, right] = label.kind === "country"
-      ? [x - textWidth / 2 - 4, x + textWidth / 2 + 4]
-      : [x - 3, x + textWidth + 11];
+    const [left, right] =
+      label.kind === "country"
+        ? [x - textWidth / 2 - 4, x + textWidth / 2 + 4]
+        : [x - 3, x + textWidth + 11];
     const box = { left, right, top: y - 9, bottom: y + 9 };
-    if (box.left < 3 || box.right > size.width - 3 || box.top < 3 || box.bottom > size.height - 3) continue;
-    if (occupied.some((other) => box.left < other.right && box.right > other.left &&
-      box.top < other.bottom && box.bottom > other.top)) continue;
+    if (box.left < 3 || box.right > size.width - 3 || box.top < 3 || box.bottom > size.height - 3)
+      continue;
+    if (
+      occupied.some(
+        (other) =>
+          box.left < other.right &&
+          box.right > other.left &&
+          box.top < other.bottom &&
+          box.bottom > other.top,
+      )
+    )
+      continue;
     occupied.push(box);
     visible.push({ ...label, x, y });
   }
@@ -210,10 +247,11 @@ export function journeyConnectionSegments({ from, to }: JourneyConnection): Jour
   if (Math.abs(difference) <= 180) return [{ from, to }];
   const edge = difference < 0 ? 180 : -180;
   const destination = to.longitude + 2 * edge;
-  if (destination === from.longitude) return [
-    { from, to: { ...to, longitude: from.longitude } },
-    { from: { ...from, longitude: to.longitude }, to },
-  ];
+  if (destination === from.longitude)
+    return [
+      { from, to: { ...to, longitude: from.longitude } },
+      { from: { ...from, longitude: to.longitude }, to },
+    ];
   const fraction = (edge - from.longitude) / (destination - from.longitude);
   const latitude = from.latitude + fraction * (to.latitude - from.latitude);
   return [
@@ -264,7 +302,8 @@ export function boundsForDrag(bounds: MapBounds, start: Point, end: Point): MapB
 
 function projectBounds(bounds: MapBounds) {
   return {
-    x: projectX(bounds.west), y: projectY(bounds.north),
+    x: projectX(bounds.west),
+    y: projectY(bounds.north),
     width: projectX(bounds.east) - projectX(bounds.west),
     height: projectY(bounds.south) - projectY(bounds.north),
   };
@@ -300,7 +339,10 @@ interface PinchGesture {
 function pointerPosition(event: React.PointerEvent<SVGSVGElement>) {
   const rect = event.currentTarget.getBoundingClientRect();
   return {
-    position: { x: (event.clientX - rect.left) / rect.width, y: (event.clientY - rect.top) / rect.height },
+    position: {
+      x: (event.clientX - rect.left) / rect.width,
+      y: (event.clientY - rect.top) / rect.height,
+    },
     rect,
   };
 }
@@ -318,8 +360,8 @@ function zoomBetweenPoints(view: MapView, factor: number, start: Point, end = st
   const zoom = clamp(view.zoom * factor, 1, MAX_ZOOM);
   return normalizedView({
     zoom,
-    longitude: view.longitude + 360 * ((start.x - .5) / view.zoom - (end.x - .5) / zoom),
-    latitude: view.latitude - 180 * ((start.y - .5) / view.zoom - (end.y - .5) / zoom),
+    longitude: view.longitude + 360 * ((start.x - 0.5) / view.zoom - (end.x - 0.5) / zoom),
+    latitude: view.latitude - 180 * ((start.y - 0.5) / view.zoom - (end.y - 0.5) / zoom),
   });
 }
 
@@ -347,6 +389,7 @@ interface Props {
   selectionMode: boolean;
   onCancelSelection: () => void;
   compactControls?: boolean;
+  workspaceControls?: (zoom: React.ReactNode, pan: React.ReactNode) => React.ReactNode;
   onlineDetails?: boolean;
   onEnableOnlineDetails?: () => void;
   style?: MapStyle;
@@ -359,16 +402,24 @@ interface Props {
 }
 
 function projectLine(positions: number[][]) {
-  return positions.map(([longitude, latitude], index) =>
-    `${index ? "L" : "M"}${projectX(longitude).toFixed(2)},${projectY(latitude).toFixed(2)}`,
-  ).join(" ");
+  return positions
+    .map(
+      ([longitude, latitude], index) =>
+        `${index ? "L" : "M"}${projectX(longitude).toFixed(2)},${projectY(latitude).toFixed(2)}`,
+    )
+    .join(" ");
 }
 
 const landPaths = land.map((ring) => projectLine(ring) + "Z").join(" ");
 const countryBorders = borders.international.map(projectLine).join(" ");
 const otherBorders = borders.other.map(projectLine).join(" ");
 const coordinates = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 4 });
-const countryCandidates: LabelCandidate[] = countryLabels.map((label) => ({ ...label, name: label.label, id: label.code, kind: "country" }));
+const countryCandidates: LabelCandidate[] = countryLabels.map((label) => ({
+  ...label,
+  name: label.label,
+  id: label.code,
+  kind: "country",
+}));
 const noJourneyStops: readonly JourneyStop[] = [];
 const noJourneyConnections: readonly JourneyConnection[] = [];
 const MapRasterDetail = React.lazy(() => import("./MapRasterDetail"));
@@ -384,20 +435,42 @@ function useDetailedLayer<T>(enabled: boolean, load: () => Promise<{ default: T 
   useEffect(() => {
     if (!enabled || layer !== null) return;
     let cancelled = false;
-    void load().then(({ default: data }) => {
-      if (!cancelled) setLayer(data);
-    }).catch(() => {
-      // Keep the bundled overview visible if a detail layer cannot load.
-    });
-    return () => { cancelled = true; };
+    void load()
+      .then(({ default: data }) => {
+        if (!cancelled) setLayer(data);
+      })
+      .catch(() => {
+        // Keep the bundled overview visible if a detail layer cannot load.
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [enabled, layer, load]);
   return layer;
 }
 
 const WorldMap: React.FC<Props> = ({
-  view, onViewChange, points, grid, onGridChange, selection, onSelectionChange, onMarkerClick,
-  selectionMode, onCancelSelection, compactControls = false, onlineDetails = false, onEnableOnlineDetails, style = "standard", showCountryNames = false,
-  journeyStops = noJourneyStops, journeyConnections = noJourneyConnections, activeJourneyStop, onJourneyStopClick, onJourneyGroupClick,
+  view,
+  onViewChange,
+  points,
+  grid,
+  onGridChange,
+  selection,
+  onSelectionChange,
+  onMarkerClick,
+  selectionMode,
+  onCancelSelection,
+  compactControls = false,
+  workspaceControls,
+  onlineDetails = false,
+  onEnableOnlineDetails,
+  style = "standard",
+  showCountryNames = false,
+  journeyStops = noJourneyStops,
+  journeyConnections = noJourneyConnections,
+  activeJourneyStop,
+  onJourneyStopClick,
+  onJourneyGroupClick,
 }) => {
   const landClipId = `gps-map-land-${useId()}`;
   const landscape = style === "landscape";
@@ -407,7 +480,9 @@ const WorldMap: React.FC<Props> = ({
   const [rasterDetailStatus, setRasterDetailStatus] = useState<MapRasterDetailStatus>("offline");
   const [streetDetailStatus, setStreetDetailStatus] = useState<StreetDetailStatus>("loading");
   const [detailRetry, setDetailRetry] = useState(0);
-  useEffect(() => { if (!satellite) setSatelliteState("loading"); }, [satellite]);
+  useEffect(() => {
+    if (!satellite) setSatelliteState("loading");
+  }, [satellite]);
   useEffect(() => {
     if (onlineDetails) return;
     setRasterDetailStatus("offline");
@@ -420,22 +495,42 @@ const WorldMap: React.FC<Props> = ({
   const detailLakes = useDetailedLayer(!satelliteVisible && view.zoom >= 3, loadDetailLakes);
   const detailRivers = useDetailedLayer(!satelliteVisible && view.zoom >= 4, loadDetailRivers);
   const detailCities = useDetailedLayer(view.zoom >= 4, loadDetailCities);
-  const cityCandidates = useMemo<LabelCandidate[]>(() => detailCities?.map((label) => ({
-    ...label, id: `city-${label.id}`, kind: "city",
-  })) ?? [], [detailCities]);
+  const cityCandidates = useMemo<LabelCandidate[]>(
+    () =>
+      detailCities?.map((label) => ({
+        ...label,
+        id: `city-${label.id}`,
+        kind: "city",
+      })) ?? [],
+    [detailCities],
+  );
   const svgRef = useRef<SVGSVGElement>(null);
   const wheelView = useRef(view);
-  useLayoutEffect(() => { wheelView.current = view; }, [view]);
+  useLayoutEffect(() => {
+    wheelView.current = view;
+  }, [view]);
   useEffect(() => {
     const svg = svgRef.current;
     if (!svg) return;
     const onWheel = (event: WheelEvent) => {
-      if (!event.ctrlKey || event.metaKey || event.altKey || !event.cancelable || event.deltaY === 0) return;
+      if (
+        !event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        !event.cancelable ||
+        event.deltaY === 0
+      )
+        return;
       const rect = svg.getBoundingClientRect();
       if (!rect.width || !rect.height) return;
       event.preventDefault();
-      const position = { x: (event.clientX - rect.left) / rect.width, y: (event.clientY - rect.top) / rect.height };
-      const factor = Math.exp(clamp(-event.deltaY * (event.deltaMode === 0 ? .004 : .05), -.75, .75));
+      const position = {
+        x: (event.clientX - rect.left) / rect.width,
+        y: (event.clientY - rect.top) / rect.height,
+      };
+      const factor = Math.exp(
+        clamp(-event.deltaY * (event.deltaMode === 0 ? 0.004 : 0.05), -0.75, 0.75),
+      );
       const next = zoomBetweenPoints(wheelView.current, factor, position);
       wheelView.current = next;
       onViewChange(next);
@@ -453,12 +548,15 @@ const WorldMap: React.FC<Props> = ({
       // Hidden tabs report zero; retain the last useful size until shown again.
       if (width <= 0 || height <= 0) return;
       setViewportSize((current) =>
-        current.width === width && current.height === height ? current : { width, height });
+        current.width === width && current.height === height ? current : { width, height },
+      );
       onGridChange(gridForSize({ width, height }));
     };
     const size = svg.getBoundingClientRect();
     measure(size.width, size.height);
-    const observer = new ResizeObserver(([entry]) => measure(entry.contentRect.width, entry.contentRect.height));
+    const observer = new ResizeObserver(([entry]) =>
+      measure(entry.contentRect.width, entry.contentRect.height),
+    );
     observer.observe(svg);
     return () => observer.disconnect();
   }, [onGridChange]);
@@ -497,69 +595,115 @@ const WorldMap: React.FC<Props> = ({
   // Marker geometry is in CSS pixels, independent of zoom and screen size.
   const scaleX = vb.width / viewportSize.width;
   const scaleY = vb.height / viewportSize.height;
-  const markers = grid ? points.map((marker) => {
-    const position = markerPixelPosition(marker, bounds, viewportSize, grid);
-    return {
-      marker,
-      x: markerViewBox.x + position.x / viewportSize.width * markerViewBox.width,
-      y: markerViewBox.y + position.y / viewportSize.height * markerViewBox.height,
-    };
-  }) : [];
+  const markers = grid
+    ? points.map((marker) => {
+        const position = markerPixelPosition(marker, bounds, viewportSize, grid);
+        return {
+          marker,
+          x: markerViewBox.x + (position.x / viewportSize.width) * markerViewBox.width,
+          y: markerViewBox.y + (position.y / viewportSize.height) * markerViewBox.height,
+        };
+      })
+    : [];
   const zoom = view.zoom;
   const showRasterDetail = onlineDetails && (landscape || satellite) && zoom >= ONLINE_RASTER_ZOOM;
   const showStreetDetail = onlineDetails && zoom >= ONLINE_STREET_ZOOM;
   const detailScale = zoom >= (landscape || satellite ? ONLINE_RASTER_ZOOM : ONLINE_STREET_ZOOM);
   const rasterCredit = style === "standard" ? undefined : rasterSources[style];
-  const rasterReady = showRasterDetail && (rasterDetailStatus === "ready" || rasterDetailStatus === "partial");
-  const detailLoading = (showStreetDetail && streetDetailStatus === "loading") ||
+  const rasterReady =
+    showRasterDetail && (rasterDetailStatus === "ready" || rasterDetailStatus === "partial");
+  const detailLoading =
+    (showStreetDetail && streetDetailStatus === "loading") ||
     (showRasterDetail && rasterDetailStatus === "loading");
-  const detailUnavailable = (showStreetDetail && (streetDetailStatus === "unavailable" || streetDetailStatus === "partial")) ||
-    (showRasterDetail && (rasterDetailStatus === "unavailable" || rasterDetailStatus === "partial"));
+  const detailUnavailable =
+    (showStreetDetail &&
+      (streetDetailStatus === "unavailable" || streetDetailStatus === "partial")) ||
+    (showRasterDetail &&
+      (rasterDetailStatus === "unavailable" || rasterDetailStatus === "partial"));
   const overviewPixels = (satellite ? 5400 : 4096) / (zoom * viewportSize.width);
-  const reliefOpacity = clamp(overviewPixels * 1.5, 0, .68);
-  const satelliteOpacity = clamp(overviewPixels * 2, .28, 1);
+  const reliefOpacity = clamp(overviewPixels * 1.5, 0, 0.68);
+  const satelliteOpacity = clamp(overviewPixels * 2, 0.28, 1);
   const scale = mapScale(displayBounds, viewportSize.width);
-  const scaleLabel = scale.meters >= 1000 ? `${scaleDistance.format(scale.meters / 1000)} km`
-    : scale.meters < 1 ? `${scaleDistance.format(scale.meters * 100)} cm` : `${scaleDistance.format(scale.meters)} m`;
+  const scaleLabel =
+    scale.meters >= 1000
+      ? `${scaleDistance.format(scale.meters / 1000)} km`
+      : scale.meters < 1
+        ? `${scaleDistance.format(scale.meters * 100)} cm`
+        : `${scaleDistance.format(scale.meters)} m`;
   const coastPath = requiresDetailedLand && detailLand ? detailLand : landPaths;
   const rivers = [...overviewWater.rivers, ...(detailRivers ?? [])];
   const lakes = [...overviewWater.lakes, ...(detailLakes ?? [])];
-  const stopGroups = useMemo(() => groupJourneyStops(journeyStops, bounds, viewportSize), [journeyStops, bounds, viewportSize]);
-  const stopPositions = stopGroups.map(({ stops }) => ({ stops, x: projectX(stops[0].longitude), y: projectY(stops[0].latitude) }));
-  const locationMarkerKey = (marker: MapPoint) => `location:${grid?.columns}:${grid?.rows}:${marker.x}:${marker.y}`;
+  const stopGroups = useMemo(
+    () => groupJourneyStops(journeyStops, bounds, viewportSize),
+    [journeyStops, bounds, viewportSize],
+  );
+  const stopPositions = stopGroups.map(({ stops }) => ({
+    stops,
+    x: projectX(stops[0].longitude),
+    y: projectY(stops[0].latitude),
+  }));
+  const locationMarkerKey = (marker: MapPoint) =>
+    `location:${grid?.columns}:${grid?.rows}:${marker.x}:${marker.y}`;
   const markerKeys = markers.map(({ marker }) => locationMarkerKey(marker));
   for (const { stops } of stopPositions) {
-    if (onJourneyStopClick || (stops.length > 1 && onJourneyGroupClick)) markerKeys.push(`stop:${stops[0].id}`);
+    if (onJourneyStopClick || (stops.length > 1 && onJourneyGroupClick))
+      markerKeys.push(`stop:${stops[0].id}`);
   }
   const tabStop = tabbedMarker && markerKeys.includes(tabbedMarker) ? tabbedMarker : markerKeys[0];
-  const journeySegments = useMemo(() => journeyConnections.flatMap(journeyConnectionSegments), [journeyConnections]);
-  const markerPositions = [...markers, ...stopPositions].map(({ x, y }) => ({ x: (x - vb.x) / scaleX, y: (y - vb.y) / scaleY }));
+  const journeySegments = useMemo(
+    () => journeyConnections.flatMap(journeyConnectionSegments),
+    [journeyConnections],
+  );
+  const markerPositions = [...markers, ...stopPositions].map(({ x, y }) => ({
+    x: (x - vb.x) / scaleX,
+    y: (y - vb.y) / scaleY,
+  }));
   const streetLevel = streetDetailLevel(scale.meters / scale.pixels);
-  const labels = showCountryNames || zoom >= 4 ? layoutMapLabels(
-    showCountryNames ? [...countryCandidates, ...cityCandidates] : cityCandidates, zoom, displayBounds, viewportSize,
-    markerPositions,
-  ) : [];
+  const labels =
+    showCountryNames || zoom >= 4
+      ? layoutMapLabels(
+          showCountryNames ? [...countryCandidates, ...cityCandidates] : cityCandidates,
+          zoom,
+          displayBounds,
+          viewportSize,
+          markerPositions,
+        )
+      : [];
 
   useLayoutEffect(() => {
     const marker = focusedMarkerRef.current;
     if (!marker || marker.isConnected) return;
     focusedMarkerRef.current = null;
     const svg = svgRef.current;
-    if (svg?.getClientRects().length && document.activeElement === document.body && document.hasFocus()) {
+    if (
+      svg?.getClientRects().length &&
+      document.activeElement === document.body &&
+      document.hasFocus()
+    ) {
       svg.focus({ preventScroll: true });
     }
   }, [journeyStops, points, view, viewportSize]);
 
   useLayoutEffect(() => {
     const gesture = gestureRef.current;
-    if (gesture && (gesture.selecting !== selectionMode || gesture.view !== view || !gesture.captureTarget.isConnected)) {
+    if (
+      gesture &&
+      (gesture.selecting !== selectionMode ||
+        gesture.view !== view ||
+        !gesture.captureTarget.isConnected)
+    ) {
       gestureRef.current = null;
       releaseCapture(gesture.captureTarget, gesture.pointerId);
       setDragBounds(null);
       clearPreview();
     }
     const pinch = pinchRef.current;
-    if (pinch && (pinch.selecting !== selectionMode || pinch.initialView !== view || pinch.contacts.some(({ target }) => !target.isConnected))) {
+    if (
+      pinch &&
+      (pinch.selecting !== selectionMode ||
+        pinch.initialView !== view ||
+        pinch.contacts.some(({ target }) => !target.isConnected))
+    ) {
       pinchRef.current = null;
       pinch.contacts.forEach(({ target, id }) => releaseCapture(target, id));
       clearPreview();
@@ -577,7 +721,10 @@ const WorldMap: React.FC<Props> = ({
         { id: event.pointerId, target: event.currentTarget, position },
       ];
       pinchRef.current = {
-        contacts, ...pinchGeometry(contacts, rect), initialView: view, selecting: selectionMode,
+        contacts,
+        ...pinchGeometry(contacts, rect),
+        initialView: view,
+        selecting: selectionMode,
         view: gesture.dragging ? viewAfterPan(gesture, gesture.current) : view,
       };
       gestureRef.current = null;
@@ -588,21 +735,38 @@ const WorldMap: React.FC<Props> = ({
     }
     const target = event.target as Element;
     // Keep marker taps on the element the pointer originally hit.
-    const captureTarget = !selectionMode && target.closest(".gps-map__marker") ? target : event.currentTarget;
+    const captureTarget =
+      !selectionMode && target.closest(".gps-map__marker") ? target : event.currentTarget;
     suppressMarkerClick.current = false;
     gestureRef.current = {
-      pointerId: event.pointerId, pointerType: event.pointerType, captureTarget, start: position, current: position, bounds, view,
-      selecting: selectionMode, dragging: false,
+      pointerId: event.pointerId,
+      pointerType: event.pointerType,
+      captureTarget,
+      start: position,
+      current: position,
+      bounds,
+      view,
+      selecting: selectionMode,
+      dragging: false,
     };
     captureTarget.setPointerCapture(event.pointerId);
     if (selectionMode) setDragBounds(boundsForDrag(bounds, position, position));
   };
 
-  const pinchView = (pinch: PinchGesture, contact: PinchContact, event: React.PointerEvent<SVGSVGElement>) => {
+  const pinchView = (
+    pinch: PinchGesture,
+    contact: PinchContact,
+    event: React.PointerEvent<SVGSVGElement>,
+  ) => {
     const { position, rect } = pointerPosition(event);
     contact.position = position;
     const { midpoint, distance } = pinchGeometry(pinch.contacts, rect);
-    return zoomBetweenPoints(pinch.view, distance / Math.max(1, pinch.distance), pinch.midpoint, midpoint);
+    return zoomBetweenPoints(
+      pinch.view,
+      distance / Math.max(1, pinch.distance),
+      pinch.midpoint,
+      midpoint,
+    );
   };
 
   const handlePointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
@@ -620,7 +784,10 @@ const WorldMap: React.FC<Props> = ({
       setDragBounds(boundsForDrag(gesture.bounds, gesture.start, position));
       return;
     }
-    const distance = Math.hypot((position.x - gesture.start.x) * rect.width, (position.y - gesture.start.y) * rect.height);
+    const distance = Math.hypot(
+      (position.x - gesture.start.x) * rect.width,
+      (position.y - gesture.start.y) * rect.height,
+    );
     if (!gesture.dragging && distance < MIN_PAN_PIXELS) return;
     gesture.dragging = true;
     suppressMarkerClick.current = true;
@@ -667,19 +834,32 @@ const WorldMap: React.FC<Props> = ({
     if (!finishPinch(event, false)) finishGesture(event.pointerId);
   };
 
-  const pan = (dx: number, dy: number) => onViewChange(normalizedView({
-    ...view, longitude: view.longitude + dx * (360 / view.zoom), latitude: view.latitude + dy * (180 / view.zoom),
-  }));
+  const pan = (dx: number, dy: number) =>
+    onViewChange(
+      normalizedView({
+        ...view,
+        longitude: view.longitude + dx * (360 / view.zoom),
+        latitude: view.latitude + dy * (180 / view.zoom),
+      }),
+    );
 
-  const selectionRects = !selection ? [] : selection.west > selection.east
-    ? [projectBounds({ ...selection, east: 180 }), projectBounds({ ...selection, west: -180 })]
-    : [projectBounds(selection)];
+  const selectionRects = !selection
+    ? []
+    : selection.west > selection.east
+      ? [projectBounds({ ...selection, east: 180 }), projectBounds({ ...selection, west: -180 })]
+      : [projectBounds(selection)];
   const activeRect = selectionMode && dragBounds && projectBounds(dragBounds);
   const markerInteractions = (activate: () => void) => ({
     onPointerUp: (event: React.PointerEvent<SVGGElement>) => {
       const gesture = gestureRef.current;
-      if (event.pointerType !== "touch" || selectionMode || gesture?.pointerId !== event.pointerId ||
-        gesture.dragging || !event.currentTarget.contains(gesture.captureTarget)) return;
+      if (
+        event.pointerType !== "touch" ||
+        selectionMode ||
+        gesture?.pointerId !== event.pointerId ||
+        gesture.dragging ||
+        !event.currentTarget.contains(gesture.captureTarget)
+      )
+        return;
       // A browser can skip its synthetic click after a touch pan.
       suppressMarkerClick.current = true;
       activate();
@@ -694,198 +874,512 @@ const WorldMap: React.FC<Props> = ({
         if (!event.repeat) activate();
         return;
       }
-      if (!["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp", "Home", "End"].includes(event.key)) return;
-      const markerButtons = [...(svgRef.current?.querySelectorAll<SVGGElement>("[data-map-marker]") ?? [])];
+      if (!["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp", "Home", "End"].includes(event.key))
+        return;
+      const markerButtons = [
+        ...(svgRef.current?.querySelectorAll<SVGGElement>("[data-map-marker]") ?? []),
+      ];
       const currentIndex = markerButtons.indexOf(event.currentTarget);
       let targetIndex = 0;
       if (event.key === "End") targetIndex = markerButtons.length - 1;
-      else if (event.key === "ArrowLeft" || event.key === "ArrowUp") targetIndex = Math.max(0, currentIndex - 1);
-      else if (event.key !== "Home") targetIndex = Math.min(markerButtons.length - 1, currentIndex + 1);
+      else if (event.key === "ArrowLeft" || event.key === "ArrowUp")
+        targetIndex = Math.max(0, currentIndex - 1);
+      else if (event.key !== "Home")
+        targetIndex = Math.min(markerButtons.length - 1, currentIndex + 1);
       event.preventDefault();
       markerButtons[targetIndex]?.focus({ preventScroll: true });
     },
   });
-  const panControls = <>
-    <button type="button" aria-label="Nach Norden verschieben" title="Nach Norden" onClick={() => pan(0, 0.2)}>↑</button>
-    <button type="button" aria-label="Nach Westen verschieben" title="Nach Westen" onClick={() => pan(-0.2, 0)}>←</button>
-    <button type="button" aria-label="Nach Osten verschieben" title="Nach Osten" onClick={() => pan(0.2, 0)}>→</button>
-    <button type="button" aria-label="Nach Süden verschieben" title="Nach Süden" onClick={() => pan(0, -0.2)}>↓</button>
-  </>;
-  const mapControls = <div className="gps-map__controls" role="group" aria-label="Kartensteuerung">
-    <button type="button" aria-label="Vergrößern" title="Vergrößern" disabled={view.zoom >= MAX_ZOOM} onClick={() => onViewChange(normalizedView({ ...view, zoom: view.zoom * 1.5 }))}>+</button>
-    <button type="button" aria-label="Verkleinern" title="Verkleinern" disabled={view.zoom <= 1} onClick={() => onViewChange(normalizedView({ ...view, zoom: view.zoom / 1.5 }))}>−</button>
-    <button type="button" aria-label="Weltkarte anzeigen" title="Weltkarte anzeigen" onClick={() => onViewChange({ longitude: 0, latitude: 0, zoom: 1 })}>⌖</button>
-    {compactControls ? <details className="gps-map__pan-controls">
-      <summary>Verschieben</summary>
-      <div role="group" aria-label="Karte verschieben">{panControls}</div>
-    </details> : panControls}
-  </div>;
+  const panControls = (
+    <>
+      <button
+        type="button"
+        aria-label="Nach Norden verschieben"
+        title="Nach Norden"
+        onClick={() => pan(0, 0.2)}
+      >
+        ↑
+      </button>
+      <button
+        type="button"
+        aria-label="Nach Westen verschieben"
+        title="Nach Westen"
+        onClick={() => pan(-0.2, 0)}
+      >
+        ←
+      </button>
+      <button
+        type="button"
+        aria-label="Nach Osten verschieben"
+        title="Nach Osten"
+        onClick={() => pan(0.2, 0)}
+      >
+        →
+      </button>
+      <button
+        type="button"
+        aria-label="Nach Süden verschieben"
+        title="Nach Süden"
+        onClick={() => pan(0, -0.2)}
+      >
+        ↓
+      </button>
+    </>
+  );
+  const zoomControls = (
+    <>
+      <button
+        type="button"
+        aria-label="Vergrößern"
+        title="Vergrößern"
+        disabled={view.zoom >= MAX_ZOOM}
+        onClick={() => onViewChange(normalizedView({ ...view, zoom: view.zoom * 1.5 }))}
+      >
+        +
+      </button>
+      <button
+        type="button"
+        aria-label="Verkleinern"
+        title="Verkleinern"
+        disabled={view.zoom <= 1}
+        onClick={() => onViewChange(normalizedView({ ...view, zoom: view.zoom / 1.5 }))}
+      >
+        −
+      </button>
+      <button
+        type="button"
+        aria-label="Weltkarte anzeigen"
+        title="Weltkarte anzeigen"
+        onClick={() => onViewChange({ longitude: 0, latitude: 0, zoom: 1 })}
+      >
+        ⌖
+      </button>
+    </>
+  );
+  const mapControls = workspaceControls ? (
+    workspaceControls(zoomControls, panControls)
+  ) : (
+    <div className="gps-map__controls" role="group" aria-label="Kartensteuerung">
+      {zoomControls}
+      {compactControls ? (
+        <details className="gps-map__pan-controls">
+          <summary>Verschieben</summary>
+          <div role="group" aria-label="Karte verschieben">
+            {panControls}
+          </div>
+        </details>
+      ) : (
+        panControls
+      )}
+    </div>
+  );
 
   return (
     <div className="gps-map__viewport">
-      {!compactControls && mapControls}
+      {!compactControls && !workspaceControls && mapControls}
       <div className="gps-map__canvas">
-      <svg ref={svgRef} data-map-zoom className={`gps-map__svg${selectionMode ? " gps-map__svg--select" : ""}${landscape ? " gps-map__svg--landscape" : ""}${satellite && (satelliteVisible || rasterReady) ? " gps-map__svg--satellite" : ""}`}
-        viewBox={`${vb.x} ${vb.y} ${vb.width} ${vb.height}`} preserveAspectRatio="none"
-        role="group" aria-label="Weltkarte mit Fotostandorten" tabIndex={0}
-        aria-describedby="gps-map-keyboard-hint"
-        onFocus={(event) => {
-          const marker = (event.target as Element).closest("[data-map-marker]");
-          focusedMarkerRef.current = marker;
-          const key = marker?.getAttribute("data-map-marker");
-          if (key) setTabbedMarker(key);
-        }}
-        onBlur={(event) => { if (event.relatedTarget) focusedMarkerRef.current = null; }}
-        onKeyDown={(event) => {
-          if (selectionMode && event.key === "Escape") {
-            event.preventDefault();
-            onCancelSelection();
-            return;
-          }
-          if (event.target !== event.currentTarget) return;
-          if (selectionMode && event.key === "Enter") {
-            event.preventDefault();
-            onSelectionChange(bounds);
-            return;
-          }
-          const directions: Record<string, [number, number]> = { ArrowUp: [0, 0.2], ArrowDown: [0, -0.2], ArrowLeft: [-0.2, 0], ArrowRight: [0.2, 0] };
-          const direction = directions[event.key];
-          if (direction) { event.preventDefault(); pan(...direction); }
-          if (!event.ctrlKey && !event.metaKey && (event.key === "+" || event.key === "-")) {
-            event.preventDefault();
-            onViewChange(normalizedView({ ...view, zoom: view.zoom * (event.key === "+" ? 1.5 : 1 / 1.5) }));
-          }
-        }}
-        onPointerDown={handlePointerDown} onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp} onPointerCancel={cancelGesture}
-        onDoubleClick={(event) => {
-          if (selectionMode || (event.target as Element).closest(".gps-map__marker")) return;
-          const rect = event.currentTarget.getBoundingClientRect();
-          onViewChange(zoomBetweenPoints(view, 2, { x: (event.clientX - rect.left) / rect.width, y: (event.clientY - rect.top) / rect.height }));
-        }}
-        onLostPointerCapture={(event) => {
-          if (event.target === gestureRef.current?.captureTarget ||
-              pinchRef.current?.contacts.some(({ target, id }) => target === event.target && id === event.pointerId)) cancelGesture(event);
-        }}>
-        <desc id="gps-map-keyboard-hint">{selectionMode
-          ? "Mit den Pfeiltasten verschieben, mit Plus und Minus zoomen. Enter übernimmt den sichtbaren Bereich, Escape beendet die Auswahl."
-          : "Mit den Pfeiltasten verschieben. Mit Plus und Minus oder Strg und Mausrad zoomen. Mit Tab zu den Markierungen wechseln, dort mit den Pfeiltasten auswählen und mit Enter öffnen."}</desc>
-        <rect width={WIDTH} height={HEIGHT} className="gps-map__sea" />
-        {[0, 1, 2, 3, 4, 5].map((line) => <line key={`lat-${line}`} x1={0} x2={WIDTH} y1={line * 100} y2={line * 100} className="gps-map__graticule" />)}
-        {[0, 1, 2, 3, 4, 5, 6].map((line) => <line key={`lon-${line}`} y1={0} y2={HEIGHT} x1={line * (WIDTH / 6)} x2={line * (WIDTH / 6)} className="gps-map__graticule" />)}
-        <path d={coastPath} className="gps-map__land" fillRule="evenodd" />
-        {landscape && <g aria-hidden="true" className="gps-map__relief">
-          <defs><clipPath id={landClipId}><path d={coastPath} clipRule="evenodd" /></clipPath></defs>
-          <image href="./map/world-relief.webp" width={WIDTH} height={HEIGHT} preserveAspectRatio="none"
-            clipPath={`url(#${landClipId})`} style={{ opacity: reliefOpacity }} />
-        </g>}
-        {satellite && satelliteState !== "failed" && <image aria-hidden="true" className="gps-map__satellite"
-          href={`./${satelliteSource.path}`} width={WIDTH} height={HEIGHT} preserveAspectRatio="none"
-          visibility={satelliteVisible ? "inherit" : "hidden"}
-          opacity={satelliteOpacity}
-          onLoad={() => setSatelliteState("ready")} onError={() => setSatelliteState("failed")} />}
-        {!satelliteVisible && <g aria-hidden="true" className="gps-map__water">
-          {rivers.filter((layer) => layer.minZoom <= zoom).map((layer) =>
-            <path key={layer.minZoom} d={layer.path} className="gps-map__river" />)}
-          {lakes.filter((layer) => layer.minZoom <= zoom).map((layer) =>
-            <path key={layer.minZoom} d={layer.path} className="gps-map__lake" fillRule="evenodd" />)}
-        </g>}
-        <g aria-hidden="true" className="gps-map__borders">
-          <path d={detailed && detailBorders ? detailBorders.international : countryBorders} className="gps-map__border" />
-          <path d={detailed && detailBorders ? detailBorders.other : otherBorders} className="gps-map__border gps-map__border--other" />
-        </g>
-        {(showRasterDetail || showStreetDetail) && <React.Suspense fallback={null}>
-          {showRasterDetail && <MapRasterDetail style={style} bounds={bounds} size={viewportSize}
-            retry={detailRetry} onStatusChange={setRasterDetailStatus} />}
-          {showStreetDetail && <MapStreetDetail bounds={bounds} displayBounds={displayBounds} size={viewportSize} style={style} level={streetLevel} overviewLabels={labels}
-            markerPositions={markerPositions} lightBasemap={landscape && rasterReady}
-            retry={detailRetry} onStatus={setStreetDetailStatus} />}
-        </React.Suspense>}
-        <g aria-hidden="true" className="gps-map__labels">
-          {labels.map(({ id, name, kind, x, y }) => <g key={id}
-            className={`gps-map__place-label gps-map__place-label--${kind}`}
-            transform={`translate(${vb.x + x * scaleX} ${vb.y + y * scaleY}) scale(${scaleX} ${scaleY})`}>
-            {kind === "city" && <circle r={2} />}
-            <text x={kind === "city" ? 6 : 0} textAnchor={kind === "city" ? "start" : "middle"} dominantBaseline="central">{name}</text>
-          </g>)}
-        </g>
-        {journeySegments.length > 0 && <g aria-hidden="true" className="gps-map__journey-route">
-          {journeySegments.map(({ from, to }, index) => {
-            const x1 = projectX(from.longitude), x2 = projectX(to.longitude);
-            const y1 = projectY(from.latitude), y2 = projectY(to.latitude);
-            const dx = (x2 - x1) / scaleX, dy = (y2 - y1) / scaleY;
-            const angle = Math.atan2(dy, dx) * 180 / Math.PI;
-            return <g key={index}>
-              <line x1={x1} y1={y1} x2={x2} y2={y2} className="gps-map__journey-line-outline" />
-              <line x1={x1} y1={y1} x2={x2} y2={y2} className="gps-map__journey-line" />
-              {Math.hypot(dx, dy) >= 42 && <path d="M-4,-4 L3,0 L-4,4" className="gps-map__journey-direction"
-                transform={`translate(${x1 + (x2 - x1) * .62} ${y1 + (y2 - y1) * .62}) scale(${scaleX} ${scaleY}) rotate(${angle})`} />}
-            </g>;
+        <svg
+          ref={svgRef}
+          data-map-zoom
+          className={`gps-map__svg${selectionMode ? " gps-map__svg--select" : ""}${landscape ? " gps-map__svg--landscape" : ""}${satellite && (satelliteVisible || rasterReady) ? " gps-map__svg--satellite" : ""}`}
+          viewBox={`${vb.x} ${vb.y} ${vb.width} ${vb.height}`}
+          preserveAspectRatio="none"
+          role="group"
+          aria-label="Weltkarte mit Fotostandorten"
+          tabIndex={0}
+          aria-describedby="gps-map-keyboard-hint"
+          onFocus={(event) => {
+            const marker = (event.target as Element).closest("[data-map-marker]");
+            focusedMarkerRef.current = marker;
+            const key = marker?.getAttribute("data-map-marker");
+            if (key) setTabbedMarker(key);
+          }}
+          onBlur={(event) => {
+            if (event.relatedTarget) focusedMarkerRef.current = null;
+          }}
+          onKeyDown={(event) => {
+            if (selectionMode && event.key === "Escape") {
+              event.preventDefault();
+              onCancelSelection();
+              return;
+            }
+            if (event.target !== event.currentTarget) return;
+            if (selectionMode && event.key === "Enter") {
+              event.preventDefault();
+              onSelectionChange(bounds);
+              return;
+            }
+            const directions: Record<string, [number, number]> = {
+              ArrowUp: [0, 0.2],
+              ArrowDown: [0, -0.2],
+              ArrowLeft: [-0.2, 0],
+              ArrowRight: [0.2, 0],
+            };
+            const direction = directions[event.key];
+            if (direction) {
+              event.preventDefault();
+              pan(...direction);
+            }
+            if (!event.ctrlKey && !event.metaKey && (event.key === "+" || event.key === "-")) {
+              event.preventDefault();
+              onViewChange(
+                normalizedView({ ...view, zoom: view.zoom * (event.key === "+" ? 1.5 : 1 / 1.5) }),
+              );
+            }
+          }}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={cancelGesture}
+          onDoubleClick={(event) => {
+            if (selectionMode || (event.target as Element).closest(".gps-map__marker")) return;
+            const rect = event.currentTarget.getBoundingClientRect();
+            onViewChange(
+              zoomBetweenPoints(view, 2, {
+                x: (event.clientX - rect.left) / rect.width,
+                y: (event.clientY - rect.top) / rect.height,
+              }),
+            );
+          }}
+          onLostPointerCapture={(event) => {
+            if (
+              event.target === gestureRef.current?.captureTarget ||
+              pinchRef.current?.contacts.some(
+                ({ target, id }) => target === event.target && id === event.pointerId,
+              )
+            )
+              cancelGesture(event);
+          }}
+        >
+          <desc id="gps-map-keyboard-hint">
+            {selectionMode
+              ? "Mit den Pfeiltasten verschieben, mit Plus und Minus zoomen. Enter übernimmt den sichtbaren Bereich, Escape beendet die Auswahl."
+              : "Mit den Pfeiltasten verschieben. Mit Plus und Minus oder Strg und Mausrad zoomen. Mit Tab zu den Markierungen wechseln, dort mit den Pfeiltasten auswählen und mit Enter öffnen."}
+          </desc>
+          <rect width={WIDTH} height={HEIGHT} className="gps-map__sea" />
+          {[0, 1, 2, 3, 4, 5].map((line) => (
+            <line
+              key={`lat-${line}`}
+              x1={0}
+              x2={WIDTH}
+              y1={line * 100}
+              y2={line * 100}
+              className="gps-map__graticule"
+            />
+          ))}
+          {[0, 1, 2, 3, 4, 5, 6].map((line) => (
+            <line
+              key={`lon-${line}`}
+              y1={0}
+              y2={HEIGHT}
+              x1={line * (WIDTH / 6)}
+              x2={line * (WIDTH / 6)}
+              className="gps-map__graticule"
+            />
+          ))}
+          <path d={coastPath} className="gps-map__land" fillRule="evenodd" />
+          {landscape && (
+            <g aria-hidden="true" className="gps-map__relief">
+              <defs>
+                <clipPath id={landClipId}>
+                  <path d={coastPath} clipRule="evenodd" />
+                </clipPath>
+              </defs>
+              <image
+                href="./map/world-relief.webp"
+                width={WIDTH}
+                height={HEIGHT}
+                preserveAspectRatio="none"
+                clipPath={`url(#${landClipId})`}
+                style={{ opacity: reliefOpacity }}
+              />
+            </g>
+          )}
+          {satellite && satelliteState !== "failed" && (
+            <image
+              aria-hidden="true"
+              className="gps-map__satellite"
+              href={`./${satelliteSource.path}`}
+              width={WIDTH}
+              height={HEIGHT}
+              preserveAspectRatio="none"
+              visibility={satelliteVisible ? "inherit" : "hidden"}
+              opacity={satelliteOpacity}
+              onLoad={() => setSatelliteState("ready")}
+              onError={() => setSatelliteState("failed")}
+            />
+          )}
+          {!satelliteVisible && (
+            <g aria-hidden="true" className="gps-map__water">
+              {rivers
+                .filter((layer) => layer.minZoom <= zoom)
+                .map((layer) => (
+                  <path key={layer.minZoom} d={layer.path} className="gps-map__river" />
+                ))}
+              {lakes
+                .filter((layer) => layer.minZoom <= zoom)
+                .map((layer) => (
+                  <path
+                    key={layer.minZoom}
+                    d={layer.path}
+                    className="gps-map__lake"
+                    fillRule="evenodd"
+                  />
+                ))}
+            </g>
+          )}
+          <g aria-hidden="true" className="gps-map__borders">
+            <path
+              d={detailed && detailBorders ? detailBorders.international : countryBorders}
+              className="gps-map__border"
+            />
+            <path
+              d={detailed && detailBorders ? detailBorders.other : otherBorders}
+              className="gps-map__border gps-map__border--other"
+            />
+          </g>
+          {(showRasterDetail || showStreetDetail) && (
+            <React.Suspense fallback={null}>
+              {showRasterDetail && (
+                <MapRasterDetail
+                  style={style}
+                  bounds={bounds}
+                  size={viewportSize}
+                  retry={detailRetry}
+                  onStatusChange={setRasterDetailStatus}
+                />
+              )}
+              {showStreetDetail && (
+                <MapStreetDetail
+                  bounds={bounds}
+                  displayBounds={displayBounds}
+                  size={viewportSize}
+                  style={style}
+                  level={streetLevel}
+                  overviewLabels={labels}
+                  markerPositions={markerPositions}
+                  lightBasemap={landscape && rasterReady}
+                  retry={detailRetry}
+                  onStatus={setStreetDetailStatus}
+                />
+              )}
+            </React.Suspense>
+          )}
+          <g aria-hidden="true" className="gps-map__labels">
+            {labels.map(({ id, name, kind, x, y }) => (
+              <g
+                key={id}
+                className={`gps-map__place-label gps-map__place-label--${kind}`}
+                transform={`translate(${vb.x + x * scaleX} ${vb.y + y * scaleY}) scale(${scaleX} ${scaleY})`}
+              >
+                {kind === "city" && <circle r={2} />}
+                <text
+                  x={kind === "city" ? 6 : 0}
+                  textAnchor={kind === "city" ? "start" : "middle"}
+                  dominantBaseline="central"
+                >
+                  {name}
+                </text>
+              </g>
+            ))}
+          </g>
+          {journeySegments.length > 0 && (
+            <g aria-hidden="true" className="gps-map__journey-route">
+              {journeySegments.map(({ from, to }, index) => {
+                const x1 = projectX(from.longitude),
+                  x2 = projectX(to.longitude);
+                const y1 = projectY(from.latitude),
+                  y2 = projectY(to.latitude);
+                const dx = (x2 - x1) / scaleX,
+                  dy = (y2 - y1) / scaleY;
+                const angle = (Math.atan2(dy, dx) * 180) / Math.PI;
+                return (
+                  <g key={index}>
+                    <line
+                      x1={x1}
+                      y1={y1}
+                      x2={x2}
+                      y2={y2}
+                      className="gps-map__journey-line-outline"
+                    />
+                    <line x1={x1} y1={y1} x2={x2} y2={y2} className="gps-map__journey-line" />
+                    {Math.hypot(dx, dy) >= 42 && (
+                      <path
+                        d="M-4,-4 L3,0 L-4,4"
+                        className="gps-map__journey-direction"
+                        transform={`translate(${x1 + (x2 - x1) * 0.62} ${y1 + (y2 - y1) * 0.62}) scale(${scaleX} ${scaleY}) rotate(${angle})`}
+                      />
+                    )}
+                  </g>
+                );
+              })}
+            </g>
+          )}
+          {selectionRects.map((rectangle) => (
+            <rect key={rectangle.x} {...rectangle} className="gps-map__selection" />
+          ))}
+          {activeRect && (
+            <rect {...activeRect} className="gps-map__selection gps-map__selection--drag" />
+          )}
+          {grid &&
+            markers.map(({ marker, x, y }) => {
+              const countLabel = marker.count.toLocaleString("de-DE");
+              // Large counts widen the circle (up to 22) and shrink the digits so they stay inside.
+              const radius = Math.min(
+                22,
+                Math.max(
+                  clamp(11 + Math.log10(marker.count + 1) * 3, 12, 18),
+                  countLabel.length * 3.2 + 4,
+                ),
+              );
+              const countFontSize = Math.min(11, (radius * 2 - 6) / (countLabel.length * 0.6));
+              const photoCount = `${countLabel} Foto${marker.count === 1 ? "" : "s"}`;
+              const markerKey = locationMarkerKey(marker);
+              return (
+                <g
+                  key={markerKey}
+                  data-map-marker={markerKey}
+                  className="gps-map__marker"
+                  transform={`translate(${x} ${y}) scale(${scaleX} ${scaleY})`}
+                  role="button"
+                  tabIndex={!selectionMode && markerKey === tabStop ? 0 : -1}
+                  aria-hidden={selectionMode || undefined}
+                  aria-pressed={
+                    !!selection &&
+                    marker.west === selection.west &&
+                    marker.east === selection.east &&
+                    marker.south === selection.south &&
+                    marker.north === selection.north
+                  }
+                  aria-label={`${photoCount} anzeigen, Breitengrad ${coordinates.format(marker.latitude)}, Längengrad ${coordinates.format(marker.longitude)}`}
+                  {...markerInteractions(() => onMarkerClick(marker))}
+                >
+                  <title>{photoCount} an diesem Ort anzeigen</title>
+                  <circle
+                    r={MARKER_HIT_RADIUS}
+                    className="gps-map__marker-hit"
+                    fill="transparent"
+                  />
+                  <circle r={radius + 2} className="gps-map__marker-halo" />
+                  <circle r={radius} className="gps-map__marker-core" />
+                  <text textAnchor="middle" dominantBaseline="central" fontSize={countFontSize}>
+                    {countLabel}
+                  </text>
+                </g>
+              );
+            })}
+          {stopPositions.map(({ stops, x, y }) => {
+            const first = stops[0];
+            const markerKey = `stop:${first.id}`;
+            const grouped = stops.length > 1;
+            const label = grouped
+              ? `${stops.length} Stopps an dieser Stelle`
+              : `Reisestopp ${first.number}`;
+            const activate =
+              grouped && onJourneyGroupClick
+                ? () => onJourneyGroupClick(stops.map((stop) => stop.id))
+                : onJourneyStopClick && (() => onJourneyStopClick(first.id));
+            return (
+              <g
+                key={markerKey}
+                data-map-marker={activate ? markerKey : undefined}
+                className="gps-map__marker gps-map__journey-stop"
+                transform={`translate(${x} ${y}) scale(${scaleX} ${scaleY})`}
+                role={activate ? "button" : undefined}
+                tabIndex={!selectionMode && activate && markerKey === tabStop ? 0 : -1}
+                aria-hidden={selectionMode || !activate || undefined}
+                aria-pressed={
+                  activate ? stops.some((stop) => stop.id === activeJourneyStop) : undefined
+                }
+                aria-label={label}
+                {...(activate && markerInteractions(activate))}
+              >
+                <title>{label}</title>
+                <circle r={MARKER_HIT_RADIUS} className="gps-map__marker-hit" fill="transparent" />
+                <circle r={JOURNEY_STOP_RADIUS + 3} className="gps-map__journey-stop-halo" />
+                <circle r={JOURNEY_STOP_RADIUS} className="gps-map__journey-stop-core" />
+                <text textAnchor="middle" dominantBaseline="central" fontSize={11}>
+                  {grouped ? `×${stops.length}` : first.number}
+                </text>
+              </g>
+            );
           })}
-        </g>}
-        {selectionRects.map((rectangle) => <rect key={rectangle.x} {...rectangle} className="gps-map__selection" />)}
-        {activeRect && <rect {...activeRect} className="gps-map__selection gps-map__selection--drag" />}
-        {grid && markers.map(({ marker, x, y }) => {
-          const radius = clamp(11 + Math.log10(marker.count + 1) * 3, 12, 18);
-          const photoCount = `${marker.count} Foto${marker.count === 1 ? "" : "s"}`;
-          const markerKey = locationMarkerKey(marker);
-          return <g key={markerKey} data-map-marker={markerKey} className="gps-map__marker"
-            transform={`translate(${x} ${y}) scale(${scaleX} ${scaleY})`} role="button" tabIndex={!selectionMode && markerKey === tabStop ? 0 : -1}
-            aria-hidden={selectionMode || undefined}
-            aria-pressed={!!selection && marker.west === selection.west && marker.east === selection.east && marker.south === selection.south && marker.north === selection.north}
-            aria-label={`${photoCount} anzeigen, Breitengrad ${coordinates.format(marker.latitude)}, Längengrad ${coordinates.format(marker.longitude)}`}
-            {...markerInteractions(() => onMarkerClick(marker))}>
-            <title>{photoCount} an diesem Ort anzeigen</title>
-            <circle r={MARKER_HIT_RADIUS} className="gps-map__marker-hit" fill="transparent" />
-            <circle r={radius + 2} className="gps-map__marker-halo" />
-            <circle r={radius} className="gps-map__marker-core" />
-            <text textAnchor="middle" dominantBaseline="central" fontSize={11}>{marker.count}</text>
-          </g>;
-        })}
-        {stopPositions.map(({ stops, x, y }) => {
-          const first = stops[0];
-          const markerKey = `stop:${first.id}`;
-          const grouped = stops.length > 1;
-          const label = grouped ? `${stops.length} Stopps an dieser Stelle` : `Reisestopp ${first.number}`;
-          const activate = grouped && onJourneyGroupClick ? () => onJourneyGroupClick(stops.map((stop) => stop.id))
-            : onJourneyStopClick && (() => onJourneyStopClick(first.id));
-          return <g key={markerKey} data-map-marker={activate ? markerKey : undefined} className="gps-map__marker gps-map__journey-stop"
-            transform={`translate(${x} ${y}) scale(${scaleX} ${scaleY})`}
-            role={activate ? "button" : undefined} tabIndex={!selectionMode && activate && markerKey === tabStop ? 0 : -1}
-            aria-hidden={selectionMode || !activate || undefined}
-            aria-pressed={activate ? stops.some((stop) => stop.id === activeJourneyStop) : undefined}
-            aria-label={label} {...(activate && markerInteractions(activate))}>
-            <title>{label}</title>
-            <circle r={MARKER_HIT_RADIUS} className="gps-map__marker-hit" fill="transparent" />
-            <circle r={JOURNEY_STOP_RADIUS + 3} className="gps-map__journey-stop-halo" />
-            <circle r={JOURNEY_STOP_RADIUS} className="gps-map__journey-stop-core" />
-            <text textAnchor="middle" dominantBaseline="central" fontSize={11}>{grouped ? `×${stops.length}` : first.number}</text>
-          </g>;
-        })}
-      </svg>
-      <div className="gps-map__scale" role="img" aria-label={`Maßstab ${scaleLabel}`}>
-        <span>{scaleLabel}</span><span aria-hidden="true" style={{ width: scale.pixels }} />
+        </svg>
+        <div className="gps-map__scale" role="img" aria-label={`Maßstab ${scaleLabel}`}>
+          <span>{scaleLabel}</span>
+          <span aria-hidden="true" style={{ width: scale.pixels }} />
+        </div>
       </div>
-      </div>
-      {compactControls && mapControls}
-      {detailScale && <div className="gps-map__details-info">
-        {!onlineDetails && <>
-          <span>Offline-Übersicht · Straßen und feinere Kartenbilder sind online verfügbar.</span>
-          {onEnableOnlineDetails && <button type="button" onClick={() => { onEnableOnlineDetails(); svgRef.current?.focus({ preventScroll: true }); }}
-            aria-describedby={`${landClipId}-online-note`}>Online-Kartendetails einblenden</button>}
-          {onEnableOnlineDetails && <span id={`${landClipId}-online-note`}>Lädt den sichtbaren Bereich bei Kartenanbietern.</span>}
-        </>}
-        {detailLoading && <span role="status">Kartendetails werden geladen …</span>}
-        {detailUnavailable && <><span role="status">Kartendetails sind gerade nur teilweise oder offline verfügbar.</span>
-          <button type="button" onClick={() => { setStreetDetailStatus("loading"); setRasterDetailStatus("loading"); setDetailRetry((value) => value + 1); svgRef.current?.focus({ preventScroll: true }); }}>Kartendetails erneut laden</button></>}
-        {showRasterDetail && rasterCredit && <a href={rasterCredit.creditUrl} target="_blank" rel="noreferrer">{rasterCredit.credit}</a>}
-        {showStreetDetail && <span>{streetAttribution.map(({ label, url }, index) => <React.Fragment key={url}>
-          {index > 0 && " · "}<a href={url} target="_blank" rel="noreferrer">{label}</a>
-        </React.Fragment>)}</span>}
-      </div>}
-      {satellite && satelliteState === "failed" && !rasterReady && <p role="status" className="gps-map__raster-status">
-        Satellitenbild nicht verfügbar. Die Standardkarte wird angezeigt.
-      </p>}
+      {(compactControls || workspaceControls) && mapControls}
+      {detailScale && (
+        <div className="gps-map__details-info">
+          {!onlineDetails && (
+            <>
+              <span>
+                Offline-Übersicht · Straßen und feinere Kartenbilder sind online verfügbar.
+              </span>
+              {onEnableOnlineDetails && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onEnableOnlineDetails();
+                    svgRef.current?.focus({ preventScroll: true });
+                  }}
+                  aria-describedby={`${landClipId}-online-note`}
+                >
+                  Online-Kartendetails einblenden
+                </button>
+              )}
+              {onEnableOnlineDetails && (
+                <span id={`${landClipId}-online-note`}>
+                  Lädt den sichtbaren Bereich bei Kartenanbietern.
+                </span>
+              )}
+            </>
+          )}
+          {detailLoading && <span role="status">Kartendetails werden geladen …</span>}
+          {detailUnavailable && (
+            <>
+              <span role="status">
+                Kartendetails sind gerade nur teilweise oder offline verfügbar.
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setStreetDetailStatus("loading");
+                  setRasterDetailStatus("loading");
+                  setDetailRetry((value) => value + 1);
+                  svgRef.current?.focus({ preventScroll: true });
+                }}
+              >
+                Kartendetails erneut laden
+              </button>
+            </>
+          )}
+          {showRasterDetail && rasterCredit && (
+            <a href={rasterCredit.creditUrl} target="_blank" rel="noreferrer">
+              {rasterCredit.credit}
+            </a>
+          )}
+          {showStreetDetail && (
+            <span>
+              {streetAttribution.map(({ label, url }, index) => (
+                <React.Fragment key={url}>
+                  {index > 0 && " · "}
+                  <a href={url} target="_blank" rel="noreferrer">
+                    {label}
+                  </a>
+                </React.Fragment>
+              ))}
+            </span>
+          )}
+        </div>
+      )}
+      {satellite && satelliteState === "failed" && !rasterReady && (
+        <p role="status" className="gps-map__raster-status">
+          Satellitenbild nicht verfügbar. Die Standardkarte wird angezeigt.
+        </p>
+      )}
     </div>
   );
 };

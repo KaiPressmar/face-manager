@@ -78,16 +78,21 @@ def library_uses_photo_source(conn: sqlite3.Connection, root: str) -> bool:
 def _mount_has_registered_paths(conn: sqlite3.Connection, mount: str) -> bool:
     scope, bounds = photo_location_scope(mount)
     collation = "NOCASE" if os.name == "nt" else "BINARY"
-    return bool(conn.execute(
-        f"""SELECT EXISTS (SELECT 1 FROM image_location location WHERE {scope})
+    return bool(
+        conn.execute(
+            f"""SELECT EXISTS (SELECT 1 FROM image_location location WHERE {scope})
                 OR EXISTS (SELECT 1 FROM import_source WHERE folder_path = ?
                            OR (folder_path COLLATE {collation} >= ? AND folder_path COLLATE {collation} < ?))""",
-        (*bounds, mount, *bounds),
-    ).fetchone()[0])
+            (*bounds, mount, *bounds),
+        ).fetchone()[0]
+    )
 
 
 def load_photo_source_expectation(
-    conn: sqlite3.Connection, root: str | Path, *, for_monitor: bool = False,
+    conn: sqlite3.Connection,
+    root: str | Path,
+    *,
+    for_monitor: bool = False,
     verified_photo: VerifiedSourcePhoto | None = None,
 ) -> SourceExpectation:
     """Read managed mount evidence and a bounded sample of registered files."""
@@ -110,13 +115,14 @@ def load_photo_source_expectation(
     known_mounts = ()
     if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'photo_source_mount'").fetchone():
         known_mounts = tuple(
-            mount for (mount,) in conn.execute("SELECT path FROM photo_source_mount")
-            if _contains(mount, root) or (
-                _contains(root, mount) and (not for_monitor or _mount_has_registered_paths(conn, mount))
-            )
+            mount
+            for (mount,) in conn.execute("SELECT path FROM photo_source_mount")
+            if _contains(mount, root)
+            or (_contains(root, mount) and (not for_monitor or _mount_has_registered_paths(conn, mount)))
         )
     if not (
-        for_monitor and verified_photo is not None
+        for_monitor
+        and verified_photo is not None
         and _contains(root, verified_photo.path)
         and conn.execute("SELECT 1 FROM image_location WHERE path = ?", (verified_photo.path,)).fetchone()
     ):
@@ -126,12 +132,16 @@ def load_photo_source_expectation(
         return SourceExpectation(identity, mountpoint, known_mounts=known_mounts, verified_photo=verified_photo)
     prefix = str(root_path).rstrip(os.sep) + os.sep
     end = prefix[:-1] + chr(ord(os.sep) + 1)
-    witnesses = tuple(SourceWitness(*row) for row in conn.execute(
-        """SELECT l.path, COALESCE(l.content_hash, i.content_hash), l.file_device
+    witnesses = tuple(
+        SourceWitness(*row)
+        for row in conn.execute(
+            """SELECT l.path, COALESCE(l.content_hash, i.content_hash), l.file_device
            FROM image_location l JOIN image i ON i.id = l.image_id
            WHERE l.path >= ? AND l.path < ? AND i.processed_at IS NOT NULL
-           ORDER BY l.path LIMIT ?""", (prefix, end, SOURCE_WITNESS_LIMIT),
-    ))
+           ORDER BY l.path LIMIT ?""",
+            (prefix, end, SOURCE_WITNESS_LIMIT),
+        )
+    )
     return SourceExpectation(identity, mountpoint, witnesses, known_mounts, verified_photo)
 
 
@@ -142,7 +152,8 @@ def _linux_mountpoints() -> set[str] | None:
         with open("/proc/self/mountinfo", encoding="utf-8", errors="surrogateescape") as source:
             return {
                 re.sub(r"\\([0-7]{3})", lambda match: chr(int(match[1], 8)), mount)
-                for line in source if len(parts := line.split()) >= 6
+                for line in source
+                if len(parts := line.split()) >= 6
                 if (mount := parts[4]) != "/"
             }
     except OSError:
@@ -170,7 +181,10 @@ def _same_source_path(resolved_root: str, resolved_photo: str, mounts: set[str] 
 
 
 def _verified_witness(
-    resolved_root: str, witnesses: tuple[SourceWitness, ...], stop: Event | None, mounts: set[str] | None,
+    resolved_root: str,
+    witnesses: tuple[SourceWitness, ...],
+    stop: Event | None,
+    mounts: set[str] | None,
 ) -> bool:
     remaining = _WITNESS_BYTES
     hashes = 0
@@ -201,7 +215,10 @@ def _verified_witness(
 
 
 def _matches_verified_photo(
-    root: str, resolved_root: str, photo: VerifiedSourcePhoto | None, mounts: set[str] | None,
+    root: str,
+    resolved_root: str,
+    photo: VerifiedSourcePhoto | None,
+    mounts: set[str] | None,
 ) -> bool:
     if photo is None or not _contains(root, photo.path):
         return False
@@ -215,19 +232,28 @@ def _matches_verified_photo(
         return False
 
 
-def probe_photo_source(root: str | Path, *, expected: SourceExpectation | None = None,
-                       stop: Event | None = None) -> PhotoSourceProbe:
+def probe_photo_source(
+    root: str | Path,
+    *,
+    expected: SourceExpectation | None = None,
+    stop: Event | None = None,
+    require_mountinfo: bool = False,
+) -> PhotoSourceProbe:
     """A changed mount is accepted only with original-byte evidence."""
     root = os.fspath(root)
     filesystem_root = filesystem_path(root)
     expected = expected or SourceExpectation()
     mounts = _linux_mountpoints()
     protected = next(iter(expected.known_mounts), expected.mountpoint)
-    if protected and mounts is None and sys.platform.startswith("linux"):
-        return PhotoSourceProbe(False, mountpoint=protected, reason="Eingehängte Datenträger konnten nicht geprüft werden.")
+    if (protected or require_mountinfo) and mounts is None and sys.platform.startswith("linux"):
+        return PhotoSourceProbe(
+            False, mountpoint=protected, reason="Eingehängte Datenträger konnten nicht geprüft werden."
+        )
     missing = missing_source_mount(expected.known_mounts, mounts)
     if missing:
-        return PhotoSourceProbe(False, mountpoint=missing, reason="Ein Datenträger des Bilderordners ist nicht eingehängt.")
+        return PhotoSourceProbe(
+            False, mountpoint=missing, reason="Ein Datenträger des Bilderordners ist nicht eingehängt."
+        )
     if expected.mountpoint and mounts is not None and expected.mountpoint not in mounts:
         return PhotoSourceProbe(False, mountpoint=expected.mountpoint, reason="Der Datenträger ist nicht eingehängt.")
     try:
@@ -237,37 +263,57 @@ def probe_photo_source(root: str | Path, *, expected: SourceExpectation | None =
         with os.scandir(filesystem_root) as entries:
             next(entries, None)
     except OSError as error:
-        return PhotoSourceProbe(False, mountpoint=expected.mountpoint,
-                                reason="Der Bilderordner ist nicht erreichbar", error=error)
+        return PhotoSourceProbe(
+            False, mountpoint=expected.mountpoint, reason="Der Bilderordner ist nicht erreichbar", error=error
+        )
 
     identity = info.st_dev, info.st_ino
     resolved = os.path.realpath(filesystem_root) if mounts is not None else root
-    mountpoint = max((mount for mount in mounts or () if _contains(mount, resolved)),
-                     key=len, default=None)
+    mountpoint = max((mount for mount in mounts or () if _contains(mount, resolved)), key=len, default=None)
     if expected.mountpoint and mounts is not None and not _contains(expected.mountpoint, resolved):
-        return PhotoSourceProbe(False, identity, expected.mountpoint, "Der Speicherort liegt nicht mehr auf dem Datenträger.")
+        return PhotoSourceProbe(
+            False, identity, expected.mountpoint, "Der Speicherort liegt nicht mehr auf dem Datenträger."
+        )
 
     devices = {witness.device for witness in expected.witnesses if witness.device is not None}
-    changed = (identity != expected.root_identity if expected.root_identity is not None else
-               bool(devices and info.st_dev not in devices))
-    legacy_removable = (mounts is not None and mountpoint is None and expected.witnesses
-                        and expected.root_identity is None and not devices
-                        and resolved.startswith(_REMOVABLE_PREFIXES))
+    changed = (
+        identity != expected.root_identity
+        if expected.root_identity is not None
+        else bool(devices and info.st_dev not in devices)
+    )
+    legacy_removable = (
+        mounts is not None
+        and mountpoint is None
+        and expected.witnesses
+        and expected.root_identity is None
+        and not devices
+        and resolved.startswith(_REMOVABLE_PREFIXES)
+    )
     verified_original = False
     if changed or legacy_removable:
         resolved_root = resolved if mounts is not None else os.path.realpath(filesystem_root)
         verified_original = (stop is None or not stop.is_set()) and _matches_verified_photo(
-            root, resolved_root, expected.verified_photo, mounts,
+            root,
+            resolved_root,
+            expected.verified_photo,
+            mounts,
         )
         if not verified_original and not _verified_witness(resolved_root, expected.witnesses, stop, mounts):
-            return PhotoSourceProbe(False, identity, expected.mountpoint or mountpoint,
-                                    "Der Datenträger oder Bilderordner hat sich geändert.")
+            return PhotoSourceProbe(
+                False,
+                identity,
+                expected.mountpoint or mountpoint,
+                "Der Datenträger oder Bilderordner hat sich geändert.",
+            )
         try:
             current = os.stat(filesystem_root)
             if (current.st_dev, current.st_ino) != identity or os.path.realpath(filesystem_root) != resolved_root:
                 raise OSError("Source changed during verification")
         except OSError:
-            return PhotoSourceProbe(False, mountpoint=expected.mountpoint or mountpoint,
-                                    reason="Der Datenträger wurde während der Prüfung getrennt oder ersetzt.")
+            return PhotoSourceProbe(
+                False,
+                mountpoint=expected.mountpoint or mountpoint,
+                reason="Der Datenträger wurde während der Prüfung getrennt oder ersetzt.",
+            )
     observed = tuple(sorted(mount for mount in mounts or () if _contains(resolved, mount) or mount == mountpoint))
     return PhotoSourceProbe(True, identity, mountpoint, observed_mounts=observed, verified_original=verified_original)

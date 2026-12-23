@@ -22,8 +22,9 @@ from backend.tests.router_endpoints import image_endpoints
 
 class ImageDetailWithoutFacesTest(unittest.IsolatedAsyncioTestCase):
     def test_photo_library_keeps_pictures_without_faces_and_respects_face_filters(self):
-        with tempfile.TemporaryDirectory() as temp_dir, patch.object(
-            schema, "DB_PATH", str(Path(temp_dir) / "images.sqlite")
+        with (
+            tempfile.TemporaryDirectory() as temp_dir,
+            patch.object(schema, "DB_PATH", str(Path(temp_dir) / "images.sqlite")),
         ):
             storage.app_cache.clear()
             self.addCleanup(storage.app_cache.clear)
@@ -34,18 +35,29 @@ class ImageDetailWithoutFacesTest(unittest.IsolatedAsyncioTestCase):
                     path = str(Path(temp_dir) / filename)
                     values = (image_id, path, temp_dir, filename)
                     conn.execute("INSERT INTO image(id,path,directory,filename) VALUES (?,?,?,?)", values)
-                    conn.execute("INSERT INTO image_location(image_id,path,directory,filename) VALUES (?,?,?,?)", values)
+                    conn.execute(
+                        "INSERT INTO image_location(image_id,path,directory,filename) VALUES (?,?,?,?)", values
+                    )
                 conn.execute("INSERT INTO face(image_id,bbox_x,bbox_y,bbox_w,bbox_h) VALUES (2,1,2,3,4)")
-                conn.execute("INSERT INTO face(image_id,bbox_x,bbox_y,bbox_w,bbox_h,review_status) VALUES (3,1,2,3,4,'not_face')")
+                conn.execute(
+                    "INSERT INTO face(image_id,bbox_x,bbox_y,bbox_w,bbox_h,review_status) VALUES (3,1,2,3,4,'not_face')"
+                )
                 conn.execute("INSERT INTO face(image_id) VALUES (4)")
                 conn.commit()
 
             request = SimpleNamespace(headers={})
-            library = image_endpoints()["get_images"](request, folders=[], persons=[], limit=40, offset=0, all_photos=True)
+            library = image_endpoints()["get_images"](
+                request, folders=[], persons=[], limit=40, offset=0, all_photos=True
+            )
             self.assertEqual(library["total"], 4)
             self.assertEqual({item["id"]: len(item["faces"]) for item in library["items"]}, {1: 0, 2: 1, 3: 0, 4: 0})
             archived = image_endpoints()["get_images"](
-                request, folders=[], persons=[], limit=40, offset=0, all_photos=True,
+                request,
+                folders=[],
+                persons=[],
+                limit=40,
+                offset=0,
+                all_photos=True,
                 face_statuses=["not_face"],
             )
             self.assertEqual([item["id"] for item in archived["items"]], [3])
@@ -70,8 +82,7 @@ class ImageDetailWithoutFacesTest(unittest.IsolatedAsyncioTestCase):
                 conn.executemany(
                     """INSERT INTO image_location(image_id,path,directory,filename,created_at)
                        VALUES (85,?, '/photos', ?, '2024-02-03T10:00:00')""",
-                    [('/photos/copy.jpg', 'copy.jpg'),
-                     ('/photos/original.jpg', 'original.jpg')],
+                    [("/photos/copy.jpg", "copy.jpg"), ("/photos/original.jpg", "original.jpg")],
                 )
                 conn.commit()
                 conn.close()
@@ -81,8 +92,7 @@ class ImageDetailWithoutFacesTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["image_path"], "/photos/copy.jpg")
         self.assertEqual(result["faces"], [])
         self.assertEqual(result["location_count"], 2)
-        self.assertEqual([item["path"] for item in result["locations"]],
-                         ["/photos/copy.jpg", "/photos/original.jpg"])
+        self.assertEqual([item["path"] for item in result["locations"]], ["/photos/copy.jpg", "/photos/original.jpg"])
 
     def test_image_with_only_archived_face_still_has_empty_active_faces(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -112,8 +122,9 @@ class ImageDetailWithoutFacesTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(raised.exception.status_code, 404)
 
     async def test_preview_geometry_and_box_share_the_upright_coordinate_space(self):
-        with tempfile.TemporaryDirectory() as temp_dir, patch.object(
-            schema, "DB_PATH", str(Path(temp_dir) / "images.sqlite")
+        with (
+            tempfile.TemporaryDirectory() as temp_dir,
+            patch.object(schema, "DB_PATH", str(Path(temp_dir) / "images.sqlite")),
         ):
             image_path = Path(temp_dir) / "mirror-portrait.jpg"
             exif = Image.Exif()
@@ -134,9 +145,7 @@ class ImageDetailWithoutFacesTest(unittest.IsolatedAsyncioTestCase):
                         (str(image_path), temp_dir, image_path.name),
                     ],
                 )
-                conn.execute(
-                    "INSERT INTO face(image_id,bbox_x,bbox_y,bbox_w,bbox_h) VALUES (85,10,20,15,30)"
-                )
+                conn.execute("INSERT INTO face(image_id,bbox_x,bbox_y,bbox_w,bbox_h) VALUES (85,10,20,15,30)")
                 conn.commit()
             finally:
                 conn.close()
@@ -160,7 +169,13 @@ class ImageDetailWithoutFacesTest(unittest.IsolatedAsyncioTestCase):
                 with patch.object(app, "_run_source_work", side_effect=AssertionError("original touched")):
                     result = app.api_image_detail(request, 85)
                     gallery = image_endpoints()["get_images"](
-                        request, folders=[], persons=[], face_statuses=[], limit=40, offset=0, all_photos=True,
+                        request,
+                        folders=[],
+                        persons=[],
+                        face_statuses=[],
+                        limit=40,
+                        offset=0,
+                        all_photos=True,
                     )
                     self.assertEqual(gallery["items"][0]["image_width"], 80)
                     self.assertEqual((await app.get_image_thumbnail(85, request)).body, photo.body)
@@ -174,9 +189,12 @@ class ImageDetailWithoutFacesTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_legacy_face_crop_revalidates_when_the_source_cache_key_changes(self):
         row = {"image_id": 85, "content_hash": None, "bbox_x": 1, "bbox_y": 2, "bbox_w": 3, "bbox_h": 4}
-        with tempfile.TemporaryDirectory() as folder, patch.object(app, "get_face_preview_source", return_value=row), patch.object(
-            app, "list_image_locations", return_value={85: [{"path": "/photos/current.jpg"}]}
-        ), patch.object(app, "ensure_face_thumbnail") as crop:
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(app, "get_face_preview_source", return_value=row),
+            patch.object(app, "list_image_locations", return_value={85: [{"path": "/photos/current.jpg"}]}),
+            patch.object(app, "ensure_face_thumbnail") as crop,
+        ):
             root = Path(folder) / "thumbnails/faces/0000"
             root.mkdir(parents=True)
             source_a = root / ("42-" + "a" * 24 + ".jpg")

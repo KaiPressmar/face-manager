@@ -13,7 +13,7 @@ from backend.db import schema
 from backend.models.clustering import FaceClustering
 from backend.services import inbox_placement, person_directory, reclustering, storage
 from backend.services.face_action_history import face_action_history, replay_face_action
-from backend.services.person_suggestions import get_person_suggestion_epoch
+from backend.services.library_epoch import get_library_epoch
 
 FILLER_FACES = 20_000
 NOISE = 0.004
@@ -57,12 +57,17 @@ class InboxPlacementTest(unittest.TestCase):
 
     def _face(self, conn, cluster_id, embedding, status="active"):
         self.image += 1
-        conn.execute("INSERT INTO image(id, path, directory, filename) VALUES (?, ?, '', ?)",
-                     (self.image, f"/p/{self.image}.jpg", f"{self.image}.jpg"))
-        return conn.execute("""
+        conn.execute(
+            "INSERT INTO image(id, path, directory, filename) VALUES (?, ?, '', ?)",
+            (self.image, f"/p/{self.image}.jpg", f"{self.image}.jpg"),
+        )
+        return conn.execute(
+            """
             INSERT INTO face(image_id, cluster_id, review_status, embedding, bbox_x, bbox_y, bbox_w, bbox_h)
             VALUES (?, ?, ?, ?, 10, 10, 40, 40)
-        """, (self.image, cluster_id, status, embedding)).lastrowid
+        """,
+            (self.image, cluster_id, status, embedding),
+        ).lastrowid
 
     def _filler(self, conn):
         """Many unnamed pairs on unrelated axes; an index over them would be slow to build."""
@@ -70,30 +75,42 @@ class InboxPlacementTest(unittest.TestCase):
             return
         first_image = self.image + 1
         count = self.filler_faces
-        conn.executemany("INSERT INTO image(id, path, directory, filename) VALUES (?, ?, '', ?)",
-                         ((image, f"/p/{image}.jpg", f"{image}.jpg") for image in range(first_image, first_image + count)))
+        conn.executemany(
+            "INSERT INTO image(id, path, directory, filename) VALUES (?, ?, '', ?)",
+            ((image, f"/p/{image}.jpg", f"{image}.jpg") for image in range(first_image, first_image + count)),
+        )
         first_cluster = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM cluster").fetchone()[0]
-        conn.executemany("INSERT INTO cluster(id, person_id) VALUES (?, NULL)",
-                         ((first_cluster + index,) for index in range(count // 2)))
+        conn.executemany(
+            "INSERT INTO cluster(id, person_id) VALUES (?, NULL)",
+            ((first_cluster + index,) for index in range(count // 2)),
+        )
         vectors = self.rng.normal(0, 1, (count, 512)).astype(np.float32)
         vectors[:, :10] = 0
         vectors /= np.linalg.norm(vectors, axis=1, keepdims=True)
-        conn.executemany("""
+        conn.executemany(
+            """
             INSERT INTO face(image_id, cluster_id, review_status, embedding, bbox_x, bbox_y, bbox_w, bbox_h)
             VALUES (?, ?, 'active', ?, 10, 10, 40, 40)
-        """, ((first_image + index, first_cluster + index // 2, vectors[index].tobytes()) for index in range(count)))
+        """,
+            ((first_image + index, first_cluster + index // 2, vectors[index].tobytes()) for index in range(count)),
+        )
         self.image += count
 
     def _cluster_of(self, face_id):
         with closing(schema.get_conn()) as conn:
-            return conn.execute("""
+            return conn.execute(
+                """
                 SELECT f.cluster_id, c.person_id, f.review_status FROM face f
                 LEFT JOIN cluster c ON c.id = f.cluster_id WHERE f.id = ?
-            """, (face_id,)).fetchone()
+            """,
+                (face_id,),
+            ).fetchone()
 
     def _queued(self):
         with closing(schema.get_conn()) as conn:
-            return {row[0]: row[1] for row in conn.execute("SELECT face_id, excluded_cluster_id FROM face_inbox_placement")}
+            return {
+                row[0]: row[1] for row in conn.execute("SELECT face_id, excluded_cluster_id FROM face_inbox_placement")
+            }
 
     def _pending_groups(self):
         with closing(schema.get_conn()) as conn:
@@ -101,20 +118,26 @@ class InboxPlacementTest(unittest.TestCase):
 
     def _expected(self, face_ids, person_name):
         with closing(schema.get_conn()) as conn:
-            return {row[0]: (row[1], row[2], person_name) for row in conn.execute(
-                f"SELECT id, cluster_id, review_status FROM face WHERE id IN ({','.join('?' * len(face_ids))})",
-                face_ids,
-            )}
+            return {
+                row[0]: (row[1], row[2], person_name)
+                for row in conn.execute(
+                    f"SELECT id, cluster_id, review_status FROM face WHERE id IN ({','.join('?' * len(face_ids))})",
+                    face_ids,
+                )
+            }
 
     def _replay(self, *, redo=False):
-        library_id = get_person_suggestion_epoch()
+        library_id = get_library_epoch()
         history = face_action_history(library_id)
         head = history["redo" if redo else "undo"]
         return replay_face_action(head["id"], history["revision"], library_id, redo=redo)
 
     def _move_to_unnamed(self, face_ids):
         return storage.move_faces_to_unnamed(
-            face_ids, self.anna, expected_faces=self._expected(face_ids, "Anna"), reject_previous=True,
+            face_ids,
+            self.anna,
+            expected_faces=self._expected(face_ids, "Anna"),
+            reject_previous=True,
         )
 
 
@@ -137,9 +160,11 @@ class ShortReviewWriteTest(InboxPlacementTest):
                 raise AssertionError("The review write must not index the unnamed pool")
             raise AssertionError("Unexpected pool index outside the write")
 
-        with (patch.object(storage, "get_conn", tracked_conn),
-              patch.object(FaceClustering, "load_existing", forbidden),
-              patch.object(storage, "_load_recluster_candidates", forbidden)):
+        with (
+            patch.object(storage, "get_conn", tracked_conn),
+            patch.object(FaceClustering, "load_existing", forbidden),
+            patch.object(storage, "_load_recluster_candidates", forbidden),
+        ):
             started = time.monotonic()
             yield
             self.assertLess(time.monotonic() - started, 1.0)
@@ -202,7 +227,9 @@ class PlacementDecisionTest(InboxPlacementTest):
         self._replay(redo=True)
         self.assertEqual({tuple(self._cluster_of(face))[1:] for face in moved}, {(None, "active")})
 
-        storage.restore_faces_to_manual_review(self.hidden_faces, record_history=True, history_action="restore_to_review")
+        storage.restore_faces_to_manual_review(
+            self.hidden_faces, record_history=True, history_action="restore_to_review"
+        )
         reclustering.repair_active_inbox_faces()
         self._replay()
         self.assertEqual({self._cluster_of(face)["review_status"] for face in self.hidden_faces}, {"unknown_person"})
@@ -264,3 +291,20 @@ class PlacementDecisionTest(InboxPlacementTest):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ClusterIsPendingTest(InboxPlacementTest):
+    def test_only_unlabelled_unnamed_groups_with_every_face_queued_are_pending(self):
+        with closing(schema.get_conn()) as conn, conn:
+            cur = conn.cursor()
+            inbox_placement.queue_import_placement(cur, self.zero_faces[:3])
+            self.assertFalse(inbox_placement.cluster_is_pending(cur, self.pool_zero))
+            inbox_placement.queue_import_placement(cur, self.zero_faces)
+            self.assertTrue(inbox_placement.cluster_is_pending(cur, self.pool_zero))
+            self.assertEqual(inbox_placement.pending_placement_cluster_ids(cur), {self.pool_zero})
+            cur.execute("UPDATE cluster SET label = 'Cluster 1' WHERE id = ?", (self.pool_zero,))
+            self.assertFalse(inbox_placement.cluster_is_pending(cur, self.pool_zero))
+            self.assertFalse(inbox_placement.cluster_is_pending(cur, self.anna_cluster))
+            self.assertFalse(inbox_placement.cluster_is_pending(cur, 99_999))
+            empty = cur.execute("INSERT INTO cluster(person_id) VALUES (NULL)").lastrowid
+            self.assertTrue(inbox_placement.cluster_is_pending(cur, empty))

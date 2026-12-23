@@ -1,6 +1,6 @@
 name: Windows installer
 
-# Shared by installer-upgrade-validation.yml (pull requests) and release.yml.
+# Shared by installer-upgrade-validation.yml (manual checks) and release.yml.
 # The installer is built once; the clean installation and the upgrade from the
 # previous published release are then verified in parallel jobs against that
 # exact build. Face Manager targets x64 desktop PCs only, so all checks run on
@@ -53,7 +53,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           # ONNX Runtime GPU 1.26 has no Windows wheel for Python 3.10.
-          python-version: '3.12'
+          python-version: "3.12"
           architecture: x64
           cache: pip
           cache-dependency-path: |
@@ -127,7 +127,7 @@ jobs:
       - uses: actions/setup-python@v7
         if: matrix.check == 'upgrade'
         with:
-          python-version: '3.12'
+          python-version: "3.12"
           architecture: x64
       - uses: actions/download-artifact@v8
         with:

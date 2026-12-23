@@ -1,46 +1,142 @@
-.gps-observed-places input[type="search"] {
-  flex: 1 1 12rem;
-  min-width: 0;
+.gps-observed-places__anchor {
+  position: relative;
+  inline-size: clamp(12rem, 23cqw, 20rem);
 }
 
-.gps-observed-places .gps-map-discovery__places {
-  gap: 6px;
-  max-height: min(19rem, 40vh);
-  scrollbar-gutter: stable;
+.gps-page .gps-observed-places__anchor > .gps-observed-places {
+  inset-inline: 0 auto;
+  inline-size: max(100%, 19rem);
 }
 
-.gps-observed-places .gps-map-discovery__places > .gps-observed-places__place {
-  display: grid;
-  gap: 5px;
-  padding-block: 4px;
-}
-
-.gps-observed-places .gps-observed-places__place + .gps-observed-places__place {
-  border-block-start: 1px solid var(--theme-border);
-}
-
-.gps-observed-places__actions, .gps-observed-places__years {
+.gps-page .gps-page__workspace-popover.gps-observed-places {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  max-block-size: min(25rem, calc(60dvh / var(--app-view-scale, 1)));
+  padding: 8px;
+  font-size: var(--font-control);
+  color: var(--theme-text);
+}
+
+.gps-observed-places__results {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 3px;
+  margin: -3px;
+}
+
+.gps-observed-places__tools,
+.gps-observed-places__actions,
+.gps-observed-places__years,
+.gps-observed-places__calendar,
+.gps-observed-places__main,
+.gps-observed-places__action {
+  display: flex;
   align-items: center;
   gap: 5px;
 }
 
-.gps-observed-places__main {
-  flex: 1 1 9rem;
-  min-width: 0;
+.gps-observed-places__tools .mode-switch {
+  flex: 1;
+  flex-wrap: nowrap;
+}
+.gps-observed-places__tools .mode-switch button {
+  flex: 1;
+  padding-inline: 5px;
 }
 
-.gps-observed-places__main strong {
+.gps-observed-places__tools > button,
+.gps-observed-places__results button,
+.gps-observed-places__calendar input {
+  min-block-size: var(--map-control-height);
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--theme-text);
+  font: inherit;
+  text-align: start;
   overflow-wrap: anywhere;
 }
-
-.gps-observed-places__years span {
-  padding-inline: 3px;
-  color: var(--text-muted);
+.gps-observed-places__tools > button {
+  display: grid;
+  place-items: center;
+  inline-size: var(--map-control-height);
+}
+.gps-observed-places__main {
+  flex: 1;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.gps-observed-places__main small,
+.gps-observed-places__hint {
+  color: var(--theme-text-secondary);
+  font-size: 0.8125rem;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.gps-observed-places__hint {
+  padding: 3px 8px;
+  margin: 0;
 }
 
+.gps-observed-places__years {
+  flex-wrap: wrap;
+  padding: 0 8px 6px;
+}
+.gps-observed-places__years button,
+.gps-observed-places__actions > button + button {
+  font-size: 0.8125rem;
+  color: var(--theme-selected-text);
+}
+.gps-observed-places__years button,
+.gps-observed-places__calendar button,
+.gps-observed-places__results .gps-observed-places__action {
+  background: var(--theme-group);
+}
+.gps-observed-places__action {
+  inline-size: 100%;
+  margin-block-start: 4px;
+}
+.gps-observed-places__action svg {
+  flex: none;
+}
+.gps-observed-places__calendar {
+  align-items: end;
+  flex-wrap: wrap;
+}
+.gps-observed-places__calendar label {
+  min-inline-size: 0;
+  flex: 1 1 9rem;
+  color: var(--theme-text-secondary);
+}
+.gps-observed-places__calendar input {
+  display: block;
+  inline-size: 100%;
+  min-inline-size: 0;
+  margin-top: 4px;
+  border-color: var(--theme-control-border);
+  background: var(--theme-panel);
+}
+.gps-observed-places__tools > button:hover,
+.gps-observed-places__results button:is(:hover, :focus-visible):not([aria-disabled="true"]) {
+  background: var(--theme-selected);
+  color: var(--theme-selected-text);
+}
 .gps-observed-places button[aria-disabled="true"] {
   color: var(--text-muted);
   cursor: default;
+}
+.gps-observed-places__keys {
+  border-block-start: 1px solid var(--theme-border);
+  padding-block-start: 8px;
+  font-size: 0.75rem;
+  text-align: center;
+}
+@media (pointer: coarse) {
+  .gps-observed-places__keys {
+    display: none;
+  }
 }

@@ -28,10 +28,14 @@ const BUSY_RETRY_PATHS = [
 
 /** Request bodies that can be sent again unchanged. Streams cannot. */
 function isReplayableBody(body: unknown) {
-  return body === undefined || body === null || typeof body === "string"
-    || (typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams)
-    || (typeof FormData !== "undefined" && body instanceof FormData)
-    || (typeof Blob !== "undefined" && body instanceof Blob);
+  return (
+    body === undefined ||
+    body === null ||
+    typeof body === "string" ||
+    (typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams) ||
+    (typeof FormData !== "undefined" && body instanceof FormData) ||
+    (typeof Blob !== "undefined" && body instanceof Blob)
+  );
 }
 
 export function isBusyRetryable(method: string, path: string, body?: unknown) {
@@ -104,12 +108,21 @@ export function createSharedRequests() {
     generation += 1;
   }
 
-  function run<T>(key: string, signal: AbortSignal | undefined, start: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  function run<T>(
+    key: string,
+    signal: AbortSignal | undefined,
+    start: (signal: AbortSignal) => Promise<T>,
+  ): Promise<T> {
     if (signal?.aborted) return Promise.reject(abortError());
     let entry = entries.get(key);
     if (!entry || entry.generation !== generation) {
       const controller = new AbortController();
-      const created: SharedEntry = { controller, generation, consumers: 0, promise: Promise.resolve() };
+      const created: SharedEntry = {
+        controller,
+        generation,
+        consumers: 0,
+        promise: Promise.resolve(),
+      };
       created.promise = start(controller.signal).finally(() => {
         if (entries.get(key) === created) entries.delete(key);
       });
@@ -138,8 +151,18 @@ export function createSharedRequests() {
       };
       signal?.addEventListener("abort", onAbort, { once: true });
       shared.promise.then(
-        (value) => { if (!settled) { leave(); resolve(value as T); } },
-        (error) => { if (!settled) { leave(); reject(error); } },
+        (value) => {
+          if (!settled) {
+            leave();
+            resolve(value as T);
+          }
+        },
+        (error) => {
+          if (!settled) {
+            leave();
+            reject(error);
+          }
+        },
       );
     });
   }

@@ -1,0 +1,36 @@
+.loading-status {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6em;
+}
+
+.loading-status__indicator {
+  align-self: center;
+  inline-size: 0.9em;
+  block-size: 0.9em;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  border: 0.13em solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+  visibility: hidden;
+}
+
+.loading-status__indicator[data-animate] {
+  visibility: inherit;
+  animation: loading-status-turn 1s linear infinite;
+}
+
+@keyframes loading-status-turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loading-status__indicator[data-animate] {
+    animation: none;
+    border-style: dotted;
+    border-inline-end-color: currentColor;
+  }
+}

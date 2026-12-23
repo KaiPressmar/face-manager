@@ -13,6 +13,98 @@ Requests, nicht in diese Versionshinweise.
 
 ### Behoben
 
+## [0.31.0] - 2026-12-23
+
+### Neu
+
+- Unter „Hilfe → Tastenkürzel“ oder mit Alt+K findest du die Tasten für Suche, Filter, Aktivitäten und Navigation.
+- Du kannst auch WebP, AVIF, GIF, TIFF, BMP und JFIF importieren, ansehen und Gesichter darin erkennen lassen.
+- Unter „Bilder“ findest du auch Videos. Spiele Clips und animierte GIFs ab, kopiere Einzelbilder oder speichere sie als PNG. Erkannte Gesichter führen zur passenden Stelle im Video.
+- Unter „Alben“ findest du deine Sammlungen nach Albumtitel, Reisename oder Reisejahr und kannst Reisealben und Fotobuchentwürfe direkt öffnen. In schmalen Fenstern findest du die Übersicht unter „Mehr“.
+- Unter „Alben → Vorschläge“ findest du Ereignisse, Reisen und mögliche Urlaube, prüfst die Fotos und erstellst daraus ein Album.
+- Der Weihnachtslook bringt eine Lichterkette und ein verschneites Winterdorf in die App. Klicke in den Schnee, um einen Schneemann zu bauen. Die Animationen kannst du jederzeit pausieren.
+- Während eines Imports kannst du bereits verarbeitete Gesichter auswählen und einer Person zuordnen.
+- Du kannst Fotos auch ohne eingerichtete Gesichtserkennung hinzufügen. Unter „Aktivitäten“ holst du die ausstehende Analyse nach, sobald das Modell eingerichtet ist.
+- Unter „Modelle einrichten“ bereitest du Gesichtserkennung, ähnliche Fotos und Inhaltssuche an einem Ort vor. Vorhandene Modelle werden erkannt; Downloads startest du selbst.
+- Unter „Bilder → Ordner verwalten“ kannst du einzelne Unterordner vom Import ausschließen und wieder einbeziehen, auch wenn sie gerade nicht erreichbar sind.
+- In der Ordnerverwaltung kannst du bereits importierte Fotos eines Zweigs aus der Bibliothek ausblenden und wieder einblenden, ohne Dateien oder Zuordnungen zu löschen. Die Vorschau zeigt dir, welche Fotos betroffen sind.
+- Unter „Bilder“ filterst du nach Aufnahmetag, Zeitraum oder Monat. Die Zeitleiste springt zum Dateidatum. „Alle N Treffer wählen“ wählt bis zu 2.000 Treffer einer Suche, nicht nur die bisher gezeigten.
+- Bei den Vorschlägen einer Person kannst du abgelehnte Gesichter wieder für neue Vorschläge freigeben.
+- Ist für eine Person noch kein Gesicht bestätigt, zeigt „Auffällige Gesichter“ unter „Als typisch verwendet“, womit Face Manager vergleicht. Mit „Das ist …“ und dem Namen der Person bestätigst du mit einem Klick die richtige Gruppe.
+- Die Personenliste lässt sich nach Name oder nach Anzahl der Gesichter sortieren und zeigt, wo noch Gruppen oder Vorschläge zu prüfen sind.
+
+### Verbessert
+
+- Unter „Personen“ und „Alben“ erkennst du den aktiven Bereich an der farbigen Fläche. Suchfelder und Schaltflächen haben eine einheitliche Form. Beim Seitenwechsel behalten Navigation und Inhalte während des Ladens ihren Platz. Dezente Platzhalter zeigen, wo Fotos, Personen und die Karte erscheinen.
+- Die Seitenleiste lässt sich auf Symbole verkleinern. So bleibt mehr Platz für Fotos und Karte. Unter „Ansicht“ passt du die Bildgröße an. In „Bilder“ findest du dort auch die Sortierung und die Gesichtsmarkierungen.
+- Unter „Personen“ wechselst du über dieselbe Leiste zwischen dem Verzeichnis und allen Prüfbereichen. „Mögliche Fehler“ zählt offene Hinweise nach abgeschlossener Prüfung, „Aussortiert“ die abgelegten Gesichter. Unter „Vergleichsgrenzen“ erfährst du bei Bedarf, weshalb nur ein Teil geprüft werden konnte. Sortierung und Größe wählst du direkt im Menü.
+- In der Kartensuche wechselst du zwischen Ort, Tag und Reise. Mit den Pfeiltasten wählst du Orte und Aufnahmejahre aus. Wechsle oben zwischen „Standorte“ und „Verlauf“, um die Aufnahmeorte deines Bereichs in zeitlicher Reihenfolge zu sehen. Am Computer durchsuchst du die Einstellungen, während die aktuelle Aufgabe sichtbar bleibt.
+- Beim Prüfen stehen die Gesichter im Vordergrund. Wähle gezielt einzelne Gesichter, eine Auswahl oder eine ganze Gruppe. Im Originalfoto weist du das markierte Gesicht direkt zu, ohne andere Gesichter auf dem Bild zu verändern. Auch während eines Imports kannst du bereits verfügbare Gesichter bearbeiten.
+- Unter „Ohne Namen“ prüfst du eine Gruppe auf einmal und blätterst innerhalb deiner Suchtreffer weiter. Einen passenden Vorschlag für die ganze Gruppe kannst du direkt bestätigen. Unter „Aussortiert“ bleiben die Zahlen neben den Kategorien lesbar; Vorschaubilder helfen, Gruppen wiederzufinden.
+- Reisevorschläge finden auch kurze Folgen von Fotos ohne Standort und bieten weitere passende Aufnahmen zur Auswahl an.
+- Auf der Fotokarte und im Reiseverlauf bleibt mehr Platz für die Karte; die Fotos eines Stopps findest du direkt beim Stopp.
+- In der Galerie ersetzt die Fotoauswahl Suche und Filter, ohne den aktuellen Bereich zu verbergen. Die Bild- und Inhaltssuche zeigt, welche Fotos sie durchsucht, und fragt nach, wenn sie einen Filter nicht übernehmen kann.
+- Im schmalen Fotovergleich wechselst du zwischen zwei großen Bildern; bei gekoppeltem Zoom reicht ein Satz Bedienelemente.
+- Auf der Karte erkennst du, ob die Fotos aus dem sichtbaren Ausschnitt oder einem festen Bereich stammen. In der Kartengalerie kannst du einzelne Fotos markieren und nur diese in „Bilder“ öffnen oder einem Album hinzufügen.
+- Die Suche nach Einstellungen wie Sicherung oder Vorschau bleibt beim Wechsel zwischen Einstellungsbereichen erreichbar.
+- Unter „Aktivitäten“ erkennst du Fortschritt und Ergebnisse laufender Importe auf einen Blick. Die Warteschlange öffnest du bei Bedarf. Warnungen bleiben sichtbar. Hintergrundoptionen öffnen getrennt von den Aufgaben; laufende und pausierte Fotoindizes bleiben erkennbar.
+- Bei Gesichtsvorschlägen siehst du, ob sie auf laufende Importe warten oder schon berechnet werden. Ist genau ein laufender Import der Grund, springst du direkt zu seinem Fortschritt. Bereits verfügbare Vorschläge kannst du inzwischen prüfen.
+- Unter „Mögliche Fehler“ siehst du, ob Face Manager noch wartet oder Gesichter prüft und wie viele bereits geprüft wurden. Aus „Aktivitäten“ gelangst du direkt zu den Hinweisen.
+- Unter „Aktivitäten“ findest du auch laufende Sicherungen, Wiederherstellungen und längere Sammelumbenennungen sowie den Weg zurück zur passenden Ansicht.
+- Bei der Sammelprüfung übernimmst du standardmäßig nur bereits angesehene Gesichter. Möchtest du auch ungesehene Gesichter zuordnen, zeigt eine separate Bestätigung den genauen Umfang.
+- Eine Zuordnung lässt sich in der Erfolgsmeldung rückgängig machen. Passt beim Tippen genau eine vorhandene Person, übernimmt Enter ihren Namen.
+- „Vorschläge“ öffnet eine gemeinsame Liste. Die Sammelprüfung nach Person ist ein eigener Einstieg; laufende Aktualisierungen wechseln die Ansicht nicht.
+- Hat eine Person erst wenige zugeordnete Gesichter, erklärt die Sammelprüfung, warum es noch keine Vorschläge gibt, wie viele Gesichter aus verschiedenen Aufnahmen noch fehlen und wo passende Gruppen zu finden sind.
+- Nach einem Update ist das Neuordnen aller Gesichtsgruppen in großen Bibliotheken deutlich schneller fertig.
+- In großen Bibliotheken laden „Bilder“, „Dateinamen“ und die Ordneransicht spürbar schneller, auch direkt nach dem Start, und Zuordnen oder Rückgängigmachen direkt nach dem Aktualisieren der Vorschläge meldet seltener „Bibliothek ist kurz beschäftigt“.
+- Zahlen erscheinen überall einheitlich, zum Beispiel „30.000“ statt „30,000“. Die Galerie zeigt die Gesamtzahl der Fotos, etwa „Foto 269 von 71.183“.
+- Die Schaltfläche für das Farbschema hat ein gut erkennbares Symbol. „Fotos vergleichen“ ist bei der Fotoauswahl immer sichtbar und nennt, dass dafür genau zwei Fotos nötig sind.
+- Auf der Karte kannst du alle Treffer direkt unter „Bilder“ öffnen oder über das Häkchen einzelne Fotos auswählen. In niedrigen Fenstern bleibt mehr Platz für die Karte.
+- Unter „Dateinamen“ bleiben Auswahl und Dateiaktionen über der Liste. Die Umbenennungsvorschau trennt unveränderte Namen von Konflikten und zeigt genau, welche Dateien geändert werden.
+- Die Rundtour ordnet ihre Schaltflächen übersichtlich an, und unter „Aktivitäten“ zeigen pausierte Aufgaben keine widersprüchliche Restzeit mehr.
+- Die Suche nach Inhalt und nach ähnlichen Fotos zeigt jetzt bis zu 200 statt 24 Treffer. Mit „Weitere Treffer anzeigen“ blendest du sie schrittweise ein, und „In Bilder öffnen“ übernimmt alle gefundenen Treffer.
+- Große Bibliotheken mit über 100.000 Gesichtern laden „Ohne Namen“, „Vorschläge“ und die Sammelprüfung deutlich schneller und mit viel weniger Daten. Nach dem Übernehmen eines Vorschlags lädt nur noch der geänderte Teil neu, und nach einem Neustart sind die Sammelvorschläge sofort bereit, solange sich die Bibliothek nicht geändert hat.
+- Nach einer Bestätigung zeigt die Sammelprüfung in großen Bibliotheken die aktualisierten Vorschläge nach etwa 20 Sekunden statt nach bis zu einer Minute. Gesichter ohne Namen ordnet Face Manager im Hintergrund in kleinen Schritten neu, deine Zuordnungen laufen dabei ohne Wartezeit weiter, und neue Gesichtsgruppen aus einem Import landen danach automatisch in passenden vorhandenen Gruppen.
+- „Auffällige Gesichter“ findet fremde Gesichter jetzt auch innerhalb einer gemischten Gruppe, und neue Vorschläge erscheinen früher, während die Reihenfolge noch berechnet wird.
+- Große Zuordnungen aus der Sammelprüfung mit mehr als 5.000 Gesichtern stehen im Änderungsverlauf als ein einziger Schritt und lassen sich auf einmal rückgängig machen, bis 50.000 Gesichter je Schritt.
+- Die Namensauswahl zeigt zuletzt benutzte Personen oben. Ist ein Prüfbereich leer, geht es automatisch zum nächsten weiter, und Hinweise zu mehreren Fotos nennen den Dateinamen.
+- Das Personenprofil zeigt zuerst die Fotos. Über „Zuordnungen prüfen“ erreichst du Korrekturen und gezielte Prüfungen für diese Person.
+- Unter „Ohne Namen“ gilt ein Name ohne Markierung für die ganze Gruppe. Bei mehr als 200 Gesichtern fragt die App vorher nach.
+- Unter „Bilder“ folgt die Tastatur der Lesereihenfolge des Rasters, und auch bei Zehntausenden Fotos bleibt das Raster flüssig. Viele unbenannte Gesichter auf einem Foto fasst ein einziger Hinweis zusammen, die gewählte Gesichtsmarkierung bleibt gespeichert, und während einer neuen Suche bleiben die bisherigen Treffer abgedunkelt sichtbar.
+- In der Galerie wechselst du mit den Pfeiltasten ohne Verzögerung zwischen Fotos. Nach dem Anlegen eines Albums führt „Album anzeigen“ direkt dorthin, und weniger häufige Aktionen der Auswahlleiste liegen unter „Mehr“.
+- Die Fotoliste der Karte lädt beim Scrollen automatisch nach, und die Markierungen auf der Karte sind auch auf kleinen Bildschirmen gut zu treffen.
+- Die Suche nach Inhalt und nach ähnlichen Fotos antwortet nach der ersten Suche deutlich schneller. Die Inhaltssuche bereitet sich schon beim Öffnen vor, sodass auch die erste Suche nach dem Start zügig antwortet.
+- Beim Laden des Modells für die Inhaltssuche siehst du Quelle und Größe. Falls der direkte Download nicht klappt, kannst du die passende ZIP-Datei separat herunterladen und offline installieren.
+- Vorschaubilder in „Bilder“, in der Bildansicht und auf der Karte, Gesichtsausschnitte, Personenporträts, Albumcover und Suchtreffer erscheinen beim erneuten Öffnen oder nach einem Neuladen sofort, ohne erneute Anfrage an den Server. Geänderte Fotos und Gesichtsmarkierungen erscheinen weiterhin sofort aktuell.
+- Die Einstellungen beginnen mit „Darstellung“, selten benötigte Optionen stehen unter „Für Fortgeschrittene“, und das vollständige Neugruppieren fragt vorher nach. Ein Link auf einen Einstellungsbereich öffnet ihn direkt.
+- Die Rundtour führt in sieben Schritten durch die App und merkt sich, wo du warst. Fokusrahmen, Beschriftungen für Bildschirmleser und Tastaturbedienung sind in Hilfe, Personenauswahl und Galerie verbessert.
+- Unter „Aktivitäten“ heißt die Leistungseinstellung „Rechenleistung“, laufende Aufgaben hältst du mit „Anhalten“ an, und abgelöste Gruppierungsläufe erscheinen als „Abgebrochen“ statt als Fehler.
+- Nach dem Umbenennen einer Person bestätigt das Profil den neuen Namen, und der Verlauf beschriftet Umbenennungen richtig.
+
+### Behoben
+
+- Unter „Dateinamen“ ersetzt Face Manager auch ältere Zusätze mit einzelnen Vornamen, Spitznamen oder abgekürzten Namen, damit sie beim Umbenennen nicht doppelt erscheinen.
+- Bricht das Einlesen eines Videos wiederholt ab, zeigt Face Manager den Clip unter „Betroffene Pfade ansehen“ und fährt mit dem Import fort.
+- Nach einem Bibliothekswechsel bleiben alte Prüfungsergebnisse ausgeblendet, bis die neue Bibliothek geladen ist.
+- Der Hinweis „Bibliothek ist kurz beschäftigt – wird wiederholt …“ verschwindet auch dann, wenn die Verbindung beim erneuten Versuch abbricht.
+- Die Namensvorschau bleibt bedienbar, wenn einzelne Angaben zu anderen betroffenen Personen fehlen.
+- Nach dem Löschen von Originalen kannst du fehlende Fotos gezielt je Bilderordner oder Unterordner prüfen und verwaiste Einträge nach einer Vorschau entfernen. Andere verfügbare Speicherorte und Originaldateien bleiben erhalten.
+- Eine aufgehobene Fotoauswahl bleibt leer, auch wenn gerade alle Treffer geladen werden. Die Zeitleiste springt auch bei erneuter Wahl desselben Monats zu dessen Anfang, und bei weiteren Suchtreffern landet der Tastaturfokus auf dem ersten neu angezeigten Foto.
+- „Abbrechen“ hält das Neuordnen unbenannter Gesichter auch dann an, wenn es gerade auf die Bibliothek wartet.
+- Bei einer unvollständigen Favoritenänderung siehst du, wie viele Fotos bestätigt wurden und für welche noch keine Bestätigung vorliegt.
+- Eine beschädigte Bibliothek wird im laufenden Betrieb nicht mehr automatisch durch eine leere ersetzt.
+- Der Fotovergleich zeigt für jedes Bild getrennt, ob das Original oder die Vorschau lädt. Ist ein Foto nicht erreichbar, kannst du es erneut laden, ohne den Vergleich zu schließen.
+- In sehr kleinen Fenstern lässt die Navigation mehr Platz für Fotos. Das erste Foto im Personenprofil und die ersten Prüfhinweise sind wieder ohne Scrollen erreichbar.
+- Unter „Ohne Namen“ zeigen Überschrift, Gesichter und Aktionen nach einer Zuordnung oder nach dem Umsortieren der Liste wieder dieselbe Gruppe.
+- Hintergrundaufgaben bleiben in Containern oder Diensten mit Speicherlimit nicht mehr dauerhaft auf „Pausiert“ stehen.
+- Fotos, die über verknüpfte Ordner (Symlinks) mehrfach gefunden wurden, erscheinen nach dem Start, einem Import oder einer Wiederherstellung nur noch einmal.
+- Selbst eingegebene Namen wie „Tante Berta“ landen nicht mehr unter „Namensteile prüfen“.
+- Scheitert nach einer Zuordnung unter „Ohne Namen“ das Neuladen der Liste, bleibt keine verschwundene Gruppe mehr ausgewählt.
+- Unter „Ohne Namen“ erscheint dieselbe Gruppe nicht mehr doppelt in der Liste.
+- Die automatische Neuordnung der Gesichtsgruppen bricht nicht mehr ab, wenn du währenddessen Gesichter zuordnest.
+- Neue Gruppen zeigen wieder „Wird einsortiert …“, solange Face Manager sie einsortiert.
+- Wenn du einem Gerät den WLAN-Zugriff entziehst, wird die offene Verbindung zuverlässig beendet.
+
 ## [0.30.0] - 2026-12-12
 
 ### Neu

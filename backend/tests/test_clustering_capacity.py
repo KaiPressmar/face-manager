@@ -28,8 +28,7 @@ class ClusteringCapacityTest(unittest.TestCase):
         grown = FaceClustering(dim=2, capacity=2)
         control = FaceClustering(dim=2, capacity=20)
         for clusterer in (grown, control):
-            clusterer.load_existing(vectors([0, 5, 180, 185]), np.array([10, 10, 20, 20]),
-                                    np.array([1, 1, -1, -1]))
+            clusterer.load_existing(vectors([0, 5, 180, 185]), np.array([10, 10, 20, 20]), np.array([1, 1, -1, -1]))
             clusterer.load_existing(vectors([4, 182]), np.array([10, 20]), np.array([1, -1]))
             self.assertEqual(clusterer.index.get_current_count(), 3)
             self.assertEqual(clusterer._named_index.get_current_count(), 3)

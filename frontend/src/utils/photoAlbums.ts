@@ -1,16 +1,23 @@
 import { useEffect } from "react";
-import { API_BASE, apiFetch, readApiError } from "./api";
+import { API_BASE, apiFetch, readApiError, requestJson } from "./api";
 import { useApiResource } from "../hooks/useApiResource";
 import type { GeoPhotoSelection } from "./geoPhotoSelection";
+
+export const albumKindLabels = { event: "Ereignis", trip: "Reise", vacation: "Urlaub" } as const;
+export type AlbumKind = keyof typeof albumKindLabels;
 
 export interface PhotoAlbum {
   id: string;
   name: string;
   photo_count: number;
   cover_image_id: number | null;
+  /** Thumbnail URL version of the cover photo; null without a content hash. */
+  cover_thumbnail_version?: string | null;
   created_at: string;
   updated_at: string;
   journey: AlbumJourney | null;
+  kind?: AlbumKind | null;
+  suggestion_id?: string | null;
   layout_draft?: object | null;
 }
 
@@ -23,7 +30,48 @@ export interface AlbumJourney {
   departure_included?: boolean;
 }
 
-export type AlbumPhotos = { image_ids: readonly number[] } | { selection: GeoPhotoSelection };
+export type AlbumPhotos = { image_ids: readonly number[]; expected_library_id?: string };
+
+export interface AlbumSuggestion {
+  id: string;
+  kind: "event" | "trip";
+  possible_vacation: boolean;
+  title: string;
+  from_date: string;
+  to_date: string;
+  photo_count: number;
+  cover_image_id: number;
+  location_hints?: { latitude: number; longitude: number }[];
+  reason: string;
+}
+
+interface AlbumSuggestionList {
+  year: number | null;
+  years: number[];
+  suggestions: AlbumSuggestion[];
+  truncated?: boolean;
+}
+
+export interface AlbumSuggestionDetail extends AlbumSuggestion {
+  image_ids: number[];
+  optional_images: { id: number; reason: string }[];
+  inferred_ids: number[];
+  expected_library_id: string;
+}
+
+export const fetchAlbumSuggestions = (year: number | undefined, signal: AbortSignal) =>
+  requestJson<AlbumSuggestionList>(
+    `${API_BASE}/album-suggestions${year === undefined ? "" : `?year=${year}`}`,
+    { signal },
+    "Die Albumvorschläge konnten nicht geladen werden.",
+  );
+
+export const fetchAlbumSuggestion = (id: string, year: number, signal: AbortSignal) =>
+  requestJson<AlbumSuggestionDetail>(
+    `${API_BASE}/album-suggestions/${encodeURIComponent(id)}?year=${year}`,
+    { signal },
+    "Der Albumvorschlag konnte nicht geladen werden.",
+  );
 
 const albumsEvent = "face-manager:albums-changed";
 
@@ -33,7 +81,8 @@ async function albumRequest<Result>(
   { signal, method, body }: { signal?: AbortSignal; method?: string; body?: object } = {},
 ) {
   const response = await apiFetch(`${API_BASE}/albums${path}`, {
-    method, signal,
+    method,
+    signal,
     headers: body ? { "Content-Type": "application/json" } : undefined,
     body: body ? JSON.stringify(body) : undefined,
   });
@@ -46,28 +95,65 @@ async function albumRequest<Result>(
 export const fetchPhotoAlbums = (signal?: AbortSignal) =>
   albumRequest<{ albums: PhotoAlbum[] }>("", "Die Alben konnten nicht geladen werden.", { signal });
 
-export const createPhotoAlbum = (name: string, photos?: AlbumPhotos, journey?: AlbumJourney) =>
+export const snapshotAlbumPhotos = (selection: GeoPhotoSelection, signal: AbortSignal) =>
+  requestJson<Required<AlbumPhotos>>(
+    `${API_BASE}/albums/photo-selection`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(selection),
+      signal,
+    },
+    "Die Fotoauswahl konnte nicht geladen werden.",
+  );
+
+export const createPhotoAlbum = (
+  name: string,
+  photos?: AlbumPhotos,
+  journey?: AlbumJourney,
+  classification?: { kind: AlbumKind; suggestion_id?: string },
+) =>
   albumRequest<PhotoAlbum>("", "Das Album konnte nicht erstellt werden.", {
-    method: "POST", body: { name, ...photos, journey },
+    method: "POST",
+    body: { name, ...photos, journey, ...classification },
   });
 
-export const updatePhotoAlbum = (id: string, changes: {
-  name?: string;
-  cover_image_id?: number | null;
-  journey?: AlbumJourney | null;
-  layout_draft?: object | null;
-}) =>
-  albumRequest<PhotoAlbum>(`/${encodeURIComponent(id)}`, "Das Album konnte nicht bearbeitet werden.", { method: "PATCH", body: changes });
+export const updatePhotoAlbum = (
+  id: string,
+  changes: {
+    name?: string;
+    cover_image_id?: number | null;
+    journey?: AlbumJourney | null;
+    kind?: AlbumKind | null;
+    layout_draft?: object | null;
+  },
+) =>
+  albumRequest<PhotoAlbum>(
+    `/${encodeURIComponent(id)}`,
+    "Das Album konnte nicht bearbeitet werden.",
+    { method: "PATCH", body: changes },
+  );
 
 export const deletePhotoAlbum = (id: string) =>
-  albumRequest<{ status: "deleted" }>(`/${encodeURIComponent(id)}`, "Das Album konnte nicht gelöscht werden.", { method: "DELETE" });
+  albumRequest<{ status: "deleted" }>(
+    `/${encodeURIComponent(id)}`,
+    "Das Album konnte nicht gelöscht werden.",
+    { method: "DELETE" },
+  );
 
 export const addPhotoAlbumImages = (id: string, photos: AlbumPhotos) =>
-  albumRequest<PhotoAlbum>(`/${encodeURIComponent(id)}/photos`, "Die Fotos konnten nicht hinzugefügt werden.", { method: "POST", body: photos });
+  albumRequest<PhotoAlbum>(
+    `/${encodeURIComponent(id)}/photos`,
+    "Die Fotos konnten nicht hinzugefügt werden.",
+    { method: "POST", body: photos },
+  );
 
 export const removePhotoAlbumImages = (id: string, imageIds: readonly number[]) =>
-  albumRequest<PhotoAlbum>(`/${encodeURIComponent(id)}/photos`, "Die Fotos konnten nicht aus dem Album entfernt werden.",
-    { method: "DELETE", body: { image_ids: imageIds } });
+  albumRequest<PhotoAlbum>(
+    `/${encodeURIComponent(id)}/photos`,
+    "Die Fotos konnten nicht aus dem Album entfernt werden.",
+    { method: "DELETE", body: { image_ids: imageIds } },
+  );
 
 export function usePhotoAlbums(active = true) {
   const { data, loading, error, reload } = useApiResource(

@@ -29,26 +29,49 @@ interface PageOptions {
 }
 
 export async function fetchPersonDirectory({
-  search = "", offset = 0, limit = 24, signal, needsReview = false,
+  search = "",
+  offset = 0,
+  limit = 24,
+  signal,
+  needsReview = false,
 }: PageOptions & { search?: string; needsReview?: boolean } = {}): Promise<PersonDirectoryPage> {
   const query = new URLSearchParams({ search, offset: String(offset), limit: String(limit) });
   if (needsReview) query.set("needs_review", "true");
-  return requestJson(`${API_BASE}/person-directory?${query}`, { signal }, "Das Personenverzeichnis konnte nicht geladen werden.");
+  return requestJson(
+    `${API_BASE}/person-directory?${query}`,
+    { signal },
+    "Das Personenverzeichnis konnte nicht geladen werden.",
+  );
 }
 
-export async function fetchPersonProfile(id: number, signal?: AbortSignal): Promise<PersonDirectoryEntry | null> {
+export async function fetchPersonProfile(
+  id: number,
+  signal?: AbortSignal,
+): Promise<PersonDirectoryEntry | null> {
   const response = await apiFetch(`${API_BASE}/person-directory/${id}`, { signal });
   if (response.status === 404) return null;
   if (!response.ok) {
-    throw new Error(await readApiError(response, "Das Personenprofil konnte nicht geladen werden."));
+    throw new Error(
+      await readApiError(response, "Das Personenprofil konnte nicht geladen werden."),
+    );
   }
   return await response.json();
 }
 
-export async function fetchPersonPhotos(id: number, {
-  offset = 0, limit = 24, signal, favoritesOnly = false,
-}: PageOptions & { favoritesOnly?: boolean } = {}): Promise<ImagePage> {
+export async function fetchPersonPhotos(
+  id: number,
+  {
+    offset = 0,
+    limit = 24,
+    signal,
+    favoritesOnly = false,
+  }: PageOptions & { favoritesOnly?: boolean } = {},
+): Promise<ImagePage> {
   const query = new URLSearchParams({ offset: String(offset), limit: String(limit) });
   if (favoritesOnly) query.set("favorites_only", "true");
-  return requestJson(`${API_BASE}/person-directory/${id}/photos?${query}`, { signal }, "Die Fotos konnten nicht geladen werden.");
+  return requestJson(
+    `${API_BASE}/person-directory/${id}/photos?${query}`,
+    { signal },
+    "Die Fotos konnten nicht geladen werden.",
+  );
 }

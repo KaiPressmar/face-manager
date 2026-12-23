@@ -37,7 +37,7 @@
 .photo-album-dialog h2 {
   margin: 0;
   font-size: 1.375rem;
-  letter-spacing: -.025em;
+  letter-spacing: -0.025em;
 }
 
 .photo-album-form,
@@ -53,7 +53,7 @@
   min-height: 40px;
   padding: 6px 9px;
   border: 1px solid transparent;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   background: var(--theme-group);
   color: var(--text);
   font: inherit;
@@ -64,11 +64,15 @@
   background: var(--theme-canvas);
 }
 
-.photo-album-dialog button:not(.neon-button):hover:not(:disabled) { background: var(--wash-3); }
-.photo-album-dialog header > button:not(.neon-button) { background: transparent; }
+.photo-album-dialog button:not(.neon-button):hover:not(:disabled) {
+  background: var(--wash-3);
+}
+.photo-album-dialog header > button:not(.neon-button) {
+  background: transparent;
+}
 
 .photo-album-dialog button:disabled {
-  opacity: .65;
+  opacity: 0.65;
 }
 
 .photo-album-form label {
@@ -120,14 +124,6 @@
   color: var(--text-muted);
 }
 
-.photo-album-library__draft {
-  padding: 0 8px 8px;
-}
-
-.photo-album-dialog .photo-album-library__draft button {
-  color: var(--accent-text);
-}
-
 .photo-album-dialog :focus-visible {
   outline: 2px solid var(--accent-text);
   outline-offset: 2px;
@@ -148,4 +144,18 @@
 
 .photo-album-dialog button.photo-album-delete {
   color: var(--danger-text, var(--text));
+}
+
+.photo-album-library__toolbar .search-field {
+  flex: 1 1 14rem;
+}
+.photo-album-dialog .search-field button.search-field__clear {
+  background: transparent;
+  border-radius: var(--radius-control);
+  padding: 0;
+  min-height: 0;
+}
+.photo-album-dialog button[aria-pressed="true"] {
+  color: var(--theme-selected-text);
+  background: var(--theme-selected);
 }

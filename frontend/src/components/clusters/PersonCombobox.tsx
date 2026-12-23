@@ -1,5 +1,13 @@
+import { Icon } from "../shared/Icon";
+import "../shared/SearchField.css";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { isExactPersonMatch, personKey, searchPersons } from "../../utils/personNameCore";
+import {
+  isExactPersonMatch,
+  orderWithRecent,
+  personKey,
+  searchPersons,
+} from "../../utils/personNameCore";
+import { recentPersonIds } from "../../utils/recentPersons";
 
 /** A selectable person. `name` is the unique full name and the identity key. */
 export interface PersonOption {
@@ -27,7 +35,8 @@ export function personSecondLine(person: PersonOption): string {
   return parts.join(" · ");
 }
 
-export const isExactMatch = (person: PersonOption, search: string) => isExactPersonMatch(person, search);
+export const isExactMatch = (person: PersonOption, search: string) =>
+  isExactPersonMatch(person, search);
 
 interface Props {
   people: readonly PersonOption[];
@@ -37,14 +46,28 @@ interface Props {
   disabled?: boolean;
   describedBy?: string;
   initialFocus?: boolean;
+  closeOnBlur?: boolean;
   maxOptions?: number;
+  searchField?: boolean;
   onChange: (value: string) => void;
   onSelect: (person: PersonOption) => void;
   onConfirm?: () => void;
 }
 
 export default function PersonCombobox({
-  people, label, placeholder, value, disabled, describedBy, initialFocus, maxOptions, onChange, onSelect, onConfirm,
+  people,
+  label,
+  placeholder,
+  value,
+  disabled,
+  describedBy,
+  initialFocus,
+  closeOnBlur = true,
+  maxOptions,
+  searchField,
+  onChange,
+  onSelect,
+  onConfirm,
 }: Props) {
   const listId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -52,14 +75,15 @@ export default function PersonCombobox({
   const [activePersonId, setActivePersonId] = useState<number | null>(null);
   const search = personKey(value);
   const matchingOptions = useMemo(() => {
-    if (!search) return people;
+    if (!search) return orderWithRecent(people, recentPersonIds());
     const matches = searchPersons(people, value);
     const exactIndex = matches.findIndex((person) => personKey(person.name) === search);
-    const exact = exactIndex >= 0 ? exactIndex : matches.findIndex((person) => isExactMatch(person, search));
+    const exact =
+      exactIndex >= 0 ? exactIndex : matches.findIndex((person) => isExactMatch(person, search));
     return exact > 0
       ? [matches[exact], ...matches.slice(0, exact), ...matches.slice(exact + 1)]
       : matches;
-  }, [people, search, value]);
+  }, [people, search, value, open]);
   const options = maxOptions === undefined ? matchingOptions : matchingOptions.slice(0, maxOptions);
 
   const expanded = open && !disabled && options.length > 0;
@@ -85,12 +109,16 @@ export default function PersonCombobox({
   };
 
   return (
-    <div className="cluster-person-combobox" onBlur={(event) => {
-      if (!event.currentTarget.contains(event.relatedTarget)) closeOptions();
-    }}>
+    <div
+      className={searchField ? "cluster-person-combobox search-field" : "cluster-person-combobox"}
+      onBlur={(event) => {
+        if (closeOnBlur && !event.currentTarget.contains(event.relatedTarget)) closeOptions();
+      }}
+    >
+      {searchField && <Icon name="search" size={18} />}
       <input
         ref={inputRef}
-        type="text"
+        type={searchField ? "search" : "text"}
         role="combobox"
         className="cluster-person-combobox__input"
         aria-label={label}
@@ -117,20 +145,27 @@ export default function PersonCombobox({
             event.preventDefault();
             const direction = event.key === "ArrowDown" ? 1 : -1;
             setOpen(true);
-            const nextIndex = activeIndex < 0
-              ? direction === 1 ? 0 : options.length - 1
-              : (activeIndex + direction + options.length) % options.length;
+            const nextIndex =
+              activeIndex < 0
+                ? direction === 1
+                  ? 0
+                  : options.length - 1
+                : (activeIndex + direction + options.length) % options.length;
             setActivePersonId(options[nextIndex].id);
           } else if (expanded && (event.key === "PageDown" || event.key === "PageUp")) {
             event.preventDefault();
-            const nextIndex = event.key === "PageDown"
-              ? Math.min(activeIndex + 8, options.length - 1) : Math.max(activeIndex - 8, 0);
+            const nextIndex =
+              event.key === "PageDown"
+                ? Math.min(activeIndex + 8, options.length - 1)
+                : Math.max(activeIndex - 8, 0);
             setActivePersonId(options[nextIndex].id);
           } else if (event.key === "Escape" && expanded) {
             event.preventDefault();
             closeOptions();
           } else if (event.key === "Enter") {
             event.preventDefault();
+            // A held Enter must not fill in a name and then assign with the key repeat.
+            if (event.repeat) return;
             if (highlighted) choosePerson(highlighted);
             else if (onConfirm) {
               closeOptions();
@@ -142,19 +177,50 @@ export default function PersonCombobox({
           }
         }}
       />
+      {searchField && value && (
+        <button
+          type="button"
+          className="search-field__clear"
+          aria-label="Suche leeren"
+          disabled={disabled}
+          onClick={() => {
+            onChange("");
+            setActivePersonId(null);
+            inputRef.current?.focus({ preventScroll: true });
+          }}
+        >
+          <span aria-hidden="true">×</span>
+        </button>
+      )}
       {expanded && (
-        <ul id={listId} className="cluster-person-combobox__menu" role="listbox" aria-label="Passende Personen"
-          tabIndex={-1} onFocus={() => inputRef.current?.focus({ preventScroll: true })}>
+        <ul
+          id={listId}
+          className="cluster-person-combobox__menu"
+          role="listbox"
+          aria-label="Passende Personen"
+          tabIndex={-1}
+          onFocus={() => inputRef.current?.focus({ preventScroll: true })}
+        >
           {options.map((person, index) => (
-            <li id={optionId(index)} key={person.id} role="option"
+            <li
+              id={optionId(index)}
+              key={person.id}
+              role="option"
               aria-selected={activeIndex === index}
               className="cluster-person-combobox__option"
               onMouseDown={(event) => event.preventDefault()}
-              aria-label={personSecondLine(person) ? `${person.label ?? person.name}, ${personSecondLine(person)}` : undefined}
-              onClick={() => choosePerson(person)}>
+              aria-label={
+                personSecondLine(person)
+                  ? `${person.label ?? person.name}, ${personSecondLine(person)}`
+                  : undefined
+              }
+              onClick={() => choosePerson(person)}
+            >
               <span className="cluster-person-combobox__label">{person.label ?? person.name}</span>
               {personSecondLine(person) && (
-                <span className="cluster-person-combobox__detail" aria-hidden="true">{personSecondLine(person)}</span>
+                <span className="cluster-person-combobox__detail" aria-hidden="true">
+                  {personSecondLine(person)}
+                </span>
               )}
             </li>
           ))}

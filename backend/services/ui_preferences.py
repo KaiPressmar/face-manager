@@ -15,8 +15,16 @@ _PREFERENCE_CHOICES = {
     "photo_gallery_details_open": (False, True),
     "photo_gallery_details_width": ("narrow", "medium", "wide"),
     "photo_work_idle_acceleration": (False, True),
+    "model_setup_v1_dismissed": (False, True),
     "help_introduction_seen": (False, True),
-    "help_introduction_v2": ("not_started", "step_1", "step_2", "step_3", "step_4", "completed", "skipped"),
+    "help_introduction_v2": (
+        "not_started",
+        *(f"step_{number}" for number in range(1, 8)),
+        "completed",
+        "skipped",
+    ),
+    # Which face frames the photo view draws; the client treats a missing value as "all".
+    "photo_face_overlay_mode": ("all", "assigned", "none"),
 }
 
 _SAVED_FILTER_LIMIT = 60
@@ -43,15 +51,21 @@ def _iso_day(value: object) -> bool:
 def _valid_saved_filter(value: object, kind: str) -> bool:
     if not isinstance(value, dict) or set(value) != {"id", "libraryId", "name", "filter"}:
         return False
-    if not all(_bounded_text(value[field], limit, empty=False)
-               for field, limit in (("id", 100), ("libraryId", 200), ("name", 64))):
+    if not all(
+        _bounded_text(value[field], limit, empty=False)
+        for field, limit in (("id", 100), ("libraryId", 200), ("name", 64))
+    ):
         return False
     predicates = value["filter"]
     if not isinstance(predicates, dict) or not _bounded_text(predicates.get("search"), 1024):
         return False
     if kind == "review":
-        return (set(predicates) == {"view", "search"}
-                and predicates["view"] in ("suggestions", "open", "people", "archive"))
+        return set(predicates) == {"view", "search"} and predicates["view"] in (
+            "suggestions",
+            "open",
+            "people",
+            "archive",
+        )
     required = {"search", "folders", "persons", "statuses"}
     date_fields = {"fromDate", "toDate"}
     if not required <= predicates.keys() or predicates.keys() - (required | date_fields | {"favoritesOnly"}):
@@ -68,8 +82,7 @@ def _valid_saved_filter(value: object, kind: str) -> bool:
             return False
         if not all(_bounded_text(entry, 4096, empty=False) for entry in entries):
             return False
-    return all(status in ("active", "unknown_person", "not_face", "unassigned")
-               for status in predicates["statuses"])
+    return all(status in ("active", "unknown_person", "not_face", "unassigned") for status in predicates["statuses"])
 
 
 def validate_ui_preferences(values: object) -> UiPreferences:
@@ -96,8 +109,9 @@ def _connect():
 
 
 def _read(connection: sqlite3.Connection) -> UiPreferences:
-    rows = connection.execute("SELECT name, value FROM ui_preferences WHERE name NOT IN (?, ?)",
-                              tuple(_SAVED_FILTER_KEYS.values()))
+    rows = connection.execute(
+        "SELECT name, value FROM ui_preferences WHERE name NOT IN (?, ?)", tuple(_SAVED_FILTER_KEYS.values())
+    )
     return {name: json.loads(value) for name, value in rows}
 
 
@@ -123,8 +137,9 @@ def _read_filters(connection: sqlite3.Connection, key: str) -> list[dict]:
 
 def list_saved_filters(kind: str, library_id: str) -> list[dict]:
     with _connect() as connection:
-        return [entry for entry in _read_filters(connection, _SAVED_FILTER_KEYS[kind])
-                if entry["libraryId"] == library_id]
+        return [
+            entry for entry in _read_filters(connection, _SAVED_FILTER_KEYS[kind]) if entry["libraryId"] == library_id
+        ]
 
 
 def change_saved_filter(kind: str, library_id: str, change: object) -> list[dict]:
@@ -171,8 +186,11 @@ def change_saved_filter(kind: str, library_id: str, change: object) -> list[dict
                 raise SavedFilterConflict("Der Filter ist nicht mehr verfügbar.")
         elif existing:
             entries.remove(existing)
-        connection.execute("""
+        connection.execute(
+            """
             INSERT INTO ui_preferences (name, value) VALUES (?, ?)
             ON CONFLICT(name) DO UPDATE SET value = excluded.value
-        """, (key, json.dumps(entries)))
+        """,
+            (key, json.dumps(entries)),
+        )
         return [item for item in entries if item["libraryId"] == library_id]

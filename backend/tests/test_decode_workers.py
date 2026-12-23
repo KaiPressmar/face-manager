@@ -164,7 +164,10 @@ class WorkerFailureTest(DecodeWorkerTestCase):
 
     def test_crashes_on_several_photos_in_a_row_fall_back_to_the_app_process(self):
         pool = self.pool(command=_fault_command, max_workers=1)
-        with patch.object(decode_workers, "_pool", pool), self.assertLogs("face_manager.decode_workers", "WARNING") as logs:
+        with (
+            patch.object(decode_workers, "_pool", pool),
+            self.assertLogs("face_manager.decode_workers", "WARNING") as logs,
+        ):
             for index in range(decode_workers.SYSTEMIC_CRASH_LIMIT):
                 with self.assertRaises(DecodeWorkerCrashed):
                     pool.decode(str(self.photo(f"exit-{index}.png")))
@@ -261,7 +264,10 @@ class ImportWithCrashingDecoderTest(DecodeWorkerTestCase):
             self.assertLogs("face_manager.decode_workers", "WARNING"),
         ):
             ImportProcessor(self.resources).process(
-                str(self.photos), updates.append, threading.Event(), import_job_id="job-1",
+                str(self.photos),
+                updates.append,
+                threading.Event(),
+                import_job_id="job-1",
             )
 
         issues = [update["issue"] for update in updates if "issue" in update]

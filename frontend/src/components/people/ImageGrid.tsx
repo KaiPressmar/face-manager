@@ -1,7 +1,15 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import Masonry from "react-masonry-css";
+import React, {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import FaceOverlay, { type NavigateToFaceGroup } from "./FaceOverlay";
-import { assignLabelLanes } from "../../utils/faceLabels";
+import { assignLabelLanes, collapsedUnnamedFaces } from "../../utils/faceLabels";
 import { usePersonLabeler, usePersonStoreReady } from "../../utils/personNames";
 import FullscreenImageGallery from "./FullscreenImageGallery";
 import {
@@ -12,22 +20,29 @@ import {
   imageThumbnailUrl,
   openImageLocation,
 } from "../../utils/api";
-import { pathBasename } from "../../utils/pathDisplay";
 import { copyTextToClipboard } from "../../utils/clipboard";
 import { photoMediaRequestEpoch, subscribeToPhotoSourceRecovery } from "../../utils/events";
 import { workspaceLayoutScale } from "../../utils/workspaceZoom";
 import { useFavorite } from "../../utils/favorites";
-import { updateFavoritesChunked } from "../shared/favoriteChunks";
+import { favoriteResultMessage, updateFavoritesChunked } from "../shared/favoriteChunks";
 import FavoriteToggle from "../shared/FavoriteToggle";
+import { Icon } from "../shared/Icon";
+import { formatMediaTime } from "./GalleryMotion";
 import {
-  CARD_GAP, galleryDimensions, photosInWindow, photoWindowBand, PHOTO_WINDOW_BAND, positionPhotos, type CachedPreview,
+  CARD_GAP,
+  galleryDimensions,
+  photosInWindow,
+  photoWindowBand,
+  PHOTO_WINDOW_BAND,
+  positionPhotos,
+  type CachedPreview,
 } from "./photoGridLayout";
 import "./ImageGrid.css";
 import type { VisualSearchScope } from "../visual-search/VisualSearchDialog";
 
 /** Which face markers to draw on a picture. */
 export type FaceOverlayMode = "all" | "assigned" | "none";
-/** Visual density of the responsive masonry grid. */
+/** Visual density of the photo grid. */
 export type ImageGridSize = "xsmall" | "small" | "medium" | "large";
 
 function needsImageGeometry(image: FaceImage) {
@@ -41,8 +56,11 @@ interface ImageGridProps {
   interactionsDisabled: boolean;
   gallerySelectionStale: boolean;
   isUpdating: boolean;
+  /** The photos belong to an earlier query: shown dimmed and inert until the new result arrives. */
+  isStale?: boolean;
   hasMore: boolean;
   hasUnloadedPhotos: boolean;
+  totalPhotos?: number;
   isLoadingMore: boolean;
   faceOverlayMode: FaceOverlayMode;
   gridSize: ImageGridSize;
@@ -56,10 +74,11 @@ interface ImageGridProps {
   onImageDeleted: (imageId: number) => void;
   onManualFaceSaved: (detail: FaceImage, faceId: number) => void;
   photoSelection?: ReadonlySet<number>;
+  selectionActionsBlocked: boolean;
   onToggleSelection: (id: number, extend: boolean) => void;
   /** Offered in the context menu for the selection (or the clicked photo) while an album is open. */
   onRemoveFromAlbum?: (ids: number[]) => void;
-  onSelectLoaded: () => void;
+  onSelectShown: () => void;
   onEndSelection: () => void;
   onAddToAlbum: (ids: number[]) => void;
   /** Replaces the generic empty message, e.g. for the favorites filter. */
@@ -97,9 +116,10 @@ const BREAKPOINT_COLUMNS: Record<ImageGridSize, Record<string, number>> = {
   },
 };
 
+/** Photos before and after the focused one that stay mounted, so keyboard focus can move on. */
+const FOCUS_NEIGHBOURS = 3;
 const COLUMN_PRELOAD_VIEWPORTS = 1.5;
 const GRID_PRELOAD_VIEWPORTS = 2.5;
-const WINDOWED_GRID_THRESHOLD = 240;
 const ImageCard = React.memo(function ImageCard({
   img,
   previewUrl,
@@ -131,27 +151,35 @@ const ImageCard = React.memo(function ImageCard({
   copyImagePath: (event: React.MouseEvent<HTMLButtonElement>, image: FaceImage) => Promise<void>;
   revealImage: (event: React.MouseEvent<HTMLButtonElement>, image: FaceImage) => Promise<void>;
   previews: Map<string, CachedPreview>;
-  onPreviewRatioChanged?: () => void;
+  onPreviewRatioChanged: () => void;
 }) {
-  // Masonry moves cards between columns on resize. Retain their preview state
-  // across those remounts, but render thumbnail load/retry updates in each card.
-  const [{ preview, retry, failureEpoch }, setCachedPreview] = useState<CachedPreview>(() => previews.get(previewUrl) ?? {});
-  const previewSrc = imageThumbnailUrl(img.id, retry);
+  // Cards unmount when they leave the window or change columns on resize. Retain their
+  // preview state across those remounts, but render thumbnail load/retry updates in each card.
+  const [{ preview, retry, failureEpoch }, setCachedPreview] = useState<CachedPreview>(
+    () => previews.get(previewUrl) ?? {},
+  );
+  const previewSrc = imageThumbnailUrl(img, retry);
   const requestEpoch = useMemo(() => photoMediaRequestEpoch(), [previewSrc]);
   const cardRef = useRef<HTMLDivElement>(null);
   const personLabelsReady = usePersonStoreReady();
   const labelOf = usePersonLabeler();
-  const updatePreview = useCallback((next: CachedPreview) => {
-    previews.set(previewUrl, next);
-    const oldSize = galleryDimensions(img, preview);
-    const newSize = galleryDimensions(img, next.preview);
-    if ((oldSize?.h ?? 1) / (oldSize?.w ?? 1) !== (newSize?.h ?? 1) / (newSize?.w ?? 1)) onPreviewRatioChanged?.();
-    setCachedPreview(next);
-  }, [img, onPreviewRatioChanged, preview, previewUrl, previews]);
+  const updatePreview = useCallback(
+    (next: CachedPreview) => {
+      previews.set(previewUrl, next);
+      const oldSize = galleryDimensions(img, preview);
+      const newSize = galleryDimensions(img, next.preview);
+      if ((oldSize?.h ?? 1) / (oldSize?.w ?? 1) !== (newSize?.h ?? 1) / (newSize?.w ?? 1))
+        onPreviewRatioChanged();
+      setCachedPreview(next);
+    },
+    [img, onPreviewRatioChanged, preview, previewUrl, previews],
+  );
   const retryPreview = useCallback(() => {
     const card = cardRef.current;
     if (card?.querySelector(".image-gallery-card__retry") === document.activeElement) {
-      card.querySelector<HTMLButtonElement>(".image-gallery-card__open")?.focus({ preventScroll: true });
+      card
+        .querySelector<HTMLButtonElement>(".image-gallery-card__open")
+        ?.focus({ preventScroll: true });
     }
     updatePreview({ retry: Math.max(Date.now(), (retry ?? 0) + 1) });
   }, [retry, updatePreview]);
@@ -159,29 +187,40 @@ const ImageCard = React.memo(function ImageCard({
   useEffect(() => {
     if (!active || preview !== "error" || failureEpoch === undefined) return;
     return subscribeToPhotoSourceRecovery(
-      [img.image_path, ...img.locations.map(location => location.path)], failureEpoch, retryPreview,
+      [img.image_path, ...img.locations.map((location) => location.path)],
+      failureEpoch,
+      retryPreview,
     );
   }, [active, failureEpoch, img, preview, retryPreview]);
 
   useEffect(() => {
-    if (active && faceOverlayMode !== "none" && preview && preview !== "error" && needsImageGeometry(img)) {
+    if (
+      active &&
+      faceOverlayMode !== "none" &&
+      preview &&
+      preview !== "error" &&
+      needsImageGeometry(img)
+    ) {
       onImageGeometryNeeded(img);
     }
   }, [active, faceOverlayMode, img, onImageGeometryNeeded, preview]);
 
   const previewSize = preview === "error" ? null : preview;
-  const imageSize = img.image_width && img.image_height ? { w: img.image_width, h: img.image_height } : null;
+  const imageSize =
+    img.image_width && img.image_height ? { w: img.image_width, h: img.image_height } : null;
   const size = galleryDimensions(img, preview);
-  const sourceSize = imageSize && size?.w === imageSize.w && size?.h === imageSize.h ? imageSize : null;
+  const sourceSize =
+    imageSize && size?.w === imageSize.w && size?.h === imageSize.h ? imageSize : null;
   const aspectRatio = size ? `${size.w} / ${size.h}` : "1/1";
+  const pendingAnalysisId = useId();
+  const showPendingAnalysis = img.face_analysis_pending && !selecting;
+  const isVideo = img.media_type === "video";
 
   return (
     <div
       ref={cardRef}
       data-image-id={img.id}
-      className={`image-gallery-card${selected ? " image-gallery-card--selected" : ""}${
-        onPreviewRatioChanged ? "" : " image-gallery-card--animate-ratio"
-      }`}
+      className={`image-gallery-card${isVideo ? " image-gallery-card--video" : ""}${selected ? " image-gallery-card--selected" : ""}`}
       style={{ aspectRatio }}
     >
       {preview === "error" ? (
@@ -207,11 +246,19 @@ const ImageCard = React.memo(function ImageCard({
       <button
         type="button"
         className="image-gallery-card__open"
-        aria-label={selecting ? `${img.filename || "Bild"} auswählen` : `${img.filename || "Bild"} in Galerie öffnen`}
+        aria-label={
+          selecting
+            ? `${img.filename || "Bild"} auswählen`
+            : isVideo
+              ? `${img.filename || "Video"} abspielen`
+              : `${img.filename || "Bild"} in Galerie öffnen`
+        }
+        aria-describedby={showPendingAnalysis ? pendingAnalysisId : undefined}
         aria-pressed={selecting ? selected : undefined}
         disabled={interactionsDisabled}
         onClick={(event) => {
-          if (selecting || event.ctrlKey || event.metaKey || event.shiftKey) onTogglePhoto(img.id, event.shiftKey);
+          if (selecting || event.ctrlKey || event.metaKey || event.shiftKey)
+            onTogglePhoto(img.id, event.shiftKey);
           else onOpen(img.id);
         }}
         onKeyDown={(event) => {
@@ -219,17 +266,23 @@ const ImageCard = React.memo(function ImageCard({
           event.preventDefault();
           onTogglePhoto(img.id, event.shiftKey);
         }}
-      >{selecting && <span className="image-gallery-card__selection" aria-hidden="true">
-        {selected && "✓"}
-      </span>}</button>
-      {selecting && <button
-        type="button"
-        className="image-gallery-card__preview"
-        aria-label={`${img.filename || "Bild"} in Galerie öffnen`}
-        title="In Galerie öffnen"
-        disabled={interactionsDisabled}
-        onClick={() => onOpen(img.id)}
-      />}
+      >
+        {selecting && (
+          <span className="image-gallery-card__selection" aria-hidden="true">
+            {selected && "✓"}
+          </span>
+        )}
+      </button>
+      {selecting && (
+        <button
+          type="button"
+          className="image-gallery-card__preview"
+          aria-label={`${img.filename || "Bild"} in Galerie öffnen`}
+          title="In Galerie öffnen"
+          disabled={interactionsDisabled}
+          onClick={() => onOpen(img.id)}
+        />
+      )}
       {preview === "error" && (
         <button
           type="button"
@@ -242,28 +295,32 @@ const ImageCard = React.memo(function ImageCard({
         </button>
       )}
 
-      {!selecting && <div className="image-file-actions">
-        <button
-          type="button"
-          disabled={interactionsDisabled}
-          title="Vollständigen Dateipfad kopieren"
-          aria-label={`Dateipfad von ${img.filename || "Bild"} kopieren`}
-          onClick={(event) => void copyImagePath(event, img)}
-          onKeyDown={(event) => event.stopPropagation()}
-        >
-          Pfad
-        </button>
-        <button
-          type="button"
-          disabled={interactionsDisabled}
-          title="Datei im Explorer oder Dateimanager anzeigen"
-          aria-label={`Speicherort von ${img.filename || "Bild"} öffnen`}
-          onClick={(event) => void revealImage(event, img)}
-          onKeyDown={(event) => event.stopPropagation()}
-        >
-          Ordner
-        </button>
-      </div>}
+      {!selecting && (
+        <div className="image-file-actions">
+          <button
+            type="button"
+            disabled={interactionsDisabled}
+            tabIndex={-1}
+            title="Vollständigen Dateipfad kopieren"
+            aria-label={`Dateipfad von ${img.filename || "Bild"} kopieren`}
+            onClick={(event) => void copyImagePath(event, img)}
+            onKeyDown={(event) => event.stopPropagation()}
+          >
+            Pfad
+          </button>
+          <button
+            type="button"
+            disabled={interactionsDisabled}
+            tabIndex={-1}
+            title="Datei im Explorer oder Dateimanager anzeigen"
+            aria-label={`Speicherort von ${img.filename || "Bild"} öffnen`}
+            onClick={(event) => void revealImage(event, img)}
+            onKeyDown={(event) => event.stopPropagation()}
+          >
+            Ordner
+          </button>
+        </div>
+      )}
 
       {img.location_count > 1 && (
         <span
@@ -274,45 +331,98 @@ const ImageCard = React.memo(function ImageCard({
         </span>
       )}
 
-      <FavoriteToggle imageId={img.id} loaded={img.is_favorite} filename={img.filename || "Bild"}
-        variant={selecting ? "badge" : "overlay"} className="image-gallery-card__favorite"
-        disabled={interactionsDisabled} />
+      <FavoriteToggle
+        imageId={img.id}
+        loaded={img.is_favorite}
+        filename={img.filename || "Bild"}
+        variant={selecting ? "badge" : "overlay"}
+        className="image-gallery-card__favorite"
+        disabled={interactionsDisabled}
+      />
 
-      {preview !== "error" && !selecting && <span className="image-open-cue" aria-hidden="true">
-        <span className="image-open-cue__icon">↗</span>
-        <span>Vollbild öffnen</span>
-      </span>}
+      {showPendingAnalysis && (
+        <span id={pendingAnalysisId} className="image-gallery-card__face-analysis">
+          Gesichtsanalyse ausstehend
+        </span>
+      )}
+      {isVideo && !selecting && (
+        <span className="image-gallery-card__duration" aria-hidden="true">
+          <Icon name="play" size={14} />
+          {img.duration_ms ? formatMediaTime(img.duration_ms) : "Video"}
+        </span>
+      )}
 
-      {!selecting && faceOverlayMode !== "none" && personLabelsReady &&
-        sourceSize && previewSize &&
+      {preview !== "error" && !selecting && !showPendingAnalysis && !isVideo && (
+        <span className="image-open-cue" aria-hidden="true">
+          <span className="image-open-cue__icon">↗</span>
+          <span>Vollbild öffnen</span>
+        </span>
+      )}
+
+      {!selecting &&
+        !isVideo &&
+        faceOverlayMode !== "none" &&
+        personLabelsReady &&
+        sourceSize &&
+        previewSize &&
         (() => {
           const visibleFaces = img.faces.filter(
-            (face) =>
-              faceOverlayMode === "all" || Boolean(face.person_name),
+            (face) => faceOverlayMode === "all" || Boolean(face.person_name),
           );
-          const lanes = assignLabelLanes(visibleFaces, sourceSize.w, 3, labelOf);
-          return visibleFaces.map((face) => (
-            <FaceOverlay
-              key={face.id}
-              face={face}
-              naturalWidth={sourceSize.w}
-              naturalHeight={sourceSize.h}
-              stackIndex={lanes.get(face.id) ?? 0}
-              disabled={interactionsDisabled}
-              onNavigateToCluster={onNavigateToCluster}
-            />
-          ));
+          // Many unnamed faces would cover each other with identical labels: one chip counts them.
+          const collapsed = collapsedUnnamedFaces(visibleFaces);
+          const lanes = assignLabelLanes(
+            collapsed ? visibleFaces.filter((face) => !collapsed.has(face.id)) : visibleFaces,
+            sourceSize.w,
+            3,
+            labelOf,
+          );
+          return (
+            <>
+              {visibleFaces.map((face) => (
+                <FaceOverlay
+                  key={face.id}
+                  face={face}
+                  naturalWidth={sourceSize.w}
+                  naturalHeight={sourceSize.h}
+                  stackIndex={lanes.get(face.id) ?? 0}
+                  showLabel={!collapsed?.has(face.id)}
+                  disabled={interactionsDisabled}
+                  onNavigateToCluster={onNavigateToCluster}
+                />
+              ))}
+              {collapsed && (
+                <button
+                  type="button"
+                  className="hologram-count-chip"
+                  disabled={interactionsDisabled}
+                  aria-label={`${collapsed.size} Gesichter ohne Namen, ${img.filename || "Bild"} in Galerie öffnen`}
+                  onClick={() => onOpen(img.id)}
+                >
+                  {collapsed.size} Gesichter
+                </button>
+              )}
+            </>
+          );
         })()}
     </div>
   );
 });
 
 /** Context menu entry for one photo; reads the live state from the favorites store. */
-function SingleFavoriteMenuItem({ image, onSelect }: { image: FaceImage; onSelect: (favorite: boolean) => void }) {
+function SingleFavoriteMenuItem({
+  image,
+  onSelect,
+}: {
+  image: FaceImage;
+  onSelect: (favorite: boolean) => void;
+}) {
   const { favorite } = useFavorite(image.id, image.is_favorite);
-  return <button type="button" role="menuitem" tabIndex={-1} onClick={() => onSelect(!favorite)}>
-    {favorite ? "Aus Favoriten entfernen" : "Als Favorit markieren"}
-  </button>;
+  return (
+    <button type="button" role="menuitem" tabIndex={-1} onClick={() => onSelect(!favorite)}>
+      {favorite ? "Aus Favoriten entfernen" : "Als Favorit markieren"}
+    </button>
+  );
 }
 
 const ImageGrid: React.FC<ImageGridProps> = ({
@@ -322,8 +432,10 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   interactionsDisabled,
   gallerySelectionStale,
   isUpdating,
+  isStale = false,
   hasMore,
   hasUnloadedPhotos,
+  totalPhotos,
   isLoadingMore,
   faceOverlayMode,
   gridSize,
@@ -337,45 +449,72 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   onImageDeleted,
   onManualFaceSaved,
   photoSelection,
+  selectionActionsBlocked,
   onToggleSelection,
   onRemoveFromAlbum,
-  onSelectLoaded,
+  onSelectShown,
   onEndSelection,
   onAddToAlbum,
   emptyState,
 }) => {
-  const [gallerySelection, setGallerySelection] = useState<{ photo: FaceImage; index: number } | null>(null);
+  const [gallerySelection, setGallerySelection] = useState<{
+    photo: FaceImage;
+    index: number;
+  } | null>(null);
   const galleryImageId = gallerySelection?.photo.id ?? null;
   const galleryReturnPhoto = useRef<number>();
-  const openPhotoMap = useCallback((id: number) => {
-    galleryReturnPhoto.current = id;
-    onOpenPhotoMap?.(id);
-  }, [onOpenPhotoMap]);
+  const openPhotoMap = useCallback(
+    (id: number) => {
+      galleryReturnPhoto.current = id;
+      onOpenPhotoMap?.(id);
+    },
+    [onOpenPhotoMap],
+  );
   const galleryOpenerId = useRef<number | null>(null);
   const [closingGalleryOpener, setClosingGalleryOpener] = useState<number | null>(null);
   const [focusedPhotoId, setFocusedPhotoId] = useState<number | null>(null);
-  const listedGalleryIndex = galleryImageId === null ? -1 : images.findIndex((image) => image.id === galleryImageId);
+  const listedGalleryIndex =
+    galleryImageId === null ? -1 : images.findIndex((image) => image.id === galleryImageId);
   const retainedGalleryPhoto = listedGalleryIndex < 0 ? gallerySelection : null;
-  const galleryIndex = retainedGalleryPhoto ? Math.min(retainedGalleryPhoto.index, images.length) : listedGalleryIndex;
+  const galleryIndex = retainedGalleryPhoto
+    ? Math.min(retainedGalleryPhoto.index, images.length)
+    : listedGalleryIndex;
   const galleryImages = useMemo(() => {
     if (!retainedGalleryPhoto) return images;
     // Keep the open photo in the modal sequence without putting it back in the filtered grid.
-    return [...images.slice(0, galleryIndex), retainedGalleryPhoto.photo, ...images.slice(galleryIndex)];
+    return [
+      ...images.slice(0, galleryIndex),
+      retainedGalleryPhoto.photo,
+      ...images.slice(galleryIndex),
+    ];
   }, [galleryIndex, images, retainedGalleryPhoto]);
   const returningToGallery = galleryReturnPhoto.current === galleryImageId;
-  const galleryOpen = active && !gallerySelectionStale && !isUpdating &&
+  const galleryOpen =
+    active &&
+    !gallerySelectionStale &&
+    !isUpdating &&
     (listedGalleryIndex >= 0 || (retainedGalleryPhoto !== null && !returningToGallery));
   useEffect(() => {
     onGalleryOpenChange(galleryOpen);
     return () => onGalleryOpenChange(false);
   }, [galleryOpen, onGalleryOpenChange]);
-  const [photoMenu, setPhotoMenu] = useState<{ id: number; x: number; y: number; opener: HTMLElement }>();
+  const [photoMenu, setPhotoMenu] = useState<{
+    id: number;
+    x: number;
+    y: number;
+    opener: HTMLElement;
+  }>();
   const photoMenuRef = useRef<HTMLDivElement>(null);
   const menuImage = photoMenu && images.find((image) => image.id === photoMenu.id);
-  const dismissPhotoMenu = useCallback((returnFocus = false) => {
-    if (returnFocus) photoMenu?.opener.focus({ preventScroll: true });
-    setPhotoMenu(undefined);
-  }, [photoMenu]);
+  const menuSelection = menuImage && photoSelection?.has(menuImage.id) ? photoSelection : undefined;
+  const menuSelectionBlocked = Boolean(menuSelection) && selectionActionsBlocked;
+  const dismissPhotoMenu = useCallback(
+    (returnFocus = false) => {
+      if (returnFocus) photoMenu?.opener.focus({ preventScroll: true });
+      setPhotoMenu(undefined);
+    },
+    [photoMenu],
+  );
 
   useLayoutEffect(() => {
     if (!photoMenu) return;
@@ -389,11 +528,14 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   useEffect(() => {
     if (!photoMenu) return;
     const dismissOutside = (event: PointerEvent) => {
-      if (event.target instanceof Node && !photoMenuRef.current?.contains(event.target)) dismissPhotoMenu();
+      if (event.target instanceof Node && !photoMenuRef.current?.contains(event.target))
+        dismissPhotoMenu();
     };
     document.addEventListener("pointerdown", dismissOutside);
     window.addEventListener("resize", dismissPhotoMenuOnResize);
-    function dismissPhotoMenuOnResize() { dismissPhotoMenu(); }
+    function dismissPhotoMenuOnResize() {
+      dismissPhotoMenu();
+    }
     return () => {
       document.removeEventListener("pointerdown", dismissOutside);
       window.removeEventListener("resize", dismissPhotoMenuOnResize);
@@ -412,7 +554,9 @@ const ImageGrid: React.FC<ImageGridProps> = ({
     const id = Number(card.dataset.imageId);
     // Items are 36px high; the multi-selection entries add a row and may wrap.
     const menuHeight = photoSelection?.has(id) && photoSelection.size > 1 ? 330 : 265;
-    setPhotoMenu({ id, opener,
+    setPhotoMenu({
+      id,
+      opener,
       x: Math.max(4, Math.min(inline, window.innerWidth / scale - 226)),
       y: Math.max(4, Math.min(block, window.innerHeight / scale - menuHeight)),
     });
@@ -426,27 +570,52 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   const onLoadMoreRef = useRef(onLoadMore);
   const gridRef = useRef<HTMLDivElement | null>(null);
   const breakpointCols = BREAKPOINT_COLUMNS[gridSize];
-  const windowed = images.length > WINDOWED_GRID_THRESHOLD;
-  const previousWindowing = useRef(windowed);
   const [viewport, setViewport] = useState({ width: 0, bandTop: 0, height: 0, columns: 1 });
   const [previewRevision, updatePreviewRevision] = useState(0);
   const onPreviewRatioChanged = useCallback(() => updatePreviewRevision((value) => value + 1), []);
-  const positioned = useMemo(() => windowed && viewport.width > 0
-    ? positionPhotos(images, viewport.width, viewport.columns, previews.current) : null,
-  [images, previewRevision, viewport.columns, viewport.width, windowed]);
+  // Every size uses the positioned grid: the DOM follows the list order, which is also the tab order.
+  const positioned = useMemo(
+    () =>
+      viewport.width > 0
+        ? positionPhotos(images, viewport.width, viewport.columns, previews.current)
+        : null,
+    [images, previewRevision, viewport.columns, viewport.width],
+  );
   const windowPhotos = useMemo(() => {
     if (!positioned) return [];
     const overscan = Math.max(650, viewport.height);
     // Cover the whole band so the viewport and overscan stay filled until the next update.
-    const visible = photosInWindow(positioned.columns, viewport.bandTop - overscan,
-      viewport.bandTop + PHOTO_WINDOW_BAND + viewport.height + overscan);
-    const pinned = new Set([focusedPhotoId, galleryImageId === null ? closingGalleryOpener : galleryOpenerId.current]);
+    const visible = photosInWindow(
+      positioned.columns,
+      viewport.bandTop - overscan,
+      viewport.bandTop + PHOTO_WINDOW_BAND + viewport.height + overscan,
+    );
+    const pinned = new Set([
+      focusedPhotoId,
+      galleryImageId === null ? closingGalleryOpener : galleryOpenerId.current,
+    ]);
+    // Tab and Shift+Tab continue in list order: keep the neighbours of the focused photo mounted, too.
+    const focused = focusedPhotoId === null ? undefined : positioned.byId.get(focusedPhotoId);
+    if (focused) {
+      for (let offset = -FOCUS_NEIGHBOURS; offset <= FOCUS_NEIGHBOURS; offset += 1) {
+        const neighbour = images[focused.index + offset];
+        if (neighbour) pinned.add(neighbour.id);
+      }
+    }
     pinned.forEach((id) => {
       const photo = id === null ? undefined : positioned.byId.get(id);
       if (photo && !visible.includes(photo)) visible.push(photo);
     });
     return visible.sort((left, right) => left.index - right.index);
-  }, [closingGalleryOpener, focusedPhotoId, galleryImageId, positioned, viewport.height, viewport.bandTop]);
+  }, [
+    closingGalleryOpener,
+    focusedPhotoId,
+    galleryImageId,
+    images,
+    positioned,
+    viewport.height,
+    viewport.bandTop,
+  ]);
   /** Class of the focused photo control that opened the gallery, or null when focus was elsewhere. */
   const galleryOpenedFromPhoto = useRef<string | null>(null);
   const openGallery = useCallback((id: number) => {
@@ -456,7 +625,9 @@ const ImageGrid: React.FC<ImageGridProps> = ({
     // Only a gallery opened from a focused photo hands focus back to a photo; otherwise the modal
     // restores focus to whatever had it before (for example a heading action).
     const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    galleryOpenedFromPhoto.current = active?.closest(`[data-image-id="${id}"]`) ? active.classList[0] ?? null : null;
+    galleryOpenedFromPhoto.current = active?.closest(`[data-image-id="${id}"]`)
+      ? (active.classList[0] ?? null)
+      : null;
     setGallerySelection({ photo: currentImagesRef.current[index], index });
   }, []);
   const galleryFocusPhoto = useRef<number | null>(null);
@@ -464,10 +635,12 @@ const ImageGrid: React.FC<ImageGridProps> = ({
     // Focus returns to the photo shown last, not to the one that opened the gallery.
     // Keep that card mounted if it is outside the window.
     // When the gallery still shows the opener, the modal's own focus return is already right.
-    const focusPhoto = galleryOpenedFromPhoto.current && galleryImageId !== galleryOpenerId.current
-      ? galleryImageId : null;
+    const focusPhoto =
+      galleryOpenedFromPhoto.current && galleryImageId !== galleryOpenerId.current
+        ? galleryImageId
+        : null;
     galleryFocusPhoto.current = focusPhoto;
-    if (windowed) setClosingGalleryOpener(focusPhoto ?? galleryOpenerId.current);
+    setClosingGalleryOpener(focusPhoto ?? galleryOpenerId.current);
     setGallerySelection(null);
   };
   useEffect(() => {
@@ -477,8 +650,10 @@ const ImageGrid: React.FC<ImageGridProps> = ({
     // Runs after the modal's own cleanup, which focused the opener.
     const card = gridRef.current?.querySelector<HTMLElement>(`[data-image-id="${id}"]`);
     const control = galleryOpenedFromPhoto.current;
-    (card?.querySelector<HTMLElement>(`.${CSS.escape(control ?? "image-gallery-card__open")}`)
-      ?? card?.querySelector<HTMLElement>(".image-gallery-card__open"))?.focus();
+    (
+      card?.querySelector<HTMLElement>(`.${CSS.escape(control ?? "image-gallery-card__open")}`) ??
+      card?.querySelector<HTMLElement>(".image-gallery-card__open")
+    )?.focus();
   }, [galleryOpen]);
   useEffect(() => {
     if (closingGalleryOpener !== null) setClosingGalleryOpener(null);
@@ -506,36 +681,49 @@ const ImageGrid: React.FC<ImageGridProps> = ({
       return;
     }
     const listedPhoto = images[listedGalleryIndex];
-    if (listedPhoto && (gallerySelection.photo !== listedPhoto || gallerySelection.index !== listedGalleryIndex)) {
+    if (
+      listedPhoto &&
+      (gallerySelection.photo !== listedPhoto || gallerySelection.index !== listedGalleryIndex)
+    ) {
       setGallerySelection({ photo: listedPhoto, index: listedGalleryIndex });
     }
-  }, [active, gallerySelection, gallerySelectionStale, images, isUpdating, listedGalleryIndex, onLoadMore, returningToGallery]);
+  }, [
+    active,
+    gallerySelection,
+    gallerySelectionStale,
+    images,
+    isUpdating,
+    listedGalleryIndex,
+    onLoadMore,
+    returningToGallery,
+  ]);
 
   useEffect(() => {
     if (!galleryOpen || listedGalleryIndex >= 0 || galleryImageId === null) return;
     const request = new AbortController();
     // A photo can disappear from a refreshed page because its order or filter
     // membership changed. Only an authoritative detail 404 confirms deletion.
-    void apiFetch(`${API_BASE}/images/${galleryImageId}/detail`, { signal: request.signal, cache: "no-store" })
+    void apiFetch(`${API_BASE}/images/${galleryImageId}/detail`, {
+      signal: request.signal,
+      cache: "no-store",
+    })
       .then(async (response) => {
         if (!response.ok && response.status !== 404) return;
         const detail: FaceImage | null = response.ok ? await response.json() : null;
         if (request.signal.aborted) return;
-        setGallerySelection((current) => current?.photo.id !== galleryImageId ? current : detail ? { ...current, photo: detail } : null);
+        setGallerySelection((current) =>
+          current?.photo.id !== galleryImageId
+            ? current
+            : detail
+              ? { ...current, photo: detail }
+              : null,
+        );
       })
-      .catch(() => { /* Keep the last photo when the detail request fails. */ });
+      .catch(() => {
+        /* Keep the last photo when the detail request fails. */
+      });
     return () => request.abort();
   }, [galleryImageId, galleryOpen, images, listedGalleryIndex]);
-
-  useLayoutEffect(() => {
-    if (windowed === previousWindowing.current || (windowed && !positioned)) return;
-    previousWindowing.current = windowed;
-    if (active && focusedPhotoId !== null && document.activeElement === document.body) {
-      gridRef.current?.querySelector<HTMLButtonElement>(
-        `[data-image-id="${focusedPhotoId}"] .image-gallery-card__open`,
-      )?.focus({ preventScroll: true });
-    }
-  }, [active, focusedPhotoId, positioned, windowed]);
 
   useLayoutEffect(() => {
     if (!active) return;
@@ -551,30 +739,36 @@ const ImageGrid: React.FC<ImageGridProps> = ({
       const viewportHeight = scrollContainer.clientHeight;
       const gridRect = grid.getBoundingClientRect();
       const top = (containerRect.top - gridRect.top) / scale;
-      if (windowed) {
-        const breakpoint = Object.keys(breakpointCols).map(Number)
-          .filter((width) => window.innerWidth <= width).sort((left, right) => left - right)[0];
-        const columns = breakpointCols[breakpoint] ?? breakpointCols.default;
-        const width = grid.clientWidth;
-        const bandTop = photoWindowBand(top);
-        setViewport((current) => current.width === width && current.bandTop === bandTop &&
-          current.height === viewportHeight && current.columns === columns ? current
-          : { width, bandTop, height: viewportHeight, columns });
-      }
+      const breakpoint = Object.keys(breakpointCols)
+        .map(Number)
+        .filter((width) => window.innerWidth <= width)
+        .sort((left, right) => left - right)[0];
+      const columns = breakpointCols[breakpoint] ?? breakpointCols.default;
+      const width = grid.clientWidth;
+      const bandTop = photoWindowBand(top);
+      setViewport((current) =>
+        current.width === width &&
+        current.bandTop === bandTop &&
+        current.height === viewportHeight &&
+        current.columns === columns
+          ? current
+          : { width, bandTop, height: viewportHeight, columns },
+      );
 
-      if (isLoading || isLoadingMore || !hasMore || (windowed && !positioned)) return;
+      if (isLoading || isLoadingMore || !hasMore || !positioned) return;
       const gridRemaining = (gridRect.bottom - containerRect.bottom) / scale;
-      const shortestColumnRemaining = positioned
-        ? positioned.shortestColumn - top - viewportHeight
-        : (Math.min(...Array.from(grid.querySelectorAll(".masonry-column"), (column) =>
-          column.lastElementChild?.getBoundingClientRect().bottom ?? Number.POSITIVE_INFINITY)) - containerRect.bottom) / scale;
-      if (shortestColumnRemaining <= viewportHeight * COLUMN_PRELOAD_VIEWPORTS ||
-        gridRemaining <= viewportHeight * GRID_PRELOAD_VIEWPORTS) {
+      const shortestColumnRemaining = positioned.shortestColumn - top - viewportHeight;
+      if (
+        shortestColumnRemaining <= viewportHeight * COLUMN_PRELOAD_VIEWPORTS ||
+        gridRemaining <= viewportHeight * GRID_PRELOAD_VIEWPORTS
+      ) {
         onLoadMoreRef.current();
       }
     };
 
-    const scheduleCheck = () => { if (!frame) frame = window.requestAnimationFrame(check); };
+    const scheduleCheck = () => {
+      if (!frame) frame = window.requestAnimationFrame(check);
+    };
     check();
     scrollContainer.addEventListener("scroll", scheduleCheck, { passive: true });
     window.addEventListener("resize", scheduleCheck);
@@ -592,7 +786,7 @@ const ImageGrid: React.FC<ImageGridProps> = ({
       resizeObserver?.disconnect();
       window.cancelAnimationFrame(frame);
     };
-  }, [active, breakpointCols, hasMore, images.length, isLoading, isLoadingMore, positioned, windowed]);
+  }, [active, breakpointCols, hasMore, images.length, isLoading, isLoadingMore, positioned]);
 
   useEffect(() => {
     const image = images[listedGalleryIndex];
@@ -605,8 +799,12 @@ const ImageGrid: React.FC<ImageGridProps> = ({
     const deletedIndex = currentImages.findIndex((item) => item.id === imageId);
     setGallerySelection((current) => {
       if (current?.photo.id !== imageId) return current;
-      const index = deletedIndex < 0 ? Math.min(current.index, currentImages.length - 1)
-        : deletedIndex === currentImages.length - 1 ? deletedIndex - 1 : deletedIndex + 1;
+      const index =
+        deletedIndex < 0
+          ? Math.min(current.index, currentImages.length - 1)
+          : deletedIndex === currentImages.length - 1
+            ? deletedIndex - 1
+            : deletedIndex + 1;
       const photo = currentImages[index];
       return photo ? { photo, index } : null;
     });
@@ -618,76 +816,84 @@ const ImageGrid: React.FC<ImageGridProps> = ({
     if (fileActionTimerRef.current !== null) {
       window.clearTimeout(fileActionTimerRef.current);
     }
-    fileActionTimerRef.current = window.setTimeout(
-      () => setFileActionMessage(null),
-      2400,
-    );
+    fileActionTimerRef.current = window.setTimeout(() => setFileActionMessage(null), 2400);
   }, []);
 
-  const copyImagePath = useCallback(async (
-    event: React.MouseEvent<HTMLButtonElement>,
-    image: FaceImage,
-  ) => {
-    event.preventDefault();
-    event.stopPropagation();
-    try {
-      await copyTextToClipboard(image.image_path);
-      showFileActionMessage("Dateipfad kopiert");
-    } catch (error) {
-      showFileActionMessage(
-        error instanceof Error ? error.message : "Dateipfad konnte nicht kopiert werden",
-      );
-    }
-  }, [showFileActionMessage]);
+  const copyImagePath = useCallback(
+    async (event: React.MouseEvent<HTMLButtonElement>, image: FaceImage) => {
+      event.preventDefault();
+      event.stopPropagation();
+      try {
+        await copyTextToClipboard(image.image_path);
+        showFileActionMessage("Dateipfad kopiert");
+      } catch (error) {
+        showFileActionMessage(
+          error instanceof Error ? error.message : "Dateipfad konnte nicht kopiert werden",
+        );
+      }
+    },
+    [showFileActionMessage],
+  );
 
-  const revealImage = useCallback(async (
-    event: React.MouseEvent<HTMLButtonElement>,
-    image: FaceImage,
-  ) => {
-    event.preventDefault();
-    event.stopPropagation();
-    try {
-      await openImageLocation(image.id, image.image_path);
-      showFileActionMessage("Dateispeicherort geöffnet");
-    } catch (error) {
-      showFileActionMessage(
-        error instanceof Error ? error.message : "Dateispeicherort konnte nicht geöffnet werden",
-      );
-    }
-  }, [showFileActionMessage]);
+  const revealImage = useCallback(
+    async (event: React.MouseEvent<HTMLButtonElement>, image: FaceImage) => {
+      event.preventDefault();
+      event.stopPropagation();
+      try {
+        await openImageLocation(image.id, image.image_path);
+        showFileActionMessage("Dateispeicherort geöffnet");
+      } catch (error) {
+        showFileActionMessage(
+          error instanceof Error ? error.message : "Dateispeicherort konnte nicht geöffnet werden",
+        );
+      }
+    },
+    [showFileActionMessage],
+  );
 
-  const changeFavorites = useCallback(async (ids: number[], favorite: boolean) => {
-    try {
-      const count = new Set(ids).size;
-      await updateFavoritesChunked(ids, favorite);
-      showFileActionMessage(count === 1
-        ? (favorite ? "Als Favorit markiert" : "Aus Favoriten entfernt")
-        : `${count.toLocaleString("de-DE")} Fotos ${favorite ? "zu Favoriten hinzugefügt" : "aus Favoriten entfernt"}`);
-    } catch (error) {
-      showFileActionMessage(error instanceof Error ? error.message : "Die Favoriten konnten nicht gespeichert werden.");
-    }
-  }, [showFileActionMessage]);
+  const changeFavorites = useCallback(
+    async (ids: number[], favorite: boolean) => {
+      try {
+        const count = new Set(ids).size;
+        const result = await updateFavoritesChunked(ids, favorite);
+        if (result.changedLibrary) return;
+        if (result.confirmed !== count) {
+          showFileActionMessage(favoriteResultMessage(result, count));
+          return;
+        }
+        showFileActionMessage(
+          count === 1
+            ? favorite
+              ? "Als Favorit markiert"
+              : "Aus Favoriten entfernt"
+            : `${count.toLocaleString("de-DE")} Fotos ${favorite ? "zu Favoriten hinzugefügt" : "aus Favoriten entfernt"}`,
+        );
+      } catch (error) {
+        showFileActionMessage(
+          error instanceof Error
+            ? error.message
+            : "Die Favoriten konnten nicht gespeichert werden.",
+        );
+      }
+    },
+    [showFileActionMessage],
+  );
 
   if (isLoading) {
-    const dummyHeights = ["350px", "200px", "400px", "250px", "300px", "220px"];
-
     return (
-      <Masonry
-        breakpointCols={breakpointCols}
-        className="masonry-grid"
-        columnClassName="masonry-column"
+      <div
+        ref={gridRef}
+        className="image-grid-placeholder"
+        aria-hidden="true"
+        style={{
+          gridTemplateColumns: `repeat(${viewport.columns}, minmax(0, 1fr))`,
+          gap: CARD_GAP,
+        }}
       >
-        {Array.from({ length: 12 }).map((_, index) => (
-          <div
-            key={index}
-            className="skeleton-card"
-            style={{
-              height: dummyHeights[index % dummyHeights.length],
-              marginBottom: "16px",
-            }}
-          />
+        {Array.from({ length: viewport.columns * 3 }, (_, index) => (
+          <div key={index} className="loading-placeholder" />
         ))}
-      </Masonry>
+      </div>
     );
   }
 
@@ -696,47 +902,62 @@ const ImageGrid: React.FC<ImageGridProps> = ({
       <div className="empty-image-state">
         <span className="folder-icon" aria-hidden="true" />
         <h3>{emptyState?.title ?? "Keine Bilder in dieser Auswahl"}</h3>
-        {(!emptyState || emptyState.text) && <p>{emptyState?.text ?? "Ändere die aktiven Filter, um andere Bilder zu sehen."}</p>}
+        {(!emptyState || emptyState.text) && (
+          <p>{emptyState?.text ?? "Ändere die aktiven Filter, um andere Bilder zu sehen."}</p>
+        )}
       </div>
     );
   }
 
   const renderCard = (img: FaceImage) => {
-    const previewUrl = imageThumbnailUrl(img.id);
-    return <ImageCard
-      key={previewUrl}
-      img={img}
-      previewUrl={previewUrl}
-      active={active}
-      interactionsDisabled={interactionsDisabled}
-      faceOverlayMode={faceOverlayMode}
-      onNavigateToCluster={onNavigateToCluster}
-      onImageGeometryNeeded={onImageGeometryNeeded}
-      onOpen={openGallery}
-      onTogglePhoto={onToggleSelection}
-      selecting={photoSelection !== undefined}
-      selected={photoSelection?.has(img.id) ?? false}
-      copyImagePath={copyImagePath}
-      revealImage={revealImage}
-      previews={previews.current}
-      onPreviewRatioChanged={windowed ? onPreviewRatioChanged : undefined}
-    />;
+    const previewUrl = imageThumbnailUrl(img);
+    return (
+      <ImageCard
+        key={previewUrl}
+        img={img}
+        previewUrl={previewUrl}
+        active={active}
+        interactionsDisabled={interactionsDisabled}
+        faceOverlayMode={faceOverlayMode}
+        onNavigateToCluster={onNavigateToCluster}
+        onImageGeometryNeeded={onImageGeometryNeeded}
+        onOpen={openGallery}
+        onTogglePhoto={onToggleSelection}
+        selecting={photoSelection !== undefined}
+        selected={photoSelection?.has(img.id) ?? false}
+        copyImagePath={copyImagePath}
+        revealImage={revealImage}
+        previews={previews.current}
+        onPreviewRatioChanged={onPreviewRatioChanged}
+      />
+    );
   };
 
   return (
     <>
-      <div ref={gridRef} className="image-grid-viewport" aria-busy={isUpdating || isLoadingMore}
+      <div
+        ref={gridRef}
+        className={`image-grid-viewport${isStale ? " image-grid-viewport--stale" : ""}`}
+        aria-busy={isUpdating || isLoadingMore || isStale}
         onContextMenu={(event) => {
           if (openPhotoMenu(event.target, event.clientX, event.clientY)) event.preventDefault();
         }}
         onKeyDown={(event) => {
           if (event.defaultPrevented || interactionsDisabled) return;
-          if ((event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) && openPhotoMenu(event.target)) {
+          if (
+            (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) &&
+            openPhotoMenu(event.target)
+          ) {
             event.preventDefault();
-          } else if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "a" &&
-              event.target instanceof Element && event.target.closest("[data-image-id]")) {
+          } else if (
+            (event.ctrlKey || event.metaKey) &&
+            !event.altKey &&
+            event.key.toLowerCase() === "a" &&
+            event.target instanceof Element &&
+            event.target.closest("[data-image-id]")
+          ) {
             event.preventDefault();
-            onSelectLoaded();
+            onSelectShown();
           } else if (photoSelection && event.key === "Escape") {
             event.preventDefault();
             onEndSelection();
@@ -746,90 +967,179 @@ const ImageGrid: React.FC<ImageGridProps> = ({
           const photo = (event.target as HTMLElement).closest<HTMLElement>("[data-image-id]");
           if (!photo) return;
           setFocusedPhotoId(Number(photo.dataset.imageId));
-          if (!photoSelection || !(event.target instanceof HTMLElement) || !event.target.matches(":focus-visible")) return;
+          if (
+            !photoSelection ||
+            !(event.target instanceof HTMLElement) ||
+            !event.target.matches(":focus-visible")
+          )
+            return;
           const viewport = event.currentTarget.closest<HTMLElement>(".page-content");
           const toolbar = viewport?.querySelector<HTMLElement>(".photo-selection-toolbar");
           if (!viewport || !toolbar || getComputedStyle(toolbar).position !== "sticky") return;
           const panelTop = viewport.getBoundingClientRect().top;
           const toolbarBounds = toolbar.getBoundingClientRect();
-          if (toolbarBounds.top <= panelTop + 1 && event.target.getBoundingClientRect().top < toolbarBounds.bottom) {
+          if (
+            toolbarBounds.top <= panelTop + 1 &&
+            event.target.getBoundingClientRect().top < toolbarBounds.bottom
+          ) {
             event.target.scrollIntoView({ block: "nearest" });
           }
         }}
         onBlurCapture={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget)) setFocusedPhotoId(null);
-        }}>
-        {windowed ? <div className="image-window" style={{ height: positioned?.height }}>
-          {positioned && windowPhotos.map(({ image, column, top }) => (
-            <div className="image-window__card" key={image.id} style={{
-              top, left: column * (positioned.columnWidth + CARD_GAP), width: positioned.columnWidth,
-            }}>
-              {renderCard(image)}
-            </div>
-          ))}
-        </div> : <Masonry
-          breakpointCols={breakpointCols}
-          className="masonry-grid"
-          columnClassName="masonry-column"
-        >
-          {images.map(renderCard)}
-        </Masonry>}
-        {photoMenu && menuImage && active && !interactionsDisabled && <div ref={photoMenuRef}
-          className="photo-context-menu" role="menu" aria-label="Fotoaktionen"
-          style={{ left: photoMenu.x, top: photoMenu.y }}
-          onBlur={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget)) dismissPhotoMenu();
-          }}
-          onKeyDown={(event) => {
-            const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button")];
-            const index = items.indexOf(document.activeElement as HTMLButtonElement);
-            switch (event.key) {
-              case "Escape": dismissPhotoMenu(true); break;
-              case "ArrowDown": items[(index + 1) % items.length]?.focus(); break;
-              case "ArrowUp": items[(index - 1 + items.length) % items.length]?.focus(); break;
-              case "Home": items[0]?.focus(); break;
-              case "End": items[items.length - 1]?.focus(); break;
-              default: return;
-            }
-            event.preventDefault();
-            event.stopPropagation();
-          }}>
-          <button type="button" role="menuitem" tabIndex={-1} onClick={() => {
-            dismissPhotoMenu(true);
-            openGallery(menuImage.id);
-          }}>In Galerie öffnen</button>
-          <button type="button" role="menuitem" tabIndex={-1} onClick={() => {
-            dismissPhotoMenu(true);
-            onAddToAlbum(photoSelection?.has(menuImage.id) ? [...photoSelection] : [menuImage.id]);
-          }}>{photoSelection?.has(menuImage.id) && photoSelection.size > 1
-              ? `${photoSelection.size.toLocaleString("de-DE")} Fotos zum Album hinzufügen` : "Zum Album hinzufügen"}</button>
-          <button type="button" role="menuitem" tabIndex={-1} onClick={(event) => {
-            dismissPhotoMenu(true);
-            void revealImage(event, menuImage);
-          }}>Im Ordner anzeigen</button>
-          {photoSelection?.has(menuImage.id) && photoSelection.size > 1 ? <>
-            <button type="button" role="menuitem" tabIndex={-1} onClick={() => {
-              dismissPhotoMenu(true);
-              void changeFavorites([...photoSelection], true);
-            }}>{`Auswahl zu Favoriten hinzufügen (${photoSelection.size.toLocaleString("de-DE")})`}</button>
-            <button type="button" role="menuitem" tabIndex={-1} onClick={() => {
-              dismissPhotoMenu(true);
-              void changeFavorites([...photoSelection], false);
-            }}>{`Auswahl aus Favoriten entfernen (${photoSelection.size.toLocaleString("de-DE")})`}</button>
-          </> : <SingleFavoriteMenuItem image={menuImage} onSelect={(favorite) => {
-            dismissPhotoMenu(true);
-            void changeFavorites([menuImage.id], favorite);
-          }} />}
-          {onRemoveFromAlbum && <button type="button" role="menuitem" tabIndex={-1} onClick={() => {
-            dismissPhotoMenu(true);
-            onRemoveFromAlbum(photoSelection?.has(menuImage.id) ? [...photoSelection] : [menuImage.id]);
-          }}>{photoSelection?.has(menuImage.id) && photoSelection.size > 1
-              ? `${photoSelection.size.toLocaleString("de-DE")} Fotos aus Album entfernen` : "Aus Album entfernen"}</button>}
-          <button type="button" role="menuitem" tabIndex={-1} onClick={(event) => {
-            dismissPhotoMenu(true);
-            void copyImagePath(event, menuImage);
-          }}>Dateipfad kopieren</button>
-        </div>}
+        }}
+      >
+        <div className="image-window" style={{ height: positioned?.height }}>
+          {positioned &&
+            windowPhotos.map(({ image, column, top }) => (
+              <div
+                className="image-window__card"
+                key={image.id}
+                style={{
+                  top,
+                  left: column * (positioned.columnWidth + CARD_GAP),
+                  width: positioned.columnWidth,
+                }}
+              >
+                {renderCard(image)}
+              </div>
+            ))}
+        </div>
+        {photoMenu && menuImage && active && !interactionsDisabled && (
+          <div
+            ref={photoMenuRef}
+            className="photo-context-menu"
+            role="menu"
+            aria-label="Fotoaktionen"
+            style={{ left: photoMenu.x, top: photoMenu.y }}
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget)) dismissPhotoMenu();
+            }}
+            onKeyDown={(event) => {
+              const items = [
+                ...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"),
+              ];
+              const index = items.indexOf(document.activeElement as HTMLButtonElement);
+              switch (event.key) {
+                case "Escape":
+                  dismissPhotoMenu(true);
+                  break;
+                case "ArrowDown":
+                  items[(index + 1) % items.length]?.focus();
+                  break;
+                case "ArrowUp":
+                  items[(index - 1 + items.length) % items.length]?.focus();
+                  break;
+                case "Home":
+                  items[0]?.focus();
+                  break;
+                case "End":
+                  items[items.length - 1]?.focus();
+                  break;
+                default:
+                  return;
+              }
+              event.preventDefault();
+              event.stopPropagation();
+            }}
+          >
+            <button
+              type="button"
+              role="menuitem"
+              tabIndex={-1}
+              onClick={() => {
+                dismissPhotoMenu(true);
+                openGallery(menuImage.id);
+              }}
+            >
+              In Galerie öffnen
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              tabIndex={-1}
+              disabled={menuSelectionBlocked}
+              onClick={() => {
+                dismissPhotoMenu(true);
+                onAddToAlbum(menuSelection ? [...menuSelection] : [menuImage.id]);
+              }}
+            >
+              {menuSelection && menuSelection.size > 1
+                ? `${menuSelection.size.toLocaleString("de-DE")} Fotos zum Album hinzufügen`
+                : "Zum Album hinzufügen"}
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              tabIndex={-1}
+              onClick={(event) => {
+                dismissPhotoMenu(true);
+                void revealImage(event, menuImage);
+              }}
+            >
+              Im Ordner anzeigen
+            </button>
+            {menuSelection && menuSelection.size > 1 ? (
+              <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  tabIndex={-1}
+                  disabled={menuSelectionBlocked}
+                  onClick={() => {
+                    dismissPhotoMenu(true);
+                    void changeFavorites([...menuSelection], true);
+                  }}
+                >{`Auswahl zu Favoriten hinzufügen (${menuSelection.size.toLocaleString("de-DE")})`}</button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  tabIndex={-1}
+                  disabled={menuSelectionBlocked}
+                  onClick={() => {
+                    dismissPhotoMenu(true);
+                    void changeFavorites([...menuSelection], false);
+                  }}
+                >{`Auswahl aus Favoriten entfernen (${menuSelection.size.toLocaleString("de-DE")})`}</button>
+              </>
+            ) : (
+              <SingleFavoriteMenuItem
+                image={menuImage}
+                onSelect={(favorite) => {
+                  dismissPhotoMenu(true);
+                  void changeFavorites([menuImage.id], favorite);
+                }}
+              />
+            )}
+            {onRemoveFromAlbum && (
+              <button
+                type="button"
+                role="menuitem"
+                tabIndex={-1}
+                disabled={menuSelectionBlocked}
+                onClick={() => {
+                  dismissPhotoMenu(true);
+                  onRemoveFromAlbum(menuSelection ? [...menuSelection] : [menuImage.id]);
+                }}
+              >
+                {menuSelection && menuSelection.size > 1
+                  ? `${menuSelection.size.toLocaleString("de-DE")} Fotos aus Album entfernen`
+                  : "Aus Album entfernen"}
+              </button>
+            )}
+            <button
+              type="button"
+              role="menuitem"
+              tabIndex={-1}
+              onClick={(event) => {
+                dismissPhotoMenu(true);
+                void copyImagePath(event, menuImage);
+              }}
+            >
+              Dateipfad kopieren
+            </button>
+          </div>
+        )}
       </div>
 
       {fileActionMessage && (
@@ -838,18 +1148,27 @@ const ImageGrid: React.FC<ImageGridProps> = ({
         </div>
       )}
 
-      {hasMore && <div className="image-grid-status">
-        <button type="button" className="secondary-button" aria-disabled={isLoadingMore || interactionsDisabled}
-          onClick={() => { if (!isLoadingMore && !interactionsDisabled) onLoadMore(); }}>
-          {isLoadingMore ? "Weitere Bilder werden geladen …" : "Weitere Bilder laden"}
-        </button>
-      </div>}
+      {hasMore && (
+        <div className="image-grid-status">
+          <button
+            type="button"
+            className="secondary-button"
+            aria-disabled={isLoadingMore || interactionsDisabled}
+            onClick={() => {
+              if (!isLoadingMore && !interactionsDisabled) onLoadMore();
+            }}
+          >
+            {isLoadingMore ? "Weitere Bilder werden geladen …" : "Weitere Bilder laden"}
+          </button>
+        </div>
+      )}
 
       {galleryOpen && (
         <FullscreenImageGallery
           images={galleryImages}
           activeIndex={galleryIndex}
           hasMorePhotos={hasUnloadedPhotos}
+          totalPhotos={totalPhotos}
           onNavigateToCluster={(clusterId, personName, groupKey, assignmentFaceId) => {
             const photoId = galleryImageId ?? undefined;
             galleryReturnPhoto.current = photoId;

@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..db.errors import sqlite_is_busy
 from ..services.desktop import normalize_import_folder_path, to_display_path
 from ..services.location_aliases import canonical_source_path
-from ..services.person_suggestions import get_person_suggestion_epoch
+from ..services.library_epoch import get_library_epoch
 from . import library
 
 
@@ -32,6 +32,31 @@ class _SourceSettings(_LibraryRequest):
 
 class _ScanRequest(_LibraryRequest):
     import_new: bool = False
+
+
+class _SourceExclusion(_LibraryRequest):
+    relative_path: str = Field(min_length=1, max_length=4096)
+    excluded: bool
+
+
+class _CatalogVisibilityRequest(_LibraryRequest):
+    relative_path: str = Field(min_length=1, max_length=4096)
+    hidden: bool
+
+
+class _CatalogVisibilityPreview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source_revision: int = Field(ge=0)
+    relative_path: str = Field(min_length=1, max_length=4096)
+    hidden: bool
+    locations: int = Field(ge=0)
+    photos: int = Field(ge=0)
+    photos_with_other_locations: int = Field(ge=0)
+
+
+class _CatalogVisibilityConfirmation(_LibraryRequest):
+    expected: _CatalogVisibilityPreview
 
 
 class _ResolutionRequest(_LibraryRequest):
@@ -61,7 +86,7 @@ def _edit(library_id: str):
     generation = library.get_generation()
     with library.write_lock:
         library.get_generation(generation)
-        if library_id != get_person_suggestion_epoch():
+        if library_id != get_library_epoch():
             raise HTTPException(status_code=409, detail="Die Bibliothek wurde gewechselt. Lade die Ordnerliste neu.")
         try:
             yield
@@ -95,10 +120,10 @@ def create_import_sources_router(sources, display_platform):
         return source
 
     @router.get("")
-    def list_sources(request: Request, response: Response):
+    def list_sources(request: Request, response: Response, include_folders: bool = False):
         generation = library.get_generation()
-        identity = get_person_suggestion_epoch()
-        entries = sources.list()
+        identity = get_library_epoch()
+        entries = sources.list(include_folders=include_folders)
         library.get_generation(generation)
         response.headers["Cache-Control"] = "no-store"
         return {"library_id": identity, "sources": [display(entry, request) for entry in entries]}
@@ -113,6 +138,30 @@ def create_import_sources_router(sources, display_platform):
     def update_source(source_id: str, body: _SourceSettings, request: Request):
         with _edit(body.library_id):
             return display(sources.update(source_id, auto_scan=body.auto_scan, auto_import=body.auto_import), request)
+
+    @router.patch("/{source_id}/exclusions")
+    def update_source_exclusion(source_id: str, body: _SourceExclusion, request: Request):
+        with _edit(body.library_id):
+            return display(sources.set_exclusion(source_id, body.relative_path, excluded=body.excluded), request)
+
+    @router.post("/{source_id}/catalog-visibility/preview")
+    def preview_catalog_visibility(source_id: str, body: _CatalogVisibilityRequest):
+        with _edit(body.library_id):
+            return sources.catalog_visibility(source_id, body.relative_path, hidden=body.hidden)
+
+    @router.patch("/{source_id}/catalog-visibility")
+    def confirm_catalog_visibility(source_id: str, body: _CatalogVisibilityConfirmation, request: Request):
+        expected = body.expected
+        with _edit(body.library_id):
+            return display(
+                sources.catalog_visibility(
+                    source_id,
+                    expected.relative_path,
+                    hidden=expected.hidden,
+                    expected=expected.model_dump(),
+                ),
+                request,
+            )
 
     @router.delete("/{source_id}", status_code=204)
     def remove_source(source_id: str, library_id: str):
@@ -139,8 +188,13 @@ def create_import_sources_router(sources, display_platform):
     @router.post("/{source_id}/resolve", status_code=202)
     def resolve_source(source_id: str, body: _ResolutionRequest, request: Request):
         with _edit(body.library_id):
-            return display(sources.resolve(
-                source_id, normalized_source_path(body.original_path), normalized_source_path(body.new_path),
-            ), request)
+            return display(
+                sources.resolve(
+                    source_id,
+                    normalized_source_path(body.original_path),
+                    normalized_source_path(body.new_path),
+                ),
+                request,
+            )
 
     return router

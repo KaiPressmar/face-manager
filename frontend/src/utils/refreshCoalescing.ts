@@ -62,7 +62,7 @@ export function createEchoFilter(now: () => number = () => Date.now()) {
       const deadline = now() + ECHO_WINDOW_MS;
       for (const consumer of consumers) {
         let reasons = expected.get(consumer);
-        if (!reasons) expected.set(consumer, reasons = new Map());
+        if (!reasons) expected.set(consumer, (reasons = new Map()));
         reasons.set(write.reason, deadline);
       }
     },

@@ -80,15 +80,20 @@ def load_merge_constraints(cur, face_table: str, *, unnamed: bool) -> MergeConst
     tables = {row[0] for row in cur.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()}
     pairs: tuple[tuple[int, int], ...] = ()
     if "face_pair_separation" in tables:
-        pairs = tuple((int(row[0]), int(row[1])) for row in cur.execute(f"""
+        pairs = tuple(
+            (int(row[0]), int(row[1]))
+            for row in cur.execute(f"""
             SELECT s.first_face_id, s.second_face_id FROM face_pair_separation s
             JOIN {face_table} a ON a.id = s.first_face_id JOIN {face_table} b ON b.id = s.second_face_id
             ORDER BY s.first_face_id, s.second_face_id
-        """).fetchall())
+        """).fetchall()
+        )
     rejected: defaultdict[int, set[int]] = defaultdict(set)
     queries = []
     if unnamed and "face_person_rejection" in tables:
-        queries.append(f"SELECT r.face_id, r.person_id FROM face_person_rejection r JOIN {face_table} t ON t.id = r.face_id")
+        queries.append(
+            f"SELECT r.face_id, r.person_id FROM face_person_rejection r JOIN {face_table} t ON t.id = r.face_id"
+        )
     if unnamed and "cluster_person_suggestion" in tables:
         # A dismissed suggestion is a decision about the group as it was.
         queries.append(f"""
@@ -107,8 +112,11 @@ def constraint_rows(constraints: MergeConstraints | None, stable_ids, order) -> 
     if constraints is None or stable_ids is None:
         return [], None
     position = {stable_ids[row]: index for index, row in enumerate(order)}
-    pairs = [(position[first], position[second]) for first, second in constraints.cannot_link
-             if first in position and second in position]
+    pairs = [
+        (position[first], position[second])
+        for first, second in constraints.cannot_link
+        if first in position and second in position
+    ]
     rejections = None
     if constraints.rejections:
         rejections = [constraints.rejections.get(stable_ids[row], frozenset()) for row in order]
@@ -163,7 +171,7 @@ def _candidate_pairs(centroids: np.ndarray, merge_threshold: float, check_cancel
     for start in range(0, count, _CANDIDATE_BLOCK):
         if check_cancelled is not None:
             check_cancelled()
-        similarities = centroids[start:start + _CANDIDATE_BLOCK] @ centroids[start:].T
+        similarities = centroids[start : start + _CANDIDATE_BLOCK] @ centroids[start:].T
         left, right = np.divmod(np.flatnonzero(similarities >= minimum_similarity), similarities.shape[1])
         right += start
         left += start
@@ -241,12 +249,16 @@ def merge_clusters_by_centroid(
         for row in rows:
             for key in _photo_keys(photos[row], captures[row], boxes[row]):
                 group_photos.setdefault(key, []).append(boxes[row])
-        components.append(_Component(
-            list(rows), values[rows].sum(axis=0, dtype=np.float64), group_photos,
-            {partner for row in rows for partner in partners_by_row.get(row, ())},
-            frozenset().union(*(signatures[row] or frozenset() for row in rows)),
-            person_set.pop(),
-        ))
+        components.append(
+            _Component(
+                list(rows),
+                values[rows].sum(axis=0, dtype=np.float64),
+                group_photos,
+                {partner for row in rows for partner in partners_by_row.get(row, ())},
+                frozenset().union(*(signatures[row] or frozenset() for row in rows)),
+                person_set.pop(),
+            )
+        )
     mergeable = [index for index, component in enumerate(components) if component is not None]
     if len(mergeable) < 2:
         return labels.copy()

@@ -33,28 +33,65 @@ class UiPreferencesTest(unittest.TestCase):
 
     def test_sparse_merge_and_legacy_import(self):
         self.assertEqual(self.read(), {})
-        self.assertEqual(self.update({"map_style": "satellite", "map_country_names": False}), {
-            "map_style": "satellite", "map_country_names": False,
-        })
-        imported = self.update({
-            "map_style": "landscape", "map_country_names": True,
-            "image_grid_size": "large", "help_introduction_seen": True,
-            "help_introduction_v2": "step_3",
-        }, only_if_absent=True)
-        self.assertEqual(imported, {
-            "map_style": "satellite", "map_country_names": False,
-            "image_grid_size": "large", "help_introduction_seen": True,
-            "help_introduction_v2": "step_3",
-        })
+        self.assertEqual(
+            self.update({"map_style": "satellite", "map_country_names": False}),
+            {
+                "map_style": "satellite",
+                "map_country_names": False,
+            },
+        )
+        imported = self.update(
+            {
+                "map_style": "landscape",
+                "map_country_names": True,
+                "image_grid_size": "large",
+                "help_introduction_seen": True,
+                "help_introduction_v2": "step_3",
+            },
+            only_if_absent=True,
+        )
+        self.assertEqual(
+            imported,
+            {
+                "map_style": "satellite",
+                "map_country_names": False,
+                "image_grid_size": "large",
+                "help_introduction_seen": True,
+                "help_introduction_v2": "step_3",
+            },
+        )
         self.assertEqual(self.update({"map_style": "standard"}), {**imported, "map_style": "standard"})
         self.assertEqual(self.read(), {**imported, "map_style": "standard"})
         self.assertTrue((self.root / "ui-preferences.sqlite").is_file())
 
+    def test_tour_steps_and_face_overlay_mode_are_accepted(self):
+        for value in ("not_started", *(f"step_{number}" for number in range(1, 8)), "completed", "skipped"):
+            with self.subTest(tour=value):
+                self.assertEqual(self.update({"help_introduction_v2": value})["help_introduction_v2"], value)
+        for value in ("all", "assigned", "none"):
+            with self.subTest(overlay=value):
+                self.assertEqual(self.update({"photo_face_overlay_mode": value})["photo_face_overlay_mode"], value)
+        for bad_values in (
+            {"help_introduction_v2": "step_0"},
+            {"help_introduction_v2": "step_8"},
+            {"photo_face_overlay_mode": "some"},
+            {"photo_face_overlay_mode": True},
+            {"photo_face_overlay_mode": None},
+        ):
+            with self.subTest(bad_values=bad_values), self.assertRaises(HTTPException) as raised:
+                self.update(bad_values)
+            self.assertEqual(raised.exception.status_code, 422)
+
     def test_invalid_patch_does_not_write_valid_fields(self):
         for bad_values in (
-            {"map_style": "street"}, {"image_grid_size": "tiny"}, {"map_country_names": "true"},
-            {"map_country_names": 1}, {"map_country_names": None}, {"help_introduction_seen": []},
-            {"help_introduction_v2": "step_999"}, {"help_introduction_v2": True},
+            {"map_style": "street"},
+            {"image_grid_size": "tiny"},
+            {"map_country_names": "true"},
+            {"map_country_names": 1},
+            {"map_country_names": None},
+            {"help_introduction_seen": []},
+            {"help_introduction_v2": "step_999"},
+            {"help_introduction_v2": True},
             {"ui_theme": "dark"},
         ):
             with self.subTest(bad_values=bad_values):
@@ -62,7 +99,10 @@ class UiPreferencesTest(unittest.TestCase):
                     self.update({"map_style": "standard", "help_introduction_seen": True, **bad_values})
                 self.assertEqual(raised.exception.status_code, 422)
         for payload in (
-            [], {}, {"values": None}, {"values": [["map_country_names", True]]},
+            [],
+            {},
+            {"values": None},
+            {"values": [["map_country_names", True]]},
             {"values": {"map_country_names": True}, "only_if_absent": "false"},
             {"values": {"map_country_names": True}, "unexpected": False},
         ):
@@ -87,17 +127,28 @@ class UiPreferencesTest(unittest.TestCase):
             ]
             for future in futures:
                 future.result(timeout=5)
-        self.assertEqual(self.read(), {
-            "map_style": "satellite", "map_country_names": True, "image_grid_size": "large",
-        })
+        self.assertEqual(
+            self.read(),
+            {
+                "map_style": "satellite",
+                "map_country_names": True,
+                "image_grid_size": "large",
+            },
+        )
 
     def test_saved_filters_round_trip_without_transient_selections(self):
         photo = {
             "id": "photo-test",
             "libraryId": "library-one",
             "name": "Funde",
-            "filter": {"search": "Sommer", "persons": ["Anna"], "folders": ["/fotos"], "statuses": [],
-                       "fromDate": "2024-06-01", "toDate": "2024-08-31"},
+            "filter": {
+                "search": "Sommer",
+                "persons": ["Anna"],
+                "folders": ["/fotos"],
+                "statuses": [],
+                "fromDate": "2024-06-01",
+                "toDate": "2024-08-31",
+            },
         }
         review = {
             "id": "review-test",
@@ -105,6 +156,7 @@ class UiPreferencesTest(unittest.TestCase):
             "name": "Offene Gruppen",
             "filter": {"view": "open", "search": "Anna"},
         }
+
         def create(kind, entry):
             payload = {field: entry[field] for field in ("id", "name", "filter")}
             return app.api_change_saved_filter(kind, entry["libraryId"], {"action": "create", **payload})
@@ -129,10 +181,16 @@ class UiPreferencesTest(unittest.TestCase):
 
         def create(filter_id):
             start.wait(timeout=5)
-            return app.api_change_saved_filter("photos", "library-one", {
-                "action": "create", "id": filter_id, "name": filter_id,
-                "filter": {"search": filter_id, "persons": [], "folders": [], "statuses": []},
-            })
+            return app.api_change_saved_filter(
+                "photos",
+                "library-one",
+                {
+                    "action": "create",
+                    "id": filter_id,
+                    "name": filter_id,
+                    "filter": {"search": filter_id, "persons": [], "folders": [], "statuses": []},
+                },
+            )
 
         with ThreadPoolExecutor(max_workers=2) as workers:
             futures = [workers.submit(create, filter_id) for filter_id in ("first", "second")]
@@ -142,8 +200,10 @@ class UiPreferencesTest(unittest.TestCase):
         with self.assertRaises(HTTPException) as raised:
             app.api_change_saved_filter("photos", "library-two", {"action": "rename", "id": "second", "name": "wrong"})
         self.assertEqual(raised.exception.status_code, 409)
-        self.assertEqual({entry["name"] for entry in app.api_list_saved_filters("photos", "library-one", Response())},
-                         {"first", "second"})
+        self.assertEqual(
+            {entry["name"] for entry in app.api_list_saved_filters("photos", "library-one", Response())},
+            {"first", "second"},
+        )
         self.assertEqual(app.api_list_saved_filters("photos", "library-two", Response()), [])
 
     def test_locked_database_reports_a_retryable_error(self):

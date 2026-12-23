@@ -57,7 +57,8 @@ class _Unavailable(RuntimeError):
 
 def _validate_geometry(geometry) -> tuple[int, int, int]:
     if (
-        not isinstance(geometry, (tuple, list)) or len(geometry) != 3
+        not isinstance(geometry, (tuple, list))
+        or len(geometry) != 3
         or any(type(value) is not int for value in geometry)
     ):
         raise InvalidTransportData("Invalid shared analysis image dimensions")
@@ -68,17 +69,17 @@ def _validate_geometry(geometry) -> tuple[int, int, int]:
 
 
 def _validate_box(bbox, geometry) -> tuple[int, int, int, int]:
-    if (
-        not isinstance(bbox, (tuple, list)) or len(bbox) != 4
-        or any(type(value) is not int for value in bbox)
-    ):
+    if not isinstance(bbox, (tuple, list)) or len(bbox) != 4 or any(type(value) is not int for value in bbox):
         raise InvalidTransportData("Invalid shared face box")
     x, y, width, height = bbox
     _, image_width, image_height = geometry
     if not (
-        -image_width <= x < image_width and -image_height <= y < image_height
-        and 0 < width <= 2 * image_width and 0 < height <= 2 * image_height
-        and x + width > 0 and y + height > 0
+        -image_width <= x < image_width
+        and -image_height <= y < image_height
+        and 0 < width <= 2 * image_width
+        and 0 < height <= 2 * image_height
+        and x + width > 0
+        and y + height > 0
     ):
         raise InvalidTransportData("Shared face box lies outside the image")
     return x, y, width, height
@@ -96,17 +97,25 @@ def _worker_attribution(value: dict) -> tuple[str | None, str | None]:
     name, device = value.get("worker_name"), value.get("worker_device_id")
     if not isinstance(name, str) or not isinstance(device, str) or _DEVICE_ID.fullmatch(device) is None:
         return None, None
-    if not 1 <= len(name) <= 80 or not name.strip() or any(
-        char in "/\\" or unicodedata.category(char)[0] == "C" or unicodedata.category(char) in ("Zl", "Zp")
-        for char in name
+    if (
+        not 1 <= len(name) <= 80
+        or not name.strip()
+        or any(
+            char in "/\\" or unicodedata.category(char)[0] == "C" or unicodedata.category(char) in ("Zl", "Zp")
+            for char in name
+        )
     ):
         return None, None
     return name.strip(), device
 
 
 def encode_analysis(
-    job: dict, geometry: tuple[int, int, int], faces: list[dict], *,
-    worker_name: str | None = None, worker_device_id: str | None = None,
+    job: dict,
+    geometry: tuple[int, int, int],
+    faces: list[dict],
+    *,
+    worker_name: str | None = None,
+    worker_device_id: str | None = None,
 ) -> dict:
     """Serialize a bounded result from the local face model."""
     geometry = _validate_geometry(geometry)
@@ -115,20 +124,19 @@ def encode_analysis(
     serialized = []
     for face in faces:
         try:
-            bbox = [
-                int(value) if isinstance(value, np.integer) else value
-                for value in face["bbox"]
-            ]
+            bbox = [int(value) if isinstance(value, np.integer) else value for value in face["bbox"]]
             embedding = np.asarray(face["embedding"])
         except (KeyError, TypeError, ValueError) as exc:
             raise InvalidTransportData("Invalid local model face result") from exc
         if embedding.dtype.kind != "f" or embedding.dtype.itemsize != 4:
             raise InvalidTransportData("Shared face embeddings must use float32")
         vector = _validate_embedding(embedding).astype("<f4", copy=False)
-        serialized.append({
-            "bbox": list(_validate_box(bbox, geometry)),
-            "embedding": base64.b64encode(vector.tobytes()).decode("ascii"),
-        })
+        serialized.append(
+            {
+                "bbox": list(_validate_box(bbox, geometry)),
+                "embedding": base64.b64encode(vector.tobytes()).decode("ascii"),
+            }
+        )
     result = {
         "version": _WIRE_VERSION,
         "embedding_format": _EMBEDDING_FORMAT,
@@ -148,7 +156,8 @@ def decode_analysis(job: dict, value: dict) -> tuple[tuple[int, int, int], list[
     if (
         not isinstance(value, dict)
         or not _ANALYSIS_FIELDS <= value.keys() <= _ANALYSIS_FIELDS | _ATTRIBUTION_FIELDS
-        or type(value["version"]) is not int or value["version"] != _WIRE_VERSION
+        or type(value["version"]) is not int
+        or value["version"] != _WIRE_VERSION
         or value["embedding_format"] != _EMBEDDING_FORMAT
         or value["photo_sha256"] != job["photo_sha256"]
         or value["pipeline_signature"] != job["pipeline_signature"]
@@ -187,7 +196,8 @@ def _read_staged_photo(path: Path, photo_sha256: str) -> tuple[tuple[int, int, i
     seen = path.lstat()
     attributes = getattr(seen, "st_file_attributes", 0)
     if (
-        not stat.S_ISREG(seen.st_mode) or seen.st_nlink != 1
+        not stat.S_ISREG(seen.st_mode)
+        or seen.st_nlink != 1
         or attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
         or not 0 < seen.st_size <= _MAX_LOCAL_STAGE_BYTES
     ):
@@ -225,8 +235,18 @@ class SharedAnalysisExchange:
     """
 
     def __init__(
-        self, *, request, sync_root, source_root, manifest, device_id, session_id,
-        allow_writes: bool, on_lease=None, heartbeat_request=None, heartbeat_seconds: float = 10,
+        self,
+        *,
+        request,
+        sync_root,
+        source_root,
+        manifest,
+        device_id,
+        session_id,
+        allow_writes: bool,
+        on_lease=None,
+        heartbeat_request=None,
+        heartbeat_seconds: float = 10,
         max_attempt_seconds: float = 900,
         worker_name: str | None = None,
     ):
@@ -258,12 +278,19 @@ class SharedAnalysisExchange:
         return make_job_descriptor(self.manifest, photo_sha256, model.shared_pipeline_signature())
 
     def _job(self, operation: str, job: dict, *, runner=None, **fields):
-        response = (runner or self.request)({
-            "action": "job", "operation": operation, "job": job,
-            "sync_root": self.sync_root, "known_manifest": self.manifest,
-            "device_id": self.device_id, "session_id": self.session_id,
-            "allow_writes": self.allow_writes, **fields,
-        })
+        response = (runner or self.request)(
+            {
+                "action": "job",
+                "operation": operation,
+                "job": job,
+                "sync_root": self.sync_root,
+                "known_manifest": self.manifest,
+                "device_id": self.device_id,
+                "session_id": self.session_id,
+                "allow_writes": self.allow_writes,
+                **fields,
+            }
+        )
         if not isinstance(response, dict):
             raise InvalidTransportData("Invalid shared analysis worker reply")
         status = response.get("status")
@@ -315,8 +342,11 @@ class SharedAnalysisExchange:
 
         def renew():
             self._job(
-                "heartbeat", job, runner=self._heartbeat_request,
-                attempt=attempt, counter=max(1, time.monotonic_ns()),
+                "heartbeat",
+                job,
+                runner=self._heartbeat_request,
+                attempt=attempt,
+                counter=max(1, time.monotonic_ns()),
             )
 
         def heartbeat():
@@ -379,11 +409,17 @@ class SharedAnalysisExchange:
             # a poller that could not confirm the server for a long interval).
             previous = None
         observed = self._job(
-            "observe", job, attempt=attempt, observation=previous, server_fresh=True,
+            "observe",
+            job,
+            attempt=attempt,
+            observation=previous,
+            server_fresh=True,
         )
         if (
-            not isinstance(observed, dict) or observed.get("job_id") != job["job_id"]
-            or type(observed.get("attempt")) is not int or observed["attempt"] != attempt
+            not isinstance(observed, dict)
+            or observed.get("job_id") != job["job_id"]
+            or type(observed.get("attempt")) is not int
+            or observed["attempt"] != attempt
             or any(
                 type(observed.get(field)) not in (int, float) or not 0 <= observed[field] < float("inf")
                 for field in ("checked_at", "unchanged_since")
@@ -414,11 +450,16 @@ class SharedAnalysisExchange:
             # local, exclusively created output in the private IPC directory.
             staging_root = Path(directory).absolute()
             output_path = staging_root / "photo"
-            response = self.request({
-                "action": "stage_source", "source_root": self.source_root,
-                "relative_path": relative_path, "expected_hash": job["photo_sha256"],
-                "output_path": str(output_path),
-            }, staging_root=staging_root)
+            response = self.request(
+                {
+                    "action": "stage_source",
+                    "source_root": self.source_root,
+                    "relative_path": relative_path,
+                    "expected_hash": job["photo_sha256"],
+                    "output_path": str(output_path),
+                },
+                staging_root=staging_root,
+            )
             if not isinstance(response, dict):
                 raise InvalidTransportData("Invalid shared analysis source reply")
             status = response.get("status")
@@ -427,7 +468,8 @@ class SharedAnalysisExchange:
             if status in ("unavailable", "timeout"):
                 raise _Unavailable()
             if (
-                status != "verified" or response.get("photo_sha256") != job["photo_sha256"]
+                status != "verified"
+                or response.get("photo_sha256") != job["photo_sha256"]
                 or response.get("output_path") != str(output_path)
             ):
                 raise InvalidTransportData("Shared analysis source was not verified")
@@ -439,7 +481,11 @@ class SharedAnalysisExchange:
             if model.shared_pipeline_signature() != job["pipeline_signature"]:
                 raise InvalidTransportData("Shared analysis pipeline changed during inference")
             return encode_analysis(
-                job, geometry, faces, worker_name=self.worker_name, worker_device_id=self.device_id,
+                job,
+                geometry,
+                faces,
+                worker_name=self.worker_name,
+                worker_device_id=self.device_id,
             )
 
     def _owned(self, model, relative_path: str, job: dict, attempt: int) -> SharedAnalysisOutcome:
@@ -465,8 +511,10 @@ class SharedAnalysisExchange:
             ensure_active()
             decision = self._job("finish_result", job, attempt=attempt, result_digest=digest)
             if (
-                not isinstance(decision, dict) or decision.get("state") != "completed"
-                or decision.get("job_id") != job["job_id"] or decision.get("attempt") != attempt
+                not isinstance(decision, dict)
+                or decision.get("state") != "completed"
+                or decision.get("job_id") != job["job_id"]
+                or decision.get("attempt") != attempt
                 or decision.get("result_digest") != digest
             ):
                 raise InvalidTransportData("Shared analysis terminal decision differs from the submitted result")
@@ -477,8 +525,13 @@ class SharedAnalysisExchange:
             return SharedAnalysisOutcome("analyzed", job, faces, geometry, worker_name, worker_device_id)
 
     def analyze_announced(
-        self, model, job: dict, relative_path: str, *,
-        server_fresh: bool = False, lease_seconds: float = 60,
+        self,
+        model,
+        job: dict,
+        relative_path: str,
+        *,
+        server_fresh: bool = False,
+        lease_seconds: float = 60,
     ) -> SharedAnalysisOutcome:
         """Take discovered work only when its exact inference pipeline is available."""
         job = validate_job_descriptor(self.manifest, job)
@@ -487,8 +540,13 @@ class SharedAnalysisExchange:
         return self._analyze_or_reuse(model, relative_path, job, server_fresh, lease_seconds)
 
     def analyze_or_reuse(
-        self, model, relative_path: str, photo_sha256: str, *,
-        server_fresh: bool = False, lease_seconds: float = 60,
+        self,
+        model,
+        relative_path: str,
+        photo_sha256: str,
+        *,
+        server_fresh: bool = False,
+        lease_seconds: float = 60,
     ) -> SharedAnalysisOutcome:
         """Reuse a committed result or analyze only an attempt owned by this session."""
         job = self.describe(model, photo_sha256)
@@ -520,9 +578,13 @@ class SharedAnalysisExchange:
             attempt = status.get("attempt")
             claim = status.get("claim")
             if (
-                state != "owned" or type(attempt) is not int or not 1 <= attempt <= MAX_ATTEMPTS
-                or not isinstance(claim, dict) or claim.get("job_id") != job_id
-                or claim.get("attempt") != attempt or claim.get("device_id") != self.device_id
+                state != "owned"
+                or type(attempt) is not int
+                or not 1 <= attempt <= MAX_ATTEMPTS
+                or not isinstance(claim, dict)
+                or claim.get("job_id") != job_id
+                or claim.get("attempt") != attempt
+                or claim.get("device_id") != self.device_id
                 or claim.get("session_id") != self.session_id
             ):
                 raise InvalidTransportData("Invalid shared analysis claim reply")

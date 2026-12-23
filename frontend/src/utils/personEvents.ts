@@ -41,3 +41,16 @@ export function changesPersonList(reason: string | undefined): boolean {
 export function changesPersonReview(reason: string | undefined): boolean {
   return !reason || !PERSON_REVIEW_NEUTRAL.has(reason);
 }
+
+/**
+ * True when a `clusters` event means the person list must be reloaded. Events with
+ * a revision compare it with the loaded one (it survives event coalescing); events
+ * without (older server) fall back to the reason.
+ */
+export function personListChanged(
+  event: { reason?: string; persons_revision?: string } | null | undefined,
+  loadedRevision: string | undefined,
+): boolean {
+  if (typeof event?.persons_revision === "string") return event.persons_revision !== loadedRevision;
+  return changesPersonList(event?.reason);
+}

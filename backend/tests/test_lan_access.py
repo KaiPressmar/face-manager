@@ -56,7 +56,9 @@ class LanAccessTests(unittest.IsolatedAsyncioTestCase):
     def invitation(self, target=None):
         status = self.lan.invite(target)
         parsed = urlsplit(status["invitation"]["url"])
-        self.assertEqual(f"{parsed.scheme}://{parsed.netloc}{parsed.path}", "https://kaipressmar.github.io/face-manager/")
+        self.assertEqual(
+            f"{parsed.scheme}://{parsed.netloc}{parsed.path}", "https://kaipressmar.github.io/face-manager/"
+        )
         query = parse_qs(parsed.fragment)
         self.assertEqual(query["host"], ["192.168.9.4"])
         self.assertEqual(query["port"], ["49325"])
@@ -224,4 +226,4 @@ class LanConfigTests(unittest.TestCase):
         protocol.end_session()
 
         protocol.close.assert_called_once_with()
-        protocol._http.send_data.assert_called_once()
+        protocol._http.send_data.assert_called_once_with(0, bytes.fromhex("6843040000019a"), end_stream=True)

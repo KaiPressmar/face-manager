@@ -33,11 +33,11 @@ the active runtime's tools, limits, and instructions.
   fresh, scoped handoff. Use skill-provided presets only when available. Cost
   routing is a heuristic, not a guarantee of optimality or savings:
 
-  | Work | Model tier | Reasoning |
-  | --- | --- | --- |
-  | Routine lookup or mechanical edit | Lightweight | Low |
-  | Scoped implementation, debugging, or review | Balanced | Medium |
-  | Ambiguous architecture, concurrency, or security | Frontier | High |
+  | Work                                             | Model tier  | Reasoning |
+  | ------------------------------------------------ | ----------- | --------- |
+  | Routine lookup or mechanical edit                | Lightweight | Low       |
+  | Scoped implementation, debugging, or review      | Balanced    | Medium    |
+  | Ambiguous architecture, concurrency, or security | Frontier    | High      |
 
 Escalate the approach or model when concrete failure or uncertainty justifies
 it; do not repeat cheap guesses. Continue until the task is done or a concrete
@@ -66,6 +66,14 @@ Library schema changes are numbered steps in `backend/db/migrations.py` above
 the idempotent baseline in `backend/db/schema.py`; never change an existing
 step. Algorithms never overwrite recorded human decisions (assignments,
 rejections, separations, confirmations).
+
+## User interface
+
+For new or changed interfaces, follow the [UI guidelines](docs/ui-guidelines.md)
+and apply them in the existing UI review.
+Keep the primary work area visible: inline tool disclosures must not displace
+photos, face crops, comparisons, maps, or the main editing surface. Use the
+appropriate toolbar, anchored popover, inspector, or focused dialog instead.
 
 ## Separate release notes from developer notes
 

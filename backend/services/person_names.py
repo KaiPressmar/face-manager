@@ -13,21 +13,62 @@ from typing import NamedTuple
 
 MAX_PERSON_NAME_PART_LENGTH = 255
 
-NAME_PARTICLES = frozenset({
-    "von", "vom", "van", "de", "der", "den", "del", "della", "di", "da", "du",
-    "le", "la", "zu", "zur", "zum", "ten", "ter", "dos", "das",
-})
+NAME_PARTICLES = frozenset(
+    {
+        "von",
+        "vom",
+        "van",
+        "de",
+        "der",
+        "den",
+        "del",
+        "della",
+        "di",
+        "da",
+        "du",
+        "le",
+        "la",
+        "zu",
+        "zur",
+        "zum",
+        "ten",
+        "ter",
+        "dos",
+        "das",
+    }
+)
 _TITLES = frozenset({"dr.", "dr", "prof.", "prof", "med."})
 _SALUTATIONS = frozenset({"herr", "frau"})
-_KINSHIP_WORDS = frozenset({
-    "oma", "opa", "uroma", "uropa", "omi", "opi", "tante", "onkel",
-    "mama", "papa", "mutti", "vati",
-})
+_KINSHIP_WORDS = frozenset(
+    {
+        "oma",
+        "opa",
+        "uroma",
+        "uropa",
+        "omi",
+        "opi",
+        "tante",
+        "onkel",
+        "mama",
+        "papa",
+        "mutti",
+        "vati",
+    }
+)
 _GROUP_WORDS = frozenset({"und", "u."})
 _GROUP_CHARACTERS = frozenset("&+/")
 _QUOTE_PAIRS = (
-    ('"', '"'), ("„", "“"), ("„", "”"), ("“", "”"), ("”", "”"), ("‚", "‘"),
-    ("‘", "’"), ("«", "»"), ("»", "«"), ("‹", "›"), ("›", "‹"),
+    ('"', '"'),
+    ("„", "“"),
+    ("„", "”"),
+    ("“", "”"),
+    ("”", "”"),
+    ("‚", "‘"),
+    ("‘", "’"),
+    ("«", "»"),
+    ("»", "«"),
+    ("‹", "›"),
+    ("›", "‹"),
 )
 _QUOTED_NICKNAME = re.compile(
     "|".join(f"{re.escape(start)}([^{re.escape(start + end)}]+){re.escape(end)}" for start, end in _QUOTE_PAIRS)
@@ -55,6 +96,16 @@ def clean_person_name_part(value: str | None) -> str | None:
 def person_label_key(value: str | None) -> str:
     """Compare labels case-insensitively; accents stay significant."""
     return _WHITESPACE.sub(" ", unicodedata.normalize("NFC", value or "").casefold()).strip()
+
+
+def normalize_person_name_key(name: str | None) -> str:
+    """Normalize a person name for case-insensitive deduplication."""
+    return (name or "").strip().casefold()
+
+
+def person_name_sort_key(name: str | None) -> str:
+    """Group accented names with their base letters in the person directory."""
+    return search_key(name)
 
 
 def person_search_text(first_name, last_name, nickname, name) -> str:
@@ -101,8 +152,12 @@ def _distribute_words(words: list[str]) -> tuple[str | None, str | None, bool]:
     return _join(first_words), _join(words[start:]), review
 
 
-def split_person_name(name: str | None) -> NameParts:
-    """Split one full name into first name, last name and nickname."""
+def split_person_name(name: str | None, *, entered: bool = False) -> NameParts:
+    """Split one full name into first name, last name and nickname.
+
+    A name that starts with a kinship word is always uncertain, unless the user
+    typed it (``entered``): then only the other doubts of the name remain.
+    """
     text = clean_person_name_part(name)
     if text is None:
         return NameParts(None, None, None, False)
@@ -116,7 +171,7 @@ def split_person_name(name: str | None) -> NameParts:
     quoted = _QUOTED_NICKNAME.search(rest)
     if quoted is not None:
         nickname = clean_person_name_part(next(group for group in quoted.groups() if group is not None))
-        rest = clean_person_name_part(rest[:quoted.start()] + " " + rest[quoted.end():]) or ""
+        rest = clean_person_name_part(rest[: quoted.start()] + " " + rest[quoted.end() :]) or ""
 
     without_suffix = clean_person_name_part(_PARENTHETICAL.sub(" ", rest)) or ""
     if without_suffix != rest:
@@ -146,22 +201,25 @@ def split_person_name(name: str | None) -> NameParts:
     if words[0].casefold() in _KINSHIP_WORDS:
         remaining = words[1:]
         nickname = nickname or text
+        uncertain = not entered
         if not remaining:
-            return NameParts(None, None, nickname, True)
+            return NameParts(None, None, nickname, uncertain or review)
         if len(remaining) == 1:
-            return NameParts(remaining[0], None, nickname, True)
-        first, last, _ = _distribute_words(remaining)
-        return NameParts(first, last, nickname, True)
+            return NameParts(remaining[0], None, nickname, uncertain or review)
+        first, last, distribution_review = _distribute_words(remaining)
+        return NameParts(first, last, nickname, uncertain or review or distribution_review)
 
     first, last, distribution_review = _distribute_words(words)
     return NameParts(first, last, nickname, review or distribution_review)
 
 
-def sync_person_name_parts(cur, person_id: int | None = None) -> int:
+def sync_person_name_parts(cur, person_id: int | None = None, *, entered: bool = False) -> int:
     """Re-split people whose parts were derived from an older full name.
 
     Only the part columns are written, never ``person.name``, so triggers that
-    watch ``UPDATE OF name`` stay silent.
+    watch ``UPDATE OF name`` stay silent. ``entered`` marks names a person just
+    typed (creating or renaming): they are split as usual, but a kinship word
+    alone ("Tante Berta") no longer flags the name for review.
     """
     if not any(row[1] == "name_parts_basis" for row in cur.execute("PRAGMA table_info(person)")):
         return 0  # Not migrated yet; the schema initialization splits later.
@@ -173,7 +231,7 @@ def sync_person_name_parts(cur, person_id: int | None = None) -> int:
     rows = cur.execute(query, params).fetchall()
     for row in rows:
         person_id_value, name = row[0], row[1]
-        parts = split_person_name(name)
+        parts = split_person_name(name, entered=entered)
         cur.execute(
             """UPDATE person
                SET first_name = ?, last_name = ?, nickname = ?,
@@ -187,6 +245,7 @@ def sync_person_name_parts(cur, person_id: int | None = None) -> int:
 # -----------------------------
 # Labels
 # -----------------------------
+
 
 def _graphemes(text: str) -> list[str]:
     """Split text into extended grapheme approximations without dependencies."""
@@ -203,7 +262,9 @@ def _graphemes(text: str) -> list[str]:
             or code == 0x200D
         )
         regional_pair = (
-            0x1F1E6 <= code <= 0x1F1FF and clusters and len(clusters[-1]) == 1
+            0x1F1E6 <= code <= 0x1F1FF
+            and clusters
+            and len(clusters[-1]) == 1
             and 0x1F1E6 <= ord(clusters[-1]) <= 0x1F1FF
         )
         if clusters and (extends or join_next or regional_pair):
@@ -279,6 +340,23 @@ LABEL_BASES: dict[str, Callable] = {
 }
 
 
+def person_label_abbreviations(person) -> set[str]:
+    """Return filename labels that could have been shortened with a different group of people."""
+    last = _part(person, "last_name")
+    if not last:
+        return set()
+    core = _graphemes(_last_name_core(last))
+    bases = {label for label, _ in (first_name_base(person), display_base(person)) if label}
+    labels = set()
+    for length in range(1, len(core) - 1):
+        if core[length - 1] in _LABEL_SEPARATORS or core[length] in _LABEL_SEPARATORS:
+            continue
+        prefix = "".join(core[:length])
+        for base in bases:
+            labels.update((f"{base} {prefix}", f"{base} {prefix}."))
+    return labels
+
+
 def compute_person_labels(
     persons: Iterable,
     base: str | Callable = "display",
@@ -323,7 +401,11 @@ def compute_person_labels(
                 continue
             core, keys = cores[person_id]
             shared = max(
-                (_common_prefix(keys, other_keys) for other_id, (_, other_keys) in cores.items() if other_id != person_id),
+                (
+                    _common_prefix(keys, other_keys)
+                    for other_id, (_, other_keys) in cores.items()
+                    if other_id != person_id
+                ),
                 default=0,
             )
             length = shared + 1

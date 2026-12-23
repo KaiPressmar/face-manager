@@ -8,7 +8,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from backend.changelog import (
+from backend.changelog import (  # noqa: E402
     ChangelogError,
     finalize_unreleased,
     find_release,
@@ -31,9 +31,7 @@ def write_output(content: str, output: Path | None) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="Validate, finalize, and extract Face Manager release notes."
-    )
+    parser = argparse.ArgumentParser(description="Validate, finalize, and extract Face Manager release notes.")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     check_parser = subparsers.add_parser("check")
@@ -66,9 +64,7 @@ def main() -> None:
         else:
             release = find_release(document, args.version)
             if release is None or not release["sections"]:
-                raise ChangelogError(
-                    f"No user-facing changelog section found for v{args.version}."
-                )
+                raise ChangelogError(f"No user-facing changelog section found for v{args.version}.")
             write_output(render_release_notes(release), args.output)
     except (ChangelogError, OSError) as exc:
         parser.error(str(exc))

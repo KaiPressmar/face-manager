@@ -42,7 +42,8 @@ class FilenamePersonNameFormTest(unittest.TestCase):
         with closing(schema.get_conn()) as conn, conn:
             values = (str(path), str(self.photos), filename)
             image_id = conn.execute(
-                "INSERT INTO image(path, directory, filename) VALUES (?, ?, ?)", values,
+                "INSERT INTO image(path, directory, filename) VALUES (?, ?, ?)",
+                values,
             ).lastrowid
             conn.execute(
                 "INSERT INTO image_location(image_id, path, directory, filename) VALUES (?, ?, ?, ?)",
@@ -77,7 +78,8 @@ class FilenamePersonNameFormTest(unittest.TestCase):
     def suffix(self, image_id):
         with closing(schema.get_conn()) as conn:
             return conn.execute(
-                "SELECT filename, person_name_suffix FROM image_location WHERE image_id = ?", (image_id,),
+                "SELECT filename, person_name_suffix FROM image_location WHERE image_id = ?",
+                (image_id,),
             ).fetchone()
 
     def test_three_forms_with_fallbacks(self):
@@ -97,8 +99,9 @@ class FilenamePersonNameFormTest(unittest.TestCase):
                 self.set_form(form)
                 candidate = self.proposals()["IMG_1.jpg"]
                 self.assertEqual(candidate["proposed_filename"], filename)
-                self.assertEqual(candidate["detected_person_full_names"],
-                                 ["Anna Maria Müller", "Tom Schmidt", "Oma", "Frau Müller"])
+                self.assertEqual(
+                    candidate["detected_person_full_names"], ["Anna Maria Müller", "Tom Schmidt", "Oma", "Frau Müller"]
+                )
         self.assertEqual(filename_rename.count_filename_rename_candidates(), 1)
 
     def test_equal_forms_in_one_photo_are_told_apart_without_a_dot(self):
@@ -110,18 +113,23 @@ class FilenamePersonNameFormTest(unittest.TestCase):
         self.add_photo("one.jpg", anna_s)
         self.add_photo("kai.jpg", kai, kai_p)
         self.set_form("first")
-        self.assertEqual(self.proposed(), {
-            "both.jpg": "both Anna M, Anna S.jpg",
-            "one.jpg": "one Anna.jpg",
-            "kai.jpg": "kai Kai P., Kai Pe.jpg",
-        })
+        self.assertEqual(
+            self.proposed(),
+            {
+                "both.jpg": "both Anna M, Anna S.jpg",
+                "one.jpg": "one Anna.jpg",
+                "kai.jpg": "kai Kai P., Kai Pe.jpg",
+            },
+        )
 
     def test_switching_full_to_first_replaces_the_stored_block(self):
         anna = self.add_person("Anna Müller", "Anna", "Müller")
         tom = self.add_person("Tom Schmidt", "Tom", "Schmidt")
         image_id = self.add_photo("IMG.jpg", anna, tom)
         self.rename_all()
-        self.assertEqual(tuple(self.suffix(image_id)), ("IMG Anna Müller, Tom Schmidt.jpg", " Anna Müller, Tom Schmidt"))
+        self.assertEqual(
+            tuple(self.suffix(image_id)), ("IMG Anna Müller, Tom Schmidt.jpg", " Anna Müller, Tom Schmidt")
+        )
         self.assertEqual(self.proposed(), {})
 
         self.set_form("first")
@@ -140,11 +148,14 @@ class FilenamePersonNameFormTest(unittest.TestCase):
         self.add_photo("Party Anna Müller.jpg", anna, tom)
         self.add_photo("Besuch bei Gerda.jpg", tom)
         self.set_form("first")
-        self.assertEqual(self.proposed(), {
-            "IMG Anna Müller, Tom Schmidt.jpg": "IMG Anna, Tom.jpg",
-            "Party Anna Müller.jpg": "Party Anna, Tom.jpg",
-            "Besuch bei Gerda.jpg": "Besuch bei Gerda Tom.jpg",
-        })
+        self.assertEqual(
+            self.proposed(),
+            {
+                "IMG Anna Müller, Tom Schmidt.jpg": "IMG Anna, Tom.jpg",
+                "Party Anna Müller.jpg": "Party Anna, Tom.jpg",
+                "Besuch bei Gerda.jpg": "Besuch bei Gerda Tom.jpg",
+            },
+        )
 
     def test_length_limited_block_is_recognized_after_switching(self):
         stem = "x" * 230
@@ -198,10 +209,59 @@ class FilenamePersonNameFormTest(unittest.TestCase):
         self.add_photo("Besuch bei Oma.jpg", gerda)
         self.assertEqual(self.proposed(), {"Besuch bei Oma.jpg": "Besuch bei Oma Gerda Schmidt.jpg"})
 
+    def test_legacy_short_appendices_are_replaced_on_disk(self):
+        anna = self.add_person("Anna Maria Müller", "Anna Maria", "Müller", "Anni")
+        tom = self.add_person("Tom Schmidt", "Tom", "Schmidt")
+        other_anna = self.add_person("Anna Sommer", "Anna", "Sommer")
+        photos = (
+            ("IMG_1 Anna.jpg", "IMG_1", (anna,), ["Anna"]),
+            ("IMG_2-Anni.JPG", "IMG_2", (anna,), ["Anni"]),
+            ("IMG_3_Anna Maria_Tom.jpg", "IMG_3", (anna, tom), ["Anna Maria", "Tom"]),
+            ("IMG_4_Anna Tom Schmidt.jpg", "IMG_4", (anna, tom), ["Anna", "Tom Schmidt"]),
+            ("IMG_5 -- Anna . Tom.jpg", "IMG_5 --", (anna, tom), ["Anna", "Tom"]),
+            ("IMG_6_Anna und Tom.jpg", "IMG_6", (anna, tom), ["Anna", "Tom"]),
+            ("IMG_7 Anna M, Anna S..jpg", "IMG_7", (anna, other_anna), ["Anna M", "Anna S."]),
+            ("IMG_8 Müller.jpg", "IMG_8", (anna,), ["Müller"]),
+            ("IMG_9 Anna Müller.jpg", "IMG_9", (anna,), ["Anna Müller"]),
+            ("IMG_10 Anna M..jpg", "IMG_10", (anna,), ["Anna M."]),
+            ("IMG_11 Anni Mü.jpg", "IMG_11", (anna,), ["Anni Mü"]),
+        )
+        proposals = {}
+        names = {anna: "Anna Maria Müller", tom: "Tom Schmidt", other_anna: "Anna Sommer"}
+        for filename, root, people, suffix in photos:
+            image_id = self.add_photo(filename, *people)
+            new_suffix = " " + ", ".join(names[person] for person in people)
+            target = root + new_suffix + Path(filename).suffix
+            proposals[filename] = (image_id, suffix, target, new_suffix)
+
+        candidates = self.proposals()
+        self.assertEqual(candidates.keys(), proposals.keys())
+        for filename, (_, suffix, target, _) in proposals.items():
+            with self.subTest(filename=filename):
+                self.assertEqual(candidates[filename]["current_suffix_person_names"], suffix)
+                self.assertEqual(candidates[filename]["proposed_filename"], target)
+
+        self.rename_all()
+        for filename, (image_id, _, target, new_suffix) in proposals.items():
+            with self.subTest(filename=filename):
+                self.assertFalse((self.photos / filename).exists())
+                self.assertTrue((self.photos / target).is_file())
+                self.assertEqual(tuple(self.suffix(image_id)), (target, new_suffix))
+        self.assertEqual(self.proposed(), {})
+
+    def test_separated_short_suffix_is_replaced_when_the_new_separator_is_empty(self):
+        anna = self.add_person("Anna Müller", "Anna", "Müller")
+        self.add_photo("IMG Anna.jpg", anna)
+        self.add_photo("SchonPassendAnna Müller.jpg", anna)
+        storage.set_filename_person_block_separator("")
+        self.assertEqual(self.proposed(), {"IMG Anna.jpg": "IMGAnna Müller.jpg"})
+        self.rename_all()
+        self.assertEqual(self.proposed(), {})
+
     def test_appendices_from_earlier_versions_are_recognized(self):
         anna = self.add_person("Anna Müller", "Anna", "Müller", "Anni")
         tom = self.add_person("Tom Schmidt", "Tom", "Schmidt")
-        ben = self.add_person("Ben Becker", "Ben", "Becker")
+        self.add_person("Ben Becker", "Ben", "Becker")
         kai = self.add_person("Kai P.", "Kai", "P.")
         photos = {
             "IMG_1 Anna Müller, Tom Schmidt.jpg": (anna, tom),
@@ -219,28 +279,34 @@ class FilenamePersonNameFormTest(unittest.TestCase):
         for filename, people in photos.items():
             self.add_photo(filename, *people)
         nfd = unicodedata.normalize("NFD", "IMG_10 Anna Müller.jpg")
-        self.assertEqual(self.proposed(), {
-            "IMG_2 Anna Müller.jpg": "IMG_2 Anna Müller, Tom Schmidt.jpg",
-            "IMG_3 Tom Schmidt, Anna Müller.jpg": "IMG_3 Anna Müller, Tom Schmidt.jpg",
-            "IMG_4 Anna Müller, Ben Becker.jpg": "IMG_4 Anna Müller.jpg",
-            "IMG_5 Anna Müller und Tom Schmidt.jpg": "IMG_5 Anna Müller, Tom Schmidt.jpg",
-            "IMG_7_Anna Müller_Tom Schmidt.jpg": "IMG_7 Anna Müller, Tom Schmidt.jpg",
-            "IMG_8 anna müller, tom schmidt.jpg": "IMG_8 Anna Müller, Tom Schmidt.jpg",
-            "IMG_13 Anna, Tom.jpg": "IMG_13 Anna Müller, Tom Schmidt.jpg",
-        })
+        self.assertEqual(
+            self.proposed(),
+            {
+                "IMG_2 Anna Müller.jpg": "IMG_2 Anna Müller, Tom Schmidt.jpg",
+                "IMG_3 Tom Schmidt, Anna Müller.jpg": "IMG_3 Anna Müller, Tom Schmidt.jpg",
+                "IMG_4 Anna Müller, Ben Becker.jpg": "IMG_4 Anna Müller.jpg",
+                "IMG_5 Anna Müller und Tom Schmidt.jpg": "IMG_5 Anna Müller, Tom Schmidt.jpg",
+                "IMG_7_Anna Müller_Tom Schmidt.jpg": "IMG_7 Anna Müller, Tom Schmidt.jpg",
+                "IMG_8 anna müller, tom schmidt.jpg": "IMG_8 Anna Müller, Tom Schmidt.jpg",
+                "IMG_13 Anna, Tom.jpg": "IMG_13 Anna Müller, Tom Schmidt.jpg",
+            },
+        )
         self.set_form("first")
-        self.assertEqual(self.proposed(), {
-            "IMG_1 Anna Müller, Tom Schmidt.jpg": "IMG_1 Anna, Tom.jpg",
-            "IMG_2 Anna Müller.jpg": "IMG_2 Anna, Tom.jpg",
-            "IMG_3 Tom Schmidt, Anna Müller.jpg": "IMG_3 Anna, Tom.jpg",
-            "IMG_4 Anna Müller, Ben Becker.jpg": "IMG_4 Anna.jpg",
-            "IMG_5 Anna Müller und Tom Schmidt.jpg": "IMG_5 Anna, Tom.jpg",
-            "IMG_6 - Anna Müller, Tom Schmidt.jpg": "IMG_6 - Anna, Tom.jpg",
-            "IMG_7_Anna Müller_Tom Schmidt.jpg": "IMG_7 Anna, Tom.jpg",
-            "IMG_8 anna müller, tom schmidt.jpg": "IMG_8 Anna, Tom.jpg",
-            "IMG_9 Kai P..jpg": "IMG_9 Kai.jpg",
-            nfd: "IMG_10 Anna.jpg",
-        })
+        self.assertEqual(
+            self.proposed(),
+            {
+                "IMG_1 Anna Müller, Tom Schmidt.jpg": "IMG_1 Anna, Tom.jpg",
+                "IMG_2 Anna Müller.jpg": "IMG_2 Anna, Tom.jpg",
+                "IMG_3 Tom Schmidt, Anna Müller.jpg": "IMG_3 Anna, Tom.jpg",
+                "IMG_4 Anna Müller, Ben Becker.jpg": "IMG_4 Anna.jpg",
+                "IMG_5 Anna Müller und Tom Schmidt.jpg": "IMG_5 Anna, Tom.jpg",
+                "IMG_6 - Anna Müller, Tom Schmidt.jpg": "IMG_6 - Anna, Tom.jpg",
+                "IMG_7_Anna Müller_Tom Schmidt.jpg": "IMG_7 Anna, Tom.jpg",
+                "IMG_8 anna müller, tom schmidt.jpg": "IMG_8 Anna, Tom.jpg",
+                "IMG_9 Kai P..jpg": "IMG_9 Kai.jpg",
+                nfd: "IMG_10 Anna.jpg",
+            },
+        )
         self.set_form("nickname")
         self.assertEqual(self.proposed()["IMG_13 Anna, Tom.jpg"], "IMG_13 Anni, Tom.jpg")
 
@@ -252,13 +318,15 @@ class FilenamePersonNameFormTest(unittest.TestCase):
         self.add_photo("Ausflug mit Tom Anna Müller.jpg", anna, tom)
         self.add_photo("Urlaub mit Ben Becker.jpg", anna)
         self.add_photo("Anna Müller Geburtstag.jpg", anna)
-        self.assertEqual(self.proposed(), {
-            "Ausflug mit Tom Anna Müller.jpg": "Ausflug mit Tom Anna Müller, Tom Schmidt.jpg",
-            "Urlaub mit Ben Becker.jpg": "Urlaub mit Ben Becker Anna Müller.jpg",
-            "Anna Müller Geburtstag.jpg": "Anna Müller Geburtstag Anna Müller.jpg",
-        })
+        self.assertEqual(
+            self.proposed(),
+            {
+                "Ausflug mit Tom Anna Müller.jpg": "Ausflug mit Tom Anna Müller, Tom Schmidt.jpg",
+                "Urlaub mit Ben Becker.jpg": "Urlaub mit Ben Becker Anna Müller.jpg",
+                "Anna Müller Geburtstag.jpg": "Anna Müller Geburtstag Anna Müller.jpg",
+            },
+        )
         self.assertTrue(ben)
-
 
 
 class StoredSuffixPreviewTest(unittest.TestCase):

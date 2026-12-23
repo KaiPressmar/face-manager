@@ -1,7 +1,7 @@
 import { imageThumbnailUrl, type FaceImage } from "../../utils/api";
 import { imageAspectRatiosMatch } from "../../utils/imageGeometry";
 
-export const CARD_GAP = 16;
+export const CARD_GAP = 6;
 export const PHOTO_WINDOW_BAND = 128;
 
 export function photoWindowBand(top: number) {
@@ -13,9 +13,16 @@ export type CachedPreview = { preview?: PreviewState; retry?: number; failureEpo
 
 export function galleryDimensions(image: FaceImage, preview?: PreviewState) {
   const previewSize = preview === "error" ? undefined : preview;
-  const imageSize = image.image_width && image.image_height ? { w: image.image_width, h: image.image_height } : undefined;
-  return imageSize && (!previewSize || image.content_hash ||
-    imageAspectRatiosMatch(imageSize.w, imageSize.h, previewSize.w, previewSize.h)) ? imageSize : previewSize;
+  const imageSize =
+    image.image_width && image.image_height
+      ? { w: image.image_width, h: image.image_height }
+      : undefined;
+  return imageSize &&
+    (!previewSize ||
+      image.content_hash ||
+      imageAspectRatiosMatch(imageSize.w, imageSize.h, previewSize.w, previewSize.h))
+    ? imageSize
+    : previewSize;
 }
 
 interface PositionedPhoto {
@@ -39,14 +46,20 @@ export function positionPhotos(
   images.forEach((image, index) => {
     const column = index % columnCount;
     const top = ends[column];
-    const size = galleryDimensions(image, previews.get(imageThumbnailUrl(image.id))?.preview);
-    const bottom = top + Math.max(2, size ? columnWidth * size.h / size.w : columnWidth);
+    const size = galleryDimensions(image, previews.get(imageThumbnailUrl(image))?.preview);
+    const bottom = top + Math.max(2, size ? (columnWidth * size.h) / size.w : columnWidth);
     const photo = { image, index, column, top, bottom };
     columns[column].push(photo);
     byId.set(image.id, photo);
     ends[column] = bottom + CARD_GAP;
   });
-  return { columns, byId, columnWidth, height: Math.max(...ends), shortestColumn: Math.min(...ends) };
+  return {
+    columns,
+    byId,
+    columnWidth,
+    height: Math.max(...ends),
+    shortestColumn: Math.min(...ends),
+  };
 }
 
 export function photosInWindow(columns: PositionedPhoto[][], start: number, end: number) {

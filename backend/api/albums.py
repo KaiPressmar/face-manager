@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from ..services import albums
 from ..services.geo_query import GeoPhotoSelection
 from ..services.journey import JourneyDetail
+from ..services.library_epoch import get_library_epoch
 from . import library
 from .photo_selection import _GeoSelectionBody, validated_photo_selection
 
@@ -139,9 +140,20 @@ class _AlbumLayoutDraftBody(_AlbumDraftOptions):
     version: Literal[1]
     title: Annotated[str, Field(max_length=72)] | None = None
     subtitle: Annotated[str, Field(max_length=100)] | None = None
-    format: Literal[
-        "a4", "portrait", "square", "square-210", "square-300", "book-landscape", "book-portrait", "book-spread", "custom",
-    ] | None = None
+    format: (
+        Literal[
+            "a4",
+            "portrait",
+            "square",
+            "square-210",
+            "square-300",
+            "book-landscape",
+            "book-portrait",
+            "book-spread",
+            "custom",
+        ]
+        | None
+    ) = None
     foldGuide: bool | None = None
     foldWidth: Annotated[int, Field(ge=4, le=30, multiple_of=2)] | None = None
     dimensions: _AlbumDraftDimensions | None = None
@@ -155,10 +167,13 @@ class _AlbumLayoutDraftBody(_AlbumDraftOptions):
     useViewport: bool | None = None
     viewportSnapshot: _AlbumDraftViewport | None = None
     source: _AlbumDraftSource | None = None
-    transports: dict[
-        Annotated[str, Field(pattern=r"^[0-9]{1,19}:[0-9]{1,19}$")],
-        Literal["car", "train", "plane", "walk", "bike", "boat"],
-    ] | None = None
+    transports: (
+        dict[
+            Annotated[str, Field(pattern=r"^[0-9]{1,19}:[0-9]{1,19}$")],
+            Literal["car", "train", "plane", "walk", "bike", "boat"],
+        ]
+        | None
+    ) = None
     style: Literal["standard", "landscape", "satellite"] | None = None
     showNames: bool | None = None
     showPeriod: bool | None = None
@@ -168,11 +183,16 @@ class _AlbumLayoutDraftBody(_AlbumDraftOptions):
     markerStyle: Literal["standard", "dots", "none"] | None = None
     showPlaceNames: bool | None = None
     showRoute: bool | None = None
-    placeNames: dict[
-        Annotated[str, Field(pattern=r"^[0-9]{1,19}$")],
-        Annotated[str, Field(max_length=60)],
-    ] | None = None
-    stopAnchors: dict[_AlbumDraftStopId, Annotated[list[_AlbumDraftStopId], Field(min_length=1, max_length=8)]] | None = None
+    placeNames: (
+        dict[
+            Annotated[str, Field(pattern=r"^[0-9]{1,19}$")],
+            Annotated[str, Field(max_length=60)],
+        ]
+        | None
+    ) = None
+    stopAnchors: (
+        dict[_AlbumDraftStopId, Annotated[list[_AlbumDraftStopId], Field(min_length=1, max_length=8)]] | None
+    ) = None
     stopOverrides: Annotated[dict[_AlbumDraftStopId, _AlbumDraftStopOverride], Field(max_length=512)] | None = None
 
 
@@ -184,6 +204,13 @@ class _AlbumPhotoSelectionBody(BaseModel):
 
     image_ids: list[_AlbumImageId] | None = None
     selection: _GeoSelectionBody | None = None
+    expected_library_id: Annotated[str, Field(min_length=1, max_length=128)] | None = None
+
+    @model_validator(mode="after")
+    def require_snapshot_ids(self):
+        if self.expected_library_id is not None and (self.image_ids is None or self.selection is not None):
+            raise ValueError("Ein festgelegter Bereich benötigt eine konkrete Fotoliste.")
+        return self
 
     def photo_kwargs(self):
         return {
@@ -196,6 +223,14 @@ class _AlbumCreateBody(_AlbumPhotoSelectionBody):
     name: str
     journey: _AlbumJourneyBody | None = None
     layout_draft: _AlbumLayoutDraftBody | None = None
+    kind: albums.AlbumKind | None = None
+    suggestion_id: Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")] | None = None
+
+    @model_validator(mode="after")
+    def require_suggestion_selection(self):
+        if self.suggestion_id is not None and not (self.kind and self.image_ids and self.expected_library_id):
+            raise ValueError("Ein Albumvorschlag benötigt Fotos, eine Kategorie und die aktive Bibliothek.")
+        return self
 
 
 class _AlbumUpdateBody(BaseModel):
@@ -203,6 +238,7 @@ class _AlbumUpdateBody(BaseModel):
 
     name: str | None = None
     cover_image_id: _AlbumImageId | None = None
+    kind: albums.AlbumKind | None = None
     journey: _AlbumJourneyBody | None = None
     layout_draft: _AlbumLayoutDraftBody | None = None
 
@@ -213,12 +249,14 @@ class _AlbumRemovePhotosBody(BaseModel):
     image_ids: list[_AlbumImageId]
 
 
-def _album_call(operation, *args, write=False, **kwargs):
+def _album_call(operation, *args, write=False, expected_library_id=None, **kwargs):
     generation = library.get_generation()
     # The database restore takes the same operation lock before it replaces
     # the library. A write cannot commit into a newly imported database.
-    with (library.write_lock if write else nullcontext()):
+    with library.write_lock if write else nullcontext():
         library.get_generation(generation)
+        if expected_library_id is not None and expected_library_id != get_library_epoch():
+            raise HTTPException(status_code=409, detail="Die Bibliothek wurde gewechselt. Wähle die Fotos erneut.")
         try:
             result = operation(*args, **kwargs)
         except albums.AlbumWriteBusyError as exc:
@@ -248,6 +286,15 @@ def get_albums():
     return {"albums": _album_call(albums.list_albums)}
 
 
+@router.post("/photo-selection")
+def get_album_photo_selection(data: _GeoSelectionBody):
+    epoch = get_library_epoch()
+    ids = _album_call(albums.snapshot_album_photos, data.to_selection())
+    if epoch != get_library_epoch():
+        raise HTTPException(status_code=409, detail="Die Bibliothek wurde gewechselt. Wähle die Fotos erneut.")
+    return {"image_ids": ids, "expected_library_id": epoch}
+
+
 @router.get("/{album_id}")
 def get_album(album_id: str):
     _validate_album_id(album_id)
@@ -257,7 +304,14 @@ def get_album(album_id: str):
 @router.post("", status_code=201)
 def create_album(data: _AlbumCreateBody):
     return _album_call(
-        albums.create_album, data.name, write=True, **data.photo_kwargs(),
+        albums.create_album,
+        data.name,
+        write=True,
+        expected_library_id=data.expected_library_id,
+        require_visible=data.expected_library_id is not None,
+        **data.photo_kwargs(),
+        kind=data.kind,
+        suggestion_id=data.suggestion_id,
         journey=data.journey.metadata() if data.journey is not None else None,
         layout_draft=data.layout_draft.model_dump(exclude_none=True) if data.layout_draft is not None else None,
     )
@@ -286,7 +340,14 @@ def delete_album(album_id: str):
 @router.post("/{album_id}/photos")
 def add_album_photos(album_id: str, data: _AlbumPhotoSelectionBody):
     _validate_album_id(album_id)
-    return _album_call(albums.add_album_photos, album_id, write=True, **data.photo_kwargs())
+    return _album_call(
+        albums.add_album_photos,
+        album_id,
+        write=True,
+        expected_library_id=data.expected_library_id,
+        require_visible=data.expected_library_id is not None,
+        **data.photo_kwargs(),
+    )
 
 
 @router.delete("/{album_id}/photos")

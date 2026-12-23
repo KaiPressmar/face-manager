@@ -16,16 +16,17 @@ const PreviewCacheSettings: React.FC<{
 }> = ({ settings, disabled, onSavingChange }) => {
   const standard = settings.preview_cache_limit_mib_default ?? FALLBACK_DEFAULT_MIB;
   const presets = [...new Set([standard, ...LARGER_PRESETS])];
-  const initialLimit = settings.preview_cache_limit_mib === undefined
-    ? standard
-    : settings.preview_cache_limit_mib;
+  const initialLimit =
+    settings.preview_cache_limit_mib === undefined ? standard : settings.preview_cache_limit_mib;
   const [savedLimit, setSavedLimit] = useState(initialLimit);
   const [needsRepair, setNeedsRepair] = useState(settings.preview_cache_limit_error === true);
   const [choice, setChoice] = useState(() => {
     if (initialLimit === null) return "unlimited";
     return presets.includes(initialLimit) ? String(initialLimit) : "custom";
   });
-  const [customSize, setCustomSize] = useState(initialLimit === null ? String(standard) : String(initialLimit));
+  const [customSize, setCustomSize] = useState(
+    initialLimit === null ? String(standard) : String(initialLimit),
+  );
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ text: string; error?: boolean } | null>(null);
   const saveInFlight = useRef(false);
@@ -33,7 +34,8 @@ const PreviewCacheSettings: React.FC<{
   const custom = choice === "custom";
   const unlimited = choice === "unlimited";
   const limit = unlimited ? null : Number(custom ? customSize : choice);
-  const invalid = limit !== null && (!Number.isInteger(limit) || limit < MIN_MIB || limit > MAX_MIB);
+  const invalid =
+    limit !== null && (!Number.isInteger(limit) || limit < MIN_MIB || limit > MAX_MIB);
   const canSave = !invalid && (needsRepair || limit !== savedLimit);
   const validationMessage = `Gib eine ganze Zahl zwischen ${formatNumber.format(MIN_MIB)} und ${formatNumber.format(MAX_MIB)} MiB ein.`;
 
@@ -54,7 +56,10 @@ const PreviewCacheSettings: React.FC<{
       setFeedback({ text: "Die Cache-Einstellung wurde gespeichert." });
     } catch (error) {
       setFeedback({
-        text: error instanceof Error ? error.message : "Die Cache-Einstellung konnte nicht gespeichert werden.",
+        text:
+          error instanceof Error
+            ? error.message
+            : "Die Cache-Einstellung konnte nicht gespeichert werden.",
         error: true,
       });
     } finally {
@@ -65,19 +70,28 @@ const PreviewCacheSettings: React.FC<{
   };
 
   return (
-    <section className="settings-card settings-preview-cache" aria-labelledby="preview-cache-heading">
-      <h4 id="preview-cache-heading" className="settings-card__title">Vorschau-Cache</h4>
+    <section
+      className="settings-card settings-preview-cache"
+      aria-labelledby="preview-cache-heading"
+    >
+      <h4 id="preview-cache-heading" className="settings-card__title">
+        Vorschau-Cache
+      </h4>
       <p className="settings-card__copy">
-        Face Manager speichert Foto- und Gesichtsvorschauen lokal. Die Einstellung betrifft nur diese
-        Vorschauen auf diesem Gerät und gilt unabhängig von Bibliothekssicherungen.
+        Face Manager speichert Foto- und Gesichtsvorschauen lokal. Die Einstellung betrifft nur
+        diese Vorschauen auf diesem Gerät und gilt unabhängig von Bibliothekssicherungen.
       </p>
       {needsRepair && (
         <p className="settings-feedback settings-feedback--error" role="alert">
-          Die gespeicherte Cache-Einstellung konnte nicht gelesen werden. Die automatische Bereinigung ist
-          pausiert. Speichere deine gewählte Einstellung erneut.
+          Die gespeicherte Cache-Einstellung konnte nicht gelesen werden. Die automatische
+          Bereinigung ist pausiert. Speichere deine gewählte Einstellung erneut.
         </p>
       )}
-      <form className="settings-preview-cache__form" onSubmit={(event) => void save(event)} noValidate>
+      <form
+        className="settings-preview-cache__form"
+        onSubmit={(event) => void save(event)}
+        noValidate
+      >
         <label className="settings-field">
           <span>Cache-Größe</span>
           <select
@@ -123,7 +137,11 @@ const PreviewCacheSettings: React.FC<{
           </label>
         )}
         {custom && (
-          <p id="preview-cache-range" className="settings-card__copy" role={invalid ? "alert" : undefined}>
+          <p
+            id="preview-cache-range"
+            className="settings-card__copy"
+            role={invalid ? "alert" : undefined}
+          >
             {validationMessage}
           </p>
         )}
@@ -133,12 +151,29 @@ const PreviewCacheSettings: React.FC<{
             : "Bei einer Begrenzung entfernt Face Manager Vorschauen nach 90 Tagen ohne Nutzung, auch wenn noch Platz ist. Wird die Größe überschritten, räumt die App zuerst die am längsten ungenutzten Vorschauen auf."}
         </p>
         <div className="settings-actions">
-          <button type="submit" className="primary-button" disabled={!canSave || saving || disabled}>Cache-Einstellung speichern</button>
+          <button
+            type="submit"
+            className="primary-button"
+            disabled={!canSave || saving || disabled}
+          >
+            Cache-Einstellung speichern
+          </button>
         </div>
-        {canSave && !saving && !feedback && <p className="settings-card__copy">Die gewählte Größe gilt nach dem Speichern.</p>}
-        {saving && <p className="settings-feedback" role="status">Cache-Einstellung wird gespeichert …</p>}
+        {canSave && !saving && !feedback && (
+          <p className="settings-card__copy">Die gewählte Größe gilt nach dem Speichern.</p>
+        )}
+        {saving && (
+          <p className="settings-feedback" role="status">
+            Cache-Einstellung wird gespeichert …
+          </p>
+        )}
         {feedback && (
-          <p className={feedback.error ? "settings-feedback settings-feedback--error" : "settings-feedback"} role={feedback.error ? "alert" : "status"}>
+          <p
+            className={
+              feedback.error ? "settings-feedback settings-feedback--error" : "settings-feedback"
+            }
+            role={feedback.error ? "alert" : "status"}
+          >
             {feedback.text}
           </p>
         )}

@@ -69,17 +69,65 @@ class AlbumsTest(unittest.TestCase):
         self.assertEqual(album["photo_count"], 1)
         self.assertEqual(albums.list_albums(), [album])
 
+    def test_suggestion_album_can_be_retried_and_category_changed(self):
+        self._photos([(1, 0, 0, None), (2, 0, 0, None)])
+        original = album_api._AlbumCreateBody(
+            name="Ausflug",
+            kind="trip",
+            suggestion_id="a" * 32,
+            expected_library_id=album_api.get_library_epoch(),
+            image_ids=[1],
+        )
+        created = album_api.create_album(original)
+        self.assertEqual(created["kind"], "trip")
+        self.assertEqual(created["suggestion_id"], original.suggestion_id)
+        changed = album_api.update_album(created["id"], album_api._AlbumUpdateBody(name="Urlaub", kind="vacation"))
+        retry = original.model_copy(update={"image_ids": [2]})
+        self.assertEqual(album_api.create_album(retry), changed)
+        with closing(schema.get_conn()) as conn:
+            self.assertEqual([row[0] for row in conn.execute("SELECT image_id FROM album_photo")], [1])
+        self.assertEqual(album_api.update_album(created["id"], album_api._AlbumUpdateBody(kind=None))["kind"], None)
+
+    def test_map_album_snapshot_keeps_original_ids_and_rejects_replaced_library(self):
+        self._photos([(1, 0, 0, None), (2, 20, 20, None)])
+        selection = _GeoSelectionBody(bounds={"south": -1, "north": 1, "west": -1, "east": 1})
+        snapshot = album_api.get_album_photo_selection(selection)
+        self.assertEqual(snapshot["image_ids"], [1])
+        with closing(schema.get_conn()) as conn, conn:
+            conn.execute("UPDATE image SET latitude = 20 WHERE id = 1")
+            conn.execute("UPDATE image SET latitude = 0, longitude = 0 WHERE id = 2")
+        self.assertEqual(album_api.get_album_photo_selection(selection)["image_ids"], [2])
+
+        request = album_api._AlbumCreateBody(name="Fest", **snapshot)
+        with patch.object(album_api, "get_library_epoch", return_value="replaced-library"):
+            with self.assertRaises(HTTPException) as stale:
+                album_api.create_album(request)
+        self.assertEqual(stale.exception.status_code, 409)
+        self.assertEqual(albums.list_albums(), [])
+        album = album_api.create_album(request)
+        self.assertEqual(album["photo_count"], 1)
+        self.assertEqual(album["cover_image_id"], 1)
+
     def test_membership_and_cover_are_idempotent_and_album_deletion_keeps_photos(self):
         self._photos([(1, 0, 0, None), (2, 0, 0, None), (3, 0, 0, None)])
         with patch.object(app.event_hub, "publish") as event:
             album = album_api.create_album(album_api._AlbumCreateBody(name="  Urlaub  ", image_ids=[3, 1, 3]))
-            event.assert_called_once_with("clusters", {
-                "reason": "albums_changed", "library_id": app.get_person_suggestion_epoch(),
-            })
+            event.assert_called_once()
+            topic, payload = event.call_args.args
+            self.assertEqual(topic, "clusters")
+            self.assertEqual(
+                {key: payload[key] for key in ("reason", "library_id")},
+                {
+                    "reason": "albums_changed",
+                    "library_id": app.get_library_epoch(),
+                },
+            )
         album_id = album["id"]
         self.assertEqual((album["name"], album["photo_count"], album["cover_image_id"]), ("Urlaub", 2, 3))
         self.assertEqual(album_api.get_album(album_id), album)
-        self.assertEqual(album_api.add_album_photos(album_id, album_api._AlbumPhotoSelectionBody(image_ids=[1, 3])), album)
+        self.assertEqual(
+            album_api.add_album_photos(album_id, album_api._AlbumPhotoSelectionBody(image_ids=[1, 3])), album
+        )
         album = album_api.add_album_photos(album_id, album_api._AlbumPhotoSelectionBody(image_ids=[2, 1]))
         self.assertEqual(album["photo_count"], 3)
         album = album_api.update_album(album_id, album_api._AlbumUpdateBody(name="Sommer", cover_image_id=1))
@@ -114,30 +162,53 @@ class AlbumsTest(unittest.TestCase):
 
     def test_date_area_and_album_scopes_share_sql_without_a_page_limit(self):
         day = date(2024, 1, 1)
-        self._photos([
-            *((index, 1, 179, "2024-01-01T12:00:00") for index in range(1, 242)),
-            (242, 1, -179, "2024-01-01T12:00:00"), (243, 1, 179, "2024-01-02T12:00:00"),
-            (244, 1, 0, "2024-01-01T12:00:00"), (245, None, None, "2024-01-01T12:00:00"),
-        ])
+        self._photos(
+            [
+                *((index, 1, 179, "2024-01-01T12:00:00") for index in range(1, 242)),
+                (242, 1, -179, "2024-01-01T12:00:00"),
+                (243, 1, 179, "2024-01-02T12:00:00"),
+                (244, 1, 0, "2024-01-01T12:00:00"),
+                (245, None, None, "2024-01-01T12:00:00"),
+            ]
+        )
         area = {"west": 170, "east": -170, "south": 0, "north": 2}
-        album = album_api.create_album(album_api._AlbumCreateBody(
-            name="Datumsgrenze", selection={"bounds": area, "from_date": day, "to_date": day},
-        ))
+        album = album_api.create_album(
+            album_api._AlbumCreateBody(
+                name="Datumsgrenze",
+                selection={"bounds": area, "from_date": day, "to_date": day},
+            )
+        )
         album_id = album["id"]
         self.assertEqual(album["photo_count"], 242)
         request = SimpleNamespace(headers={})
         library = image_endpoints()["get_images"](
-            request, folders=[], persons=[], face_statuses=[], all_photos=True, limit=3, offset=0,
-            album_id=album_id, **area,
+            request,
+            folders=[],
+            persons=[],
+            face_statuses=[],
+            all_photos=True,
+            limit=3,
+            offset=0,
+            album_id=album_id,
+            **area,
         )
         self.assertEqual((library["total"], len(library["items"])), (242, 3))
         mapped = map_api.get_map_images(
-            album_id=album_id, limit=1, offset=0, before_id=None, before_captured_at=None, **area,
+            album_id=album_id,
+            limit=1,
+            offset=0,
+            before_id=None,
+            before_captured_at=None,
+            **area,
         )
         self.assertEqual(mapped["total"], 242)
         self.assertEqual(mapped["items"][0]["id"], 242)
         points = map_api.get_map_points(
-            album_id=album_id, zoom=2, grid_columns=8, grid_rows=8, **area,
+            album_id=album_id,
+            zoom=2,
+            grid_columns=8,
+            grid_rows=8,
+            **area,
         )
         self.assertEqual((points["library_total"], points["located_total"], points["total"]), (242, 242, 242))
         journey = map_api.get_map_journey(album_id=album_id, from_date=day, to_date=day, **area)
@@ -145,9 +216,12 @@ class AlbumsTest(unittest.TestCase):
         exact = map_api.get_selected_map_images(_GeoSelectionBody(album_id=album_id, image_ids=[1, 243, 244]))
         self.assertEqual([item["id"] for item in exact["items"]], [1])
         other = album_api.create_album(album_api._AlbumCreateBody(name="Gefilterte Kopie"))
-        copied = album_api.add_album_photos(other["id"], album_api._AlbumPhotoSelectionBody(
-            selection={"album_id": album_id, "image_ids": [242, 243, 244]},
-        ))
+        copied = album_api.add_album_photos(
+            other["id"],
+            album_api._AlbumPhotoSelectionBody(
+                selection={"album_id": album_id, "image_ids": [242, 243, 244]},
+            ),
+        )
         self.assertEqual((copied["photo_count"], copied["cover_image_id"]), (1, 242))
 
     def test_merge_and_cascade_preserve_canonical_membership_and_cover(self):
@@ -163,9 +237,16 @@ class AlbumsTest(unittest.TestCase):
         self.assertEqual(albums.get_album(first["id"])["cover_image_id"], 1)
         self.assertEqual(albums.get_album(second["id"])["photo_count"], 1)
         with closing(schema.get_conn()) as conn:
-            self.assertEqual([row["image_id"] for row in conn.execute(
-                "SELECT image_id FROM album_photo WHERE album_id = ? ORDER BY position", (first["id"],),
-            )], [1, 3])
+            self.assertEqual(
+                [
+                    row["image_id"]
+                    for row in conn.execute(
+                        "SELECT image_id FROM album_photo WHERE album_id = ? ORDER BY position",
+                        (first["id"],),
+                    )
+                ],
+                [1, 3],
+            )
             self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
             conn.execute("DELETE FROM image WHERE id = 1")
             conn.commit()
@@ -173,25 +254,51 @@ class AlbumsTest(unittest.TestCase):
         self.assertIsNone(albums.get_album(second["id"])["cover_image_id"])
 
     def test_journey_and_validated_draft_round_trip(self):
-        album = album_api.create_album(album_api._AlbumCreateBody(
-            name="Tour", journey={"detail": "city", "from_date": "2024-01-01", "title": " Reise "},
-        ))
+        album = album_api.create_album(
+            album_api._AlbumCreateBody(
+                name="Tour",
+                journey={"detail": "city", "from_date": "2024-01-01", "title": " Reise "},
+            )
+        )
         self.assertEqual(album["journey"], {"detail": "city", "from_date": "2024-01-01", "title": "Reise"})
         self.assertIsNone(album["layout_draft"])
-        draft = {"version": 1, "title": "Route", "palette": "coast", "style": "satellite", "format": "square-300",
-                 "formatting": {"typeface": "sans"}, "transports": {"1:2": "train"}, "showStopsList": False}
+        draft = {
+            "version": 1,
+            "title": "Route",
+            "palette": "coast",
+            "style": "satellite",
+            "format": "square-300",
+            "formatting": {"typeface": "sans"},
+            "transports": {"1:2": "train"},
+            "showStopsList": False,
+        }
         result = album_api.update_album(album["id"], album_api._AlbumUpdateBody(layout_draft=draft))
         self.assertEqual(result["layout_draft"], draft)
         with self.assertRaises(ValidationError):
             album_api._AlbumUpdateBody(layout_draft={"version": 1, "unknown": "/path"})
         with self.assertRaises(ValidationError):
-            album_api._AlbumUpdateBody(layout_draft={"version": 1, "framing": {"zoom": 401, "horizontal": 0, "vertical": 0}})
-        framed = {**draft, "fullBleed": True, "framing": {"zoom": 160, "horizontal": 18, "vertical": -9},
-                  "useViewport": True, "viewportSnapshot": {"west": 178, "east": -177, "south": -4, "north": 3},
-                  "markerStyle": "dots", "showPlaceNames": False, "showRoute": True, "placeNames": {"1": "Zum Hafen"}}
-        self.assertEqual(album_api.update_album(album["id"], album_api._AlbumUpdateBody(layout_draft=framed))["layout_draft"], framed)
+            album_api._AlbumUpdateBody(
+                layout_draft={"version": 1, "framing": {"zoom": 401, "horizontal": 0, "vertical": 0}}
+            )
+        framed = {
+            **draft,
+            "fullBleed": True,
+            "framing": {"zoom": 160, "horizontal": 18, "vertical": -9},
+            "useViewport": True,
+            "viewportSnapshot": {"west": 178, "east": -177, "south": -4, "north": 3},
+            "markerStyle": "dots",
+            "showPlaceNames": False,
+            "showRoute": True,
+            "placeNames": {"1": "Zum Hafen"},
+        }
+        self.assertEqual(
+            album_api.update_album(album["id"], album_api._AlbumUpdateBody(layout_draft=framed))["layout_draft"], framed
+        )
         anchored = {**framed, "stopAnchors": {"1": ["1", "3"], "2": ["2", "5"]}}
-        self.assertEqual(album_api.update_album(album["id"], album_api._AlbumUpdateBody(layout_draft=anchored))["layout_draft"], anchored)
+        self.assertEqual(
+            album_api.update_album(album["id"], album_api._AlbumUpdateBody(layout_draft=anchored))["layout_draft"],
+            anchored,
+        )
         for invalid_anchors in ({"1": []}, {"1": ["1"] * 9}, {"1": [1]}, {"1": ["wrong"]}, {"wrong": ["1"]}):
             with self.assertRaises(ValidationError):
                 album_api._AlbumUpdateBody(layout_draft={**anchored, "stopAnchors": invalid_anchors})
@@ -201,18 +308,27 @@ class AlbumsTest(unittest.TestCase):
         self.assertEqual(too_big.exception.status_code, 422)
         self.assertEqual(album_api.get_album(album["id"])["layout_draft"], anchored)
 
-        scoped = {**framed, "source": {
-            "bounds": {"west": 175, "east": -176, "south": -12, "north": 35},
-            "viewport": {"west": -180, "east": 180, "south": -90, "north": 90},
-            "hasSelection": True, "fromDate": "2024-02-29", "toDate": "2024-03-01",
-            "journey": {"detail": "city", "includeInferred": False, "fromDate": "2024-02-29"},
-            "trip": {"detail": "trip", "firstStopId": "4", "lastStopId": "18"},
-        }}
-        self.assertEqual(album_api.update_album(album["id"], album_api._AlbumUpdateBody(layout_draft=scoped))["layout_draft"], scoped)
+        scoped = {
+            **framed,
+            "source": {
+                "bounds": {"west": 175, "east": -176, "south": -12, "north": 35},
+                "viewport": {"west": -180, "east": 180, "south": -90, "north": 90},
+                "hasSelection": True,
+                "fromDate": "2024-02-29",
+                "toDate": "2024-03-01",
+                "journey": {"detail": "city", "includeInferred": False, "fromDate": "2024-02-29"},
+                "trip": {"detail": "trip", "firstStopId": "4", "lastStopId": "18"},
+            },
+        }
+        self.assertEqual(
+            album_api.update_album(album["id"], album_api._AlbumUpdateBody(layout_draft=scoped))["layout_draft"], scoped
+        )
         with self.assertRaises(ValidationError):
             album_api._AlbumUpdateBody(layout_draft={**scoped, "source": {**scoped["source"], "toDate": "2024-02-28"}})
         with self.assertRaises(ValidationError):
-            album_api._AlbumUpdateBody(layout_draft={**scoped, "source": {**scoped["source"], "fromDate": "2023-02-29"}})
+            album_api._AlbumUpdateBody(
+                layout_draft={**scoped, "source": {**scoped["source"], "fromDate": "2023-02-29"}}
+            )
 
         cleared = album_api.update_album(album["id"], album_api._AlbumUpdateBody(layout_draft=None, journey=None))
         self.assertIsNone(cleared["layout_draft"])
@@ -267,10 +383,7 @@ class AlbumsTest(unittest.TestCase):
             "version": 1,
             "format": "book-portrait",
             "palette": "ink",
-            "stopAnchors": {
-                str(stop_id): [str(stop_id * 2 + offset) for offset in range(8)]
-                for stop_id in stop_ids
-            },
+            "stopAnchors": {str(stop_id): [str(stop_id * 2 + offset) for offset in range(8)] for stop_id in stop_ids},
             "stopOverrides": {
                 str(stop_id): {"latitude": 51.123456789, "longitude": -112.456789123, "hidden": True}
                 for stop_id in stop_ids
@@ -284,10 +397,14 @@ class AlbumsTest(unittest.TestCase):
 
     def test_safety_backup_retains_album_reference_and_layout_draft(self):
         self._photos([(1, 0, 0, "2024-01-01T12:00:00")])
-        album = album_api.create_album(album_api._AlbumCreateBody(
-            name="Urlaub", image_ids=[1], journey={"detail": "trip"},
-            layout_draft={"version": 1, "title": "Am Meer", "style": "satellite"},
-        ))
+        album = album_api.create_album(
+            album_api._AlbumCreateBody(
+                name="Urlaub",
+                image_ids=[1],
+                journey={"detail": "trip"},
+                layout_draft={"version": 1, "title": "Am Meer", "style": "satellite"},
+            )
+        )
         backup = self.root / "backup.sqlite"
         app.snapshot_database_backup(backup)
         app.validate_database_file(backup)

@@ -10,8 +10,14 @@ LICENSES_DIRECTORY = "licenses"
 LICENSE_NAME = re.compile(r"(licen[cs]e|copying|notice)", re.IGNORECASE)
 # Build tooling is not part of the installed application.
 BUILD_TOOLS = {
-    "altgraph", "pefile", "pip", "pyinstaller", "pyinstaller-hooks-contrib",
-    "pywin32-ctypes", "setuptools", "wheel",
+    "altgraph",
+    "pefile",
+    "pip",
+    "pyinstaller",
+    "pyinstaller-hooks-contrib",
+    "pywin32-ctypes",
+    "setuptools",
+    "wheel",
 }
 # Packages whose license texts the notices file points to by path.
 REQUIRED = ("nvidia-cudnn-cu12", "nvidia-cuda-runtime-cu12", "opencv-python-headless")
@@ -45,13 +51,15 @@ def collect_license_files() -> list[tuple[str, str]]:
 
 def validate_license_bundle(app_dir: Path, contents_directory: str = "_internal") -> None:
     internal = app_dir / contents_directory
+    frontend = internal / "frontend" / "dist" / "LICENSES.txt"
+    if not frontend.is_file() or frontend.stat().st_size == 0:
+        raise RuntimeError("Missing frontend license texts in the Windows bundle")
     root = internal / LICENSES_DIRECTORY
     for name in REQUIRED:
-        folders = [
-            folder for folder in root.glob("*")
-            if _normalize(folder.name).rsplit("-", 1)[0] == name
-        ]
-        if not any(path.is_file() and LICENSE_NAME.search(path.name) for folder in folders for path in folder.rglob("*")):
+        folders = [folder for folder in root.glob("*") if _normalize(folder.name).rsplit("-", 1)[0] == name]
+        if not any(
+            path.is_file() and LICENSE_NAME.search(path.name) for folder in folders for path in folder.rglob("*")
+        ):
             raise RuntimeError(f"Missing license text for {name} in the Windows bundle")
 
 

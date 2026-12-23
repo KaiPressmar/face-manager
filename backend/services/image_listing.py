@@ -14,6 +14,7 @@ from ..db.schema import (
 from .cache import app_cache
 from .desktop import is_windows_path, translate_windows_path
 from .geo_query import GeoPhotoSelection, photo_selection_sql
+from .library_data_generation import library_data_generation
 from .search_keys import photo_search_key, register_search_key_functions
 from .storage import (
     QUERY_CACHE_TAG_IMAGES,
@@ -23,8 +24,9 @@ from .storage import (
     _face_row_to_dict,
 )
 
-
 MAX_IMAGE_PAGE_SIZE = 200
+# Lifetime of unfiltered pages whose key holds the library data fingerprint.
+DEFAULT_PAGE_CACHE_TTL_SECONDS = 120.0
 
 
 def normalize_folder_path(folder_path: str):
@@ -68,9 +70,7 @@ def _descendant_filter(folders):
             params.extend((folder, prefix, upper))
             continue
         escaped = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        conditions.append(
-            "(location.directory = ? OR location.directory LIKE ? ESCAPE '\\')"
-        )
+        conditions.append("(location.directory = ? OR location.directory LIKE ? ESCAPE '\\')")
         params.extend((folder, f"{escaped}%"))
     return conditions, params
 
@@ -89,6 +89,27 @@ def _normalize_person_filters(persons):
         seen.add(key)
         normalized.append(trimmed)
     return normalized
+
+
+def active_photo_people_sql(photo_id_column: str, persons) -> tuple[str, list]:
+    """Match every selected name using the same active faces as the gallery."""
+    names = _normalize_person_filters(persons)
+    if not names:
+        return "1 = 1", []
+    placeholders = ",".join("?" for _ in names)
+    name_key = f"person_name_key(COALESCE(p.name, '{UNKNOWN_PERSON_LABEL}'))"
+    return (
+        f"""{photo_id_column} IN (
+            SELECT f.image_id
+            FROM face f
+            LEFT JOIN cluster c ON f.cluster_id = c.id
+            LEFT JOIN person p ON c.person_id = p.id
+            WHERE f.review_status = ? AND {name_key} IN ({placeholders})
+            GROUP BY f.image_id
+            HAVING COUNT(DISTINCT {name_key}) = ?
+        )""",
+        [FACE_REVIEW_STATUS_ACTIVE, *(normalize_person_name_key(name) for name in names), len(names)],
+    )
 
 
 def normalize_face_status_filters(face_statuses):
@@ -117,8 +138,18 @@ def _photo_search_path_keys(query: str) -> tuple[str, ...]:
 
 
 def _matching_images_cte(
-    folders=None, persons=None, face_statuses=None, *, all_photos=False, selection=None,
-    person_id=None, include_locations=False, import_job_id=None, search="", materialize_matches=False,
+    folders=None,
+    persons=None,
+    face_statuses=None,
+    *,
+    all_photos=False,
+    selection=None,
+    person_id=None,
+    include_locations=False,
+    import_job_id=None,
+    search="",
+    materialize_matches=False,
+    media_type=None,
 ):
     """Select one matching image ID, with preferred location details when requested."""
     folders = folders or []
@@ -133,8 +164,7 @@ def _matching_images_cte(
         # The stored keys are precomputed by every writer. The COALESCE fallback keeps
         # a row searchable (slowly) if a writer ever left its keys NULL.
         path_matches = " OR ".join(
-            "instr(COALESCE(location.search_path_key, "
-            "photo_search_key(replace(location.path, char(92), '/'))), ?) > 0"
+            "instr(COALESCE(location.search_path_key, photo_search_key(replace(location.path, char(92), '/'))), ?) > 0"
             for _ in path_keys
         )
         location_conditions.append(
@@ -143,12 +173,20 @@ def _matching_images_cte(
         )
         params.extend((_photo_search_key(search), *path_keys))
     location_where = f"WHERE {' AND '.join(location_conditions)}" if location_conditions else ""
-    selection_sql, selection_params = photo_selection_sql(selection) if selection is not None else ("1 = 1", [])
+    selection_sql, selection_params = (
+        photo_selection_sql(selection, include_hidden=True) if selection is not None else ("1 = 1", [])
+    )
     import_join = ""
     import_params = []
     if import_job_id is not None:
         import_join = "JOIN import_photo ON import_photo.image_id = i.id AND import_photo.job_id = ?"
         import_params = [import_job_id]
+
+    media_clause = ""
+    if media_type == "video":
+        media_clause = "AND i.media_type = 'video'"
+    elif media_type == "photo":
+        media_clause = "AND i.media_type != 'video'"
 
     face_clause = ""
     face_params = []
@@ -164,24 +202,8 @@ def _matching_images_cte(
     person_clause = ""
     person_params = []
     if persons:
-        placeholders = ",".join("?" for _ in persons)
-        person_clause = f"""
-        AND i.id IN (
-            SELECT f.image_id
-            FROM face f
-            LEFT JOIN cluster c ON f.cluster_id = c.id
-            LEFT JOIN person p ON c.person_id = p.id
-            WHERE f.review_status = ?
-              AND person_name_key(COALESCE(p.name, '{UNKNOWN_PERSON_LABEL}')) IN ({placeholders})
-            GROUP BY f.image_id
-            HAVING COUNT(DISTINCT person_name_key(COALESCE(p.name, '{UNKNOWN_PERSON_LABEL}'))) = ?
-        )
-        """
-        person_params = [
-            FACE_REVIEW_STATUS_ACTIVE,
-            *[normalize_person_name_key(person) for person in persons],
-            len(persons),
-        ]
+        people_sql, person_params = active_photo_people_sql("i.id", persons)
+        person_clause = f"AND {people_sql}"
 
     status_clause = ""
     status_params = []
@@ -215,11 +237,9 @@ def _matching_images_cte(
         # The selected path is unique. Fetch its columns only when building the page.
         location_columns = "location.image_id, MIN(location.path) AS path"
         location_group = "GROUP BY location.image_id"
-        location_details = (
-            ", location.path AS image_path, location.directory, location.filename, location.created_at"
-        )
+        location_details = ", location.path AS image_path, location.directory, location.filename, location.created_at"
         location_join = """
-        JOIN image_location location ON location.path = location_matches.path
+        JOIN catalog_image_location location ON location.path = location_matches.path
                                     AND location.image_id = location_matches.image_id
         """
     else:
@@ -241,14 +261,14 @@ def _matching_images_cte(
         , matching_images AS (
             SELECT matching_paths.image_id{location_details}
             FROM matching_paths
-            JOIN image_location location ON location.path = matching_paths.path
+            JOIN catalog_image_location location ON location.path = matching_paths.path
                                         AND location.image_id = matching_paths.image_id
         )
         """
     sql = f"""
     WITH {person_images} location_matches AS (
         SELECT {location_columns}
-        FROM image_location location
+        FROM catalog_image_location location
         {profile_location_join}
         {location_where}
         {location_group}
@@ -260,13 +280,22 @@ def _matching_images_cte(
         JOIN location_matches ON location_matches.image_id = i.id
         {location_join}
         WHERE {selection_sql}
+        {media_clause}
         {face_clause}
         {person_clause}
         {status_clause}
     )
     {details_cte}
     """
-    return sql, [*profile_params, *params, *import_params, *selection_params, *face_params, *person_params, *status_params]
+    return sql, [
+        *profile_params,
+        *params,
+        *import_params,
+        *selection_params,
+        *face_params,
+        *person_params,
+        *status_params,
+    ]
 
 
 def _image_order_by(prefix: str, sort_by: str, sort_direction: str):
@@ -286,13 +315,54 @@ def _image_order_by(prefix: str, sort_by: str, sort_direction: str):
     )
 
 
-def list_available_image_persons(folders=None, *, import_job_id=None):
+def _list_library_persons():
+    """List the names on active faces of listed photos in the whole library.
+
+    Same result as the folder query without a folder filter, but driven from the
+    small person table: one indexed EXISTS probe per person (cluster -> face ->
+    location) instead of a DISTINCT over every face. ``CROSS JOIN`` and
+    ``+f.review_status`` keep SQLite on that index path. Faces without a named
+    person are reported once as the unknown-person label.
+    """
+    with closing(get_conn()) as conn:
+        rows = conn.execute(
+            """
+            SELECT p.name AS person_name
+            FROM person p
+            WHERE EXISTS (
+                SELECT 1
+                FROM cluster c
+                CROSS JOIN face f ON f.cluster_id = c.id
+                WHERE c.person_id = p.id
+                  AND +f.review_status = ?
+                  AND EXISTS (SELECT 1 FROM catalog_image_location location WHERE location.image_id = f.image_id)
+            )
+            UNION
+            SELECT ? WHERE EXISTS (
+                SELECT 1
+                FROM face f
+                LEFT JOIN cluster c ON c.id = f.cluster_id
+                LEFT JOIN person p ON p.id = c.person_id
+                WHERE f.review_status = ?
+                  AND p.id IS NULL
+                  AND EXISTS (SELECT 1 FROM catalog_image_location location WHERE location.image_id = f.image_id)
+            )
+            ORDER BY person_name COLLATE NOCASE
+            """,
+            [FACE_REVIEW_STATUS_ACTIVE, UNKNOWN_PERSON_LABEL, FACE_REVIEW_STATUS_ACTIVE],
+        ).fetchall()
+    return [row["person_name"] for row in rows]
+
+
+def list_available_image_persons(folders=None, *, import_job_id=None, media_type=None):
     """List person names available within the current folder selection."""
     folders = folders or []
-    cache_key = ("available_persons", tuple(folders))
+    cache_key = ("available_persons", tuple(folders), media_type)
 
     def load_people():
-        cte, params = _matching_images_cte(folders=folders, import_job_id=import_job_id)
+        if not folders and import_job_id is None and media_type is None:
+            return _list_library_persons()
+        cte, params = _matching_images_cte(folders=folders, import_job_id=import_job_id, media_type=media_type)
         conn = get_conn()
         rows = conn.execute(
             f"""
@@ -312,10 +382,13 @@ def list_available_image_persons(folders=None, *, import_job_id=None):
 
     if import_job_id is not None:
         return load_people()
+    generation = library_data_generation()
+    if generation is not None:
+        cache_key = (*cache_key, generation)
     return app_cache.get_or_set(
         cache_key,
         load_people,
-        ttl_seconds=QUERY_CACHE_TTL_SECONDS,
+        ttl_seconds=QUERY_CACHE_TTL_SECONDS if generation is None else DEFAULT_PAGE_CACHE_TTL_SECONDS,
         tags={
             QUERY_CACHE_TAG_IMAGES,
             QUERY_CACHE_TAG_PERSONS,
@@ -337,6 +410,7 @@ def list_images_page(
     person_id: int | None = None,
     import_job_id: str | None = None,
     search: str | None = None,
+    media_type: str | None = None,
 ):
     """List one page of images with clustered faces and preferred locations."""
     folders = folders or []
@@ -363,22 +437,41 @@ def list_images_page(
         all_photos,
         person_id,
         search,
+        media_type,
     )
+
+    # Unfiltered browsing (no search, selection or import) is cached for longer,
+    # keyed on the library's data fingerprint so that every writer is seen, also
+    # those that do not clear the query cache.
+    generation = None
+    if selection is None and import_job_id is None and not search:
+        generation = library_data_generation()
+    if generation is not None:
+        cache_key = (*cache_key, generation)
 
     def load_page():
         filters = dict(
-            folders=folders, persons=persons, face_statuses=face_statuses, all_photos=all_photos,
-            selection=selection, person_id=person_id, import_job_id=import_job_id, search=search,
+            folders=folders,
+            persons=persons,
+            face_statuses=face_statuses,
+            all_photos=all_photos,
+            selection=selection,
+            person_id=person_id,
+            import_job_id=import_job_id,
+            search=search,
+            media_type=media_type,
         )
         materialize_matches = bool(search) and sqlite3.sqlite_version_info >= (3, 35, 0)
         page_cte, page_params = _matching_images_cte(
-            **filters, include_locations=True, materialize_matches=materialize_matches,
+            **filters,
+            include_locations=True,
+            materialize_matches=materialize_matches,
         )
         matching_order = _image_order_by("matching_images.", sort_by, sort_direction)
         paged_order = _image_order_by("paged_images.", sort_by, sort_direction)
         visible_placeholders = ",".join("?" for _ in visible_statuses)
         location_count = """
-            (SELECT COUNT(*) FROM image_location all_locations WHERE all_locations.image_id = paged_images.image_id)
+            (SELECT COUNT(*) FROM catalog_image_location all_locations WHERE all_locations.image_id = paged_images.image_id)
         """
         page_name = "paged_images"
         count_row = ""
@@ -413,12 +506,15 @@ def list_images_page(
                 paged_images.created_at,
                 i.content_hash,
                 i.raw_width, i.raw_height, i.exif_orientation,
+                i.media_type, i.duration_ms,
+                EXISTS (SELECT 1 FROM pending_face_analysis pa WHERE pa.image_id = i.id) AS face_analysis_pending,
                 {location_count} AS location_count,
                 f.id AS face_id,
                 f.bbox_x,
                 f.bbox_y,
                 f.bbox_w,
                 f.bbox_h,
+                f.video_time_ms,
                 f.cluster_id,
                 p.name AS person_name,
                 f.review_status,
@@ -440,7 +536,8 @@ def list_images_page(
             if not materialize_matches:
                 count_cte, count_params = _matching_images_cte(**filters)
                 total = conn.execute(
-                    f"{count_cte} SELECT COUNT(*) AS total FROM matching_images", count_params,
+                    f"{count_cte} SELECT COUNT(*) AS total FROM matching_images",
+                    count_params,
                 ).fetchone()["total"]
             rows = conn.execute(page_sql, [*page_params, limit, offset, *visible_statuses]).fetchall()
             if materialize_matches:
@@ -453,7 +550,7 @@ def list_images_page(
     return app_cache.get_or_set(
         cache_key,
         load_page,
-        ttl_seconds=QUERY_CACHE_TTL_SECONDS,
+        ttl_seconds=QUERY_CACHE_TTL_SECONDS if generation is None else DEFAULT_PAGE_CACHE_TTL_SECONDS,
         tags={
             QUERY_CACHE_TAG_IMAGES,
             QUERY_CACHE_TAG_PERSONS,
@@ -487,7 +584,7 @@ def list_images(folders=None):
                 ROW_NUMBER() OVER (
                     PARTITION BY location.image_id ORDER BY location.path
                 ) AS location_rank
-            FROM image_location location
+            FROM catalog_image_location location
             {location_where}
         )
         SELECT
@@ -497,8 +594,9 @@ def list_images(folders=None):
             location.filename,
             i.content_hash,
             i.raw_width, i.raw_height, i.exif_orientation,
+            i.media_type, i.duration_ms,
             (
-                SELECT COUNT(*) FROM image_location all_locations
+                SELECT COUNT(*) FROM catalog_image_location all_locations
                 WHERE all_locations.image_id = i.id
             ) AS location_count,
             f.id AS face_id,
@@ -506,6 +604,7 @@ def list_images(folders=None):
             f.bbox_y,
             f.bbox_w,
             f.bbox_h,
+            f.video_time_ms,
             f.cluster_id,
             p.name AS person_name,
             f.review_status
@@ -515,7 +614,7 @@ def list_images(folders=None):
         JOIN face f ON f.image_id = i.id
         LEFT JOIN cluster c ON f.cluster_id = c.id
         LEFT JOIN person p ON c.person_id = p.id
-        WHERE {' AND '.join(where)}
+        WHERE {" AND ".join(where)}
         ORDER BY location.path, f.id
         """,
         [*params, FACE_REVIEW_STATUS_ACTIVE],

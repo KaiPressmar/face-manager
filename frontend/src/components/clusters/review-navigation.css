@@ -1,0 +1,18 @@
+.review-loading header {
+  display: flex;
+  align-items: center;
+  min-block-size: 44px;
+  margin: 0 0 8px;
+}
+
+.review-loading h1 {
+  margin: 0;
+  font-size: var(--font-title);
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+}
+
+/* Reserve room for common totals before the first response. */
+.person-review-navigation.section-nav b {
+  min-inline-size: 2ch;
+}

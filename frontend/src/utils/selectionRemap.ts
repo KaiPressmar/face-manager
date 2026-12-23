@@ -9,9 +9,14 @@ export interface GroupSummaryLike {
 }
 
 /** Group whose current portrait is one of the known faces, if any. */
-export function remapByRepresentative(knownFaceIds: Iterable<number>, groups: readonly GroupSummaryLike[]) {
+export function remapByRepresentative(
+  knownFaceIds: Iterable<number>,
+  groups: readonly GroupSummaryLike[],
+) {
   const known = new Set(knownFaceIds);
-  const matches = groups.filter((group) => group.representative_face_id != null && known.has(group.representative_face_id));
+  const matches = groups.filter(
+    (group) => group.representative_face_id != null && known.has(group.representative_face_id),
+  );
   return matches.length === 1 ? matches[0].cluster_id : null;
 }
 
@@ -20,10 +25,14 @@ export function remapByRepresentative(knownFaceIds: Iterable<number>, groups: re
  * current group (null when the face is gone or no longer in a group). Only
  * groups in `allowed` count; ties keep the group seen first.
  */
-export function majorityGroup(lookups: ReadonlyMap<number, number | null>, allowed: ReadonlySet<number>) {
+export function majorityGroup(
+  lookups: ReadonlyMap<number, number | null>,
+  allowed: ReadonlySet<number>,
+) {
   const counts = new Map<number, number>();
   for (const clusterId of lookups.values()) {
-    if (clusterId != null && allowed.has(clusterId)) counts.set(clusterId, (counts.get(clusterId) ?? 0) + 1);
+    if (clusterId != null && allowed.has(clusterId))
+      counts.set(clusterId, (counts.get(clusterId) ?? 0) + 1);
   }
   let best: number | null = null;
   let bestCount = 0;

@@ -1,8 +1,17 @@
+import { WinterScene } from "./WinterScene";
+import { useTheme } from "../../theme/ThemeContext";
+import { preloadWorkspace } from "./workspaceModules";
+import { Icon } from "../shared/Icon";
 import React, { useEffect, useRef, useState } from "react";
 import type { AppPage } from "../../App";
 import { navigationHash } from "../../utils/navigation";
 import { useBoundedPanel } from "./useBoundedPanel";
-import { PRIMARY_ITEMS, SECONDARY_ITEMS } from "./workspaceDestinations";
+import {
+  COLLECTION_ITEM,
+  MANAGEMENT_ITEMS,
+  PRIMARY_ITEMS,
+  SECONDARY_ITEMS,
+} from "./workspaceDestinations";
 
 type NavItem = (typeof PRIMARY_ITEMS)[number] | (typeof SECONDARY_ITEMS)[number];
 
@@ -12,6 +21,7 @@ const Sidebar: React.FC<{
   onShowReleaseNotes?: () => void;
   onShowUpdate?: () => void;
 }> = ({ page, onChangePage, onShowReleaseNotes, onShowUpdate }) => {
+  const { holidayLook, snowPaused } = useTheme();
   const [moreOpen, setMoreOpen] = useState(false);
   const moreRef = useRef<HTMLButtonElement>(null);
   const secondaryRef = useRef<HTMLDivElement>(null);
@@ -39,26 +49,75 @@ const Sidebar: React.FC<{
   const renderItem = (item: NavItem) => (
     <a
       key={item.page}
-      data-help-anchor={item.page === "review" ? "nav-people" : item.page === "map" ? "nav-map" : undefined}
-      href={navigationHash(item.page === "review" ? { page: "review", reviewView: "directory" } : { page: item.page })}
+      onPointerEnter={() => preloadWorkspace(item.page, "directory")}
+      onFocus={() => preloadWorkspace(item.page, "directory")}
+      data-help-anchor={
+        item.page === "review"
+          ? "nav-people"
+          : item.page === "map"
+            ? "nav-map"
+            : item.page === "settings"
+              ? "nav-settings"
+              : undefined
+      }
+      href={navigationHash(
+        item.page === "review" ? { page: "review", reviewView: "directory" } : { page: item.page },
+      )}
       className={`neon-card${page === item.page ? " neon-card--active" : ""}`}
       aria-current={page === item.page ? "page" : undefined}
       aria-label={item.label}
       title={item.hint}
       onClick={(event) => {
-        if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        if (
+          event.defaultPrevented ||
+          event.button !== 0 ||
+          event.ctrlKey ||
+          event.metaKey ||
+          event.shiftKey ||
+          event.altKey
+        )
+          return;
         event.preventDefault();
         openPage(item);
       }}
     >
-      <span aria-hidden="true">{item.icon}</span>
+      <span aria-hidden="true">
+        <Icon name={item.icon} size={20} />
+      </span>
       <strong>{item.label}</strong>
     </a>
   );
 
   return (
-    <aside className={`sidebar workflow-sidebar${moreOpen ? " workflow-sidebar--expanded" : ""}`}>
+    <aside
+      id="workspace-sidebar"
+      className={`sidebar workflow-sidebar${moreOpen ? " workflow-sidebar--expanded" : ""}`}
+    >
+      {holidayLook && (
+        <span className="winter-flurries" data-paused={snowPaused} aria-hidden="true" />
+      )}
       <div className="sidebar__header">
+        {holidayLook && (
+          <svg className="winter-cap" aria-hidden="true" viewBox="0 0 42 27">
+            <path d="M4 20Q11 -5 26 3Q36 9 38 19L27 12L30 20Z" fill="#d62c43" />
+            <path d="M17 7Q21 0 28 5L37 17Q27 8 25 15Z" fill="#ae2035" />
+            <path
+              d="M5 21Q18 17 30 21"
+              stroke="#d6e5ed"
+              strokeWidth="7"
+              strokeLinecap="round"
+              fill="none"
+            />
+            <path
+              d="M5 20Q18 16 30 20"
+              stroke="#fff"
+              strokeWidth="5"
+              strokeLinecap="round"
+              fill="none"
+            />
+            <circle cx="37" cy="18" r="4.3" fill="white" />
+          </svg>
+        )}
         <img
           className="sidebar__brand-mark"
           src="/favicon.svg"
@@ -67,6 +126,15 @@ const Sidebar: React.FC<{
           height={36}
           aria-hidden="true"
         />
+        {onShowReleaseNotes && (
+          <button
+            type="button"
+            className="sidebar__rail-info"
+            aria-label="Änderungsprotokoll anzeigen"
+            title={`Face Manager ${__APP_VERSION__} · Änderungsprotokoll`}
+            onClick={onShowReleaseNotes}
+          />
+        )}
         <div className="sidebar__brand-copy">
           <div className="sidebar__title">Face Manager</div>
           <div className="sidebar__brand-meta">
@@ -105,6 +173,14 @@ const Sidebar: React.FC<{
         <div
           className="workflow-sidebar__secondary"
           ref={secondaryRef}
+          onBlur={(event) => {
+            if (
+              moreOpen &&
+              event.relatedTarget &&
+              !event.currentTarget.contains(event.relatedTarget)
+            )
+              setMoreOpen(false);
+          }}
           onKeyDown={(event) => {
             if (!moreOpen || event.key !== "Escape") return;
             event.preventDefault();
@@ -114,6 +190,7 @@ const Sidebar: React.FC<{
         >
           <button
             ref={moreRef}
+            data-help-anchor="nav-more"
             type="button"
             className={`neon-card workflow-sidebar__more${secondaryPage ? " neon-card--active" : ""}`}
             aria-expanded={moreOpen}
@@ -121,26 +198,57 @@ const Sidebar: React.FC<{
             aria-label={secondaryPage ? `Mehr, aktuelle Ansicht: ${secondaryPage.label}` : "Mehr"}
             onClick={() => setMoreOpen((open) => !open)}
           >
-            <span aria-hidden="true">···</span><strong>Mehr</strong>
+            <span aria-hidden="true">
+              <Icon name="more" />
+            </span>
+            <strong>Mehr</strong>
           </button>
-          <div id="additional-navigation" className="workflow-sidebar__additional" ref={additionalRef}>
-            <div className="sidebar__section-label">Werkzeuge</div>
-            {SECONDARY_ITEMS.map(renderItem)}
+          <div
+            id="additional-navigation"
+            className="workflow-sidebar__additional"
+            ref={additionalRef}
+          >
+            {renderItem(COLLECTION_ITEM)}
+            <div className="sidebar__section-label sidebar__management">Verwaltung</div>
+            {MANAGEMENT_ITEMS.map(renderItem)}
             <div className="workflow-sidebar__compact-info">
-              {onShowReleaseNotes ? <button type="button" className="secondary-button" onClick={() => {
-                moreRef.current?.focus();
-                setMoreOpen(false);
-                onShowReleaseNotes();
-              }}>Face Manager {__APP_VERSION__}</button> : <span>Face Manager {__APP_VERSION__}</span>}
-              {onShowUpdate && <button type="button" className="secondary-button" onClick={() => {
-                moreRef.current?.focus();
-                setMoreOpen(false);
-                onShowUpdate();
-              }}>Update verfügbar</button>}
+              {onShowReleaseNotes ? (
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => {
+                    moreRef.current?.focus();
+                    setMoreOpen(false);
+                    onShowReleaseNotes();
+                  }}
+                >
+                  Face Manager {__APP_VERSION__}
+                </button>
+              ) : (
+                <span>Face Manager {__APP_VERSION__}</span>
+              )}
+              {onShowUpdate && (
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => {
+                    moreRef.current?.focus();
+                    setMoreOpen(false);
+                    onShowUpdate();
+                  }}
+                >
+                  Update verfügbar
+                </button>
+              )}
             </div>
           </div>
         </div>
       </nav>
+      {holidayLook && (
+        <div className="winter-landscape">
+          <WinterScene />
+        </div>
+      )}
     </aside>
   );
 };

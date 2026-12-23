@@ -26,7 +26,7 @@
 
 .gps-map__svg--landscape .gps-map__border {
   stroke: #f0e4cd;
-  stroke-opacity: .57;
+  stroke-opacity: 0.57;
 }
 
 .gps-map__svg--satellite {
@@ -37,7 +37,7 @@
 
 .gps-map__svg--satellite .gps-map__border {
   stroke: #f2e8c8;
-  stroke-opacity: .66;
+  stroke-opacity: 0.66;
 }
 
 .gps-map__labels,
@@ -65,13 +65,17 @@
   gap: 2px;
   padding: 4px 6px 5px;
   border-radius: 4px;
-  background: rgb(14 26 35 / .86);
+  background: rgb(14 26 35 / 0.86);
   color: #fff;
-  font-size: .6875rem;
+  font-size: 0.6875rem;
   line-height: 1.2;
   pointer-events: none;
 }
-.gps-map__scale span:last-child { height: 5px; border: solid currentColor; border-width: 0 1px 1px; }
+.gps-map__scale span:last-child {
+  height: 5px;
+  border: solid currentColor;
+  border-width: 0 1px 1px;
+}
 .gps-map__details-info {
   display: flex;
   align-items: center;
@@ -80,10 +84,13 @@
   padding: 7px 12px;
   background: #172b3b;
   color: #d8e5ef;
-  font-size: .75rem;
+  font-size: 0.75rem;
   line-height: 1.45;
 }
-.gps-map__details-info a { color: #fff; text-decoration: underline; }
+.gps-map__details-info a {
+  color: #fff;
+  text-decoration: underline;
+}
 .gps-map__details-info button {
   min-height: 36px;
   padding: 4px 8px;
@@ -100,7 +107,7 @@
 
 .gps-map__relief image {
   mix-blend-mode: multiply;
-  opacity: .68;
+  opacity: 0.68;
 }
 
 .gps-map__lake {
@@ -110,8 +117,8 @@
 .gps-map__river {
   fill: none;
   stroke: var(--map-river);
-  stroke-opacity: .63;
-  stroke-width: .8;
+  stroke-opacity: 0.63;
+  stroke-width: 0.8;
   stroke-linecap: round;
   vector-effect: non-scaling-stroke;
 }
@@ -125,7 +132,7 @@
   font-family: Inter, system-ui, sans-serif;
   font-size: 11px;
   font-weight: 650;
-  letter-spacing: .15px;
+  letter-spacing: 0.15px;
 }
 
 .gps-map__place-label--city text,
@@ -147,7 +154,7 @@
 
 .gps-map__journey-line-outline {
   stroke: #3b2b27;
-  stroke-opacity: .7;
+  stroke-opacity: 0.7;
   stroke-width: 4;
 }
 
@@ -166,7 +173,7 @@
 
 .gps-map__journey-stop-halo {
   fill: #ffd895;
-  opacity: .25;
+  opacity: 0.25;
 }
 
 .gps-map__journey-stop-core {

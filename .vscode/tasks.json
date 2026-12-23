@@ -13,7 +13,7 @@
     {
       "label": "Setup: Verify environment",
       "type": "shell",
-      "command": "./scripts/setup-dev.sh --dry-run --skip-system-packages",
+      "command": "./scripts/setup-dev.sh --check",
       "options": {
         "cwd": "${workspaceFolder}"
       },
@@ -59,8 +59,36 @@
     },
     {
       "label": "Full Stack: Dev servers",
-      "dependsOrder": "parallel",
-      "dependsOn": ["Backend: Dev server", "Frontend: Dev server"],
+      "type": "process",
+      "command": "${workspaceFolder}/backend/.venv/bin/python",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "args": ["scripts/dev-stack.py"],
+      "runOptions": {
+        "instanceLimit": 2
+      },
+      "isBackground": true,
+      "problemMatcher": {
+        "owner": "face-manager",
+        "pattern": {
+          "regexp": "$^"
+        },
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": "Will watch for changes",
+          "endsPattern": "Full Stack ready"
+        }
+      }
+    },
+    {
+      "label": "Full Stack: Stop dev servers",
+      "type": "process",
+      "command": "${workspaceFolder}/backend/.venv/bin/python",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "args": ["scripts/dev-stack.py", "--stop-only"],
       "problemMatcher": []
     },
     {
@@ -74,6 +102,16 @@
         "kind": "test",
         "isDefault": true
       },
+      "problemMatcher": []
+    },
+    {
+      "label": "Check: Formatting and lint",
+      "type": "process",
+      "command": "./scripts/check-code-quality.sh",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": "test",
       "problemMatcher": []
     },
     {

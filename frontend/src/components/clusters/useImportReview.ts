@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { API_BASE, apiFetch, fetchImportQueue, readApiError, type AutoClusterTaskState, type ImportJob } from "../../utils/api";
+import {
+  API_BASE,
+  apiFetch,
+  fetchImportQueue,
+  readApiError,
+  type AutoClusterTaskState,
+  type ImportJob,
+} from "../../utils/api";
 import { subscribeToConnectionStatus, subscribeToTopic } from "../../utils/events";
 
 type ReclusterStatus = NonNullable<AutoClusterTaskState["task"]>["status"];
@@ -17,9 +24,14 @@ export function importReviewLabel(job: ImportJob) {
   const segments = job.folder_path.split(/[\\/]/).filter(Boolean);
   const name = segments[segments.length - 1] || job.folder_path;
   const date = new Date(job.created_at);
-  return Number.isNaN(date.getTime()) ? name : `${name} · ${date.toLocaleDateString("de-DE", {
-    day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
-  })}`;
+  return Number.isNaN(date.getTime())
+    ? name
+    : `${name} · ${date.toLocaleDateString("de-DE", {
+        day: "numeric",
+        month: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+      })}`;
 }
 
 export function useImportReview(active: boolean, jobId?: string) {
@@ -39,9 +51,11 @@ export function useImportReview(active: boolean, jobId?: string) {
     let scopeFromQueue: string | undefined;
     const loadJobs = () => {
       const currentRevision = ++queueRevision;
-      void fetchImportQueue().then(({ jobs }) => {
-        if (!disposed && queueRevision === currentRevision) setJobs(jobs);
-      }).catch(() => undefined);
+      void fetchImportQueue()
+        .then(({ jobs }) => {
+          if (!disposed && queueRevision === currentRevision) setJobs(jobs);
+        })
+        .catch(() => undefined);
     };
     const load = () => {
       if (!jobId || disposed) return;
@@ -56,13 +70,26 @@ export function useImportReview(active: boolean, jobId?: string) {
       const { signal } = controller;
       void apiFetch(`${API_BASE}/imports/${encodeURIComponent(jobId)}/review`, { signal })
         .then(async (response) => {
-          if (!response.ok) throw new Error(await readApiError(response, "Dieser Import konnte nicht geladen werden."));
-          return await response.json() as ImportReview;
+          if (!response.ok)
+            throw new Error(
+              await readApiError(response, "Dieser Import konnte nicht geladen werden."),
+            );
+          return (await response.json()) as ImportReview;
         })
-        .then((data) => { if (!signal.aborted) setResult({ jobId, data }); })
+        .then((data) => {
+          if (!signal.aborted) setResult({ jobId, data });
+        })
         .catch((error: unknown) => {
-          if (!signal.aborted) setResult({ jobId, error: error instanceof Error ? error.message : "Dieser Import konnte nicht geladen werden." });
-        }).finally(() => {
+          if (!signal.aborted)
+            setResult({
+              jobId,
+              error:
+                error instanceof Error
+                  ? error.message
+                  : "Dieser Import konnte nicht geladen werden.",
+            });
+        })
+        .finally(() => {
           if (request !== controller) return;
           request = undefined;
           if (scopeNeedsFollowup) {
@@ -89,14 +116,18 @@ export function useImportReview(active: boolean, jobId?: string) {
       if (!Array.isArray(snapshot?.jobs)) return;
       setJobs(snapshot.jobs);
       const job = snapshot.jobs.find(({ id }) => id === jobId);
-      const stopped = job?.status === "completed" || job?.status === "failed" || job?.status === "cancelled";
+      const stopped =
+        job?.status === "completed" || job?.status === "failed" || job?.status === "cancelled";
       const scope = job ? `${job.review_ready}:${job.review_face_count}:${stopped}` : "";
       if (scope !== scopeFromQueue) {
         scopeFromQueue = scope;
         schedule(stopped || job?.review_ready === true);
       }
     });
-    const unsubscribeClusters = subscribeToTopic<{ reason?: string; source?: "import" | "recluster" }>("clusters", (event) => {
+    const unsubscribeClusters = subscribeToTopic<{
+      reason?: string;
+      source?: "import" | "recluster";
+    }>("clusters", (event) => {
       if (event?.reason === "database_import") {
         queueRevision += 1;
         scopeFromQueue = undefined;
@@ -112,7 +143,10 @@ export function useImportReview(active: boolean, jobId?: string) {
       } else if (event?.reason === "background_progress" && event.source === "recluster") {
         if (reclusterStopped(reclusterStatus)) schedule(true);
         else reclusterChangedScope = true;
-      } else if (event?.reason !== "library_identity" && !(event?.reason === "background_progress" && event.source === "import")) {
+      } else if (
+        event?.reason !== "library_identity" &&
+        !(event?.reason === "background_progress" && event.source === "import")
+      ) {
         if (event?.reason === "autocluster") reclusterChangedScope = false;
         schedule(event?.reason === "import_completed" || event?.reason === "autocluster");
       }
@@ -147,7 +181,10 @@ export function useImportReview(active: boolean, jobId?: string) {
     };
   }, [active, jobId]);
 
-  return { jobs: jobs.filter((job) => (job.photos_available ?? 0) > 0 || job.id === jobId),
+  return {
+    jobs: jobs.filter((job) => (job.photos_available ?? 0) > 0 || job.id === jobId),
     review: jobId && result?.jobId === jobId ? result.data : undefined,
-    error: jobId && result?.jobId === jobId ? result.error : undefined, refresh };
+    error: jobId && result?.jobId === jobId ? result.error : undefined,
+    refresh,
+  };
 }

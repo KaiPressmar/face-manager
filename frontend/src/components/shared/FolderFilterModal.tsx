@@ -1,22 +1,20 @@
+import SearchField from "./SearchField";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useModalFocus } from "../../hooks/useModalFocus";
-import {
-  fetchFolders,
-  FolderNode,
-  FolderTree,
-} from "../../utils/api";
+import { fetchFolders, FolderNode, FolderTree } from "../../utils/api";
 import { pathBasename } from "../../utils/pathDisplay";
 
 interface FolderFilterModalProps {
   selected: string[];
   onApply: (folders: string[]) => void;
   onClose: () => void;
+  onManageFolders?: () => void;
 }
 
 const collectMatchingPaths = (node: FolderNode, query: string): Set<string> => {
   const matches = new Set<string>();
   const childMatches = node.children.flatMap((child) =>
-    Array.from(collectMatchingPaths(child, query))
+    Array.from(collectMatchingPaths(child, query)),
   );
   if (
     node.name.toLocaleLowerCase().includes(query) ||
@@ -44,15 +42,7 @@ const FolderRow: React.FC<{
   visiblePaths: Set<string> | null;
   onToggleFolder: (path: string) => void;
   onToggleExpanded: (path: string) => void;
-}> = ({
-  node,
-  depth,
-  selected,
-  expanded,
-  visiblePaths,
-  onToggleFolder,
-  onToggleExpanded,
-}) => {
+}> = ({ node, depth, selected, expanded, visiblePaths, onToggleFolder, onToggleExpanded }) => {
   if (visiblePaths && !visiblePaths.has(node.path)) return null;
 
   const hasChildren = node.children.length > 0;
@@ -65,14 +55,18 @@ const FolderRow: React.FC<{
         className={`folder-tree-row${isSelected ? " folder-tree-row--selected" : ""}`}
         style={{ "--folder-depth": depth } as React.CSSProperties}
       >
-        {hasChildren ? <button
-          type="button"
-          className="folder-expand-button"
-          onClick={() => onToggleExpanded(node.path)}
-          aria-label={`Unterordner von ${node.path}`}
-          aria-expanded={isExpanded}
-          disabled={visiblePaths !== null}
-        /> : <span className="folder-expand-button" aria-hidden="true" />}
+        {hasChildren ? (
+          <button
+            type="button"
+            className="folder-expand-button"
+            onClick={() => onToggleExpanded(node.path)}
+            aria-label={`Unterordner von ${node.path}`}
+            aria-expanded={isExpanded}
+            disabled={visiblePaths !== null}
+          />
+        ) : (
+          <span className="folder-expand-button" aria-hidden="true" />
+        )}
         <button
           type="button"
           className="folder-select-button"
@@ -115,6 +109,7 @@ const FolderFilterModal: React.FC<FolderFilterModalProps> = ({
   selected,
   onApply,
   onClose,
+  onManageFolders,
 }) => {
   const dialogRef = useRef<HTMLElement>(null);
   const searchField = useRef<HTMLInputElement>(null);
@@ -159,7 +154,7 @@ const FolderFilterModal: React.FC<FolderFilterModalProps> = ({
     if (!query || !tree) return null;
     const paths = new Set<string>();
     tree.roots.forEach((root) =>
-      collectMatchingPaths(root, query).forEach((path) => paths.add(path))
+      collectMatchingPaths(root, query).forEach((path) => paths.add(path)),
     );
     return paths;
   }, [search, tree]);
@@ -195,33 +190,40 @@ const FolderFilterModal: React.FC<FolderFilterModalProps> = ({
         <header className="folder-browser-header">
           <div>
             <h2 id="folder-browser-title">Ordner auswählen</h2>
-            <p>
-              Ein ausgewählter Ordner schließt automatisch alle Unterordner ein.
-            </p>
+            <p>Ein ausgewählter Ordner schließt automatisch alle Unterordner ein.</p>
+            {onManageFolders && (
+              <button type="button" className="text-button" onClick={onManageFolders}>
+                Bilderordner verwalten
+              </button>
+            )}
           </div>
-          <button type="button" className="modal-close-button" onClick={onClose} aria-label="Schließen">
+          <button
+            type="button"
+            className="modal-close-button"
+            onClick={onClose}
+            aria-label="Schließen"
+          >
             ×
           </button>
         </header>
 
         <div className="folder-browser-toolbar">
-          <label className="folder-search">
-            <span aria-hidden="true">⌕</span>
-            <input
-              ref={searchField}
-              autoFocus
-              data-initial-focus
-              type="search"
-              aria-label="Ordner oder Pfad suchen"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Ordner oder Pfad suchen"
-            />
-          </label>
-          <button type="button" disabled={draft.size === 0} onClick={() => {
-            searchField.current?.focus({ preventScroll: true });
-            setDraft(new Set());
-          }}>
+          <SearchField
+            className="folder-search"
+            inputRef={searchField}
+            initialFocus
+            label="Ordner oder Pfad suchen"
+            value={search}
+            onChange={setSearch}
+          />
+          <button
+            type="button"
+            disabled={draft.size === 0}
+            onClick={() => {
+              searchField.current?.focus({ preventScroll: true });
+              setDraft(new Set());
+            }}
+          >
             Auswahl leeren
           </button>
         </div>
@@ -229,15 +231,21 @@ const FolderFilterModal: React.FC<FolderFilterModalProps> = ({
         {draft.size > 0 && (
           <div className="selected-folder-strip" role="group" aria-label="Ausgewählte Ordner">
             {Array.from(draft).map((path) => (
-              <button key={path} type="button" title={path} aria-label={`Ordner aus Auswahl entfernen: ${path}`}
+              <button
+                key={path}
+                type="button"
+                title={path}
+                aria-label={`Ordner aus Auswahl entfernen: ${path}`}
                 onClick={(event) => {
                   const chip = event.currentTarget;
                   if (document.activeElement === chip) {
-                    const fallback = chip.nextElementSibling ?? chip.previousElementSibling ?? searchField.current;
+                    const fallback =
+                      chip.nextElementSibling ?? chip.previousElementSibling ?? searchField.current;
                     if (fallback instanceof HTMLElement) fallback.focus({ preventScroll: true });
                   }
                   toggleFolder(path);
-                }}>
+                }}
+              >
                 <span>{pathBasename(path)}</span>
                 <b aria-hidden="true">×</b>
               </button>
@@ -248,17 +256,21 @@ const FolderFilterModal: React.FC<FolderFilterModalProps> = ({
         <div className="folder-tree">
           {loadError && !tree ? (
             <div className="folder-browser-state" role="alert">
-              Ordner konnten nicht geladen werden. {" "}
+              Ordner konnten nicht geladen werden.{" "}
               <button type="button" onClick={() => setRetryLoad((value) => value + 1)}>
                 Erneut versuchen
               </button>
             </div>
           ) : !tree ? (
-            <div className="folder-browser-state" role="status">Ordner werden geladen…</div>
+            <div className="folder-browser-state" role="status">
+              Ordner werden geladen…
+            </div>
           ) : tree.roots.length === 0 ? (
             <div className="folder-browser-state">Noch keine Ordner entdeckt.</div>
           ) : visiblePaths && visiblePaths.size === 0 ? (
-            <div className="folder-browser-state" role="status">Kein passender Ordner gefunden.</div>
+            <div className="folder-browser-state" role="status">
+              Kein passender Ordner gefunden.
+            </div>
           ) : (
             tree.roots.map((root) => (
               <FolderRow
@@ -276,11 +288,13 @@ const FolderFilterModal: React.FC<FolderFilterModalProps> = ({
         </div>
 
         {isLoading && tree && (
-          <div className="folder-browser-state" role="status">Ordnerliste wird aktualisiert…</div>
+          <div className="folder-browser-state" role="status">
+            Ordnerliste wird aktualisiert…
+          </div>
         )}
         {loadError && tree && (
           <div className="folder-browser-state" role="alert">
-            Die Ordnerliste konnte nicht aktualisiert werden. {" "}
+            Die Ordnerliste konnte nicht aktualisiert werden.{" "}
             <button type="button" onClick={() => setRetryLoad((value) => value + 1)}>
               Erneut versuchen
             </button>
@@ -289,7 +303,13 @@ const FolderFilterModal: React.FC<FolderFilterModalProps> = ({
         <footer className="folder-browser-footer">
           <div>
             <strong>{draft.size || "Alle"}</strong>
-            <span>{draft.size === 1 ? " Ordner ausgewählt" : draft.size ? " Ordner ausgewählt" : " Ordner sichtbar"}</span>
+            <span>
+              {draft.size === 1
+                ? " Ordner ausgewählt"
+                : draft.size
+                  ? " Ordner ausgewählt"
+                  : " Ordner sichtbar"}
+            </span>
             {tree && <small>{tree.image_count} Bilder in der Bibliothek</small>}
           </div>
           <button type="button" className="secondary-button" onClick={onClose}>

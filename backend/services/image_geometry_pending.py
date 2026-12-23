@@ -24,8 +24,13 @@ class PendingImageGeometry:
     """
 
     def __init__(
-        self, library, store: Callable[[int, str, Geometry], None], *,
-        retry_seconds: float = 1.0, retry_batch: int = 32, max_pending: int = 1024,
+        self,
+        library,
+        store: Callable[[int, str, Geometry], None],
+        *,
+        retry_seconds: float = 1.0,
+        retry_batch: int = 32,
+        max_pending: int = 1024,
     ) -> None:
         self._library = library
         self._store = store
@@ -78,7 +83,7 @@ class PendingImageGeometry:
             if not self._open():
                 return
             generation = self._library.generation
-            batch = list(self._pending.items())[:self._retry_batch]
+            batch = list(self._pending.items())[: self._retry_batch]
         saved = self._save(batch, generation)
         with self._library.state_lock:
             for key, geometry in saved:
@@ -89,8 +94,12 @@ class PendingImageGeometry:
 
     def _open(self, generation: int | None = None) -> bool:
         library = self._library
-        return not (library.restoring or library.recovery_required
-                    or generation is not None and generation != library.generation)
+        return not (
+            library.restoring
+            or library.recovery_required
+            or generation is not None
+            and generation != library.generation
+        )
 
     def _save(self, items: list[tuple[Key, Geometry]], generation: int) -> list[tuple[Key, Geometry]]:
         """Store items in order until SQLite is busy; return the handled ones."""

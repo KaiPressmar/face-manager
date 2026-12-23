@@ -1,0 +1,25 @@
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-lint
+        name: Ruff lint
+        entry: backend/.venv/bin/python -m ruff check
+        language: system
+        types: [python]
+        files: ^(?:backend|scripts|packaging)/
+      - id: ruff-format
+        name: Ruff format
+        entry: backend/.venv/bin/python -m ruff format
+        language: system
+        types: [python]
+        files: ^(?:backend|scripts|packaging)/
+      - id: eslint
+        name: ESLint
+        entry: bash -c 'cd frontend && node node_modules/eslint/bin/eslint.js --max-warnings=0 -- "${@#frontend/}"' --
+        language: system
+        files: ^frontend/.*\.[cm]?[jt]sx?$
+      - id: prettier
+        name: Prettier format
+        entry: node frontend/node_modules/prettier/bin/prettier.cjs --write --
+        language: system
+        files: \.(?:[cm]?[jt]sx?|css|html|jsonc?|ya?ml|md|webmanifest)$

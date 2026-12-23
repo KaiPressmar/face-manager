@@ -35,9 +35,9 @@ def _identifier(value: object, pattern: re.Pattern, field: str) -> str:
 
 def _json_data(value: object) -> bytes:
     try:
-        return json.dumps(
-            value, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":")
-        ).encode("utf-8")
+        return json.dumps(value, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":")).encode(
+            "utf-8"
+        )
     except (TypeError, ValueError, RecursionError) as exc:
         raise InvalidTransportData("Invalid shared analysis data") from exc
 
@@ -61,9 +61,7 @@ def validate_job_descriptor(manifest: dict, descriptor: dict) -> dict:
     """Verify the descriptor's scope and deterministic job ID."""
     if not isinstance(descriptor, dict) or type(descriptor.get("version")) is not int:
         raise InvalidTransportData("Invalid shared analysis job descriptor")
-    expected = make_job_descriptor(
-        manifest, descriptor.get("photo_sha256"), descriptor.get("pipeline_signature")
-    )
+    expected = make_job_descriptor(manifest, descriptor.get("photo_sha256"), descriptor.get("pipeline_signature"))
     if descriptor != expected:
         raise InvalidTransportData("Shared analysis job descriptor differs from its identity")
     return expected
@@ -74,8 +72,11 @@ def make_job_event(manifest: dict, descriptor: dict) -> dict:
 
 
 def append_job_batch(
-    transport: ShareTransport, producer_id: str, batch_no: int,
-    first_sequence: int, descriptors: list[dict],
+    transport: ShareTransport,
+    producer_id: str,
+    batch_no: int,
+    first_sequence: int,
+    descriptors: list[dict],
 ) -> dict:
     """Publish a dedicated job batch at an already reserved producer position."""
     if not isinstance(descriptors, list) or not 1 <= len(descriptors) <= MAX_EVENTS_PER_BATCH:
@@ -152,22 +153,33 @@ class SharedJobScheduler:
         self.transport.write_heartbeat(job["job_id"], attempt, self.device_id, self.session_id, counter)
 
     def observe(
-        self, job: dict, attempt: int, previous: HeartbeatObservation | None = None,
-        *, server_fresh: bool = False,
+        self,
+        job: dict,
+        attempt: int,
+        previous: HeartbeatObservation | None = None,
+        *,
+        server_fresh: bool = False,
     ) -> HeartbeatObservation:
         job = self._job(job)
         return self.transport.observe_heartbeat(job["job_id"], attempt, previous, server_fresh=server_fresh)
 
     def expire(
-        self, job: dict, observation: HeartbeatObservation, *,
-        server_fresh: bool = False, lease_seconds: float = 60,
+        self,
+        job: dict,
+        observation: HeartbeatObservation,
+        *,
+        server_fresh: bool = False,
+        lease_seconds: float = 60,
     ) -> dict:
         job = self._job(job)
         if not isinstance(observation, HeartbeatObservation):
             raise InvalidTransportData("A fresh local lease observation is required")
         return self.transport.expire_attempt(
-            job["job_id"], observation.attempt, observation,
-            server_fresh=server_fresh, lease_seconds=lease_seconds,
+            job["job_id"],
+            observation.attempt,
+            observation,
+            server_fresh=server_fresh,
+            lease_seconds=lease_seconds,
         )
 
     def _owned_claim(self, job_id: str, attempt: int) -> dict:
@@ -181,8 +193,11 @@ class SharedJobScheduler:
         if not isinstance(analysis, dict):
             raise InvalidTransportData("Shared analysis results must be JSON objects")
         return {
-            "job_id": job["job_id"], "job": job, "attempt": attempt,
-            "device_id": claim["device_id"], "session_id": claim["session_id"],
+            "job_id": job["job_id"],
+            "job": job,
+            "attempt": attempt,
+            "device_id": claim["device_id"],
+            "session_id": claim["session_id"],
             "analysis": analysis,
         }
 

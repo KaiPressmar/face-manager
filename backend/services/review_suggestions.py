@@ -79,7 +79,8 @@ def accept_review_suggestions(
     cluster_ids: list[int],
     expected_statuses: dict[str, str] | None = None,
     expected_face_ids: dict[str, list[int]] | None = None,
-    *, record_history: bool = False,
+    *,
+    record_history: bool = False,
 ):
     normalized_ids = sorted({int(value) for value in cluster_ids if int(value) > 0})
     if not normalized_ids:
@@ -97,8 +98,7 @@ def accept_review_suggestions(
         not isinstance(expected_face_ids, dict)
         or expected_face_ids.keys() != {str(cluster_id) for cluster_id in normalized_ids}
         or any(
-            not isinstance(ids, list) or not ids or not all(map(_valid_proposal_id, ids))
-            or len(ids) != len(set(ids))
+            not isinstance(ids, list) or not ids or not all(map(_valid_proposal_id, ids)) or len(ids) != len(set(ids))
             for ids in expected_face_ids.values()
         )
     ):

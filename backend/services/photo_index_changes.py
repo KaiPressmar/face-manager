@@ -45,9 +45,12 @@ def initialize_photo_index_changes(conn: sqlite3.Connection) -> None:
         *_row_triggers("image_location", "image_id", ("image_id", "path", "content_hash")),
     ]
     expected = {"photo_index_change_prune", *(f"photo_index_change_{name}" for name, _, _ in triggers)}
-    installed = {row[0] for row in conn.execute(
-        "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name GLOB 'photo_index_change_*'"
-    )}
+    installed = {
+        row[0]
+        for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name GLOB 'photo_index_change_*'"
+        )
+    }
     if not expected <= installed:
         # A dropped or rebuilt trigger can leave an undetectable hole. Change
         # the epoch so existing readers must establish a new authoritative base.
@@ -93,7 +96,8 @@ def read_state(conn: sqlite3.Connection) -> tuple[str, int, int] | None:
         """).fetchone()
     except sqlite3.OperationalError as error:
         if str(error) not in {
-            "no such table: photo_index_change_state", "no such table: photo_index_change",
+            "no such table: photo_index_change_state",
+            "no such table: photo_index_change",
             "no such table: sqlite_sequence",
         }:
             raise
@@ -107,7 +111,13 @@ def read_changes(conn: sqlite3.Connection, after: int, through: int, limit: int)
         0 <= after <= through and 1 <= limit <= _MAX_PAGE
     ):
         raise ValueError("Invalid photo index change window or page limit")
-    return tuple((row[0], row[1]) for row in conn.execute("""
+    return tuple(
+        (row[0], row[1])
+        for row in conn.execute(
+            """
         SELECT seq, image_id FROM photo_index_change
         WHERE seq > ? AND seq <= ? ORDER BY seq LIMIT ?
-    """, (after, through, limit)))
+    """,
+            (after, through, limit),
+        )
+    )

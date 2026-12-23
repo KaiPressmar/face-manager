@@ -11,7 +11,7 @@ import numpy as np
 from backend.db import schema
 from backend.services import face_calibration as calibration
 from backend.services.assignment_review_metadata import record_person_rejection, set_trusted_person
-from backend.services.person_suggestions import invalidate_person_suggestion_epoch
+from backend.services.library_epoch import invalidate_library_epoch
 from backend.services.storage import get_clustering_profile
 
 
@@ -34,19 +34,25 @@ class FaceCalibrationTest(unittest.TestCase):
         return person, cluster
 
     def photo(self, label, *, timestamp=None, visual=None):
-        return self.conn.execute("""
+        return self.conn.execute(
+            """
             INSERT INTO image(path, directory, filename, captured_at, visual_hash)
             VALUES (?, '/events', ?, ?, ?)
-        """, (f"/events/{label}.jpg", f"{label}.jpg", timestamp, visual)).lastrowid
+        """,
+            (f"/events/{label}.jpg", f"{label}.jpg", timestamp, visual),
+        ).lastrowid
 
     def face(self, owner, photo, *, x=0, trusted=True, axis=0):
         person, cluster = owner
         embedding = np.zeros(512, dtype=np.float32)
         embedding[axis] = 1.0
-        face = self.conn.execute("""
+        face = self.conn.execute(
+            """
             INSERT INTO face(image_id, cluster_id, embedding, bbox_x, bbox_y, bbox_w, bbox_h)
             VALUES (?, ?, ?, ?, 0, 40, 40)
-        """, (photo, cluster, embedding.tobytes(), x)).lastrowid
+        """,
+            (photo, cluster, embedding.tobytes(), x),
+        ).lastrowid
         if trusted:
             set_trusted_person(self.conn, [face], person, True)
         return face
@@ -121,13 +127,13 @@ class FaceCalibrationTest(unittest.TestCase):
 
     def test_holdout_must_confirm_a_threshold_chosen_on_calibration_evidence(self):
         current = get_clustering_profile(self.conn)["person_anchor_threshold"]
-        training = (np.full(8, current + .01), np.full(8, current + .03))
-        for accepted, negative_distance in ((1, current + .03), (0, current + .01)):
+        training = (np.full(8, current + 0.01), np.full(8, current + 0.03))
+        for accepted, negative_distance in ((1, current + 0.03), (0, current + 0.01)):
             with self.subTest(accepted=accepted):
-                holdout = (np.full(8, current + .01), np.full(8, negative_distance))
+                holdout = (np.full(8, current + 0.01), np.full(8, negative_distance))
                 with patch.object(calibration, "_fold_distances", side_effect=(training, holdout)):
                     result = calibration._measure(self.conn)
-                self.assertAlmostEqual(result["tested_threshold"], current + .02)
+                self.assertAlmostEqual(result["tested_threshold"], current + 0.02)
                 self.assertEqual(result["holdout_signal"], accepted)
 
     def test_interrupt_invalidates_measurement_without_consuming_pending_captures(self):
@@ -141,8 +147,10 @@ class FaceCalibrationTest(unittest.TestCase):
                 conn.execute("UPDATE person_suggestion_state SET generation = generation + 1")
             return {"evaluation_complete": 0}
 
-        with (patch.object(calibration, "_MIN_CHANGED_CAPTURES", 1),
-              patch.object(calibration, "_measure", side_effect=measure_then_change_generation)):
+        with (
+            patch.object(calibration, "_MIN_CHANGED_CAPTURES", 1),
+            patch.object(calibration, "_measure", side_effect=measure_then_change_generation),
+        ):
             self.assertFalse(calibration.refresh_face_calibration(lambda: True, now=due))
         self.assertEqual(self.state(), (1, None))
         self.assertEqual(calibration._changed_captures(self.conn), 1)
@@ -153,11 +161,13 @@ class FaceCalibrationTest(unittest.TestCase):
         self.conn.commit()
 
         def measure_then_switch(_):
-            invalidate_person_suggestion_epoch()
+            invalidate_library_epoch()
             return {"evaluation_complete": 0}
 
-        with (patch.object(calibration, "_MIN_CHANGED_CAPTURES", 1),
-              patch.object(calibration, "_measure", side_effect=measure_then_switch)):
+        with (
+            patch.object(calibration, "_MIN_CHANGED_CAPTURES", 1),
+            patch.object(calibration, "_measure", side_effect=measure_then_switch),
+        ):
             self.assertFalse(calibration.refresh_face_calibration(lambda: True, now=calibration._INTERVAL_SECONDS + 1))
         self.assertEqual(self.state(), (1, None))
         self.assertEqual(calibration._changed_captures(self.conn), 1)

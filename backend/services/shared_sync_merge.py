@@ -19,7 +19,10 @@ AssignmentKind = Literal["person", "unassigned", "archived"]
 ArchiveStatus = Literal["unknown_person", "not_face"]
 DecisionSource = Literal["local", "shared", "both", "none"]
 ConflictReason = Literal[
-    "different_decisions", "unverified_person_identity", "ambiguous_geometry", "photo_match_limit",
+    "different_decisions",
+    "unverified_person_identity",
+    "ambiguous_geometry",
+    "photo_match_limit",
 ]
 
 MAX_FACES_PER_PHOTO = 128
@@ -42,8 +45,10 @@ class Assignment:
     provenance: str | None = None
 
     def __post_init__(self) -> None:
-        if any(value is not None and (not isinstance(value, str) or not value.strip())
-               for value in (self.person_key, self.person_name)):
+        if any(
+            value is not None and (not isinstance(value, str) or not value.strip())
+            for value in (self.person_key, self.person_name)
+        ):
             raise ValueError("Person keys and names must be nonempty")
         if self.kind == "person":
             if self.archive_status is not None or not (self.person_key or self.person_name):
@@ -115,9 +120,13 @@ def _group_faces(
     for item in faces:
         photo_hash = item.photo_sha256
         if (
-            not isinstance(item.face_id, str) or not item.face_id or counts[item.face_id] != 1
-            or item.photo_verified is not True or item.geometry_reliable is not True
-            or not isinstance(photo_hash, str) or not _PHOTO_HASH.fullmatch(photo_hash)
+            not isinstance(item.face_id, str)
+            or not item.face_id
+            or counts[item.face_id] != 1
+            or item.photo_verified is not True
+            or item.geometry_reliable is not True
+            or not isinstance(photo_hash, str)
+            or not _PHOTO_HASH.fullmatch(photo_hash)
             or not _valid_box(item.bbox)
         ):
             unmatched.append(item)
@@ -229,11 +238,14 @@ def plan_merge(local_faces: Iterable[FaceEvidence], shared_faces: Iterable[FaceE
                     possible_local.add(i)
                     possible_shared.add(j)
         if possible_local:
-            conflicts.append(MergeConflict(
-                "ambiguous_geometry", photo_hash,
-                tuple(local[i] for i in sorted(possible_local)),
-                tuple(shared[j] for j in sorted(possible_shared)),
-            ))
+            conflicts.append(
+                MergeConflict(
+                    "ambiguous_geometry",
+                    photo_hash,
+                    tuple(local[i] for i in sorted(possible_local)),
+                    tuple(shared[j] for j in sorted(possible_shared)),
+                )
+            )
         unmatched_local.extend(item for i, item in enumerate(local) if i not in matched_local | possible_local)
         unmatched_shared.extend(item for j, item in enumerate(shared) if j not in matched_shared | possible_shared)
 
@@ -244,7 +256,9 @@ def plan_merge(local_faces: Iterable[FaceEvidence], shared_faces: Iterable[FaceE
         )
 
     return MergePlan(
-        tuple(carry_over), tuple(equivalent), tuple(conflicts),
+        tuple(carry_over),
+        tuple(equivalent),
+        tuple(conflicts),
         tuple(sorted(unmatched_local, key=evidence_order)),
         tuple(sorted(unmatched_shared, key=evidence_order)),
     )

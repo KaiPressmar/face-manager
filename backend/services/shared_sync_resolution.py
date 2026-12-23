@@ -36,11 +36,13 @@ def shared_library_scope(manifest: dict) -> str:
         raise ValueError("Invalid shared library manifest")
     if type(manifest["version"]) is not int or manifest["version"] != 1:
         raise ValueError("Unsupported shared library manifest version")
-    return digest([
-        "shared-library-scope-v1",
-        _identifier(manifest["scope"], _MANIFEST_ID),
-        _identifier(manifest["generation"], _MANIFEST_ID),
-    ])
+    return digest(
+        [
+            "shared-library-scope-v1",
+            _identifier(manifest["scope"], _MANIFEST_ID),
+            _identifier(manifest["generation"], _MANIFEST_ID),
+        ]
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,8 +122,14 @@ def encode_resolution(event: ConflictResolution) -> dict:
 def decode_resolution(payload: dict) -> ConflictResolution:
     """Verify wire data and its order-independent event identity."""
     if not isinstance(payload, dict) or set(payload) != {
-        "type", "version", "library_scope", "photo_sha256", "subject_id",
-        "parents", "selected_revision", "event_id",
+        "type",
+        "version",
+        "library_scope",
+        "photo_sha256",
+        "subject_id",
+        "parents",
+        "selected_revision",
+        "event_id",
     }:
         raise ValueError("Invalid conflict event")
     if payload["type"] != "conflict_resolution" or type(payload["version"]) is not int or payload["version"] != 1:
@@ -135,8 +143,11 @@ def decode_resolution(payload: dict) -> ConflictResolution:
             raise ValueError("Invalid conflict branch")
         parents.append(BranchDecision(head["revision"], _assignment(head["decision"])))
     event = ConflictResolution(
-        payload["library_scope"], payload["photo_sha256"], payload["subject_id"],
-        tuple(parents), payload["selected_revision"],
+        payload["library_scope"],
+        payload["photo_sha256"],
+        payload["subject_id"],
+        tuple(parents),
+        payload["selected_revision"],
     )
     if event.event_id != payload["event_id"]:
         raise ValueError("The conflict event does not match its identity")
@@ -184,10 +195,13 @@ def record_resolution(conn: sqlite3.Connection, event: ConflictResolution) -> bo
     initialize_resolutions(conn)
     wire = encode_resolution(event)
     event_id = wire["event_id"]
-    inserted = conn.execute("""
+    inserted = conn.execute(
+        """
         INSERT INTO shared_sync_resolution (event_id, library_scope, photo_sha256, subject_id, payload)
         VALUES (?, ?, ?, ?, ?) ON CONFLICT (event_id) DO NOTHING
-    """, (event_id, event.library_scope, event.photo_sha256, event.subject_id, encode(wire))).rowcount
+    """,
+        (event_id, event.library_scope, event.photo_sha256, event.subject_id, encode(wire)),
+    ).rowcount
     if inserted:
         conn.executemany(
             "INSERT INTO shared_sync_resolution_parent (event_id, revision, decision) VALUES (?, ?, ?)",
@@ -206,7 +220,8 @@ def was_resolution_applied(conn: sqlite3.Connection, event_id: str) -> bool:
     if table is None:
         return False
     row = conn.execute(
-        "SELECT applied FROM shared_sync_resolution WHERE event_id = ?", (event_id,),
+        "SELECT applied FROM shared_sync_resolution WHERE event_id = ?",
+        (event_id,),
     ).fetchone()
     return bool(row and row[0])
 
@@ -214,7 +229,8 @@ def was_resolution_applied(conn: sqlite3.Connection, event_id: str) -> bool:
 def concurrent_resolutions(conn: sqlite3.Connection, event: ConflictResolution) -> tuple[ConflictResolution, ...]:
     """Return unresolved competing choices for the exact same reviewed branches."""
     _require_transaction(conn)
-    rows = conn.execute("""
+    rows = conn.execute(
+        """
         WITH RECURSIVE superseded(revision) AS (
             SELECT parent.revision FROM shared_sync_resolution successor
             JOIN shared_sync_resolution_parent parent ON parent.event_id = successor.event_id
@@ -248,17 +264,27 @@ def concurrent_resolutions(conn: sqlite3.Connection, event: ConflictResolution) 
               SELECT 1 FROM superseded WHERE revision = other.event_id
           )
         ORDER BY other.event_id
-    """, {"event_id": event.event_id, "scope": event.library_scope, "photo": event.photo_sha256, "subject": event.subject_id})
+    """,
+        {
+            "event_id": event.event_id,
+            "scope": event.library_scope,
+            "photo": event.photo_sha256,
+            "subject": event.subject_id,
+        },
+    )
     return tuple(decode_resolution(json.loads(row[1])) for row in rows)
 
 
 def assess_resolution(
-    conn: sqlite3.Connection, event: ConflictResolution, current_parents: Iterable[BranchDecision],
+    conn: sqlite3.Connection,
+    event: ConflictResolution,
+    current_parents: Iterable[BranchDecision],
 ) -> ResolutionStatus:
     """Match every parent decision and expose competing unresolved resolutions."""
     _require_transaction(conn)
     stored = conn.execute(
-        "SELECT applied FROM shared_sync_resolution WHERE event_id = ?", (event.event_id,),
+        "SELECT applied FROM shared_sync_resolution WHERE event_id = ?",
+        (event.event_id,),
     ).fetchone()
     if stored is None:
         raise ValueError("The conflict event must be recorded before assessing it")
@@ -270,7 +296,9 @@ def assess_resolution(
 
 
 def mark_resolution_applied(
-    conn: sqlite3.Connection, event: ConflictResolution, current_parents: Iterable[BranchDecision],
+    conn: sqlite3.Connection,
+    event: ConflictResolution,
+    current_parents: Iterable[BranchDecision],
 ) -> bool:
     """Record an application once, atomically with the caller's live mutation.
 
@@ -279,7 +307,9 @@ def mark_resolution_applied(
     """
     if assess_resolution(conn, event, current_parents) != "ready":
         return False
-    return bool(conn.execute(
-        "UPDATE shared_sync_resolution SET applied = 1 WHERE event_id = ? AND applied = 0",
-        (event.event_id,),
-    ).rowcount)
+    return bool(
+        conn.execute(
+            "UPDATE shared_sync_resolution SET applied = 1 WHERE event_id = ? AND applied = 0",
+            (event.event_id,),
+        ).rowcount
+    )

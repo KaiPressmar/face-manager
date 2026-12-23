@@ -43,9 +43,7 @@ class ClusteringThresholdTuningTest(unittest.TestCase):
         self.assertGreater(result["different_person_accuracy"], 0.9)
 
     def test_existing_subclusters_prevent_overly_broad_person_threshold(self):
-        embeddings = np.vstack(
-            [self._vector(angle) for angle in [0, 5, 60, 65, 120, 125]]
-        )
+        embeddings = np.vstack([self._vector(angle) for angle in [0, 5, 60, 65, 120, 125]])
         people = np.array([1, 1, 1, 1, 2, 2])
 
         person_wide = tune_distance_threshold(embeddings, people)

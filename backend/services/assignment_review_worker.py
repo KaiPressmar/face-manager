@@ -3,7 +3,8 @@
 import json
 import logging
 import threading
-from contextlib import closing, nullcontext
+from collections import Counter
+from contextlib import closing, contextmanager, nullcontext
 from time import monotonic, time
 
 from ..db import schema
@@ -68,9 +69,12 @@ def initialize_assignment_review_worker(cur):
     for name, condition in (
         ("insert", f"AFTER INSERT ON app_settings WHEN NEW.key IN {review_settings}"),
         ("delete", f"AFTER DELETE ON app_settings WHEN OLD.key IN {review_settings}"),
-        ("update", f"""AFTER UPDATE OF key, value ON app_settings
+        (
+            "update",
+            f"""AFTER UPDATE OF key, value ON app_settings
                        WHEN (OLD.key IN {review_settings} OR NEW.key IN {review_settings})
-                         AND (OLD.key IS NOT NEW.key OR OLD.value IS NOT NEW.value)"""),
+                         AND (OLD.key IS NOT NEW.key OR OLD.value IS NOT NEW.value)""",
+        ),
     ):
         cur.execute(f"""
             CREATE TRIGGER IF NOT EXISTS assignment_review_settings_{name} {condition}
@@ -92,14 +96,15 @@ class _ResultSet:
 
 _sets_lock = threading.Lock()
 _sets = {}
+_running_windows = Counter()
 _last_set_id = 0
 _KEPT_SETS = 2  # The previous set keeps serving pages a reader pinned before a swap.
 
 
 def _set_key(profile_comparisons):
-    from .person_suggestions import get_person_suggestion_epoch
+    from .library_epoch import get_library_epoch
 
-    return schema.DB_PATH, get_person_suggestion_epoch(), profile_comparisons
+    return schema.DB_PATH, get_library_epoch(), profile_comparisons
 
 
 def _forget_sets(profile_comparisons=None):
@@ -124,7 +129,7 @@ def _load_set(conn, state, profile_comparisons):
         # Millisecond-based IDs stay unique across restarts and exact in JavaScript.
         _last_set_id = max(_last_set_id + 1, int(time() * 1000))
         result = _ResultSet(_last_set_id, state["generation"], state["checked_faces"], bool(state["limited"]), items)
-        _sets[key] = [result, *kept[:_KEPT_SETS - 1]]
+        _sets[key] = [result, *kept[: _KEPT_SETS - 1]]
         return result
 
 
@@ -165,6 +170,20 @@ def _current(state, generation):
     return state is not None and state["generation"] == generation and state["revision"] == _REVISION
 
 
+@contextmanager
+def _track_review_window(key, generation):
+    work = (key, generation)
+    with _sets_lock:
+        _running_windows[work] += 1
+    try:
+        yield
+    finally:
+        with _sets_lock:
+            _running_windows[work] -= 1
+            if not _running_windows[work]:
+                del _running_windows[work]
+
+
 def refresh_assignment_review(can_continue, *, profile_comparisons=False, may_continue=None):
     """Scan one bounded window and publish only if its library evidence is still current.
 
@@ -179,6 +198,7 @@ def refresh_assignment_review(can_continue, *, profile_comparisons=False, may_co
     started = monotonic()
     if not can_continue():
         return False
+    key = _set_key(profile_comparisons)
     with closing(get_conn()) as conn:
         conn.execute("BEGIN")
         generation, state = _read_state(conn, scan)
@@ -189,9 +209,13 @@ def refresh_assignment_review(can_continue, *, profile_comparisons=False, may_co
         if profile_comparisons:
             result = profile_comparison_window(scan_after=cursor, include_dismissed=True, connection=conn)
         else:
-            result = assignment_review_window(
-                scan_after=cursor, scan_size=_WINDOW_SIZE, include_dismissed=True, connection=conn,
-            )
+            with _track_review_window(key, generation):
+                result = assignment_review_window(
+                    scan_after=cursor,
+                    scan_size=_WINDOW_SIZE,
+                    include_dismissed=True,
+                    connection=conn,
+                )
     if not gate.wait_until_publishable():
         return False
 
@@ -208,25 +232,43 @@ def refresh_assignment_review(can_continue, *, profile_comparisons=False, may_co
                 # Keep serving the finished scan from memory while this one runs.
                 _completed_set(conn, state, profile_comparisons)
             conn.execute(f"DELETE FROM {hints}")
-        conn.executemany(f"""
+        conn.executemany(
+            f"""
             INSERT OR IGNORE INTO {hints}(id, rank, first_face_id, person_id, payload)
             VALUES (?, ?, ?, ?, ?)
-        """, (
-            (item["id"], review_hint_rank(item["kind"]), item["faces"][0]["face_id"], item["person_id"],
-             json.dumps(item, ensure_ascii=False, separators=(",", ":"))) for item in result["items"]
-        ))
-        conn.execute(f"""
+        """,
+            (
+                (
+                    item["id"],
+                    review_hint_rank(item["kind"]),
+                    item["faces"][0]["face_id"],
+                    item["person_id"],
+                    json.dumps(item, ensure_ascii=False, separators=(",", ":")),
+                )
+                for item in result["items"]
+            ),
+        )
+        conn.execute(
+            f"""
             INSERT OR REPLACE INTO {scan}(id, generation, revision, cursor, checked_faces, done, limited)
             VALUES (1, ?, ?, ?, ?, ?, ?)
-        """, (generation, _REVISION, next_cursor or cursor, checked, next_cursor is None, limited))
+        """,
+            (generation, _REVISION, next_cursor or cursor, checked, next_cursor is None, limited),
+        )
     if next_cursor is None:
         with closing(get_conn()) as conn:
             conn.execute("BEGIN")
             generation, state = _read_state(conn, scan)
             if _current(state, generation) and state["done"]:
                 _load_set(conn, state, profile_comparisons)
-        logger.info("Assignment review completed revision=%d profile_comparisons=%s faces=%d limited=%s last_window_ms=%d",
-                    _REVISION, profile_comparisons, checked, limited, (monotonic() - started) * 1000)
+        logger.info(
+            "Assignment review completed revision=%d profile_comparisons=%s faces=%d limited=%s last_window_ms=%d",
+            _REVISION,
+            profile_comparisons,
+            checked,
+            limited,
+            (monotonic() - started) * 1000,
+        )
     return True
 
 
@@ -247,8 +289,10 @@ def _status(conn, generation, state, hints):
     done = bool(active and state["done"])
     suggestions = conn.execute(f"SELECT COUNT(*) {_visible_query(hints)[0]}").fetchone()[0] if done else 0
     return {
-        "pending": not done, "checked_faces": state["checked_faces"] if active else 0,
-        "suggestions": suggestions, "complete": bool(done and not state["limited"]),
+        "pending": not done,
+        "checked_faces": state["checked_faces"] if active else 0,
+        "suggestions": suggestions,
+        "complete": bool(done and not state["limited"]),
     }
 
 
@@ -258,14 +302,31 @@ def assignment_review_page_generation(conn):
 
 def assignment_review_status(*, connection=None):
     scan, hints = _worker_tables(False)
-    with (closing(get_conn()) if connection is None else nullcontext(connection)) as conn:
+    with closing(get_conn()) if connection is None else nullcontext(connection) as conn:
         if connection is None:
             conn.execute("BEGIN")
         return _status(conn, *_read_state(conn, scan), hints)
 
 
-def cached_assignment_review(*, person_id=None, offset=0, limit=40, profile_comparisons=False, connection=None,
-                             person_sort=None, set_id=None):
+def assignment_review_activity():
+    """Read durable progress without counting or loading cached hints."""
+    key = _set_key(False)
+    _, library_id, _ = key
+    scan, _ = _worker_tables(False)
+    with closing(get_conn()) as conn:
+        conn.execute("BEGIN")
+        generation, state = _read_state(conn, scan)
+        current = _current(state, generation)
+        phase = "idle"
+        if not current or not state["done"]:
+            with _sets_lock:
+                phase = "running" if _running_windows[(key, generation)] else "waiting"
+    return {"library_id": library_id, "phase": phase, "checked_faces": state["checked_faces"] if current else 0}
+
+
+def cached_assignment_review(
+    *, person_id=None, offset=0, limit=40, profile_comparisons=False, connection=None, person_sort=None, set_id=None
+):
     """Page through the newest completed scan, checked against the current library.
 
     While a newer scan runs, the previous result stays available. Each item is
@@ -274,7 +335,7 @@ def cached_assignment_review(*, person_id=None, offset=0, limit=40, profile_comp
     With ``set_id``, only that pinned result set is used; ``None`` means it is gone.
     """
     scan, hints = _worker_tables(profile_comparisons)
-    with (closing(get_conn()) if connection is None else nullcontext(connection)) as conn:
+    with closing(get_conn()) if connection is None else nullcontext(connection) as conn:
         if connection is None:
             conn.execute("BEGIN")
         generation, state = _read_state(conn, scan)
@@ -287,14 +348,23 @@ def cached_assignment_review(*, person_id=None, offset=0, limit=40, profile_comp
         if person_id is not None:
             items = [item for item in items if item["person_id"] == person_id]
         if person_sort is not None:
-            items = sorted(items, key=lambda item: (person_name_sort_key(item["person_name"]),
-                                                    normalize_person_name_key(item["person_name"])),
-                           reverse=person_sort == "desc")
+            items = sorted(
+                items,
+                key=lambda item: (
+                    person_name_sort_key(item["person_name"]),
+                    normalize_person_name_key(item["person_name"]),
+                ),
+                reverse=person_sort == "desc",
+            )
         total = len(items)
         return {
-            "items": items[offset:offset + limit], "total": total,
-            "has_more": offset + limit < total, "scanned_count": result_set.checked_faces,
-            "complete": status["complete"], "next_scan_after": None, "comparison_limited": result_set.limited,
+            "items": items[offset : offset + limit],
+            "total": total,
+            "has_more": offset + limit < total,
+            "scanned_count": result_set.checked_faces,
+            "complete": status["complete"],
+            "next_scan_after": None,
+            "comparison_limited": result_set.limited,
             "set_id": result_set.set_id,
         }, status
 
@@ -318,25 +388,46 @@ def _current_items(conn, items):
     if not items:
         return []
     face_ids = json.dumps(sorted({face["face_id"] for item in items for face in _item_faces(item)}))
-    tables = {row[0] for row in conn.execute(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'face_assignment_metadata'",
-    )}
-    metadata = ("m.provenance, COALESCE(m.trusted_person_id = p.id, 0)", "LEFT JOIN face_assignment_metadata m ON m.face_id = f.id") \
-        if tables else ("NULL, 0", "")
-    faces = {row[0]: tuple(row[1:]) for row in conn.execute(f"""
+    tables = {
+        row[0]
+        for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'face_assignment_metadata'",
+        )
+    }
+    metadata = (
+        (
+            "m.provenance, COALESCE(m.trusted_person_id = p.id, 0)",
+            "LEFT JOIN face_assignment_metadata m ON m.face_id = f.id",
+        )
+        if tables
+        else ("NULL, 0", "")
+    )
+    faces = {
+        row[0]: tuple(row[1:])
+        for row in conn.execute(
+            f"""
         SELECT f.id, p.id, p.name, f.review_status, {metadata[0]}, f.cluster_id
         FROM face f LEFT JOIN cluster c ON c.id = f.cluster_id LEFT JOIN person p ON p.id = c.person_id
         {metadata[1]}
         WHERE f.id IN (SELECT value FROM json_each(?))
-    """, (face_ids,))}
-    rejected = {(row[0], row[1]) for row in conn.execute(
-        "SELECT face_id, person_id FROM face_person_rejection WHERE face_id IN (SELECT value FROM json_each(?))",
-        (face_ids,),
-    )}
-    dismissed = {row[0] for row in conn.execute(
-        "SELECT fingerprint FROM assignment_review_dismissal WHERE fingerprint IN (SELECT value FROM json_each(?))",
-        (json.dumps([item["id"] for item in items]),),
-    )}
+    """,
+            (face_ids,),
+        )
+    }
+    rejected = {
+        (row[0], row[1])
+        for row in conn.execute(
+            "SELECT face_id, person_id FROM face_person_rejection WHERE face_id IN (SELECT value FROM json_each(?))",
+            (face_ids,),
+        )
+    }
+    dismissed = {
+        row[0]
+        for row in conn.execute(
+            "SELECT fingerprint FROM assignment_review_dismissal WHERE fingerprint IN (SELECT value FROM json_each(?))",
+            (json.dumps([item["id"] for item in items]),),
+        )
+    }
     targets = json.dumps(sorted({item["target_person_id"] for item in items if item.get("target_person_id")}))
     people = dict(conn.execute("SELECT id, name FROM person WHERE id IN (SELECT value FROM json_each(?))", (targets,)))
     from .assignment_review import assignment_origin
@@ -345,22 +436,33 @@ def _current_items(conn, items):
         live = faces.get(face["face_id"])
         return live is not None and (
             live[:3] + (bool(live[4]), assignment_origin(live[3]))
-            == (face["person_id"], face["person_name"], face["review_status"], face["is_trusted"],
-                face["assignment_origin"])
+            == (
+                face["person_id"],
+                face["person_name"],
+                face["review_status"],
+                face["is_trusted"],
+                face["assignment_origin"],
+            )
         )
 
     def regrouped(faces_shown):
         # Regrouping under the same person keeps a case valid; show the current group.
-        return [face if face["cluster_id"] == faces[face["face_id"]][5]
-                else {**face, "cluster_id": faces[face["face_id"]][5]} for face in faces_shown]
+        return [
+            face
+            if face["cluster_id"] == faces[face["face_id"]][5]
+            else {**face, "cluster_id": faces[face["face_id"]][5]}
+            for face in faces_shown
+        ]
 
     current = []
     for item in items:
         if (
             item["id"] not in dismissed
             and all(unchanged(face) for face in _item_faces(item))
-            and (item["kind"] != "recurrence"
-                 or all((face["face_id"], face["person_id"]) in rejected for face in item["faces"]))
+            and (
+                item["kind"] != "recurrence"
+                or all((face["face_id"], face["person_id"]) in rejected for face in item["faces"])
+            )
             and (not item.get("target_person_id") or people.get(item["target_person_id"]) == item["target_person_name"])
         ):
             if any(face["cluster_id"] != faces[face["face_id"]][5] for face in _item_faces(item)):

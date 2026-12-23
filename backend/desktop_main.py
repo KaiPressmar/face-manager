@@ -47,6 +47,7 @@ from backend.services.desktop_preferences import (
     save_window_preferences,
 )
 from backend.services.export_file import destination_identity, write_export_file
+from backend.services.motion_export import create_motion_export
 from backend.services.filesystem_paths import filesystem_path
 from backend.services.update_manager import register_shutdown_callback
 
@@ -67,9 +68,7 @@ def _wait_for_server(
     deadline = time.monotonic() + timeout_seconds
     while time.monotonic() < deadline:
         if startup_error:
-            raise RuntimeError(
-                "Face Manager backend failed to start:\n\n" + startup_error[0]
-            )
+            raise RuntimeError("Face Manager backend failed to start:\n\n" + startup_error[0])
         if not server_thread.is_alive():
             raise RuntimeError("Face Manager backend stopped before it could listen")
         if server.started:
@@ -108,9 +107,15 @@ def _start_server(host: str) -> tuple[uvicorn.Server, threading.Thread, int]:
     try:
         listener.bind((host, 0))
         port = listener.getsockname()[1]
-        server = uvicorn.Server(uvicorn.Config(
-            application, host=host, port=port, workers=1, log_level="warning",
-        ))
+        server = uvicorn.Server(
+            uvicorn.Config(
+                application,
+                host=host,
+                port=port,
+                workers=1,
+                log_level="warning",
+            )
+        )
         server_thread = threading.Thread(target=run_server, daemon=True)
         server_thread.start()
     except (Exception, SystemExit):
@@ -123,9 +128,7 @@ def _start_server(host: str) -> tuple[uvicorn.Server, threading.Thread, int]:
         server.should_exit = True
         server_thread.join(timeout=5)
         if server_thread.is_alive():
-            raise BackendShutdownTimeout(
-                f"{exc}. The local backend is still shutting down."
-            ) from exc
+            raise BackendShutdownTimeout(f"{exc}. The local backend is still shutting down.") from exc
         raise
     return server, server_thread, port
 
@@ -159,7 +162,8 @@ def _build_error_page(message: str) -> str:
 
 
 def _library_backup_bridge(
-    host: str, port: int,
+    host: str,
+    port: int,
     choose_destination: Callable[[str, str], str | None],
     confirm_overwrite: Callable[[str], bool],
 ) -> Callable[..., dict[str, str]]:
@@ -170,7 +174,8 @@ def _library_backup_bridge(
             return {"status": "error", "message": "Eine Sicherung wird bereits gespeichert."}
         try:
             name, endpoint = (
-                ("face-manager-vorherige-bibliothek.sqlite", "/api/database/restore-backup/file") if previous
+                ("face-manager-vorherige-bibliothek.sqlite", "/api/database/restore-backup/file")
+                if previous
                 else ("face-manager-database.sqlite", "/api/database/export")
             )
             destination = choose_destination(name, "SQLite (*.sqlite)")
@@ -182,7 +187,9 @@ def _library_backup_bridge(
             database = Path(filesystem_path(DB_PATH)).resolve()
             resolved = path.resolve()
             if resolved == database or resolved.is_relative_to(database.parent / "restore-backups"):
-                raise ValueError("Wähle einen Speicherort außerhalb der aktiven Bibliothek und ihrer Wiederherstellungskopien.")
+                raise ValueError(
+                    "Wähle einen Speicherort außerhalb der aktiven Bibliothek und ihrer Wiederherstellungskopien."
+                )
             approved = destination_identity(path)
             if approved is not None and not confirm_overwrite(path.name):
                 return {"status": "cancelled"}
@@ -259,6 +266,7 @@ def _fit_native_screen(state: WindowPreferences) -> None:
 def _track_native_window(window, state: WindowPreferences) -> None:
     """Track normal bounds on the native UI thread and save on close."""
     if sys.platform == "win32":
+
         def save() -> None:
             form = window.native
             mode = str(form.WindowState)
@@ -283,6 +291,7 @@ def _track_native_window(window, state: WindowPreferences) -> None:
 
             form.Resize += remember_maximized
     elif sys.platform.startswith("linux"):
+
         def save() -> None:
             native = window.native
             if not hasattr(native, "is_maximized"):
@@ -326,6 +335,7 @@ def _track_native_window(window, state: WindowPreferences) -> None:
 
 def _start_desktop_window(window, menus: list[Menu]) -> None:
     if sys.platform.startswith("linux"):
+
         def install_gtk_menu() -> None:
             native = window.native
             if not hasattr(native, "get_application"):
@@ -341,8 +351,12 @@ def _start_desktop_window(window, menus: list[Menu]) -> None:
                     # and hyphens. Menu labels may contain spaces and Unicode.
                     name = f"face-manager-{group_index}-{action_index}"
                     action = Gio.SimpleAction.new(name, None)
-                    action.connect("activate", lambda _action, _value, callback=item.function:
-                                   threading.Thread(target=callback, daemon=True).start())
+                    action.connect(
+                        "activate",
+                        lambda _action, _value, callback=item.function: threading.Thread(
+                            target=callback, daemon=True
+                        ).start(),
+                    )
                     app.add_action(action)
                     submenu.append(item.title, f"app.{name}")
                 menubar.append_submenu(group.title, submenu)
@@ -452,6 +466,7 @@ def _desktop_actions(window, is_app_page: Callable[[], bool], origin: str) -> li
 
     window.events.loaded += install_drop_handler
     if sys.platform.startswith("linux"):
+
         def install_history_buttons() -> None:
             _connect_gtk_history_buttons(window, lambda name: dispatch("face-manager:command", name))
 
@@ -459,10 +474,13 @@ def _desktop_actions(window, is_app_page: Callable[[], bool], origin: str) -> li
     return [
         Menu("Datei", [MenuAction("Bilder hinzufügen … (Strg+O)", command("import"))]),
         Menu("Bearbeiten", [MenuAction("Suchen (Strg+F)", command("search"))]),
-        Menu("Ansicht", [
-            MenuAction("Zurück (Alt+Links)", command("back")),
-            MenuAction("Vorwärts (Alt+Rechts)", command("forward")),
-        ]),
+        Menu(
+            "Ansicht",
+            [
+                MenuAction("Zurück (Alt+Links)", command("back")),
+                MenuAction("Vorwärts (Alt+Rechts)", command("forward")),
+            ],
+        ),
     ]
 
 
@@ -525,9 +543,7 @@ def main() -> None:
 
     if server is None or server_thread is None or port is None:
         message = (
-            str(last_error)
-            if last_error is not None
-            else "The desktop backend failed to start for an unknown reason."
+            str(last_error) if last_error is not None else "The desktop backend failed to start for an unknown reason."
         )
         logger.error("Desktop backend could not be recovered automatically")
         try:
@@ -584,6 +600,7 @@ def main() -> None:
         # The picker only returns a path. Confirm the file the exporter actually found there.
         album_export = AlbumPngExport(choose_album_destination, confirm_overwrite)
         save_library_backup = _library_backup_bridge(host, port, choose_destination, confirm_overwrite)
+
         def get_workspace_zoom() -> float | None:
             return load_desktop_zoom() if is_app_page() else None
 
@@ -591,8 +608,14 @@ def main() -> None:
             return is_app_page() and save_desktop_zoom(zoom)
 
         window.expose(
-            album_export.save_album_png, album_export.save_album_zip, save_library_backup, _folder_bridge(is_app_page),
-            _lan_access_bridge(lan, is_app_page), get_workspace_zoom, set_workspace_zoom,
+            album_export.save_album_png,
+            album_export.save_album_zip,
+            save_library_backup,
+            _folder_bridge(is_app_page),
+            _lan_access_bridge(lan, is_app_page),
+            create_motion_export(choose_destination, confirm_overwrite),
+            get_workspace_zoom,
+            set_workspace_zoom,
         )
         register_shutdown_callback(window.destroy)
         _start_desktop_window(window, _desktop_actions(window, is_app_page, origin))

@@ -1,8 +1,8 @@
 # Hinweise zu Software und Daten von Dritten
 
-Face Manager steht unter der [MIT-Lizenz](LICENSE). Die Anwendung nutzt Software, Modelle und Daten von Dritten, die eigenen Lizenzbedingungen unterliegen. Diese Datei nennt die wichtigsten Komponenten und ihre Lizenzen. Sie ist keine Rechtsberatung. Maßgeblich sind die Lizenztexte, die den jeweiligen Paketen beiliegen.
+Der eigene Quellcode von Face Manager steht unter der [MIT-Lizenz](LICENSE). Die Anwendung nutzt Software, Modelle und Daten von Dritten, die eigenen Bedingungen unterliegen. Diese Datei nennt die wichtigsten Komponenten und ihre Lizenzen. Maßgeblich sind die Bedingungen der konkret verwendeten Dateien und ihrer Quellen.
 
-Die Angaben mit „geprüft“ stammen aus den Metadaten und Lizenzdateien der installierten Pakete, aus den auf PyPI veröffentlichten Metadaten und Wheels der Release-Versionen bzw. aus `frontend/package-lock.json`. Wo es auf die Quelle ankommt, steht sie in der Spalte „Stand“. Angaben mit „nicht geprüft“ stammen aus der Dokumentation der Projekte und wurden nicht an einem installierten Paket bestätigt. Die Pakete der Installer werden bei jedem Release neu aufgelöst. Die tatsächlich enthaltenen Versionen stehen im Paketinventar des jeweiligen Release (`scripts/inventory-dependencies.py`).
+Die Angaben mit „geprüft“ stammen aus Paketmetadaten, Lizenzdateien, veröffentlichten Wheels bzw. aus `frontend/package-lock.json`. Wo es auf die Quelle ankommt, steht sie in der Spalte „Stand“. Angaben mit „nicht geprüft“ stammen aus der Dokumentation der Projekte und wurden nicht an einem installierten Paket bestätigt. Das Quellinventar (`scripts/inventory-dependencies.py`) enthält die deklarierten Python-Anforderungen und das Frontend-Lockfile, aber keine Liste der tatsächlich gebündelten Python-Paketversionen oder nativen Bibliotheken. Ubuntu-Pakete enthalten mit `/opt/face-manager/bundle-manifest.json` eine separate Liste der eingebauten Python-Paketversionen.
 
 ## Python-Laufzeitabhängigkeiten
 
@@ -56,11 +56,11 @@ Die Installer legen die Lizenzdateien der enthaltenen Python-Pakete (aus den `*.
 
 **MPL-2.0-Komponenten (certifi, tqdm)** werden unverändert verwendet. Ihr Quelltext ist auf den Projektseiten verfügbar: [certifi](https://pypi.org/project/certifi/) · [tqdm](https://github.com/tqdm/tqdm).
 
-**LGPL-Komponenten** (FFmpeg und weitere Bibliotheken im OpenCV-Wheel, auf Ubuntu zusätzlich easydict) werden unverändert eingebunden. Die Bibliotheken im OpenCV-Wheel liegen als eigene Shared Libraries bei und lassen sich ersetzen; easydict liegt auf Ubuntu als Python-Quelltext vor. Der Quelltext ist bei den Upstream-Projekten erhältlich: [FFmpeg](https://ffmpeg.org/download.html) · [opencv-python](https://github.com/opencv/opencv-python/releases) · [easydict](https://github.com/makinacorpus/easydict).
+**LGPL-Komponenten** (FFmpeg und weitere Bibliotheken im OpenCV-Wheel, auf Ubuntu zusätzlich easydict) werden unverändert eingebunden. Die Bibliotheken im OpenCV-Wheel liegen als eigene Shared Libraries bei; easydict liegt auf Ubuntu als Python-Quelltext vor. Allgemeine Links zu Upstream-Quellen ersetzen nicht den Nachweis für die tatsächlich weitergegebenen Binärdateien: Für jedes Release sind die genauen Bibliotheken und Versionen, der passende Quelltext einschließlich Änderungen und Build-Konfiguration sowie die Bedingungen der jeweils geltenden LGPL-Fassung zu prüfen. Das betrifft auch Austauschbarkeit und Reverse Engineering für das Debugging geänderter Bibliotheken. [FFmpeg-Lizenzhinweise und Checkliste](https://ffmpeg.org/legal.html) · [opencv-python](https://github.com/opencv/opencv-python/releases) · [easydict](https://github.com/makinacorpus/easydict).
 
 ## Frontend-Laufzeitabhängigkeiten
 
-Quelle: `frontend/package.json` (`dependencies`) und `frontend/package-lock.json`. Alle Lizenzen sind geprüft.
+Desktop und öffentliche WLAN-Startseite liefern im Build eine `LICENSES.txt` mit der Projektlizenz und den vollständigen Lizenztexten der tatsächlich enthaltenen npm-Komponenten. Bei der WLAN-Startseite steht die Datei direkt neben der Startseite. Die Desktop-Pakete enthalten sie neben der gebauten App-Oberfläche.
 
 | Paket | Lizenz |
 | --- | --- |
@@ -69,15 +69,14 @@ Quelle: `frontend/package.json` (`dependencies`) und `frontend/package-lock.json
 | react-masonry-css | MIT |
 | qrcode-generator | MIT |
 | scheduler (von react-dom) | MIT |
-| loose-envify, js-tokens (von react) | MIT |
 
-Entwicklungswerkzeuge (Vite, TypeScript und weitere) gelangen nicht in die Installer.
+Entwicklungswerkzeuge werden nicht als Programme mitgeliefert. Lizenzhinweise für eingebettete Vite-Hilfsfunktionen stehen ebenfalls in `LICENSES.txt`.
 
 ## Mitgelieferte Modell- und Datenbestände
 
-**MobileNetV2 (Bildähnlichkeit).** Die Gewichte unter `backend/models/visual-assets/` stehen unter der BSD-3-Clause-Lizenz (Copyright Soumith Chintala 2016). Der Lizenztext liegt in `backend/models/visual-assets/LICENSE` und wird mit der App ausgeliefert.
+**MobileNetV2 (Bildähnlichkeit).** Mitgeliefert ist der aus TorchVision abgeleitete ONNX-Graph ohne die externen Gewichte. Für den Graphen liegt BSD-3-Clause (Copyright Soumith Chintala 2016) in `backend/models/visual-assets/LICENSE` bei. Face Manager lädt den offiziellen TorchVision-Checkpoint `IMAGENET1K_V1` erst auf ausdrückliche Auswahl in der App von PyTorch. Die BSD-Lizenz des TorchVision-Codes ist kein Nachweis für die Rechte an den Gewichten oder Trainingsdaten; [TorchVision weist ausdrücklich auf gesonderte Bedingungen hin](https://docs.pytorch.org/vision/0.22/models.html#general-information-on-pre-trained-weights).
 
-**SigLIP 2 Base Patch16 224 (Inhaltssuche).** Die Apache-2.0-Lizenz gilt für das INT8-Modellpaket (Quelle: [Google SigLIP 2](https://huggingface.co/google/siglip2-base-patch16-224)). Das Paket wird nicht mitgeliefert, sondern erst auf Wunsch heruntergeladen und über Prüfsummen verifiziert. Details stehen in `model-assets/README.md`.
+**SigLIP 2 Base Patch16 224 (Inhaltssuche).** Die [fest referenzierte Google-Modellkarte](https://huggingface.co/google/siglip2-base-patch16-224/tree/75de2d55ec2d0b4efc50b3e9ad70dba96a7b2fa2) nennt Apache-2.0. Das INT8-Paket ist nicht Bestandteil der Installer, wird aber vom Projekt über Git LFS weitergegeben und auf Wunsch von GitHub geladen. Das geprüfte Archiv enthält den Apache-2.0-Lizenztext sowie Hinweise zu Google, zum nachgelagerten Timich-ONNX-Export und zur Quantisierung durch Face Manager. Die Lizenz- und Herkunftskette des Zwischenexports ist bei Änderungen gesondert zu prüfen. Details stehen in [model-assets/README.md](model-assets/README.md).
 
 **Karten- und Reliefdaten.**
 - Natural Earth (Land, Grenzen, Länder, Seen, Flüsse, Orte, Schummerung, Druckrelief unter `frontend/public/map/print-relief/`): gemeinfrei. [Nutzungsbedingungen](https://www.naturalearthdata.com/about/terms-of-use/)
@@ -86,21 +85,26 @@ Entwicklungswerkzeuge (Vite, TypeScript und weitere) gelangen nicht in die Insta
 
 **Online-Kartenkacheln (optional, nach Aktivierung).**
 - OpenFreeMap-Vektorkacheln mit Daten der OpenStreetMap-Mitwirkenden (ODbL) und dem OpenMapTiles-Schema. [OpenFreeMap](https://openfreemap.org/tos/) · [OpenStreetMap](https://www.openstreetmap.org/copyright)
-- EOX Terrain Light und EOxCloudless (EOX IT Services GmbH, geänderte Copernicus-Sentinel-Daten 2016 und 2017, CC BY 4.0). [EOX](https://maps.eox.at/#data) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+- EOX Terrain Light: Geländekarte von EOX mit Daten der OpenStreetMap-Mitwirkenden und weiteren Quellen. [EOX-Quellen und Namensnennung](https://maps.eox.at/#data)
+- EOxCloudless (EOX IT Services GmbH, geänderte Copernicus-Sentinel-Daten 2016 und 2017, CC BY 4.0). [EOxCloudless](https://cloudless.eox.at/documentation/faq) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 
 Die Namensnennung erscheint in der Karte und in exportierten Bildern.
+
+**Fotos in README und Dokumentation.** Quellen stehen in den [Bildnachweisen](docs/screenshots/photo-credits.md). Die Rechte am Foto und die Rechte erkennbarer Personen sind getrennt zu beurteilen; ein als gemeinfrei ausgewiesenes Bild ist keine generelle Freigabe zur Namens-, Porträt- oder Werbenutzung.
 
 ## InsightFace und das Gesichtsmodell `buffalo_l`
 
 Face Manager verwendet die Bibliothek [InsightFace](https://github.com/deepinsight/insightface). Der Bibliotheks-Code steht unter der MIT-Lizenz.
 
-Die vortrainierten Gewichte `buffalo_l` gehören **nicht** zum Lieferumfang von Face Manager. Bei der ersten Gesichtserkennung lädt die App sie vom offiziellen InsightFace-Release (`https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_l.zip`). Für ihre Nutzung gelten die Bedingungen von InsightFace. InsightFace gibt an, dass die vortrainierten Modelle nur für nicht-kommerzielle Forschungszwecke bereitstehen. Die MIT-Lizenz von Face Manager erstreckt sich **nicht** auf diese Gewichte. Eine kommerzielle Lizenz für die Modelle kannst du bei InsightFace anfragen (`recognition-oss-pack@insightface.ai`). Prüfe diese Bedingungen, bevor du Face Manager kommerziell einsetzt. [Lizenzhinweis von InsightFace](https://github.com/deepinsight/insightface#license) (geprüft am README des Projekts)
+Die vortrainierten Gewichte `buffalo_l` gehören **nicht** zum Lieferumfang von Face Manager. Face Manager bezieht sie nicht und unterstützt die lokale Installation eines kompatiblen, berechtigt bezogenen Pakets. Der [Lizenzhinweis von InsightFace](https://github.com/deepinsight/insightface#license) beschränkt die öffentliche Freigabe auf nichtkommerzielle Forschung, unabhängig davon, ob der Download automatisch oder manuell erfolgt. Private Fotoverwaltung ist nicht automatisch Forschung. Für eine anderweitige Nutzung ist eine passende Freigabe von InsightFace zu klären (`recognition-oss-pack@insightface.ai`). Die MIT-Lizenz von Face Manager gilt nicht für die Gewichte.
 
 Face Manager prüft die heruntergeladenen Gewichte anhand fest hinterlegter SHA-256-Werte.
 
 ## NVIDIA-CUDA-Laufzeitbibliotheken
 
 Der Windows-Installer und das Ubuntu-Paket enthalten diese Bibliotheken, damit die Grafikkartenbeschleunigung ohne weitere Installation funktioniert. Sie stehen unter der proprietären NVIDIA-Lizenz (NVIDIA Software License Agreement bzw. CUDA Toolkit EULA) und nicht unter der MIT-Lizenz. Enthaltene Pakete: `nvidia-cuda-runtime-cu12`, `nvidia-cuda-nvrtc-cu12`, `nvidia-nvjitlink-cu12`, `nvidia-cublas-cu12`, `nvidia-cufft-cu12`, `nvidia-curand-cu12` und `nvidia-cudnn-cu12`. Der Grafiktreiber gehört nicht dazu. Die Lizenztexte (`License.txt` aus den Paketen) liegen dem Installer bei, siehe „Mitgelieferte Lizenztexte“ (geprüft: jedes der genannten Wheels enthält eine `License.txt`). [CUDA Toolkit EULA](https://docs.nvidia.com/cuda/eula/index.html)
+
+Die beiliegenden Texte allein belegen keine Freigabe für jede gebündelte Datei. Maßgeblich sind die Bedingungen der tatsächlich verwendeten Version und die darin genannten weiterverteilbaren Dateien, für cuDNN einschließlich der [eigenen Lizenzbedingungen](https://docs.nvidia.com/deeplearning/cudnn/latest/reference/sla.html).
 
 ## OpenVINO
 

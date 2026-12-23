@@ -47,9 +47,12 @@ def _create_tables(connection: sqlite3.Connection) -> None:
 
 
 def _has_observations(connection: sqlite3.Connection) -> bool:
-    return connection.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'shared_sync_auto_observation'"
-    ).fetchone() is not None
+    return (
+        connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'shared_sync_auto_observation'"
+        ).fetchone()
+        is not None
+    )
 
 
 def _create_observations(connection: sqlite3.Connection) -> None:
@@ -75,16 +78,29 @@ def _create_invalidation_triggers(connection, category: str, table: str) -> None
     # A local write to these fields ends provenance even if it writes back the
     # previous value. SQL cannot distinguish manual and background touches.
     invalidations = (
-        ("face", "UPDATE OF id, image_id, cluster_id, review_status, bbox_x, bbox_y, bbox_w, bbox_h, embedding ON face",
-         "SELECT OLD.id UNION SELECT NEW.id"),
+        (
+            "face",
+            "UPDATE OF id, image_id, cluster_id, review_status, bbox_x, bbox_y, bbox_w, bbox_h, embedding ON face",
+            "SELECT OLD.id UNION SELECT NEW.id",
+        ),
         ("cluster", "UPDATE OF person_id, label ON cluster", "SELECT id FROM face WHERE cluster_id = OLD.id"),
-        ("person", "UPDATE OF name ON person", "SELECT f.id FROM face f JOIN cluster c ON c.id = f.cluster_id WHERE c.person_id = OLD.id"),
-        ("image", "UPDATE OF path, content_hash, raw_width, raw_height, exif_orientation, processed_at ON image",
-         "SELECT id FROM face WHERE image_id = OLD.id"),
+        (
+            "person",
+            "UPDATE OF name ON person",
+            "SELECT f.id FROM face f JOIN cluster c ON c.id = f.cluster_id WHERE c.person_id = OLD.id",
+        ),
+        (
+            "image",
+            "UPDATE OF path, content_hash, raw_width, raw_height, exif_orientation, processed_at ON image",
+            "SELECT id FROM face WHERE image_id = OLD.id",
+        ),
         ("location_insert", "INSERT ON image_location", "SELECT id FROM face WHERE image_id = NEW.image_id"),
         ("location_delete", "DELETE ON image_location", "SELECT id FROM face WHERE image_id = OLD.image_id"),
-        ("location_update", "UPDATE OF image_id, path ON image_location",
-         "SELECT id FROM face WHERE image_id IN (OLD.image_id, NEW.image_id)"),
+        (
+            "location_update",
+            "UPDATE OF image_id, path ON image_location",
+            "SELECT id FROM face WHERE image_id IN (OLD.image_id, NEW.image_id)",
+        ),
     )
     for name, event, affected in invalidations:
         connection.execute(f"""CREATE TRIGGER IF NOT EXISTS shared_sync_invalidate_{category}_{name} AFTER {event}
@@ -119,15 +135,21 @@ def _mapped_snapshot(local: SnapshotPhoto, rows: dict) -> SnapshotPhoto:
 
 
 def _has_links(connection) -> bool:
-    return connection.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'shared_sync_person_link'"
-    ).fetchone() is not None
+    return (
+        connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'shared_sync_person_link'"
+        ).fetchone()
+        is not None
+    )
 
 
 def _has_resolutions(connection) -> bool:
-    return connection.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'shared_sync_face_resolution'"
-    ).fetchone() is not None
+    return (
+        connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'shared_sync_face_resolution'"
+        ).fetchone()
+        is not None
+    )
 
 
 def scoped_snapshot(connection, *, scope: str, device_id: str, local: SnapshotPhoto) -> SnapshotPhoto:
@@ -143,8 +165,9 @@ def scoped_snapshot(connection, *, scope: str, device_id: str, local: SnapshotPh
     return _mapped_snapshot(local, rows)
 
 
-def compare_for_scope(connection, *, scope: str, device_id: str, local: SnapshotPhoto,
-                      remote: dict, verified_hash: str) -> MergePlan:
+def compare_for_scope(
+    connection, *, scope: str, device_id: str, local: SnapshotPhoto, remote: dict, verified_hash: str
+) -> MergePlan:
     """Compare verified evidence using the receiving device's persisted identity links."""
     local = scoped_snapshot(connection, scope=scope, device_id=device_id, local=local)
     plan = compare_verified_photo(local, remote, verified_hash=verified_hash)
@@ -152,15 +175,21 @@ def compare_for_scope(connection, *, scope: str, device_id: str, local: Snapshot
     carry_over, conflicts = [], list(plan.conflicts)
     for match in plan.carry_over:
         if _proposes_shared_person(match) and match.decision.person_key not in available:
-            conflicts.append(MergeConflict(
-                "unverified_person_identity", local.photo_sha256, (match.local,), (match.shared,),
-            ))
+            conflicts.append(
+                MergeConflict(
+                    "unverified_person_identity",
+                    local.photo_sha256,
+                    (match.local,),
+                    (match.shared,),
+                )
+            )
         else:
             carry_over.append(match)
     if conflicts and _has_resolutions(connection):
         rows = _scoped_rows(connection, scope=scope, device_id=device_id, image_id=local.image_id)
         saved = {
-            (row["face_id"], row["shared_face_key"]): row["fingerprint"] for row in connection.execute(
+            (row["face_id"], row["shared_face_key"]): row["fingerprint"]
+            for row in connection.execute(
                 """SELECT r.face_id, r.shared_face_key, r.fingerprint FROM shared_sync_face_resolution r
                    JOIN face f ON f.id = r.face_id WHERE f.image_id = ? AND r.scope = ?""",
                 (local.image_id, scope),
@@ -171,15 +200,23 @@ def compare_for_scope(connection, *, scope: str, device_id: str, local: Snapshot
 
 
 def _resolution_fingerprint(left, right) -> str:
-    return digest([
-        left.photo_sha256, left.bbox, asdict(left.decision) if left.decision else None,
-        right.bbox, asdict(right.decision) if right.decision else None,
-    ])
+    return digest(
+        [
+            left.photo_sha256,
+            left.bbox,
+            asdict(left.decision) if left.decision else None,
+            right.bbox,
+            asdict(right.decision) if right.decision else None,
+        ]
+    )
 
 
 def _is_resolved(conflict, rows: dict, saved: dict) -> bool:
-    if (conflict.reason not in ("different_decisions", "unverified_person_identity")
-            or len(conflict.local) != 1 or len(conflict.shared) != 1):
+    if (
+        conflict.reason not in ("different_decisions", "unverified_person_identity")
+        or len(conflict.local) != 1
+        or len(conflict.shared) != 1
+    ):
         return False
     left, right = conflict.local[0], conflict.shared[0]
     recorded = saved.get((rows[left.face_id]["id"], right.face_id))
@@ -212,9 +249,11 @@ def _person_options(connection, scope: str, candidates, *, has_links: bool) -> d
     if has_links:
         placeholders = ", ".join("?" for _ in names)
         links = {
-            row["shared_person_key"]: row["person_id"] for row in connection.execute(
+            row["shared_person_key"]: row["person_id"]
+            for row in connection.execute(
                 f"SELECT shared_person_key, person_id FROM shared_sync_person_link "
-                f"WHERE scope = ? AND shared_person_key IN ({placeholders})", (scope, *names),
+                f"WHERE scope = ? AND shared_person_key IN ({placeholders})",
+                (scope, *names),
             )
         }
     # A deleted local identity leaves a tombstone. Replaying its shared key cannot recreate it.
@@ -223,14 +262,18 @@ def _person_options(connection, scope: str, candidates, *, has_links: bool) -> d
         occupied = {_name_key(row["name"]) for row in connection.execute("SELECT name FROM person")}
         for key, alternatives in names.items():
             if key not in links and len(alternatives) == 1:
-                name_key, = alternatives
+                (name_key,) = alternatives
                 if name_key and name_key not in occupied and len(by_name[name_key]) == 1:
                     available[key] = None
     return available
 
 
 def is_conflict_person_available(
-    connection, *, scope: str, left: FaceEvidence | None, right: FaceEvidence | None,
+    connection,
+    *,
+    scope: str,
+    left: FaceEvidence | None,
+    right: FaceEvidence | None,
 ) -> bool:
     """Check whether the shared choice has a usable identity without changing it."""
     if right is None or right.decision is None:
@@ -248,9 +291,7 @@ def _linked_person(connection, scope, decision, available) -> int:
         raise SharedConflictBlocked("The shared person cannot be safely linked to a local person")
     person_id = available[decision.person_key]
     if person_id is None:
-        person_id = connection.execute(
-            "INSERT INTO person(name) VALUES (?)", (decision.person_name.strip(),)
-        ).lastrowid
+        person_id = connection.execute("INSERT INTO person(name) VALUES (?)", (decision.person_name.strip(),)).lastrowid
         # Name parts stay local; every library splits the shared name itself.
         sync_person_name_parts(connection, person_id)
         connection.execute(
@@ -272,8 +313,11 @@ def _capture_verified(connection, source_path, device_id, image_id, remote, veri
     local = capture_image(connection, source_path, device_id, image_id)
     remote_paths = remote.get("relative_paths")
     if (
-        local is None or local.photo_sha256 != verified_hash or verified_relative_path not in local.relative_paths
-        or not isinstance(remote_paths, list) or verified_relative_path not in remote_paths
+        local is None
+        or local.photo_sha256 != verified_hash
+        or verified_relative_path not in local.relative_paths
+        or not isinstance(remote_paths, list)
+        or verified_relative_path not in remote_paths
     ):
         return None
     return local
@@ -291,14 +335,17 @@ def _matched_pairs(plan: MergePlan):
     for match in (*plan.carry_over, *plan.equivalent):
         yield match.local, match.shared, False
     for issue in plan.conflicts:
-        if (issue.reason in ("different_decisions", "unverified_person_identity")
-                and len(issue.local) == len(issue.shared) == 1):
+        if (
+            issue.reason in ("different_decisions", "unverified_person_identity")
+            and len(issue.local) == len(issue.shared) == 1
+        ):
             yield issue.local[0], issue.shared[0], True
 
 
 def _prior_observations(connection, scope, producer, sequence, image_id):
     return {
-        row["face_id"]: row for row in connection.execute(
+        row["face_id"]: row
+        for row in connection.execute(
             """SELECT o.* FROM shared_sync_auto_observation o
                JOIN face f ON f.id = o.face_id
                WHERE o.scope = ? AND o.producer = ? AND o.sequence < ? AND f.image_id = ?""",
@@ -317,8 +364,11 @@ def _remote_corrections(connection, *, plan, rows, scope, producer, sequence, im
         row = rows[left.face_id]
         old = previous.get(row["id"])
         if (
-            old is None or old["shared_face_key"] != right.face_id or old["verified_path"] != relative
-            or old["shared_geometry"] != _face_geometry(right) or old["local_state"] != _face_state(left)
+            old is None
+            or old["shared_face_key"] != right.face_id
+            or old["verified_path"] != relative
+            or old["shared_geometry"] != _face_geometry(right)
+            or old["local_state"] != _face_state(left)
             or row["label"] is not None
         ):
             continue
@@ -333,20 +383,43 @@ def _remote_corrections(connection, *, plan, rows, scope, producer, sequence, im
 def _save_observations(connection, *, observations, local, rows, scope, producer, sequence, relative) -> None:
     if not observations:
         return
-    connection.executemany("""
+    connection.executemany(
+        """
         INSERT INTO shared_sync_auto_observation VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (face_id) DO UPDATE SET
             sequence = excluded.sequence, shared_state = excluded.shared_state, local_state = excluded.local_state
-    """, [
-        (rows[face.face_id]["id"], scope, producer, sequence, right.face_id, relative,
-         _face_geometry(right), _face_state(right), _face_state(face))
-        for face in local.faces if (right := observations.get(face.face_id)) is not None
-    ])
+    """,
+        [
+            (
+                rows[face.face_id]["id"],
+                scope,
+                producer,
+                sequence,
+                right.face_id,
+                relative,
+                _face_geometry(right),
+                _face_state(right),
+                _face_state(face),
+            )
+            for face in local.faces
+            if (right := observations.get(face.face_id)) is not None
+        ],
+    )
 
 
-def apply_unambiguous(connection, *, scope: str, source_path: str, device_id: str, image_id: int,
-                      remote: dict, verified_hash: str, verified_relative_path: str,
-                      remote_producer: str | None = None, remote_sequence: int | None = None) -> int:
+def apply_unambiguous(
+    connection,
+    *,
+    scope: str,
+    source_path: str,
+    device_id: str,
+    image_id: int,
+    remote: dict,
+    verified_hash: str,
+    verified_relative_path: str,
+    remote_producer: str | None = None,
+    remote_sequence: int | None = None,
+) -> int:
     """Apply unique shared decisions to undecided or still remotely owned faces.
 
     The caller holds BEGIN IMMEDIATE, has verified the given relative path in
@@ -358,11 +431,15 @@ def apply_unambiguous(connection, *, scope: str, source_path: str, device_id: st
     _require_write_transaction(connection, scope)
     track_remote = remote_producer is not None or remote_sequence is not None
     if track_remote and (
-        not isinstance(remote_producer, str) or _PRODUCER.fullmatch(remote_producer) is None
-        or type(remote_sequence) is not int or not 1 <= remote_sequence < 2**63
+        not isinstance(remote_producer, str)
+        or _PRODUCER.fullmatch(remote_producer) is None
+        or type(remote_sequence) is not int
+        or not 1 <= remote_sequence < 2**63
     ):
         raise ValueError("A witnessed shared producer and event sequence are required together")
-    local = _capture_verified(connection, source_path, device_id, image_id, remote, verified_hash, verified_relative_path)
+    local = _capture_verified(
+        connection, source_path, device_id, image_id, remote, verified_hash, verified_relative_path
+    )
     if local is None:
         return 0
 
@@ -371,17 +448,26 @@ def apply_unambiguous(connection, *, scope: str, source_path: str, device_id: st
     local = _mapped_snapshot(local, rows)
     plan = compare_verified_photo(local, remote, verified_hash=verified_hash)
     candidates = [
-        match for match in plan.carry_over
-        if match.decision_source == "shared" and match.decision is not None
+        match
+        for match in plan.carry_over
+        if match.decision_source == "shared"
+        and match.decision is not None
         and rows[match.local.face_id]["review_status"] == FACE_REVIEW_STATUS_ACTIVE
-        and rows[match.local.face_id]["person_id"] is None and rows[match.local.face_id]["label"] is None
+        and rows[match.local.face_id]["person_id"] is None
+        and rows[match.local.face_id]["label"] is None
     ]
     corrections, observations = [], {}
     if track_remote:
         _create_observations(connection)
         corrections, observations = _remote_corrections(
-            connection, plan=plan, rows=rows, scope=scope, producer=remote_producer,
-            sequence=remote_sequence, image_id=image_id, relative=verified_relative_path,
+            connection,
+            plan=plan,
+            rows=rows,
+            scope=scope,
+            producer=remote_producer,
+            sequence=remote_sequence,
+            image_id=image_id,
+            relative=verified_relative_path,
         )
     people = _person_options(connection, scope, (*plan.carry_over, *corrections), has_links=True)
     clusters = {}
@@ -416,8 +502,10 @@ def apply_unambiguous(connection, *, scope: str, source_path: str, device_id: st
                 emptied_clusters.add(row["cluster_id"])
             changed_faces = True
         elif correction:
-            connection.execute("UPDATE face SET cluster_id = NULL, review_status = ? WHERE id = ?",
-                               (FACE_REVIEW_STATUS_ACTIVE, row["id"]))
+            connection.execute(
+                "UPDATE face SET cluster_id = NULL, review_status = ? WHERE id = ?",
+                (FACE_REVIEW_STATUS_ACTIVE, row["id"]),
+            )
             if row["cluster_id"] is not None:
                 emptied_clusters.add(row["cluster_id"])
             changed_faces = released_faces = True
@@ -440,17 +528,34 @@ def apply_unambiguous(connection, *, scope: str, source_path: str, device_id: st
         fresh = capture_image(connection, source_path, device_id, image_id)
         current = scoped_snapshot(connection, scope=scope, device_id=device_id, local=fresh)
         _save_observations(
-            connection, observations=observations, local=current, rows=rows, scope=scope, producer=remote_producer,
-            sequence=remote_sequence, relative=verified_relative_path,
+            connection,
+            observations=observations,
+            local=current,
+            rows=rows,
+            scope=scope,
+            producer=remote_producer,
+            sequence=remote_sequence,
+            relative=verified_relative_path,
         )
     return applied
 
 
 def resolve_face_conflict(
-    connection, *, scope: str, source_path: str, device_id: str, image_id: int,
-    remote: dict, verified_hash: str, verified_relative_path: str,
-    local_face_id: str, shared_face_id: str, expected_local: Assignment | None,
-    expected_shared: Assignment | None, choice: Literal["local", "shared"], resolution_event_id: str | None = None,
+    connection,
+    *,
+    scope: str,
+    source_path: str,
+    device_id: str,
+    image_id: int,
+    remote: dict,
+    verified_hash: str,
+    verified_relative_path: str,
+    local_face_id: str,
+    shared_face_id: str,
+    expected_local: Assignment | None,
+    expected_shared: Assignment | None,
+    choice: Literal["local", "shared"],
+    resolution_event_id: str | None = None,
 ) -> bool:
     """Apply the reviewed side of one exact conflict in the caller's write transaction.
 
@@ -463,18 +568,30 @@ def resolve_face_conflict(
         _validate_resolution_id(resolution_event_id)
     if choice not in ("local", "shared"):
         raise ValueError("Invalid shared conflict choice")
-    local = _capture_verified(connection, source_path, device_id, image_id, remote, verified_hash, verified_relative_path)
+    local = _capture_verified(
+        connection, source_path, device_id, image_id, remote, verified_hash, verified_relative_path
+    )
     if local is None:
         raise SharedConflictChanged("The photo can no longer be verified in this shared scope")
     plan = compare_for_scope(
-        connection, scope=scope, device_id=device_id, local=local, remote=remote, verified_hash=verified_hash,
+        connection,
+        scope=scope,
+        device_id=device_id,
+        local=local,
+        remote=remote,
+        verified_hash=verified_hash,
     )
-    pair = next((
-        (issue.local[0], issue.shared[0]) for issue in plan.conflicts
-        if issue.reason in ("different_decisions", "unverified_person_identity")
-        and len(issue.local) == len(issue.shared) == 1
-        and issue.local[0].face_id == local_face_id and issue.shared[0].face_id == shared_face_id
-    ), None)
+    pair = next(
+        (
+            (issue.local[0], issue.shared[0])
+            for issue in plan.conflicts
+            if issue.reason in ("different_decisions", "unverified_person_identity")
+            and len(issue.local) == len(issue.shared) == 1
+            and issue.local[0].face_id == local_face_id
+            and issue.shared[0].face_id == shared_face_id
+        ),
+        None,
+    )
     if pair is None or pair[0].decision != expected_local or pair[1].decision != expected_shared:
         raise SharedConflictChanged("The decisions under review have changed")
     left, right = pair
@@ -483,7 +600,9 @@ def resolve_face_conflict(
         raise SharedConflictBlocked("The shared side has no confirmed decision")
 
     if choice == "shared" and chosen.kind == "person":
-        people = _person_options(connection, scope, [FaceMatch(left, right, chosen, "shared")], has_links=_has_links(connection))
+        people = _person_options(
+            connection, scope, [FaceMatch(left, right, chosen, "shared")], has_links=_has_links(connection)
+        )
         if chosen.person_key not in people:
             raise SharedConflictBlocked("The shared person cannot be safely linked to a local person")
 
@@ -496,7 +615,16 @@ def resolve_face_conflict(
         _set_conflict_assignment(connection, row, chosen, person_id)
 
     _save_conflict_confirmation(
-        connection, scope, source_path, device_id, image_id, row, local_face_id, right, choice, resolution_event_id,
+        connection,
+        scope,
+        source_path,
+        device_id,
+        image_id,
+        row,
+        local_face_id,
+        right,
+        choice,
+        resolution_event_id,
     )
     return True
 
@@ -506,7 +634,9 @@ def _set_conflict_assignment(connection, row, decision: Assignment, person_id: i
     cluster_id = None
     if decision.kind != "unassigned":
         cluster_id = connection.execute("INSERT INTO cluster(person_id) VALUES (?)", (person_id,)).lastrowid
-    connection.execute("UPDATE face SET cluster_id = ?, review_status = ? WHERE id = ?", (cluster_id, status, row["id"]))
+    connection.execute(
+        "UPDATE face SET cluster_id = ?, review_status = ? WHERE id = ?", (cluster_id, status, row["id"])
+    )
     if row["cluster_id"] is not None and row["label"] is None:
         connection.execute(
             "DELETE FROM cluster WHERE id = ? AND NOT EXISTS (SELECT 1 FROM face WHERE cluster_id = cluster.id)",
@@ -533,18 +663,29 @@ def _create_confirmed_heads(connection) -> None:
 
 
 def confirmed_conflict_head(
-    connection, *, scope: str, image_id: int, device_id: str, face: FaceEvidence,
+    connection,
+    *,
+    scope: str,
+    image_id: int,
+    device_id: str,
+    face: FaceEvidence,
 ) -> str | None:
     """Identify an exact, still-untouched confirmed write on this local face."""
-    if connection.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'shared_sync_confirmed_head'"
-    ).fetchone() is None:
+    if (
+        connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'shared_sync_confirmed_head'"
+        ).fetchone()
+        is None
+    ):
         return None
     namespace = snapshot_device_namespace(device_id)
-    for face_id, event_id, state in connection.execute("""
+    for face_id, event_id, state in connection.execute(
+        """
         SELECT h.face_id, h.event_id, h.local_state FROM shared_sync_confirmed_head h
         JOIN face f ON f.id = h.face_id WHERE f.image_id = ? AND h.scope = ?
-    """, (image_id, scope)):
+    """,
+        (image_id, scope),
+    ):
         if snapshot_face_id(namespace, face_id) == face.face_id and state == _face_state(face):
             return event_id
     return None
@@ -553,17 +694,26 @@ def confirmed_conflict_head(
 def _competing_person_options(connection, scope, device_id, face, decision: Assignment) -> dict[str, int | None]:
     namespace = snapshot_device_namespace(device_id)
     candidate = connection.execute(
-        "SELECT id FROM person WHERE person_name_key(name) = ?", (normalize_person_name_key(decision.person_name),),
+        "SELECT id FROM person WHERE person_name_key(name) = ?",
+        (normalize_person_name_key(decision.person_name),),
     ).fetchone()
     if candidate and str(uuid5(namespace, f"person/{candidate[0]}")) == decision.person_key:
         return {decision.person_key: candidate[0]}
     return _person_options(
-        connection, scope, [FaceMatch(face, face, decision, "shared")], has_links=_has_links(connection),
+        connection,
+        scope,
+        [FaceMatch(face, face, decision, "shared")],
+        has_links=_has_links(connection),
     )
 
 
 def is_competing_assignment_available(
-    connection, *, scope: str, device_id: str, face: FaceEvidence, decision: Assignment,
+    connection,
+    *,
+    scope: str,
+    device_id: str,
+    face: FaceEvidence,
+    decision: Assignment,
 ) -> bool:
     """Check the exact selected identity before enabling or publishing a choice."""
     if decision.kind != "person" or (
@@ -574,11 +724,21 @@ def is_competing_assignment_available(
 
 
 def _save_conflict_confirmation(
-    connection, scope, source_path, device_id, image_id, row, local_face_id, right, choice, event_id,
+    connection,
+    scope,
+    source_path,
+    device_id,
+    image_id,
+    row,
+    local_face_id,
+    right,
+    choice,
+    event_id,
 ) -> None:
     # Keeping a previously undecided face is now an explicit local unassignment.
     connection.execute(
-        "INSERT OR IGNORE INTO shared_sync_face_receipt VALUES (?, ?, ?)", (row["id"], scope, right.face_id),
+        "INSERT OR IGNORE INTO shared_sync_face_receipt VALUES (?, ?, ?)",
+        (row["id"], scope, right.face_id),
     )
     fresh = capture_image(connection, source_path, device_id, image_id)
     mapped = scoped_snapshot(connection, scope=scope, device_id=device_id, local=fresh)
@@ -593,23 +753,41 @@ def _save_conflict_confirmation(
             PRIMARY KEY (face_id, scope, shared_face_key)
         )
     """)
-    connection.execute("""
+    connection.execute(
+        """
         INSERT INTO shared_sync_face_resolution VALUES (?, ?, ?, ?, ?)
         ON CONFLICT(face_id, scope, shared_face_key) DO UPDATE SET fingerprint = excluded.fingerprint, choice = excluded.choice
-    """, (row["id"], scope, right.face_id, _resolution_fingerprint(retained, right), choice))
+    """,
+        (row["id"], scope, right.face_id, _resolution_fingerprint(retained, right), choice),
+    )
     if event_id is not None:
         _create_confirmed_heads(connection)
-        connection.execute("""
+        connection.execute(
+            """
             INSERT INTO shared_sync_confirmed_head VALUES (?, ?, ?, ?)
             ON CONFLICT(face_id) DO UPDATE SET scope = excluded.scope, event_id = excluded.event_id,
                 local_state = excluded.local_state
-        """, (row["id"], scope, event_id, _face_state(retained)))
+        """,
+            (row["id"], scope, event_id, _face_state(retained)),
+        )
 
 
 def resolve_competing_face_conflict(
-    connection, *, scope: str, source_path: str, device_id: str, image_id: int,
-    original_remote: dict, verified_hash: str, verified_relative_path: str, local_face_id: str, shared_face_id: str,
-    expected_local: Assignment | None, expected_head: str | None, chosen: Assignment, resolution_event_id: str,
+    connection,
+    *,
+    scope: str,
+    source_path: str,
+    device_id: str,
+    image_id: int,
+    original_remote: dict,
+    verified_hash: str,
+    verified_relative_path: str,
+    local_face_id: str,
+    shared_face_id: str,
+    expected_local: Assignment | None,
+    expected_head: str | None,
+    chosen: Assignment,
+    resolution_event_id: str,
 ) -> bool:
     """Conclude two witnessed choices without replacing a newer local edit.
 
@@ -619,7 +797,13 @@ def resolve_competing_face_conflict(
     _require_write_transaction(connection, scope)
     _validate_resolution_id(resolution_event_id)
     local = _capture_verified(
-        connection, source_path, device_id, image_id, original_remote, verified_hash, verified_relative_path,
+        connection,
+        source_path,
+        device_id,
+        image_id,
+        original_remote,
+        verified_hash,
+        verified_relative_path,
     )
     if local is None:
         raise SharedConflictChanged("The photo can no longer be verified in this shared scope")
@@ -627,14 +811,21 @@ def resolve_competing_face_conflict(
     rows = _scoped_rows(connection, scope=scope, device_id=device_id, image_id=image_id)
     local = _mapped_snapshot(local, rows)
     plan = compare_verified_photo(local, original_remote, verified_hash=verified_hash)
-    pair = next((
-        (left, right) for left, right, _ in _matched_pairs(plan)
-        if left.face_id == local_face_id and right.face_id == shared_face_id
-    ), None)
+    pair = next(
+        (
+            (left, right)
+            for left, right, _ in _matched_pairs(plan)
+            if left.face_id == local_face_id and right.face_id == shared_face_id
+        ),
+        None,
+    )
     if pair is None or pair[0].decision != expected_local:
         raise SharedConflictChanged("The confirmed face or decision has changed")
     left, right = pair
-    if confirmed_conflict_head(connection, scope=scope, image_id=image_id, device_id=device_id, face=left) != expected_head:
+    if (
+        confirmed_conflict_head(connection, scope=scope, image_id=image_id, device_id=device_id, face=left)
+        != expected_head
+    ):
         raise SharedConflictChanged("The local conflict was edited after its first confirmation")
 
     row = rows[local_face_id]
@@ -648,7 +839,15 @@ def resolve_competing_face_conflict(
     if _has_observations(connection):
         connection.execute("DELETE FROM shared_sync_auto_observation WHERE face_id = ?", (row["id"],))
     _save_conflict_confirmation(
-        connection, scope, source_path, device_id, image_id, row, local_face_id, right,
-        "local" if same_decision else "shared", resolution_event_id,
+        connection,
+        scope,
+        source_path,
+        device_id,
+        image_id,
+        row,
+        local_face_id,
+        right,
+        "local" if same_decision else "shared",
+        resolution_event_id,
     )
     return True

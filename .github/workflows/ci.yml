@@ -3,11 +3,10 @@ name: CI
 on:
   push:
     branches:
-      - develop
       - main
   pull_request:
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, edited]
     branches:
-      - develop
       - main
 
 concurrency:
@@ -44,6 +43,7 @@ jobs:
 
   metadata:
     name: Metadata and scripts
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-22.04
     steps:
       - name: Check out repository
@@ -58,12 +58,29 @@ jobs:
 
       - name: Tested tree ${{ steps.tested-tree.outputs.oid }}
         if: github.event_name == 'pull_request'
-        run: 'true'
+        run: "true"
 
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version-file: .python-version
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.txt
+
+      - name: Check formatting and lint
+        env:
+          PYTHON_BIN: python
+        run: |
+          python -m pip install -r backend/requirements-dev.txt
+          npm --prefix frontend ci --no-audit --no-fund
+          ./scripts/check-code-quality.sh
 
       - name: Validate shell scripts
         run: |
@@ -93,7 +110,9 @@ jobs:
   backend:
     name: Backend
     needs: release-proof
-    if: ${{ !cancelled() && needs.release-proof.outputs.reuse != 'true' }}
+    if: >-
+      !cancelled() && needs.release-proof.outputs.reuse != 'true'
+      && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-22.04
     steps:
       - name: Check out repository
@@ -118,7 +137,7 @@ jobs:
 
       - name: Install backend dependencies
         env:
-          HNSWLIB_NO_NATIVE: '1'
+          HNSWLIB_NO_NATIVE: "1"
         run: |
           # Older cache entries were built with -march=native on another runner.
           python -m pip cache remove hnswlib
@@ -127,7 +146,7 @@ jobs:
       - name: Check backend
         env:
           PYTHON_BIN: python
-          PYTHONFAULTHANDLER: '1'
+          PYTHONFAULTHANDLER: "1"
         run: ./scripts/check-backend.sh
 
       - name: Check development launcher
@@ -137,13 +156,13 @@ jobs:
 
       - name: Check face clustering quality
         env:
-          PYTHONFAULTHANDLER: '1'
+          PYTHONFAULTHANDLER: "1"
         run: python scripts/check-clustering-quality.py
 
       - name: Set up Node.js for browser smoke tests
         uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
@@ -161,7 +180,8 @@ jobs:
           name: backend
 
       - name: Verify browser workflows
-        timeout-minutes: 5
+        # About 4.5 minutes of flows on a hosted runner; the limit catches a hang, not a slow run.
+        timeout-minutes: 8
         env:
           PYTHON_BIN: python
           NODE_PATH: ${{ runner.temp }}/face-manager-ui-tools/node_modules
@@ -174,7 +194,7 @@ jobs:
           PYTHON_BIN: python
           NODE_PATH: ${{ runner.temp }}/face-manager-ui-tools/node_modules
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/face-manager-browsers
-          UI_SMOKE_JOURNEY_ONLY: '1'
+          UI_SMOKE_JOURNEY_ONLY: "1"
         run: ./scripts/check-ui.sh
 
       - name: Verify WLAN browser entry
@@ -190,7 +210,9 @@ jobs:
   backend-newest-python:
     name: Backend (newest Python)
     needs: release-proof
-    if: ${{ !cancelled() && needs.release-proof.outputs.reuse != 'true' }}
+    if: >-
+      !cancelled() && needs.release-proof.outputs.reuse != 'true'
+      && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-22.04
     steps:
       - name: Check out repository
@@ -209,14 +231,14 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
-          python-version: '3.14'
+          python-version: "3.14"
           allow-prereleases: true
           cache: pip
           cache-dependency-path: backend/requirements.txt
 
       - name: Install backend dependencies
         env:
-          HNSWLIB_NO_NATIVE: '1'
+          HNSWLIB_NO_NATIVE: "1"
         run: |
           # Older cache entries were built with -march=native on another runner.
           python -m pip cache remove hnswlib
@@ -230,13 +252,15 @@ jobs:
       - name: Check backend
         env:
           PYTHON_BIN: python
-          PYTHONFAULTHANDLER: '1'
+          PYTHONFAULTHANDLER: "1"
         run: ./scripts/check-backend.sh
 
   frontend:
     name: Frontend
     needs: release-proof
-    if: ${{ !cancelled() && needs.release-proof.outputs.reuse != 'true' }}
+    if: >-
+      !cancelled() && needs.release-proof.outputs.reuse != 'true'
+      && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-22.04
     steps:
       - name: Check out repository
@@ -261,16 +285,18 @@ jobs:
   windows-preview-cache:
     name: Preview cache (Windows)
     needs: release-proof
-    if: ${{ !cancelled() && needs.release-proof.outputs.reuse != 'true' }}
+    if: >-
+      !cancelled() && needs.release-proof.outputs.reuse != 'true'
+      && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
-          python-version: '3.12'
+          python-version: "3.12"
           architecture: x64
       - name: Install the JPEG decoder used by the preview cache
-        run: python -m pip install "pillow>=10,<13" "numpy>=1.26,<3"
+        run: python -m pip install "pillow>=12.3,<13" "numpy>=1.26,<3"
       - name: Test Windows preview cache and recovery file operations
         run: >-
           python -m unittest
@@ -283,11 +309,13 @@ jobs:
   ubuntu-installer:
     name: Ubuntu ${{ matrix.ubuntu }} package
     needs: release-proof
-    if: ${{ !cancelled() && needs.release-proof.outputs.reuse != 'true' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
+    if: >-
+      !cancelled() && needs.release-proof.outputs.reuse != 'true'
+      && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     strategy:
       fail-fast: false
       matrix:
-        ubuntu: ['22.04', '24.04', '26.04']
+        ubuntu: ["22.04", "24.04", "26.04"]
     runs-on: ubuntu-${{ matrix.ubuntu }}
     timeout-minutes: 45
     steps:

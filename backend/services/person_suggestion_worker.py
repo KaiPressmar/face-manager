@@ -1,4 +1,10 @@
-"""Poll for durable person suggestion work without delaying interactive work."""
+"""Poll for durable person suggestion work without delaying interactive work.
+
+Besides the worker, this module decides how the suggestion work is ordered and how
+long reads may hold it off: a face score pass that only rescores the faces a change
+can affect (``person_face_score_index``) takes a few seconds, so it starts after a
+short read patience and before the slower group-level pass.
+"""
 
 from __future__ import annotations
 
@@ -9,6 +15,47 @@ from typing import Callable
 
 
 logger = logging.getLogger("face_manager.person_suggestion_worker")
+# Reads may hold off an incremental face score pass this long (a full one: the caller's patience).
+INCREMENTAL_READ_PATIENCE_SECONDS = 2.0
+# While only reads hold off an incremental pass, look again this often.
+INCREMENTAL_RECHECK_SECONDS = 1.0
+# Wake a little after the settle period so that it has surely passed.
+_SETTLE_MARGIN_SECONDS = 0.05
+
+
+def _next_face_pass_is_incremental() -> bool:
+    from .person_face_scoring import next_pass_is_incremental  # Heavy; only when the worker runs.
+
+    return next_pass_is_incremental()
+
+
+def face_scores_first() -> bool:
+    """Run the face score pass before the group-level pass: before the first publication or when it is quick."""
+    from .person_face_scoring import person_face_scores_published
+
+    return not person_face_scores_published() or _next_face_pass_is_incremental()
+
+
+def suggestion_read_patience_for_next_pass(patience: float) -> float:
+    """How long reads alone may hold off the next suggestion pass.
+
+    None while no face scores are published (see ``suggestion_read_patience``),
+    ``INCREMENTAL_READ_PATIENCE_SECONDS`` when the next face pass is incremental.
+    """
+    from .person_suggestions import suggestion_read_patience
+
+    patience = suggestion_read_patience(patience)
+    if patience and _next_face_pass_is_incremental():
+        return min(patience, INCREMENTAL_READ_PATIENCE_SECONDS)
+    return patience
+
+
+def next_suggestion_check(seconds_until_settled: Callable[[], float]) -> float | None:
+    """When a worker that is not ready should look again: when changes settle, or soon for a quick pass."""
+    remaining = seconds_until_settled()
+    if remaining > 0:
+        return remaining + _SETTLE_MARGIN_SECONDS
+    return INCREMENTAL_RECHECK_SECONDS if _next_face_pass_is_incremental() else None
 
 
 class PersonSuggestionWorker:
@@ -23,13 +70,26 @@ class PersonSuggestionWorker:
         interval_seconds: float = 5.0,
         name: str = "person-suggestions",
         work_slot: Callable[[], AbstractContextManager[bool]] = lambda: nullcontext(True),
+        prepare: Callable[[Callable[[], bool]], object] | None = None,
+        retry_seconds: float | None = None,
+        next_check: Callable[[], float | None] | None = None,
     ) -> None:
         self._is_ready = is_ready
         self._refresh = refresh
         self._on_publish = on_publish
         self._interval = max(0.01, interval_seconds)
+        # After the work slot turned the ready worker away. Short quanta of other
+        # background work take turns in the slot; waiting a whole interval lets
+        # them keep it for many seconds (the slot waits only briefly for a turn).
+        self._retry = self._interval if retry_seconds is None else min(self._interval, max(0.01, retry_seconds))
         self._name = name
         self._work_slot = work_slot
+        # Reads each start needs before its first pass, outside the work slot;
+        # given a callable that turns false once the worker stops.
+        self._prepare = prepare
+        # Seconds until a worker that is not ready may become ready (None: unknown), so
+        # that it looks again then instead of after a whole interval.
+        self._next_check = next_check
         self._lock = threading.Lock()
         self._wake = threading.Event()
         self._stop = threading.Event()
@@ -48,9 +108,7 @@ class PersonSuggestionWorker:
     def _start_locked(self) -> None:
         self._restart_on_exit = False
         self._stop.clear()
-        self._thread = threading.Thread(
-            target=self._run, name=f"{self._name}-worker", daemon=True
-        )
+        self._thread = threading.Thread(target=self._run, name=f"{self._name}-worker", daemon=True)
         self._thread.start()
 
     def wake(self) -> None:
@@ -84,13 +142,23 @@ class PersonSuggestionWorker:
     def _run(self) -> None:
         publish_pending = False
         try:
+            if self._prepare is not None:
+                try:
+                    self._prepare(lambda: not self._stop.is_set())
+                except Exception:
+                    logger.exception("Could not prepare %s", self._name)
             while True:
                 self._wake.clear()
                 if self._stop.is_set():
                     return
+                turned_away = False
+                delay = self._interval
                 try:
-                    if self._is_ready() and not self._stop.is_set():
+                    if not self._is_ready():
+                        delay = self._wait_for_readiness()
+                    elif not self._stop.is_set():
                         with self._work_slot() as admitted:
+                            turned_away = not admitted
                             if admitted:
                                 self.active = True
                                 try:
@@ -103,9 +171,20 @@ class PersonSuggestionWorker:
                             publish_pending = False
                 except Exception:
                     logger.exception("Could not refresh %s", self._name)
-                self._wake.wait(self._interval)
+                self._wake.wait(self._retry if turned_away else delay)
         finally:
             with self._lock:
                 self._thread = None
                 if self._restart_on_exit:
                     self._start_locked()
+
+    def _wait_for_readiness(self) -> float:
+        if self._next_check is None:
+            return self._interval
+        try:
+            delay = self._next_check()
+        except Exception:
+            logger.exception("Could not tell when %s may run", self._name)
+            return self._interval
+        # A delay of zero would poll without pause: readiness then waits on something else.
+        return self._interval if delay is None or delay <= 0 else min(self._interval, max(0.01, delay))

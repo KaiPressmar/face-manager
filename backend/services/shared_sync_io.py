@@ -43,12 +43,21 @@ def _worker_command(args: list[str], result_path: Path) -> tuple[list[str], dict
         }
     if _PROJECT_ROOT == _UBUNTU_APP_ROOT:
         return [
-            sys.executable, "-I", str(_PROJECT_ROOT / "launch.py"),
-            "--shared-sync-worker", *args, str(result_path),
+            sys.executable,
+            "-I",
+            str(_PROJECT_ROOT / "launch.py"),
+            "--shared-sync-worker",
+            *args,
+            str(result_path),
         ], {}
     return [
-        sys.executable, "-E", "-s", "-m", "backend.services.shared_sync_worker",
-        *args, str(result_path),
+        sys.executable,
+        "-E",
+        "-s",
+        "-m",
+        "backend.services.shared_sync_worker",
+        *args,
+        str(result_path),
     ], {"cwd": _PROJECT_ROOT}
 
 
@@ -87,8 +96,11 @@ class SharedSyncProcess:
                 command, options = _worker_command(args, result_path)
                 deadline = time.monotonic() + self._timeout_seconds
                 process = subprocess.Popen(
-                    command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL, close_fds=True,
+                    command,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    close_fds=True,
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                     **options,
                 )
@@ -197,7 +209,10 @@ class SharedSyncLane:
 
     def _start(self, payload, directory):
         request_path = directory / "request.json"
-        request_path.write_text(json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False), encoding="utf-8")
+        request_path.write_text(
+            json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False),
+            encoding="utf-8",
+        )
         self.process.start([str(request_path)])
         deadline = time.monotonic() + 11
         while time.monotonic() < deadline:

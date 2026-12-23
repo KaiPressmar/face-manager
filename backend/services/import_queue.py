@@ -18,6 +18,7 @@ from statistics import median
 from typing import Callable, ContextManager, Optional, Protocol
 
 from ..db.errors import sqlite_is_busy
+from ..db.migrations import create_pending_face_analysis_schema
 from ..db.schema import create_import_job_table, create_import_review_tables, get_conn, sqlite_busy_timeout
 from ..error_logging import configure_error_logging
 from ..models.face_model import get_compute_mode
@@ -25,6 +26,7 @@ from .pipeline import (
     IMPORT_ISSUE_MESSAGES,
     RECOGNIZED_PHOTO_SUFFIXES,
     ImportCancelled,
+    ImportFaceAnalysisPending,
     ImportHashingInterrupted,
     ImportProcessor,
     ImportSourceUnavailable,
@@ -37,9 +39,12 @@ from .task_control import ImportPaused, ImportTaskControl
 
 configure_error_logging()
 logger = logging.getLogger("face_manager.import_queue")
-_HASHING_INTERRUPTED_MESSAGE = "Die Fotovorbereitung wurde unterbrochen. Setze den Import fort, um die restlichen Bilder hinzuzufügen."
+_HASHING_INTERRUPTED_MESSAGE = (
+    "Die Fotovorbereitung wurde unterbrochen. Setze den Import fort, um die restlichen Bilder hinzuzufügen."
+)
 MAX_IMPORT_ISSUES = 40
 WAITING_FOR_SOURCE = "waiting_for_source"
+_FACE_ANALYSIS_PENDING = "face_analysis_pending"
 IMPORT_TERMINAL_STATUSES = {"completed", "failed", "cancelled"}
 _MIN_LIVE_TIMING_SAMPLES = 3
 _LIVE_TIMING_WINDOW = 25
@@ -106,11 +111,7 @@ def _duration_seconds(started_at: Optional[str], finished_at: Optional[str] = No
         return None
     try:
         start = datetime.fromisoformat(started_at)
-        end = (
-            datetime.fromisoformat(finished_at)
-            if finished_at
-            else datetime.now(timezone.utc)
-        )
+        end = datetime.fromisoformat(finished_at) if finished_at else datetime.now(timezone.utc)
     except ValueError:
         return None
     return max(0.0, (end - start).total_seconds())
@@ -168,17 +169,13 @@ class StageTimingStats:
             if self.avg_seconds_per_unit is None:
                 self.avg_seconds_per_unit = value
             else:
-                self.avg_seconds_per_unit = (
-                    self.avg_seconds_per_unit * (1 - alpha) + value * alpha
-                )
+                self.avg_seconds_per_unit = self.avg_seconds_per_unit * (1 - alpha) + value * alpha
             return
 
         if self.avg_seconds_fixed is None:
             self.avg_seconds_fixed = duration_seconds
         else:
-            self.avg_seconds_fixed = (
-                self.avg_seconds_fixed * (1 - alpha) + duration_seconds * alpha
-            )
+            self.avg_seconds_fixed = self.avg_seconds_fixed * (1 - alpha) + duration_seconds * alpha
 
 
 @dataclass
@@ -358,13 +355,11 @@ class ImportJob:
     has_earlier_run: bool = False
     earlier_runs_added_images: int = 0
     earlier_runs_processed_faces: int = 0
+    face_analysis_only: bool = False
+    pending_face_analysis: int = 0
 
     def can_retry_issues(self) -> bool:
-        return (
-            self.status == "completed"
-            and bool(self.issues)
-            and len(self.issues) == sum(self.issue_counts.values())
-        )
+        return self.status == "completed" and bool(self.issues) and len(self.issues) == sum(self.issue_counts.values())
 
     def reset_progress(self, *, preserve_issues: bool = False) -> None:
         # A restarted scan sees committed photos as already known. Keep the
@@ -411,9 +406,7 @@ class ImportJob:
         result["elapsed_seconds"] = (
             None if self.status == WAITING_FOR_SOURCE else _duration_seconds(self.started_at, self.finished_at)
         )
-        result["eta_seconds"] = (
-            max(0, round(eta_seconds)) if eta_seconds is not None else None
-        )
+        result["eta_seconds"] = max(0, round(eta_seconds)) if eta_seconds is not None else None
         return result
 
 
@@ -440,6 +433,8 @@ class ImportRunner(Protocol):
         folder_path: str,
         progress_callback: Callable[[dict], None],
         cancel_event: threading.Event,
+        *,
+        pending_analysis_only: bool = False,
     ) -> None:
         """Process one import job.
 
@@ -447,6 +442,7 @@ class ImportRunner(Protocol):
             folder_path: Folder selected by the queued request.
             progress_callback: Callback receiving job progress updates.
             cancel_event: Cooperative cancellation signal.
+            pending_analysis_only: Process only committed photos still awaiting faces.
         """
 
 
@@ -488,7 +484,8 @@ class ImportJobRepository:
                 import_inflight.recover_interrupted_analysis(connection)
             rows = connection.execute(
                 """
-                SELECT *
+                SELECT import_job.*, (SELECT COUNT(*) FROM pending_face_analysis pending
+                    WHERE pending.job_id = import_job.id) AS pending_face_analysis
                 FROM import_job
                 ORDER BY queue_order
                 """
@@ -525,9 +522,7 @@ class ImportJobRepository:
         """
         connection = self._connection_factory()
         try:
-            row = connection.execute(
-                "SELECT COALESCE(MAX(queue_order), 0) + 1 FROM import_job"
-            ).fetchone()
+            row = connection.execute("SELECT COALESCE(MAX(queue_order), 0) + 1 FROM import_job").fetchone()
             self._save(connection, job, int(row[0]))
             connection.commit()
         finally:
@@ -572,7 +567,8 @@ class ImportJobRepository:
                     stage_total = ?,
                     current_file = ?,
                     last_error = ?,
-                    issue_report = ?
+                    issue_report = ?,
+                    face_analysis_only = ?
                 WHERE id = ?
                 """,
                 (
@@ -593,6 +589,7 @@ class ImportJobRepository:
                     job.current_file,
                     job.last_error,
                     self._serialize_issues(job),
+                    job.face_analysis_only,
                     job.id,
                 ),
             )
@@ -619,16 +616,33 @@ class ImportJobRepository:
         finally:
             connection.close()
 
-    def delete(self, job_id: str) -> None:
-        """Delete a job permanently.
+    def pending_face_analysis_counts(self) -> dict[str, int]:
+        """Read committed pending-photo counts without waiting behind a writer."""
+        with sqlite_busy_timeout(100):
+            connection = self._connection_factory()
+        try:
+            return dict(connection.execute("SELECT job_id, COUNT(*) FROM pending_face_analysis GROUP BY job_id"))
+        finally:
+            connection.close()
+
+    def delete(self, job_id: str) -> bool:
+        """Delete a job permanently unless it still owns pending photos.
 
         Args:
             job_id: Job identifier to remove.
         """
         connection = self._connection_factory()
         try:
-            connection.execute("DELETE FROM import_job WHERE id = ?", (job_id,))
+            deleted = connection.execute(
+                """
+                DELETE FROM import_job WHERE id = ? AND NOT EXISTS (
+                    SELECT 1 FROM pending_face_analysis WHERE job_id = import_job.id
+                )
+                """,
+                (job_id,),
+            ).rowcount
             connection.commit()
+            return deleted > 0
         finally:
             connection.close()
 
@@ -639,9 +653,7 @@ class ImportJobRepository:
             with connection:
                 connection.execute("BEGIN IMMEDIATE")
                 for job in jobs:
-                    row = connection.execute(
-                        "SELECT queue_order FROM import_job WHERE id = ?", (job.id,)
-                    ).fetchone()
+                    row = connection.execute("SELECT queue_order FROM import_job WHERE id = ?", (job.id,)).fetchone()
                     if row is None:
                         raise RuntimeError("Eine Importaufgabe ist nicht mehr vorhanden.")
                     self._save(connection, job, row["queue_order"])
@@ -661,11 +673,13 @@ class ImportJobRepository:
         """
         connection = self._connection_factory()
         try:
+            connection.execute("BEGIN IMMEDIATE")
             rows = connection.execute(
                 """
                 SELECT id
                 FROM import_job
                 WHERE status IN ('completed', 'failed', 'cancelled')
+                AND NOT EXISTS (SELECT 1 FROM pending_face_analysis WHERE job_id = import_job.id)
                 ORDER BY queue_order DESC
                 LIMIT -1 OFFSET ?
                 """,
@@ -684,27 +698,8 @@ class ImportJobRepository:
             connection.close()
 
     def delete_terminal_history(self) -> set[str]:
-        """Delete every completed, failed, or cancelled job permanently."""
-        connection = self._connection_factory()
-        try:
-            rows = connection.execute(
-                """
-                SELECT id
-                FROM import_job
-                WHERE status IN ('completed', 'failed', 'cancelled')
-                """
-            ).fetchall()
-            deleted_ids = {row["id"] for row in rows}
-            if deleted_ids:
-                placeholders = ",".join("?" for _ in deleted_ids)
-                connection.execute(
-                    f"DELETE FROM import_job WHERE id IN ({placeholders})",
-                    tuple(deleted_ids),
-                )
-                connection.commit()
-            return deleted_ids
-        finally:
-            connection.close()
+        """Delete ended jobs that no longer own pending face analysis."""
+        return self.trim_terminal_history(0)
 
     def _ensure_schema(self) -> None:
         """Create the import job table for standalone queue construction."""
@@ -712,6 +707,7 @@ class ImportJobRepository:
         try:
             create_import_job_table(connection)
             create_import_review_tables(connection)
+            create_pending_face_analysis_schema(connection)
             connection.commit()
         finally:
             connection.close()
@@ -732,9 +728,9 @@ class ImportJobRepository:
                 total_images, processed_images, total_faces, processed_faces,
                 hashed_images, unavailable_images, unreadable_images,
                 stage, stage_started_at, stage_current, stage_total,
-                current_file, last_error, issue_report, retry_paths, queue_order
+                current_file, last_error, issue_report, retry_paths, queue_order, face_analysis_only
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 folder_path = excluded.folder_path,
                 status = excluded.status,
@@ -756,7 +752,8 @@ class ImportJobRepository:
                 last_error = excluded.last_error,
                 issue_report = excluded.issue_report,
                 retry_paths = excluded.retry_paths,
-                queue_order = excluded.queue_order
+                queue_order = excluded.queue_order,
+                face_analysis_only = excluded.face_analysis_only
             """,
             (
                 job.id,
@@ -781,6 +778,7 @@ class ImportJobRepository:
                 ImportJobRepository._serialize_issues(job),
                 json.dumps(job.retry_paths, ensure_ascii=True),
                 queue_order,
+                job.face_analysis_only,
             ),
         )
         ImportJobRepository._finish_review(connection, job)
@@ -794,16 +792,19 @@ class ImportJobRepository:
 
     @staticmethod
     def _serialize_issues(job: ImportJob) -> str:
-        return json.dumps({
-            "counts": job.issue_counts,
-            "entries": job.issues,
-            "unsupported_format_scan": job.unsupported_format_scan,
-            "added_images": job.added_images,
-            "known_images": job.known_images,
-            "has_earlier_run": job.has_earlier_run,
-            "earlier_runs_added_images": job.earlier_runs_added_images,
-            "earlier_runs_processed_faces": job.earlier_runs_processed_faces,
-        }, ensure_ascii=True)
+        return json.dumps(
+            {
+                "counts": job.issue_counts,
+                "entries": job.issues,
+                "unsupported_format_scan": job.unsupported_format_scan,
+                "added_images": job.added_images,
+                "known_images": job.known_images,
+                "has_earlier_run": job.has_earlier_run,
+                "earlier_runs_added_images": job.earlier_runs_added_images,
+                "earlier_runs_processed_faces": job.earlier_runs_processed_faces,
+            },
+            ensure_ascii=True,
+        )
 
     @staticmethod
     def _row_to_job(row) -> ImportJob:
@@ -848,13 +849,17 @@ class ImportJobRepository:
                 kind: value
                 for kind, value in counts.items()
                 if kind in IMPORT_ISSUE_MESSAGES and type(value) is int and value > 0
-            } if isinstance(counts, dict) else {},
+            }
+            if isinstance(counts, dict)
+            else {},
             issues=_issue_entries(report.get("entries")),
             unsupported_format_scan=_unsupported_format_scan(report.get("unsupported_format_scan")),
             retry_paths=_issue_entries(_load_json(row["retry_paths"], []), limit=None),
             has_earlier_run=report.get("has_earlier_run") is True,
             earlier_runs_added_images=count("earlier_runs_added_images") or 0,
             earlier_runs_processed_faces=count("earlier_runs_processed_faces") or 0,
+            face_analysis_only=bool(row["face_analysis_only"]),
+            pending_face_analysis=row["pending_face_analysis"],
         )
 
 
@@ -943,14 +948,10 @@ class ImportQueue:
         self._history_limit = history_limit
         compute_mode = get_compute_mode()
         default_job_concurrency = (
-            get_import_job_concurrency(compute_mode)
-            if isinstance(self._processor, ImportProcessor)
-            else 1
+            get_import_job_concurrency(compute_mode) if isinstance(self._processor, ImportProcessor) else 1
         )
         self._max_concurrent_jobs = max_concurrent_jobs or default_job_concurrency
-        self._processing_slots = processing_slots or get_processing_stage_concurrency(
-            compute_mode
-        )
+        self._processing_slots = processing_slots or get_processing_stage_concurrency(compute_mode)
         configure_processing_slots(self._processing_slots)
 
         self._jobs: OrderedDict[str, ImportJob] = OrderedDict()
@@ -964,9 +965,7 @@ class ImportQueue:
         self._worker: Optional[threading.Thread] = None
         self._executor: Optional[ThreadPoolExecutor] = None
         self._futures: dict[str, Future] = {}
-        self._stage_stats: dict[str, StageTimingStats] = {
-            stage: StageTimingStats() for stage in self.STAGE_ORDER
-        }
+        self._stage_stats: dict[str, StageTimingStats] = {stage: StageTimingStats() for stage in self.STAGE_ORDER}
         self._live_stage_timing: dict[str, LiveStageTiming] = {}
         self._stable_etas: dict[tuple[str, str], StableEta] = {}
         self._avg_images_per_completed_job: Optional[float] = None
@@ -1002,8 +1001,7 @@ class ImportQueue:
         }
         deadline = time.monotonic() + self.SOURCE_PROBE_INITIAL_DELAY
         self._source_retries = {
-            job.id: (deadline, self.SOURCE_PROBE_INITIAL_DELAY)
-            for job in jobs if job.status == WAITING_FOR_SOURCE
+            job.id: (deadline, self.SOURCE_PROBE_INITIAL_DELAY) for job in jobs if job.status == WAITING_FOR_SOURCE
         }
 
     def reload_from_library(self) -> None:
@@ -1119,14 +1117,21 @@ class ImportQueue:
         return self.enqueue(folder_path, retry_paths=retry_paths)
 
     def relocate_source(
-        self, old_path: str, new_path: str, *, persist: Callable[[Connection], None] | None = None,
+        self,
+        old_path: str,
+        new_path: str,
+        *,
+        persist: Callable[[Connection], None] | None = None,
     ) -> int:
         """Retarget dormant jobs, including caller updates in the same transaction."""
         old_root, new_root = Path(old_path), Path(new_path)
         with self._condition:
+            pending = self._repository.pending_face_analysis_counts()
             candidates = [
-                job for job in self._jobs.values()
-                if Path(job.folder_path) == old_root and job.status not in self.TERMINAL_STATUSES
+                job
+                for job in self._jobs.values()
+                if Path(job.folder_path) == old_root
+                and (job.status not in self.TERMINAL_STATUSES or pending.get(job.id, 0) > 0)
             ]
             if any(job.id in self._active_job_ids for job in candidates):
                 raise ValueError("Der Import für diesen Ordner muss erst beendet werden.")
@@ -1142,7 +1147,8 @@ class ImportQueue:
                         raise ValueError("Ein Wiederholungspfad liegt außerhalb des bisherigen Bilderordners.") from exc
                     retry_paths.append({**entry, "path": str(new_root / relative)})
                 relocated = replace(job, folder_path=new_path, retry_paths=retry_paths, issues=[], issue_counts={})
-                relocated.reset_progress()
+                if job.status not in self.TERMINAL_STATUSES:
+                    relocated.reset_progress()
                 if job.status == WAITING_FOR_SOURCE:
                     relocated.status = "queued"
                 moved.append(relocated)
@@ -1151,7 +1157,8 @@ class ImportQueue:
             for job in moved:
                 self._jobs[job.id] = job
                 self._source_retries.pop(job.id, None)
-                self._cancel_events[job.id] = ImportTaskControl(self._shutdown)
+                if job.status not in self.TERMINAL_STATUSES:
+                    self._cancel_events[job.id] = ImportTaskControl(self._shutdown)
                 if job.status == "queued" and job.id not in self._pending:
                     self._queue_dormant_job(job.id)
             self._condition.notify_all()
@@ -1165,8 +1172,31 @@ class ImportQueue:
             return bool(
                 self._active_job_ids
                 or self._pending
-                or (include_paused and any(job.status == "paused" for job in self._jobs.values()))
+                or (
+                    include_paused
+                    and any(job.status == "paused" and not job.face_analysis_only for job in self._jobs.values())
+                )
             )
+
+    def single_running_job_id(self) -> str | None:
+        """Identify a lone running import without delaying a status request."""
+        if not self._condition.acquire(False):
+            return None
+        try:
+            if self._pending or len(self._active_job_ids) != 1:
+                return None
+            job_id = next(iter(self._active_job_ids))
+            job = self._jobs.get(job_id)
+            if (
+                job is None
+                or job.status != "running"
+                or job.stage not in self.STAGE_LABELS
+                or job.stage == "finalizing"
+            ):
+                return None
+            return job_id
+        finally:
+            self._condition.release()
 
     def retry_waiting_sources(self, root: str | None = None) -> None:
         """Probe existing waiting jobs now. Leave paused jobs and new work alone."""
@@ -1175,8 +1205,7 @@ class ImportQueue:
             normalized = os.path.normcase(os.path.normpath(root)) if root is not None else None
             for job_id, (_, delay) in self._source_retries.items():
                 folder = os.path.normcase(os.path.normpath(self._jobs[job_id].folder_path))
-                if (normalized is None or folder == normalized
-                        or folder.startswith(normalized.rstrip(os.sep) + os.sep)):
+                if normalized is None or folder == normalized or folder.startswith(normalized.rstrip(os.sep) + os.sep):
                     self._source_retries[job_id] = (now, delay)
             self._condition.notify_all()
 
@@ -1187,9 +1216,8 @@ class ImportQueue:
             Queue summary suitable for the imports API.
         """
         with self._condition:
-            positions = {
-                job_id: index for index, job_id in enumerate(self._pending, start=1)
-            }
+            self._refresh_pending_face_analysis()
+            positions = {job_id: index for index, job_id in enumerate(self._pending, start=1)}
 
             active_ids = sorted(
                 self._active_job_ids,
@@ -1212,15 +1240,23 @@ class ImportQueue:
                 "active_job_ids": active_ids,
                 "running_count": len(active_ids),
                 "queued_count": len(self._pending),
-                "paused_count": sum(
-                    1 for job in self._jobs.values() if job.status == "paused"
-                ),
+                "paused_count": sum(1 for job in self._jobs.values() if job.status == "paused"),
                 "waiting_for_source_count": len(self._source_retries),
                 "max_concurrent_jobs": self._max_concurrent_jobs,
-                "overall_eta_seconds": (
-                    round(overall_eta) if overall_eta is not None else None
-                ),
+                "overall_eta_seconds": (round(overall_eta) if overall_eta is not None else None),
             }
+
+    def _refresh_pending_face_analysis(self) -> None:
+        if not self._jobs:
+            return
+        try:
+            counts = self._repository.pending_face_analysis_counts()
+        except OperationalError as error:
+            if not sqlite_is_busy(error):
+                raise
+            return  # Keep the last known counts while a database writer owns the lock.
+        for job in self._jobs.values():
+            job.pending_face_analysis = counts.get(job.id, 0)
 
     def _serialize_job(
         self,
@@ -1231,10 +1267,7 @@ class ImportQueue:
         """Serialize one job together with its station timeline."""
         payload = job.to_dict(queue_position, eta_seconds)
         station_etas = self._estimate_station_etas(job)
-        payload["stations"] = [
-            asdict(station)
-            for station in self._build_station_timeline(job, station_etas)
-        ]
+        payload["stations"] = [asdict(station) for station in self._build_station_timeline(job, station_etas)]
         return payload
 
     def _build_station_timeline(
@@ -1263,10 +1296,18 @@ class ImportQueue:
                 else (job.status if stage in {"hashing", "processing"} else "queued")
             )
             loading_model_state = (
-                job.status if stage == "loading_model" else "done" if stage in {"loading_index", "processing", "finalizing"} else "queued"
+                job.status
+                if stage == "loading_model"
+                else "done"
+                if stage in {"loading_index", "processing", "finalizing"}
+                else "queued"
             )
             loading_index_state = (
-                job.status if stage == "loading_index" else "done" if stage in {"processing", "finalizing"} else "queued"
+                job.status
+                if stage == "loading_index"
+                else "done"
+                if stage in {"processing", "finalizing"}
+                else "queued"
             )
             processing_state = (
                 job.status if stage == "processing" else "done" if processed_images >= total_images else "queued"
@@ -1286,23 +1327,17 @@ class ImportQueue:
                 loading_model_state = (
                     "active"
                     if job.stage == "loading_model"
-                    else (
-                        "done"
-                        if job.stage in {"loading_index", "processing", "finalizing"}
-                        else "queued"
-                    )
+                    else ("done" if job.stage in {"loading_index", "processing", "finalizing"} else "queued")
                 )
                 loading_index_state = (
                     "active"
                     if job.stage == "loading_index"
-                    else (
-                        "done"
-                        if job.stage in {"processing", "finalizing"}
-                        else "queued"
-                    )
+                    else ("done" if job.stage in {"processing", "finalizing"} else "queued")
                 )
-                processing_state = "active" if processed_images < total_images and job.stage in {"processing", "finalizing"} else (
-                    "done" if processed_images >= total_images else "queued"
+                processing_state = (
+                    "active"
+                    if processed_images < total_images and job.stage in {"processing", "finalizing"}
+                    else ("done" if processed_images >= total_images else "queued")
                 )
                 finalizing_state = "active" if job.stage == "finalizing" else "queued"
 
@@ -1312,17 +1347,11 @@ class ImportQueue:
                 key="scanning",
                 label=self.STAGE_LABELS["scanning"],
                 state=scanning_state,
-                progress_current=(
-                    job.stage_current if job.stage == "scanning" else int(job.total_images > 0)
-                ),
-                progress_total=(
-                    max(job.stage_total, 1) if job.stage == "scanning" else 1
-                ),
+                progress_current=(job.stage_current if job.stage == "scanning" else int(job.total_images > 0)),
+                progress_total=(max(job.stage_total, 1) if job.stage == "scanning" else 1),
                 eta_seconds=station_etas.get("scanning"),
                 current_file=job.current_file if job.stage == "scanning" else None,
-                detail=(
-                    f"{job.stage_current} gefunden" if job.stage == "scanning" else None
-                ),
+                detail=(f"{job.stage_current} gefunden" if job.stage == "scanning" else None),
             ),
             ImportStation(
                 job_id=job.id,
@@ -1333,18 +1362,14 @@ class ImportQueue:
                 progress_total=max(job.stage_total or job.total_images, 1),
                 eta_seconds=station_etas.get("hashing"),
                 current_file=job.current_file if hashing_state == "active" else None,
-                detail=(
-                    f"{hashed_images} / {total_images}"
-                ),
+                detail=(f"{hashed_images} / {total_images}"),
             ),
             ImportStation(
                 job_id=job.id,
                 key="loading_model",
                 label=self.STAGE_LABELS["loading_model"],
                 state=loading_model_state,
-                progress_current=(
-                    1 if loading_model_state == "done" else int(job.stage == "loading_model")
-                ),
+                progress_current=(1 if loading_model_state == "done" else int(job.stage == "loading_model")),
                 progress_total=1,
                 eta_seconds=station_etas.get("loading_model"),
                 detail="GPU/CPU model warmup",
@@ -1354,9 +1379,7 @@ class ImportQueue:
                 key="loading_index",
                 label=self.STAGE_LABELS["loading_index"],
                 state=loading_index_state,
-                progress_current=(
-                    1 if loading_index_state == "done" else int(job.stage == "loading_index")
-                ),
+                progress_current=(1 if loading_index_state == "done" else int(job.stage == "loading_index")),
                 progress_total=1,
                 eta_seconds=station_etas.get("loading_index"),
                 detail="Embedding index sync",
@@ -1370,18 +1393,14 @@ class ImportQueue:
                 progress_total=total_images,
                 eta_seconds=station_etas.get("processing"),
                 current_file=job.current_file if processing_state == "active" else None,
-                detail=(
-                    f"{processed_images} / {total_images}"
-                ),
+                detail=(f"{processed_images} / {total_images}"),
             ),
             ImportStation(
                 job_id=job.id,
                 key="finalizing",
                 label=self.STAGE_LABELS["finalizing"],
                 state=finalizing_state,
-                progress_current=(
-                    1 if finalizing_state == "done" else int(job.stage == "finalizing")
-                ),
+                progress_current=(1 if finalizing_state == "done" else int(job.stage == "finalizing")),
                 progress_total=1,
                 eta_seconds=station_etas.get("finalizing"),
                 detail="Persisting metadata",
@@ -1395,10 +1414,7 @@ class ImportQueue:
             observed_at = time.monotonic()
             for state in self._stable_etas.values():
                 state.rebase(observed_at)
-            return {
-                job_id: None
-                for job_id in [*active_ids, *self._pending]
-            }
+            return {job_id: None for job_id in [*active_ids, *self._pending]}
         avg_images = self._average_images_per_job()
         job_etas: dict[str, Optional[float]] = {}
 
@@ -1414,10 +1430,7 @@ class ImportQueue:
         if any(eta is None for eta in active_remaining.values()):
             # A queued completion time cannot be credible while the critical
             # path is still discovering its size or calibrating throughput.
-            return {
-                job_id: None
-                for job_id in [*active_ids, *self._pending]
-            }
+            return {job_id: None for job_id in [*active_ids, *self._pending]}
         for index, job_id in enumerate(active_ids):
             eta = active_remaining[job_id]
             job_etas[job_id] = eta
@@ -1431,18 +1444,13 @@ class ImportQueue:
             slot_times[slot_index] += duration
             job_etas[job_id] = slot_times[slot_index]
         observed_at = time.monotonic()
-        return {
-            job_id: self._stabilize_eta(job_id, "job", eta, observed_at)
-            for job_id, eta in job_etas.items()
-        }
+        return {job_id: self._stabilize_eta(job_id, "job", eta, observed_at) for job_id, eta in job_etas.items()}
 
     def _average_images_per_job(self) -> int:
         if self._avg_images_per_completed_job is not None:
             return max(1, round(self._avg_images_per_completed_job))
         completed_totals = [
-            job.total_images
-            for job in self._jobs.values()
-            if job.status == "completed" and job.total_images > 0
+            job.total_images for job in self._jobs.values() if job.status == "completed" and job.total_images > 0
         ]
         if not completed_totals:
             return 150
@@ -1496,10 +1504,7 @@ class ImportQueue:
 
         current_index = self.STAGE_ORDER.index(job.stage)
         if not self._has_reliable_live_eta(job):
-            return {
-                stage: 0.0 if index < current_index else None
-                for index, stage in enumerate(self.STAGE_ORDER)
-            }
+            return {stage: 0.0 if index < current_index else None for index, stage in enumerate(self.STAGE_ORDER)}
         result: dict[str, Optional[float]] = {}
         cumulative = self._estimate_stage_remaining_seconds(job, image_count)
         result[job.stage] = cumulative
@@ -1507,13 +1512,8 @@ class ImportQueue:
         for stage in self.STAGE_ORDER[current_index + 1 :]:
             trailing += self._estimate_stage_full_seconds(stage, image_count)
             result[stage] = trailing
-            future_range = self.STAGE_ORDER[
-                current_index + 1 : self.STAGE_ORDER.index(stage) + 1
-            ]
-            if any(
-                not self._can_forecast_stage(job, future_stage)
-                for future_stage in future_range
-            ):
+            future_range = self.STAGE_ORDER[current_index + 1 : self.STAGE_ORDER.index(stage) + 1]
+            if any(not self._can_forecast_stage(job, future_stage) for future_stage in future_range):
                 result[stage] = None
         for stage in self.STAGE_ORDER[:current_index]:
             result[stage] = 0.0
@@ -1577,10 +1577,7 @@ class ImportQueue:
             # model. Historical model rates cannot predict that decision or
             # the number of remaining paths that need inference.
             return False
-        return (
-            stage not in self.STAGE_DEFAULT_UNIT_SECONDS
-            or self._stage_stats[stage].avg_seconds_per_unit is not None
-        )
+        return stage not in self.STAGE_DEFAULT_UNIT_SECONDS or self._stage_stats[stage].avg_seconds_per_unit is not None
 
     def _has_reliable_job_eta(self, job: ImportJob) -> bool:
         """Require measured rates for every remaining variable-cost stage."""
@@ -1661,7 +1658,8 @@ class ImportQueue:
                 self._cancel_events[job_id].set()
                 status = "cancelling"
             else:
-                self._repository.delete(job_id)
+                if not self._repository.delete(job_id):
+                    return None
                 if job_id in self._pending:
                     self._pending.remove(job_id)
                 del self._jobs[job_id]
@@ -1694,17 +1692,38 @@ class ImportQueue:
         return {"id": job_id, "status": "paused"}
 
     def resume(self, job_id: str) -> Optional[dict]:
-        """Resume a paused import or immediately retry a parked source."""
+        """Resume an import, including deferred photos left by a failed or cancelled run."""
         with self._condition:
             job = self._jobs.get(job_id)
-            if job is None or job.status not in {"paused", WAITING_FOR_SOURCE}:
+            if job is None:
+                return None
+            face_analysis_only = job.face_analysis_only
+            if job.status in {"failed", "cancelled"}:
+                self._refresh_pending_face_analysis()
+                if not job.pending_face_analysis:
+                    return None
+                # Do not restart the abandoned directory scan: only finish the
+                # face analysis of photos this job had already committed.
+                face_analysis_only = True
+            elif job.status not in {"paused", WAITING_FOR_SOURCE}:
                 return None
             last_error = (
-                None if job.status == WAITING_FOR_SOURCE or job.last_error == _HASHING_INTERRUPTED_MESSAGE
+                None
+                if job.face_analysis_only
+                or job.status in {WAITING_FOR_SOURCE, "failed", "cancelled"}
+                or job.last_error == _HASHING_INTERRUPTED_MESSAGE
                 else job.last_error
             )
-            self._repository.update(replace(job, status="queued", last_error=last_error))
+            self._repository.update(
+                replace(
+                    job,
+                    status="queued",
+                    last_error=last_error,
+                    face_analysis_only=face_analysis_only,
+                )
+            )
             job.status, job.last_error = "queued", last_error
+            job.face_analysis_only = face_analysis_only
             self._source_retries.pop(job_id, None)
             # A worker may already be unwinding at its pause checkpoint.
             # Its completion callback queues the same job after releasing it.
@@ -1728,7 +1747,9 @@ class ImportQueue:
                 self._cancel_events[job_id].set()
                 result = {"id": job_id, "status": "cancelling"}
             else:
-                cancelled = replace(job, status="cancelled", finished_at=_utc_now(), current_file=None, last_error=last_error)
+                cancelled = replace(
+                    job, status="cancelled", finished_at=_utc_now(), current_file=None, last_error=last_error
+                )
                 self._repository.update(cancelled)
                 self._jobs[job_id] = cancelled
                 if job_id in self._pending:
@@ -1747,7 +1768,8 @@ class ImportQueue:
             job = self._jobs.get(job_id)
             if job is None or job.status not in self.TERMINAL_STATUSES:
                 return None
-            self._repository.delete(job_id)
+            if not self._repository.delete(job_id):
+                return None
             del self._jobs[job_id]
             self._drop_stable_etas(job_id)
         self._notify_change()
@@ -1783,10 +1805,13 @@ class ImportQueue:
                         self._condition.wait(0.25)
                         continue
                     probe_delay = self._launch_due_source_probes()
-                    if (self._pending and self._pending[0] not in self._futures
-                            and len(self._active_job_ids) < self._max_concurrent_jobs):
+                    if (
+                        self._pending
+                        and self._pending[0] not in self._futures
+                        and len(self._active_job_ids) < self._max_concurrent_jobs
+                    ):
                         break
-                    self._condition.wait(.25 if probe_delay is None else min(.25, probe_delay))
+                    self._condition.wait(0.25 if probe_delay is None else min(0.25, probe_delay))
                 if self._shutdown.is_set():
                     return
 
@@ -1874,7 +1899,10 @@ class ImportQueue:
             self._condition.notify_all()
             job = self._jobs.get(job_id)
             if (
-                self._shutdown.is_set() or not self._may_dispatch() or job is None or job.status != WAITING_FOR_SOURCE
+                self._shutdown.is_set()
+                or not self._may_dispatch()
+                or job is None
+                or job.status != WAITING_FOR_SOURCE
                 or self._cancel_events.get(job_id) is not control
             ):
                 return
@@ -1904,12 +1932,17 @@ class ImportQueue:
                 return "cancelled", None
             args = (job.folder_path, self._progress_callback(job_id), cancel_event)
             options = {}
-            if job.retry_paths:
+            if job.face_analysis_only:
+                options["pending_analysis_only"] = True
+            elif job.retry_paths:
                 options["retry_paths"] = job.retry_paths
             if isinstance(self._processor, ImportProcessor):
                 self._repository.begin_review(job_id)
                 options["import_job_id"] = job_id
             self._processor.process(*args, **options)
+        except ImportFaceAnalysisPending as error:
+            detail = str(error) if job.face_analysis_only and error.args and error.args[0] else None
+            return _FACE_ANALYSIS_PENDING, detail
         except ImportCancelled:
             return "cancelled", None
         except ImportPaused:
@@ -1920,7 +1953,11 @@ class ImportQueue:
             shutdown = self._shutdown.is_set()
             logger.warning(
                 "Hash executor interrupted import %s (status=%s, stage=%s, shutdown=%s): %s",
-                job_id, status, stage, shutdown, exc,
+                job_id,
+                status,
+                stage,
+                shutdown,
+                exc,
             )
             try:
                 if cancel_event.wait_if_paused():
@@ -1958,6 +1995,9 @@ class ImportQueue:
                 if job is None:
                     return
 
+                if final_status == _FACE_ANALYSIS_PENDING:
+                    job.face_analysis_only = True
+                    final_status = "paused"
                 if job.status == "cancelling":
                     final_status, error_message = "cancelled", None
                 elif final_status in {"paused", WAITING_FOR_SOURCE} and job.status in {"paused", "queued"}:
@@ -1980,9 +2020,7 @@ class ImportQueue:
                         if prior is None:
                             self._avg_images_per_completed_job = float(job.total_images)
                         else:
-                            self._avg_images_per_completed_job = (
-                                prior * 0.8 + job.total_images * 0.2
-                            )
+                            self._avg_images_per_completed_job = prior * 0.8 + job.total_images * 0.2
                 job.current_file = None
                 try:
                     self._repository.update(job)
@@ -2115,9 +2153,7 @@ class ImportQueue:
                 now = time.monotonic()
                 self._observe_live_stage_timing(job, now)
                 last_persisted = self._last_progress_persisted.get(job_id, 0.0)
-                import_finished = (
-                    job.total_images > 0 and job.processed_images >= job.total_images
-                )
+                import_finished = job.total_images > 0 and job.processed_images >= job.total_images
                 if import_finished or update_values.get("last_error") or now - last_persisted >= 0.5:
                     self._repository.update(job)
                     self._last_progress_persisted[job_id] = now

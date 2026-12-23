@@ -58,9 +58,15 @@ class AlbumPngExportTest(unittest.TestCase):
     def test_invalid_payloads_do_not_open_disk_picker(self):
         picker = Mock()
         exporter = album_export.AlbumPngExport(picker)
-        for data in ("@", encoded(b"not PNG"), encoded(png_page((40, 40))), encoded(png_page()[:50]),
-                     encoded(png_page((1200, 2401))), encoded(png_page((4200, 4200))),
-                     encoded(png_page((4801, 2500)))):
+        for data in (
+            "@",
+            encoded(b"not PNG"),
+            encoded(png_page((40, 40))),
+            encoded(png_page()[:50]),
+            encoded(png_page((1200, 2401))),
+            encoded(png_page((4200, 4200))),
+            encoded(png_page((4801, 2500))),
+        ):
             with self.subTest(data=data[:20]):
                 self.assertEqual(exporter.save_album_png("Album.png", data)["status"], "error")
         with patch.object(album_export, "_MAX_ENCODED_LENGTH", 8):
@@ -73,8 +79,9 @@ class AlbumPngExportTest(unittest.TestCase):
             destination = Path(folder) / "existing.png"
             destination.write_bytes(b"original")
             confirm = Mock(return_value=False)
-            self.assertEqual(album_export.AlbumPngExport(lambda _: None).save_album_png("Album.png", data),
-                             {"status": "cancelled"})
+            self.assertEqual(
+                album_export.AlbumPngExport(lambda _: None).save_album_png("Album.png", data), {"status": "cancelled"}
+            )
             exporter = album_export.AlbumPngExport(lambda _: str(destination), confirm)
             self.assertEqual(exporter.save_album_png("Album.png", data), {"status": "cancelled"})
             confirm.assert_called_once_with("existing.png")
@@ -85,8 +92,10 @@ class AlbumPngExportTest(unittest.TestCase):
             destination = Path(folder) / "existing.png"
             destination.write_bytes(b"original")
             exporter = album_export.AlbumPngExport(lambda _: str(destination), Mock(return_value=True))
-            with (patch.object(album_export.os, "replace", side_effect=OSError("read-only")),
-                  self.assertLogs(album_export.logger, "ERROR")):
+            with (
+                patch.object(album_export.os, "replace", side_effect=OSError("read-only")),
+                self.assertLogs(album_export.logger, "ERROR"),
+            ):
                 result = exporter.save_album_png("Album.png", encoded(png_page()))
             self.assertEqual(result["status"], "error")
             self.assertEqual(destination.read_bytes(), b"original")
@@ -144,5 +153,7 @@ class AlbumPngExportTest(unittest.TestCase):
             destination = Path(folder) / "Auswahl.png"
             destination.write_bytes(b"original")
             exporter = album_export.AlbumPngExport(lambda _: str(destination))
-            self.assertEqual(exporter.save_album_png(destination.name, encoded(png_page((1200, 1200))))["status"], "error")
+            self.assertEqual(
+                exporter.save_album_png(destination.name, encoded(png_page((1200, 1200))))["status"], "error"
+            )
             self.assertEqual(destination.read_bytes(), b"original")

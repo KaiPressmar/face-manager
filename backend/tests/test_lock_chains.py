@@ -18,13 +18,13 @@ from backend.api import library
 from backend.db import schema
 from backend.services import face_calibration as calibration
 from backend.services import person_face_scoring as scoring
-from backend.services import person_suggestions
+from backend.services import library_epoch, person_suggestions, storage
 from backend.services.assignment_review_metadata import set_trusted_person
 from backend.services.autocluster_queue import AutoClusterQueue
 from backend.services.cache import app_cache
 from backend.services.idle_recluster import IdleReclusterScheduler
 
-_epoch_lock = person_suggestions._person_suggestion_epoch_lock
+_epoch_lock = library_epoch._epoch_lock
 
 
 @contextmanager
@@ -92,17 +92,21 @@ class InteractiveRequestLockTest(LibraryTestCase):
             patcher = patch.object(app, name)
             patcher.start()
             self.addCleanup(patcher.stop)
-        history = patch.object(app.shared_library_preview, "local_face_history_allowed",
-                               return_value=nullcontext(True))
+        history = patch.object(app.shared_library_preview, "local_face_history_allowed", return_value=nullcontext(True))
         history.start()
         self.addCleanup(history.stop)
         self.sql("INSERT INTO person(id, name) VALUES (1, 'Andrea')")
         self.sql("INSERT INTO cluster(id, label, person_id) VALUES (1, 'Andrea', 1)")
         for face_id in (1, 2):
-            self.sql("INSERT INTO image(id, path, directory, filename) VALUES (?, ?, '', ?)",
-                     (face_id, f"{face_id}.jpg", f"{face_id}.jpg"))
-            self.sql("INSERT INTO face(id, image_id, cluster_id, bbox_x, bbox_y, bbox_w, bbox_h)"
-                     " VALUES (?, ?, 1, 10, 10, 80, 80)", (face_id, face_id))
+            self.sql(
+                "INSERT INTO image(id, path, directory, filename) VALUES (?, ?, '', ?)",
+                (face_id, f"{face_id}.jpg", f"{face_id}.jpg"),
+            )
+            self.sql(
+                "INSERT INTO face(id, image_id, cluster_id, bbox_x, bbox_y, bbox_w, bbox_h)"
+                " VALUES (?, ?, 1, 10, 10, 80, 80)",
+                (face_id, face_id),
+            )
         self.client = TestClient(app.app)
         self.addCleanup(self.client.close)
 
@@ -113,8 +117,11 @@ class InteractiveRequestLockTest(LibraryTestCase):
 
     def move_body(self):
         return {
-            "action": "move_to_unnamed", "review_source_person_id": 1, "face_ids": [2],
-            "expected_library_id": app.get_person_suggestion_epoch(), "expected_faces": [self.reviewed_face(2)],
+            "action": "move_to_unnamed",
+            "review_source_person_id": 1,
+            "face_ids": [2],
+            "expected_library_id": app.get_library_epoch(),
+            "expected_faces": [self.reviewed_face(2)],
         }
 
     def assigned_people(self):
@@ -137,13 +144,15 @@ class InteractiveRequestLockTest(LibraryTestCase):
         moved = self.client.post("/api/faces/batch", json=self.move_body())
         self.assertEqual(moved.status_code, 200, moved.text)
         history = self.client.get("/api/faces/action-history").json()
-        replay = {"library_id": history["library_id"], "revision": history["revision"],
-                  "action_id": history["undo"]["id"]}
+        replay = {
+            "library_id": history["library_id"],
+            "revision": history["revision"],
+            "action_id": history["undo"]["id"],
+        }
         for lock in (library.write_lock, _epoch_lock):
             with self.subTest(lock=lock), held_in_thread(lock):
                 started = monotonic()
-                thread, result = run_in_thread(
-                    lambda: self.client.post("/api/faces/action-history/undo", json=replay))
+                thread, result = run_in_thread(lambda: self.client.post("/api/faces/action-history/undo", json=replay))
                 thread.join(0.5)
                 self.assertFalse(thread.is_alive(), "undo waited for a held library lock")
                 self.assertLess(monotonic() - started, 0.5)
@@ -157,7 +166,10 @@ class InteractiveRequestLockTest(LibraryTestCase):
         self.assertEqual(self.assigned_people(), [(1, 1), (2, 1)])
 
     def test_face_image_does_not_wait_for_the_library_writer(self):
-        with patch.object(app, "api_image_detail", return_value={"faces": [{"id": 2}]}), held_in_thread(library.write_lock):
+        with (
+            patch.object(app, "api_image_detail", return_value={"faces": [{"id": 2}]}),
+            held_in_thread(library.write_lock),
+        ):
             thread, result = run_in_thread(lambda: self.client.get("/api/faces/2/image"))
             thread.join(0.5)
             self.assertFalse(thread.is_alive(), "face image waited for the library writer")
@@ -181,11 +193,60 @@ class ClusterEventLockTest(LibraryTestCase):
             reader.join(10)
 
 
+class PersonSuggestionReadLockTest(LibraryTestCase):
+    def test_person_suggestions_do_not_wait_for_the_library_writer(self):
+        embedding = np.zeros(512, dtype=np.float32)
+        embedding[0] = 1
+        self.sql("INSERT INTO person(id, name) VALUES (1, 'Anna')")
+        self.sql("INSERT INTO cluster(id, person_id) VALUES (1, 1), (2, NULL)")
+        for face_id, cluster_id in enumerate((1, 1, 2, 2, 2), start=1):
+            self.sql(
+                "INSERT INTO image(id, path, directory, filename) VALUES (?, ?, '/p', ?)",
+                (face_id, f"/p/{face_id}.jpg", f"{face_id}.jpg"),
+            )
+            self.sql(
+                "INSERT INTO face(id, image_id, cluster_id, embedding) VALUES (?, ?, ?, ?)",
+                (face_id, face_id, cluster_id, embedding.tobytes()),
+            )
+        storage.set_trusted_assignment_examples([2], 1, record_history=False)
+        self.assertTrue(person_suggestions.refresh_pending_person_suggestions())
+        headers = (
+            "X-Person-Suggestions-Pending",
+            "X-Person-Suggestions-Reviewable",
+            "X-Assignment-Library-Id",
+            "Cache-Control",
+        )
+        with closing(TestClient(app.app)) as client:
+            unlocked = client.get("/api/person-suggestions")
+            self.assertEqual(unlocked.status_code, 200, unlocked.text)
+            self.assertEqual(len(unlocked.json()), 1)
+            with held_in_thread(library.write_lock):
+                started = monotonic()
+                reader, result = run_in_thread(lambda: client.get("/api/person-suggestions"))
+                reader.join(1.0)
+                self.assertFalse(reader.is_alive(), "person suggestions waited for the library writer")
+                self.assertLess(monotonic() - started, 1.0)
+            reader.join(10)
+        response = result["value"]
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), unlocked.json())
+        self.assertEqual(
+            {name: response.headers[name] for name in headers},
+            {
+                "X-Person-Suggestions-Pending": "0",
+                "X-Person-Suggestions-Reviewable": "1",
+                "X-Assignment-Library-Id": app.get_library_epoch(),
+                "Cache-Control": "no-store",
+            },
+        )
+
+
 class BackgroundReadinessOutsideLocksTest(LibraryTestCase):
     def ready(self, calls):
         def can_publish():
             calls.append(_epoch_lock.locked())
             return True
+
         return can_publish
 
     def test_suggestion_publisher_checks_readiness_before_the_epoch_lock(self):
@@ -193,10 +254,14 @@ class BackgroundReadinessOutsideLocksTest(LibraryTestCase):
         self.sql("INSERT INTO person(id, name) VALUES (1, 'Anna')")
         self.sql("INSERT INTO cluster(id, person_id) VALUES (1, 1), (2, NULL)")
         for number in range(5):
-            self.sql("INSERT INTO image(id, path, directory, filename) VALUES (?, ?, '/p', ?)",
-                     (number + 1, f"/p/{number}.jpg", f"{number}.jpg"))
-            self.sql("INSERT INTO face(image_id, cluster_id, embedding) VALUES (?, ?, ?)",
-                     (number + 1, 1 if number < 2 else 2, _vector(0, rng, 0.001).tobytes()))
+            self.sql(
+                "INSERT INTO image(id, path, directory, filename) VALUES (?, ?, '/p', ?)",
+                (number + 1, f"/p/{number}.jpg", f"{number}.jpg"),
+            )
+            self.sql(
+                "INSERT INTO face(image_id, cluster_id, embedding) VALUES (?, ?, ?)",
+                (number + 1, 1 if number < 2 else 2, _vector(0, rng, 0.001).tobytes()),
+            )
         calls = []
         self.assertTrue(person_suggestions.refresh_pending_person_suggestions(self.ready(calls)))
         self.assertTrue(calls)
@@ -209,10 +274,15 @@ class BackgroundReadinessOutsideLocksTest(LibraryTestCase):
         self.sql("INSERT INTO person(id, name) VALUES (1, 'Anna'), (2, 'Ben')")
         self.sql("INSERT INTO cluster(id, person_id) VALUES (1, 1), (2, 2), (3, NULL)")
         for number, (cluster, axis) in enumerate([(1, 0)] * 12 + [(2, 1)] * 12 + [(3, 0)] * 2, start=1):
-            self.sql("INSERT INTO image(id, path, directory, filename) VALUES (?, ?, '/p', ?)",
-                     (number, f"/p/{number}.jpg", f"{number}.jpg"))
-            self.sql("INSERT INTO face(image_id, cluster_id, embedding, bbox_x, bbox_y, bbox_w, bbox_h)"
-                     " VALUES (?, ?, ?, 10, 10, 50, 50)", (number, cluster, _vector(axis, rng).tobytes()))
+            self.sql(
+                "INSERT INTO image(id, path, directory, filename) VALUES (?, ?, '/p', ?)",
+                (number, f"/p/{number}.jpg", f"{number}.jpg"),
+            )
+            self.sql(
+                "INSERT INTO face(image_id, cluster_id, embedding, bbox_x, bbox_y, bbox_w, bbox_h)"
+                " VALUES (?, ?, ?, 10, 10, 50, 50)",
+                (number, cluster, _vector(axis, rng).tobytes()),
+            )
         calls = []
         self.assertTrue(scoring.refresh_person_face_scores(self.ready(calls)))
         self.assertTrue(calls)
@@ -223,15 +293,22 @@ class BackgroundReadinessOutsideLocksTest(LibraryTestCase):
         with closing(schema.get_conn()) as conn, conn:
             person = conn.execute("INSERT INTO person(name) VALUES ('Person 1')").lastrowid
             cluster = conn.execute("INSERT INTO cluster(person_id) VALUES (?)", (person,)).lastrowid
-            image = conn.execute("INSERT INTO image(path, directory, filename) VALUES ('/e/a.jpg', '/e', 'a.jpg')").lastrowid
+            image = conn.execute(
+                "INSERT INTO image(path, directory, filename) VALUES ('/e/a.jpg', '/e', 'a.jpg')"
+            ).lastrowid
             embedding = np.zeros(512, dtype=np.float32)
             embedding[0] = 1.0
-            face = conn.execute("INSERT INTO face(image_id, cluster_id, embedding, bbox_x, bbox_y, bbox_w, bbox_h)"
-                                " VALUES (?, ?, ?, 0, 0, 40, 40)", (image, cluster, embedding.tobytes())).lastrowid
+            face = conn.execute(
+                "INSERT INTO face(image_id, cluster_id, embedding, bbox_x, bbox_y, bbox_w, bbox_h)"
+                " VALUES (?, ?, ?, 0, 0, 40, 40)",
+                (image, cluster, embedding.tobytes()),
+            ).lastrowid
             set_trusted_person(conn, [face], person, True)
         calls = []
         with patch.object(calibration, "_MIN_CHANGED_CAPTURES", 1):
-            self.assertTrue(calibration.refresh_face_calibration(self.ready(calls), now=calibration._INTERVAL_SECONDS + 1))
+            self.assertTrue(
+                calibration.refresh_face_calibration(self.ready(calls), now=calibration._INTERVAL_SECONDS + 1)
+            )
         self.assertTrue(calls)
         self.assertNotIn(True, calls, "can_continue ran while the suggestion epoch lock was held")
 
@@ -239,8 +316,11 @@ class BackgroundReadinessOutsideLocksTest(LibraryTestCase):
 class SchedulerLockTest(unittest.TestCase):
     def test_idle_check_runs_outside_the_scheduler_lock(self):
         observed = []
-        scheduler = IdleReclusterScheduler(lambda: observed.append(scheduler._lock.locked()) or True,
-                                           lambda reason: {"reason": reason}, debounce_seconds=60)
+        scheduler = IdleReclusterScheduler(
+            lambda: observed.append(scheduler._lock.locked()) or True,
+            lambda reason: {"reason": reason},
+            debounce_seconds=60,
+        )
         self.addCleanup(scheduler.stop)
         scheduler.mark_dirty("test")
         self.assertTrue(scheduler.check_now())
@@ -248,8 +328,11 @@ class SchedulerLockTest(unittest.TestCase):
 
     def test_face_count_runs_outside_the_clustering_queue_lock(self):
         observed = []
-        queue = AutoClusterQueue(count_callable=lambda: observed.append(queue._lock.locked()) or 3,
-                                 repair_callable=lambda **_: 0, ready_gate=lambda: False)
+        queue = AutoClusterQueue(
+            count_callable=lambda: observed.append(queue._lock.locked()) or 3,
+            repair_callable=lambda **_: 0,
+            ready_gate=lambda: False,
+        )
         self.assertEqual(queue.start("test")["status"], "queued")
         self.assertEqual(queue.start("again")["status"], "queued")
         self.assertEqual(observed, [False, False])

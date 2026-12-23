@@ -17,8 +17,6 @@
         "${workspaceFolder}/backend/.venv",
         "--reload-exclude",
         "${workspaceFolder}/backend/tests",
-        "--reload-exclude",
-        "${workspaceFolder}/backend/.pytest_cache",
         "--host",
         "127.0.0.1",
         "--port",
@@ -28,7 +26,6 @@
       "console": "integratedTerminal",
       "justMyCode": true,
       "subProcess": true,
-      "python": "${workspaceFolder}/backend/.venv/bin/python",
       "env": {
         "PYTHONPATH": "${workspaceFolder}"
       },
@@ -39,17 +36,15 @@
       "type": "chrome",
       "request": "launch",
       "url": "http://127.0.0.1:5173",
-      "webRoot": "${workspaceFolder}/frontend/src",
+      "webRoot": "${workspaceFolder}/frontend",
       "preLaunchTask": "Frontend: Dev server"
     }
   ],
   "compounds": [
     {
       "name": "Full Stack: Debug",
-      "configurations": [
-        "Backend: FastAPI",
-        "Frontend: Chrome"
-      ],
+      "preLaunchTask": "Full Stack: Stop dev servers",
+      "configurations": ["Backend: FastAPI", "Frontend: Chrome"],
       "stopAll": true
     }
   ]

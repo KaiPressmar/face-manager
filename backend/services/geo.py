@@ -20,6 +20,7 @@ from ..db.schema import HASH_CHUNK_SIZE, get_conn
 from .background_activities import ActivityStatus, BackgroundActivities, BackgroundActivity, background_activities
 from .filesystem_paths import filesystem_path
 from .geo_query import GeoBounds, GeoPhotoSelection, photo_selection_sql
+from .thumbnail_cache_headers import photo_thumbnail_version
 
 logger = logging.getLogger("face_manager.geo")
 _GPS_TAG = 34853
@@ -46,8 +47,12 @@ class CaptureMetadata(NamedTuple):
 def _degrees(value):
     try:
         parts = [float(part) for part in value]
-        if (len(parts) != 3 or not all(math.isfinite(part) and part >= 0 for part in parts)
-                or parts[1] >= 60 or parts[2] >= 60):
+        if (
+            len(parts) != 3
+            or not all(math.isfinite(part) and part >= 0 for part in parts)
+            or parts[1] >= 60
+            or parts[2] >= 60
+        ):
             return None
         return parts[0] + parts[1] / 60 + parts[2] / 3600
     except (TypeError, ValueError, ZeroDivisionError, OverflowError):
@@ -97,8 +102,9 @@ def _gps_utc_time(gps):
     try:
         day = datetime.strptime(_exif_text(gps.get(29)), "%Y:%m:%d")
         hours, minutes, seconds = (float(value) for value in gps[7])
-        if not (0 <= hours < 24 and hours.is_integer() and 0 <= minutes < 60 and
-                minutes.is_integer() and 0 <= seconds < 60):
+        if not (
+            0 <= hours < 24 and hours.is_integer() and 0 <= minutes < 60 and minutes.is_integer() and 0 <= seconds < 60
+        ):
             return None
         return (day + timedelta(hours=hours, minutes=minutes, seconds=seconds)).replace(tzinfo=timezone.utc)
     except (KeyError, TypeError, ValueError, ZeroDivisionError, OverflowError):
@@ -171,8 +177,9 @@ def record_image_metadata(cursor, image_id, path, *, metadata=None):
     row = cursor.execute(
         "SELECT metadata_scanned_at, capture_time_source FROM image WHERE id = ?", (image_id,)
     ).fetchone()
-    if row is None or (row["metadata_scanned_at"] not in (None, "missing") and
-                       row["capture_time_source"] not in (None, "unavailable")):
+    if row is None or (
+        row["metadata_scanned_at"] not in (None, "missing") and row["capture_time_source"] not in (None, "unavailable")
+    ):
         return
     capture = _with_timing(metadata if metadata is not None else extract_image_metadata(path, include_timing=True))
     _save_capture_metadata(cursor, image_id, capture)
@@ -193,10 +200,21 @@ def _save_capture_metadata(connection, image_id, metadata: CaptureMetadata, *, e
                                              THEN ? ELSE metadata_scanned_at END
            WHERE id = ?
              AND (metadata_scanned_at IS NULL OR metadata_scanned_at = 'missing'
-                  OR capture_time_source IS NULL OR capture_time_source = 'unavailable')""" + guard,
-        (metadata.latitude, metadata.longitude, metadata.captured_at, metadata.captured_at,
-         metadata.captured_at_utc, metadata.captured_at, metadata.capture_time_source,
-         metadata.capture_time_source, scanned_at, image_id, *(expected or ())),
+                  OR capture_time_source IS NULL OR capture_time_source = 'unavailable')"""
+        + guard,
+        (
+            metadata.latitude,
+            metadata.longitude,
+            metadata.captured_at,
+            metadata.captured_at,
+            metadata.captured_at_utc,
+            metadata.captured_at,
+            metadata.capture_time_source,
+            metadata.capture_time_source,
+            scanned_at,
+            image_id,
+            *(expected or ()),
+        ),
     ).rowcount
 
 
@@ -204,7 +222,9 @@ def _source_identity(stat):
     return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
 
-def _legacy_capture(row, candidates, stop_event: threading.Event, on_unavailable=lambda _path, **_options: None) -> CaptureMetadata:
+def _legacy_capture(
+    row, candidates, stop_event: threading.Event, on_unavailable=lambda _path, **_options: None
+) -> CaptureMetadata:
     """Read a new clock only from verified bytes or a registered file identity."""
     unavailable = False
     for path, recorded_identity, source_hash in candidates:
@@ -248,7 +268,9 @@ class GeoBackfill:
     """Low priority, resumable scan of legacy images in small transactions."""
 
     def __init__(
-        self, activities: BackgroundActivities | None = None, *,
+        self,
+        activities: BackgroundActivities | None = None,
+        *,
         work_slot: Callable[[], AbstractContextManager[bool]] = lambda: nullcontext(True),
     ):
         self.work_slot = work_slot
@@ -285,7 +307,10 @@ class GeoBackfill:
         self._restart_on_exit = False
         self._stop.clear()
         self._thread = threading.Thread(
-            target=self._run_worker, args=(retry_all,), name="geo-backfill", daemon=True,
+            target=self._run_worker,
+            args=(retry_all,),
+            name="geo-backfill",
+            daemon=True,
         )
         self._thread.start()
 
@@ -318,13 +343,19 @@ class GeoBackfill:
         for root in roots or ():
             prefix = root.rstrip(os.sep) + os.sep
             end = prefix[:-1] + chr(ord(os.sep) + 1)
-            scopes.append((
-                " AND id IN (SELECT image_id FROM image_location WHERE path >= ? AND path < ?)",
-                (prefix, end),
-            ))
+            scopes.append(
+                (
+                    " AND id IN (SELECT image_id FROM image_location WHERE path >= ? AND path < ?)",
+                    (prefix, end),
+                )
+            )
         for scope, args in scopes:
-            conn.execute("UPDATE image SET metadata_scanned_at = NULL WHERE metadata_scanned_at = 'missing'" + scope, args)
-            conn.execute("UPDATE image SET capture_time_source = NULL WHERE capture_time_source = 'unavailable'" + scope, args)
+            conn.execute(
+                "UPDATE image SET metadata_scanned_at = NULL WHERE metadata_scanned_at = 'missing'" + scope, args
+            )
+            conn.execute(
+                "UPDATE image SET capture_time_source = NULL WHERE capture_time_source = 'unavailable'" + scope, args
+            )
         conn.commit()
 
     def _run(self, *, retry_all: bool = True):
@@ -337,11 +368,17 @@ class GeoBackfill:
 
         def publish(activity_status: ActivityStatus, finished_at: str | None = None) -> None:
             if self._activities is not None and activity_id is not None:
-                self._activities.update(BackgroundActivity(
-                    activity_id, PHOTO_METADATA_ACTIVITY, activity_status, processed,
-                    processed if activity_status == "completed" else max(total, processed),
-                    unavailable, finished_at,
-                ))
+                self._activities.update(
+                    BackgroundActivity(
+                        activity_id,
+                        PHOTO_METADATA_ACTIVITY,
+                        activity_status,
+                        processed,
+                        processed if activity_status == "completed" else max(total, processed),
+                        unavailable,
+                        finished_at,
+                    )
+                )
 
         def committed(file_unavailable: bool) -> None:
             nonlocal activity_id, processed, unavailable
@@ -365,7 +402,9 @@ class GeoBackfill:
                                 self._reset_unavailable(conn, None if retry_all else retry_roots)
                                 retry_missing = False
                             if not counted_pending:
-                                total = conn.execute(f"SELECT COUNT(*) FROM image WHERE {_PENDING_METADATA}").fetchone()[0]
+                                total = conn.execute(
+                                    f"SELECT COUNT(*) FROM image WHERE {_PENDING_METADATA}"
+                                ).fetchone()[0]
                                 counted_pending = True
                                 if total:
                                     activity_id = uuid4().hex
@@ -378,7 +417,7 @@ class GeoBackfill:
                     if code is None:  # Python 3.10 does not expose SQLite result codes.
                         locked = "is locked" in str(exc) or str(exc) == "database is busy"
                     else:
-                        locked = (code & 0xff) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+                        locked = (code & 0xFF) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
                     if not locked:
                         raise
                 self._stop.wait(0.1)
@@ -412,14 +451,20 @@ class GeoBackfill:
                 (row["id"],),
             ).fetchall()
             candidates = [
-                (location["path"], tuple(location[column] for column in _LOCATION_IDENTITY_COLUMNS),
-                 location["content_hash"])
+                (
+                    location["path"],
+                    tuple(location[column] for column in _LOCATION_IDENTITY_COLUMNS),
+                    location["content_hash"],
+                )
                 for location in locations
             ]
             if all(path != row["path"] for path, _, _ in candidates):
                 candidates.append((row["path"], None, None))
-            if (row["content_hash"] or row["metadata_scanned_at"] is not None
-                    or (row["latitude"] is not None and row["longitude"] is not None)):
+            if (
+                row["content_hash"]
+                or row["metadata_scanned_at"] is not None
+                or (row["latitude"] is not None and row["longitude"] is not None)
+            ):
                 metadata = _legacy_capture(row, candidates, self._stop, self.on_unavailable)
             else:
                 available = None
@@ -430,21 +475,31 @@ class GeoBackfill:
                     self.on_unavailable(path)
                 metadata = (
                     _with_timing(extract_image_metadata(available, include_timing=True))
-                    if available else CaptureMetadata(None, None, None, None, "unavailable")
+                    if available
+                    else CaptureMetadata(None, None, None, None, "unavailable")
                 )
                 if available and metadata.capture_time_source == "unavailable":
                     self.on_unavailable(available, retry_on_reachable=True)
-            if (row["latitude"] is not None and row["longitude"] is not None and
-                    metadata.latitude is not None and metadata.longitude is not None and
-                    (abs(row["latitude"] - metadata.latitude) > 0.000001 or
-                     abs(row["longitude"] - metadata.longitude) > 0.000001)):
+            if (
+                row["latitude"] is not None
+                and row["longitude"] is not None
+                and metadata.latitude is not None
+                and metadata.longitude is not None
+                and (
+                    abs(row["latitude"] - metadata.latitude) > 0.000001
+                    or abs(row["longitude"] - metadata.longitude) > 0.000001
+                )
+            ):
                 # A legacy file at the same path may have been replaced. Do
                 # not attach its clock to the older photo's known location.
                 metadata = CaptureMetadata(None, None, row["captured_at"], None, "conflict")
             if self._stop.is_set():
                 break
             changed_rows = _save_capture_metadata(
-                conn, row["id"], metadata, expected=(row["path"], row["content_hash"]),
+                conn,
+                row["id"],
+                metadata,
+                expected=(row["path"], row["content_hash"]),
             )
             conn.commit()
             if changed_rows:
@@ -456,9 +511,15 @@ geo_backfill = GeoBackfill(background_activities)
 
 
 def _filter_sql(west, east, south, north, from_date, to_date, album_id=None, favorites_only=False):
-    return photo_selection_sql(GeoPhotoSelection(
-        GeoBounds(west, east, south, north), from_date, to_date, album_id=album_id, favorites_only=favorites_only,
-    ))
+    return photo_selection_sql(
+        GeoPhotoSelection(
+            GeoBounds(west, east, south, north),
+            from_date,
+            to_date,
+            album_id=album_id,
+            favorites_only=favorites_only,
+        )
+    )
 
 
 def _status(conn, album_id=None, favorites_only=False):
@@ -476,7 +537,8 @@ def _status(conn, album_id=None, favorites_only=False):
 def list_map_years(album_id=None, *, favorites_only=False):
     """Return capture years with geotagged photos, independent of the viewport."""
     where, params = photo_selection_sql(
-        GeoPhotoSelection(album_id=album_id, favorites_only=favorites_only), require_coordinates=True,
+        GeoPhotoSelection(album_id=album_id, favorites_only=favorites_only),
+        require_coordinates=True,
     )
     conn = get_conn()
     try:
@@ -492,8 +554,18 @@ def list_map_years(album_id=None, *, favorites_only=False):
 
 
 def list_map_points(
-    west, east, south, north, from_date=None, to_date=None, zoom=2,
-    grid_columns=MAP_GRID_SIZE, grid_rows=MAP_GRID_SIZE, *, album_id=None, favorites_only=False,
+    west,
+    east,
+    south,
+    north,
+    from_date=None,
+    to_date=None,
+    zoom=2,
+    grid_columns=MAP_GRID_SIZE,
+    grid_rows=MAP_GRID_SIZE,
+    *,
+    album_id=None,
+    favorites_only=False,
     selection: GeoPhotoSelection | None = None,
 ):
     """Aggregate a viewport into cells indexed from its southwest corner."""
@@ -529,40 +601,81 @@ def list_map_points(
                        MIN(i.latitude) AS south, MAX(i.latitude) AS north
                 FROM image i WHERE {where} GROUP BY x, y ORDER BY y, x""",
             (
-                grid_columns - 1, west, west, west, cell_lon,
-                grid_rows - 1, south, cell_lat, west, west, west, *params,
+                grid_columns - 1,
+                west,
+                west,
+                west,
+                cell_lon,
+                grid_rows - 1,
+                south,
+                cell_lat,
+                west,
+                west,
+                west,
+                *params,
             ),
         ).fetchall()
         points = []
         for row in rows:
             longitude = row["longitude"]
-            points.append(dict(
-                x=row["x"], y=row["y"],
-                latitude=row["latitude"],
-                longitude=longitude - 360 if longitude > 180 else longitude,
-                count=row["count"],
-                west=row["west"], east=row["east"],
-                south=row["south"], north=row["north"],
-            ))
+            points.append(
+                dict(
+                    x=row["x"],
+                    y=row["y"],
+                    latitude=row["latitude"],
+                    longitude=longitude - 360 if longitude > 180 else longitude,
+                    count=row["count"],
+                    west=row["west"],
+                    east=row["east"],
+                    south=row["south"],
+                    north=row["north"],
+                )
+            )
         return dict(
-            points=points, total=sum(point["count"] for point in points),
-            grid_columns=grid_columns, grid_rows=grid_rows, **_status(conn, album_id, favorites_only),
+            points=points,
+            total=sum(point["count"] for point in points),
+            grid_columns=grid_columns,
+            grid_rows=grid_rows,
+            **_status(conn, album_id, favorites_only),
         )
     finally:
         conn.close()
 
 
 def list_map_images(
-    west, east, south, north, from_date=None, to_date=None, limit=40, offset=0,
-    before_id=None, before_captured_at=None, *, album_id=None, favorites_only=False,
+    west,
+    east,
+    south,
+    north,
+    from_date=None,
+    to_date=None,
+    limit=40,
+    offset=0,
+    before_id=None,
+    before_captured_at=None,
+    *,
+    album_id=None,
+    favorites_only=False,
 ):
     """Return canonical geotagged images and a cursor for the next page."""
     return list_selected_map_images(
         GeoPhotoSelection(
-            GeoBounds(west, east, south, north), from_date, to_date, album_id=album_id, favorites_only=favorites_only,
+            GeoBounds(west, east, south, north),
+            from_date,
+            to_date,
+            album_id=album_id,
+            favorites_only=favorites_only,
         ),
-        limit, offset, before_id, before_captured_at,
+        limit,
+        offset,
+        before_id,
+        before_captured_at,
     )
+
+
+def _map_image(row: dict) -> dict:
+    content_hash = row.pop("content_hash")
+    return {**row, "is_favorite": bool(row["is_favorite"]), "thumbnail_version": photo_thumbnail_version(content_hash)}
 
 
 def list_selected_map_images(selection, limit=40, offset=0, before_id=None, before_captured_at=None):
@@ -583,16 +696,19 @@ def list_selected_map_images(selection, limit=40, offset=0, before_id=None, befo
         conn.execute("BEGIN")
         total = conn.execute(f"SELECT COUNT(*) FROM image i WHERE {where}", params).fetchone()[0]
         rows = conn.execute(
-            f"""SELECT i.id, i.path AS image_path, i.latitude, i.longitude,
-                       i.captured_at, i.filename,
-                       (SELECT l.created_at FROM image_location l
+            f"""SELECT i.id,
+                       COALESCE((SELECT path FROM catalog_image_location WHERE image_id = i.id ORDER BY id LIMIT 1), i.path)
+                           AS image_path, i.latitude, i.longitude, i.captured_at,
+                       COALESCE((SELECT filename FROM catalog_image_location WHERE image_id = i.id ORDER BY id LIMIT 1), i.filename)
+                           AS filename, i.content_hash,
+                       (SELECT l.created_at FROM catalog_image_location l
                         WHERE l.image_id = i.id ORDER BY l.id LIMIT 1) AS created_at,
                        EXISTS (SELECT 1 FROM image_favorite fav WHERE fav.image_id = i.id) AS is_favorite
                 FROM image i WHERE {page_where}
                 ORDER BY i.captured_at DESC, i.id DESC LIMIT ? OFFSET ?""",
             (*page_params, limit + 1, offset),
         ).fetchall()
-        items = [{**row, "is_favorite": bool(row["is_favorite"])} for row in map(dict, rows[:limit])]
+        items = [_map_image(row) for row in map(dict, rows[:limit])]
         next_cursor = None
         if len(rows) > limit:
             last = items[-1]

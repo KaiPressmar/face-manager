@@ -27,16 +27,15 @@ def detect_upright_faces(model, image, geometry):
     inverse = {6: 8, 8: 6}.get(orientation, orientation)
     inverse_geometry = (inverse, width, height)
     faces = model.detect_and_embed(np.ascontiguousarray(upright))
-    return [
-        {**face, "bbox": correct_bbox_for_orientation(inverse_geometry, *face["bbox"])}
-        for face in faces
-    ]
+    return [{**face, "bbox": correct_bbox_for_orientation(inverse_geometry, *face["bbox"])} for face in faces]
 
 
 def face_boxes_overlap(first, second, *, minimum_iou: float = 0.7) -> bool:
     """Identify the same face despite small differences in box placement."""
-    if len(first) != 4 or len(second) != 4 or not all(
-        isinstance(value, Real) and isfinite(value) for value in (*first, *second)
+    if (
+        len(first) != 4
+        or len(second) != 4
+        or not all(isinstance(value, Real) and isfinite(value) for value in (*first, *second))
     ):
         return False
     x1, y1, w1, h1 = first

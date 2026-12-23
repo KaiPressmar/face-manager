@@ -49,6 +49,11 @@ class IdleReclusterScheduler:
         with self._lock:
             return monotonic() >= self._last_change + seconds
 
+    def seconds_until_settled(self, seconds: float) -> float:
+        """How long until ``changes_settled(seconds)`` holds, without new changes; 0 once it does."""
+        with self._lock:
+            return max(0.0, self._last_change + seconds - monotonic())
+
     def start(self) -> None:
         """Accept new work after a previous lifecycle shutdown."""
         with self._lock:

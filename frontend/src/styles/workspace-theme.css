@@ -1,6 +1,5 @@
 /* Workspace chrome and shared control treatments. */
 .app-shell {
-  --control-radius: var(--radius-md);
   --control-min-height: 2.375rem;
   background: var(--theme-canvas);
   color: var(--theme-text);
@@ -8,8 +7,11 @@
 
 .app-shell :is(.workspace-header, .workspace-header > .topbar) {
   border-color: var(--theme-border);
-  background: var(--theme-panel);
+  background: var(--theme-canvas);
   box-shadow: none;
+}
+.app-shell .workspace-header > .topbar {
+  background: transparent;
 }
 
 .app-shell .sidebar {
@@ -18,12 +20,19 @@
   box-shadow: none;
 }
 
-.app-shell .sidebar__brand-mark { border-radius: var(--radius-lg); box-shadow: none; }
-.app-shell .sidebar__title { color: var(--theme-text); letter-spacing: -.035em; }
+.app-shell .sidebar__brand-mark {
+  border-radius: var(--radius-lg);
+  box-shadow: none;
+}
+.app-shell .sidebar__title {
+  color: var(--theme-text);
+  letter-spacing: -0.035em;
+}
 .app-shell .sidebar__section-label {
   color: var(--theme-text-secondary);
   font-weight: 650;
-  letter-spacing: .04em;
+  letter-spacing: 0.01em;
+  font-size: var(--font-meta);
   text-transform: none;
 }
 
@@ -39,39 +48,58 @@
   font-variant-numeric: tabular-nums;
 }
 
-.app-shell button.sidebar__version:hover { background: var(--theme-group); }
+.app-shell button.sidebar__version:hover {
+  background: var(--theme-group);
+}
 
 .app-shell .sidebar__nav .neon-card {
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   color: var(--theme-text);
   text-decoration: none;
 }
 
 .app-shell .sidebar__nav .neon-card > span:first-child {
-  font-family: "Segoe UI Symbol", "DejaVu Sans", sans-serif;
-  font-variant-emoji: text;
+  display: grid;
+  place-items: center;
+  line-height: 0;
 }
 
-.app-shell .sidebar__nav .neon-card::before { background: var(--theme-action); }
-.app-shell .sidebar__nav .neon-card:hover { background: var(--theme-group); }
+.app-shell .sidebar__nav .neon-card::before {
+  display: none;
+}
+.app-shell .sidebar__nav .neon-card:hover {
+  background: var(--theme-group);
+}
 .app-shell .sidebar__nav .neon-card--active,
 .app-shell .sidebar__nav .neon-card--active:hover {
   background: var(--theme-selected);
   color: var(--theme-selected-text);
 }
 
-.app-shell .sidebar__nav .neon-card--active > span:first-child { color: inherit; }
-.app-shell .workflow-sidebar__additional { border-color: var(--theme-border); }
-.app-shell .workflow-sidebar--expanded .workflow-sidebar__additional { background: var(--theme-overlay); }
+.app-shell .sidebar__nav .neon-card--active > span:first-child {
+  color: inherit;
+}
+.app-shell .workflow-sidebar__additional {
+  border-color: var(--theme-border);
+}
+.app-shell .workflow-sidebar--expanded .workflow-sidebar__additional {
+  background: var(--theme-overlay);
+}
 
-.app-shell .workspace-history button { color: var(--theme-text-secondary); }
-.app-shell .workspace-history button:not(:disabled):hover { background: var(--theme-group); }
-.app-shell .topbar__utilities { border-color: var(--theme-border); }
+.app-shell .workspace-history button {
+  color: var(--theme-text-secondary);
+}
+.app-shell .workspace-history button:not(:disabled):hover {
+  background: var(--theme-group);
+}
+.app-shell .topbar__utilities {
+  border-color: var(--theme-border);
+}
 
 .app-shell :is(.activity-center__trigger, .theme-toggle, .topbar-theme__trigger) {
   min-height: 2.5rem;
   border-color: transparent;
-  border-radius: var(--control-radius);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--theme-text);
   box-shadow: none;
@@ -84,31 +112,33 @@
 
 .app-shell :is(.activity-center__trigger-copy strong, .theme-toggle) {
   color: var(--theme-text);
-  font-size: .875rem;
+  font-size: 0.875rem;
 }
 
 .app-shell .activity-center__trigger-copy small {
   color: var(--theme-text-secondary);
-  font-size: .75rem;
+  font-size: 0.75rem;
 }
 
 .app-shell .topbar-import-button {
   height: auto;
   min-height: 2.5rem;
-  padding: .5em .8em;
-  font-size: .875rem;
+  padding: 0.5em 0.8em;
+  font-size: var(--font-control);
+  font-weight: var(--control-weight);
   line-height: 1.3;
 }
 
 .app-shell :is(.collection-start .neon-button, .photo-selection-toolbar .neon-button) {
   border: 1px solid var(--theme-action);
-  border-radius: var(--control-radius);
+  border-radius: var(--radius-control);
   background: var(--theme-action);
   color: var(--theme-on-action);
   box-shadow: none;
 }
 
-.app-shell :is(.collection-start .neon-button, .photo-selection-toolbar .neon-button):not(:disabled):hover {
+.app-shell
+  :is(.collection-start .neon-button, .photo-selection-toolbar .neon-button):not(:disabled):hover {
   border-color: var(--theme-action-hover);
   background: var(--theme-action-hover);
   color: var(--theme-on-action);
@@ -118,7 +148,7 @@
 
 .app-shell .topbar-import-button {
   border-color: transparent;
-  border-radius: var(--control-radius);
+  border-radius: var(--radius-control);
   background: var(--theme-selected);
   color: var(--theme-selected-text);
   box-shadow: none;
@@ -139,6 +169,7 @@
   opacity: 1;
 }
 
+.app-shell.app-shell--task .topbar-import-button,
 .app-shell--photos:has(.collection-start) .topbar-import-button,
 .app-shell--photos:has(.photo-selection-toolbar) .topbar-import-button {
   border-color: transparent;
@@ -146,6 +177,7 @@
   color: var(--theme-text);
 }
 
+.app-shell.app-shell--task .topbar-import-button:hover:not(:disabled),
 .app-shell--photos:has(.collection-start) .topbar-import-button:hover,
 .app-shell--photos:has(.photo-selection-toolbar) .topbar-import-button:hover {
   border-color: transparent;
@@ -153,22 +185,26 @@
   color: var(--theme-text);
 }
 
-.app-shell--photos .people-page-heading { align-items: center; gap: .75rem; margin-bottom: 1.25rem; }
+.app-shell--photos .people-page-heading {
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 1.25rem;
+}
 .app-shell--photos .people-page-heading h1 {
   margin: 0;
   color: var(--theme-text);
   font-size: var(--font-title);
   font-weight: 720;
-  letter-spacing: -.035em;
+  letter-spacing: -0.035em;
   line-height: 1.15;
 }
 
 .app-shell--photos :is(.people-page-heading, .collection-next) .secondary-button {
   border-color: transparent;
-  border-radius: var(--control-radius);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--theme-text);
-  font-size: .875rem;
+  font-size: 0.875rem;
 }
 
 .app-shell--photos :is(.people-page-heading, .collection-next) .secondary-button:hover {
@@ -189,7 +225,9 @@
   color: var(--theme-text);
 }
 
-.app-shell .help-invitation p { color: var(--theme-text-secondary); }
+.app-shell .help-invitation p {
+  color: var(--theme-text-secondary);
+}
 .app-shell .help-invitation button {
   border-color: transparent;
   background: var(--theme-group);
@@ -202,12 +240,23 @@
   color: var(--theme-selected-text);
 }
 
-.app-shell .help-invitation button:hover { background: var(--theme-group); }
+.app-shell .help-invitation button:hover {
+  background: var(--theme-group);
+}
 
-.app-shell .filter-bar__result strong { color: var(--theme-text); font-size: 1rem; }
-.app-shell :is(.filter-bar__result span, .filter-bar__tool-label, .filter-bar__row-label, .filter-bar__hint) {
+.app-shell .filter-bar__result strong {
+  color: var(--theme-text);
+  font-size: 1rem;
+}
+.app-shell
+  :is(
+    .filter-bar__result span,
+    .filter-bar__tool-label,
+    .filter-bar__row-label,
+    .filter-bar__hint
+  ) {
   color: var(--theme-text-secondary);
-  font-size: .875rem;
+  font-size: 0.875rem;
 }
 
 .app-shell :is(.filter-bar__tool-label, .filter-bar__row-label) {
@@ -216,14 +265,21 @@
   text-transform: none;
 }
 
-.app-shell :is(.filter-bar .filter-bar__control, .filter-bar .person-filter__chip,
-  .filter-bar__grid-size, .filter-bar__search, .library-active-filters > button, .library-date-filter__form input) {
+.app-shell
+  :is(
+    .filter-bar .filter-bar__control,
+    .filter-bar .person-filter__chip,
+    .filter-bar__grid-size,
+    .filter-bar__search,
+    .library-active-filters > button,
+    .library-date-filter__form input
+  ) {
   min-height: var(--control-min-height);
   border-color: transparent;
-  border-radius: var(--control-radius);
+  border-radius: var(--radius-control);
   background: var(--theme-group);
   color: var(--theme-text);
-  font-size: .875rem;
+  font-size: 0.875rem;
 }
 
 .app-shell :is(.filter-bar__search, .filter-bar__select, .library-date-filter__form input) {
@@ -241,36 +297,68 @@
   background: transparent;
 }
 
-.app-shell :is(.filter-bar .filter-bar__control, .filter-bar .person-filter__chip,
-  .library-active-filters > button):where(:hover:not(:disabled)) { background: var(--wash-3); }
+.app-shell
+  :is(
+    .filter-bar .filter-bar__control,
+    .filter-bar .person-filter__chip,
+    .library-active-filters > button
+  ):where(:hover:not(:disabled)) {
+  background: var(--wash-3);
+}
 
-.app-shell :is(.filter-bar .filter-bar__control--active, .filter-bar .filter-bar__control[aria-pressed="true"],
-  .filter-bar .person-filter__chip--active, .library-active-filters [data-remove-filter]:not(.library-active-filters__action)) {
+.app-shell
+  :is(
+    .filter-bar .filter-bar__control--active,
+    .filter-bar .filter-bar__control[aria-pressed="true"],
+    .filter-bar .person-filter__chip--active,
+    .library-active-filters [data-remove-filter]:not(.library-active-filters__action)
+  ) {
   border-color: transparent;
   background: var(--theme-selected);
   color: var(--theme-selected-text);
 }
 
+/* Unselected chips keep a visible edge (3:1 against the panel); a selected chip is marked by its fill. */
+.app-shell .filter-bar .person-filter__chip:not(.person-filter__chip--active) {
+  border-color: var(--theme-control-border);
+}
+
+.app-shell .filter-bar .person-filter__chip:not(:disabled):hover:not(.person-filter__chip--active) {
+  border-color: var(--theme-text-secondary);
+}
+
 .app-shell .filter-bar .person-filter__chip:not(.person-filter__chip--more)::before {
   content: "";
   display: inline-block;
-  inline-size: .55em;
-  block-size: .32em;
-  margin-inline-end: .45em;
+  inline-size: 0.55em;
+  block-size: 0.32em;
+  margin-inline-end: 0.45em;
   border-inline-start: 2px solid transparent;
   border-block-end: 2px solid transparent;
-  transform: translateY(-.1em) rotate(-45deg);
+  transform: translateY(-0.1em) rotate(-45deg);
 }
 
-.app-shell .filter-bar .person-filter__chip[aria-pressed="true"]::before { border-color: currentColor; }
+.app-shell .filter-bar .person-filter__chip[aria-pressed="true"]::before {
+  border-color: currentColor;
+}
 
-.app-shell .filter-bar__control > b { background: var(--theme-selected); color: var(--theme-selected-text); }
-.app-shell :is(.filter-bar__grid-size-label, .filter-bar__grid-size output, .library-date-filter__form label) {
+.app-shell .filter-bar__control > b {
+  background: var(--theme-selected);
+  color: var(--theme-selected-text);
+}
+.app-shell
+  :is(
+    .filter-bar__grid-size-label,
+    .filter-bar__grid-size output,
+    .library-date-filter__form label
+  ) {
   color: var(--theme-text-secondary);
-  font-size: .875rem;
+  font-size: 0.875rem;
 }
 
-.app-shell .filter-bar__person-options { border-color: var(--theme-border); }
+.app-shell .filter-bar__person-options {
+  border-color: var(--theme-border);
+}
 .app-shell .filter-bar {
   padding-inline: 0;
   border: 0;
@@ -280,25 +368,38 @@
   box-shadow: none;
 }
 
-.app-shell--photos .collection-start__steps li { border-inline-start-color: var(--theme-border); }
+.app-shell--photos .collection-start__steps li {
+  border-inline-start-color: var(--theme-border);
+}
 .app-shell--photos :is(.collection-start p, .collection-start__steps span, .collection-next p) {
   color: var(--theme-text-secondary);
   font-size: 1rem;
 }
 
-.app-shell--photos :is(.collection-start__steps strong, .collection-start__albums) { color: var(--theme-text); font-size: .875rem; }
-.app-shell--photos .collection-start .neon-button { font-size: .875rem; }
-.app-shell--photos .image-grid-status[role="alert"] { background: var(--theme-danger-surface); color: var(--theme-danger); }
+.app-shell--photos :is(.collection-start__steps strong, .collection-start__albums) {
+  color: var(--theme-text);
+  font-size: 0.875rem;
+}
+.app-shell--photos .collection-start .neon-button {
+  font-size: 0.875rem;
+}
+.app-shell--photos .image-grid-status[role="alert"] {
+  background: var(--theme-danger-surface);
+  color: var(--theme-danger);
+}
 
 .app-shell :is(.sidebar, .workspace-header, .help-invitation) :focus-visible,
-.app-shell--photos :is(.people-page-heading, .filter-bar--photos, .collection-start, .photo-selection-toolbar) :focus-visible {
+.app-shell--photos
+  :is(.people-page-heading, .filter-bar--photos, .collection-start, .photo-selection-toolbar)
+  :focus-visible {
   outline: 2px solid var(--theme-focus);
   outline-offset: 3px;
   box-shadow: 0 0 0 3px var(--theme-panel);
 }
 
 .app-shell .topbar-import-button:focus-visible,
-.app-shell--photos :is(.collection-start .neon-button, .photo-selection-toolbar .neon-button):focus-visible {
+.app-shell--photos
+  :is(.collection-start .neon-button, .photo-selection-toolbar .neon-button):focus-visible {
   box-shadow: 0 0 0 3px var(--theme-focus-on-action);
 }
 
@@ -313,16 +414,22 @@
   line-height: 1.15;
 }
 
-.settings-card__copy { font-size: var(--font-body); }
-.settings-card__title { font-size: var(--font-section); }
-.settings-nav__link { font-size: var(--font-control); }
+.settings-card__copy {
+  font-size: var(--font-body);
+}
+.settings-card__title {
+  font-size: var(--font-section);
+}
+.settings-nav__link {
+  font-size: var(--font-control);
+}
 
 [aria-labelledby="library-maintenance-overview"] dl {
   display: grid;
   grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
-  gap: .55rem 1rem;
+  gap: 0.55rem 1rem;
   margin: 0;
-  padding: .8rem 1rem;
+  padding: 0.8rem 1rem;
   border: 1px solid var(--theme-border);
   border-radius: var(--radius-lg);
   background: var(--theme-group);
@@ -351,18 +458,35 @@
   padding-inline-end: var(--workspace-inline);
 }
 
-:root:not([data-workspace-compact]) .app-shell .workspace-location { padding-inline-start: var(--workspace-inline); }
+:root:not([data-workspace-compact]) .app-shell .workspace-location {
+  padding-inline-start: var(--workspace-inline);
+}
 
 @media (max-width: 540px) {
-  [aria-labelledby="library-maintenance-overview"] dl { grid-template-columns: minmax(0, 1fr); }
-  .app-shell--photos .people-page-heading { margin-bottom: .85rem; }
-  .app-shell--photos .people-page-heading .secondary-button { max-width: 60%; overflow-wrap: anywhere; }
-  .app-shell--photos .filter-bar--photos { grid-template-columns: minmax(0, 1fr); }
-  .app-shell--photos .filter-bar__actions { min-width: 0; }
-  .app-shell--photos .filter-bar__result { flex-wrap: wrap; white-space: normal; }
+  [aria-labelledby="library-maintenance-overview"] dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .app-shell--photos .people-page-heading {
+    margin-bottom: 4px;
+  }
+  .app-shell--photos .people-page-heading .secondary-button {
+    max-width: 60%;
+    font-size: var(--font-control);
+    overflow-wrap: anywhere;
+  }
+  .app-shell--photos .filter-bar--photos {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .app-shell--photos .filter-bar__actions {
+    min-width: 0;
+  }
+  .app-shell--photos .filter-bar__result {
+    flex-wrap: wrap;
+    white-space: normal;
+  }
   .app-shell--photos .filter-bar__control {
     height: auto;
-    padding-block: .35em;
+    padding-block: 0.35em;
     white-space: normal;
     overflow-wrap: anywhere;
   }
@@ -382,7 +506,9 @@
 
 @media (forced-colors: active) {
   .app-shell :is(.sidebar, .workspace-header, .help-invitation) :focus-visible,
-  .app-shell--photos :is(.people-page-heading, .filter-bar--photos, .collection-start, .photo-selection-toolbar) :focus-visible,
+  .app-shell--photos
+    :is(.people-page-heading, .filter-bar--photos, .collection-start, .photo-selection-toolbar)
+    :focus-visible,
   .app-shell--photos .image-gallery-card__open:focus-visible {
     outline-color: Highlight;
     box-shadow: none;
@@ -396,15 +522,25 @@
   background: transparent;
   box-shadow: none;
   color: var(--theme-text);
-  border-radius: var(--control-radius);
+  border-radius: var(--radius-control);
 }
 
-.app-shell [role="dialog"] .modal-close-button:hover:not(:disabled) { background: var(--theme-group); }
+.app-shell [role="dialog"] .modal-close-button:hover:not(:disabled) {
+  background: var(--theme-group);
+}
 
-.app-shell :is(.folder-browser, .folder-picker-modal, .cluster-action-modal, .photo-album-dialog,
-  .visual-search-dialog, .assignment-review__dialog, .face-action-history__dialog)[aria-modal="true"] {
+.app-shell
+  :is(
+    .folder-browser,
+    .folder-picker-modal,
+    .cluster-action-modal,
+    .photo-album-dialog,
+    .visual-search-dialog,
+    .assignment-review__dialog,
+    .face-action-history__dialog
+  )[aria-modal="true"] {
   border-color: var(--theme-border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-xl);
   background: var(--theme-panel);
   box-shadow: var(--shadow-dialog);
 }
@@ -427,13 +563,181 @@
 }
 
 @media (pointer: coarse), (max-width: 700px) {
-  .app-shell { --control-min-height: 44px; }
+  .app-shell {
+    --control-min-height: 44px;
+  }
 }
 
 @media (max-width: 960px) {
-  .app-shell :is(.gps-page__map-actions button, .gps-results-actions button,
-    .gps-page__toolbar :is(select, input), .gps-map-options select, .gps-map-discovery summary,
-    .gps-page__filters > button) {
+  .app-shell
+    :is(
+      .gps-page__map-actions button,
+      .gps-results-actions button,
+      .gps-page__toolbar :is(select, input),
+      .gps-map-options select,
+      .gps-map-discovery summary,
+      .gps-page__filters > button
+    ) {
     min-height: 44px;
   }
+}
+
+/* A rail is a desktop density choice. Compact windows always keep named destinations. */
+.workspace-rail-toggle {
+  display: inline-grid;
+  place-items: center;
+  inline-size: var(--control-height);
+  min-block-size: var(--control-height);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-control);
+  color: var(--theme-text-secondary);
+  cursor: pointer;
+}
+.workspace-rail-toggle:hover {
+  background: var(--theme-group);
+}
+.app-shell .sidebar__header {
+  position: relative;
+}
+.app-shell .sidebar__nav .neon-card strong {
+  font-weight: 550;
+}
+.app-shell .sidebar__nav .neon-card--active strong {
+  font-weight: 700;
+}
+.app-shell .sidebar__nav .neon-card--active svg {
+  stroke-width: 2.3;
+}
+.sidebar__rail-info,
+:root[data-workspace-compact] .workspace-rail-toggle {
+  display: none;
+}
+:root:not([data-workspace-compact]) {
+  .app-shell:not([data-rail]) .workspace-location__label {
+    display: none;
+  }
+  .workflow-sidebar {
+    overflow-y: auto;
+    padding: 14px 12px;
+    gap: 10px;
+  }
+  .sidebar__header {
+    padding-inline: 6px;
+  }
+  .sidebar__management {
+    border-top: 1px solid var(--theme-border);
+    margin-inline: 0;
+    padding: 14px 8px 0;
+  }
+  .app-shell[data-rail] {
+    .workflow-sidebar {
+      width: 72px;
+      padding-inline: 10px;
+    }
+    .sidebar__title,
+    .sidebar__version,
+    .sidebar__section-label,
+    .sidebar__nav strong {
+      display: none;
+    }
+    .sidebar__header {
+      flex-direction: column;
+      gap: 0;
+      padding: 0;
+      margin: 4px 0 12px;
+    }
+    .sidebar__rail-info {
+      display: block;
+      position: absolute;
+      inset: 0 auto auto;
+      width: 36px;
+      height: 36px;
+      border: none;
+      background: transparent;
+      cursor: pointer;
+      border-radius: var(--radius-lg);
+    }
+    .sidebar__update-button {
+      padding: 4px 0;
+      font-size: var(--font-meta);
+    }
+    .sidebar__nav .neon-card {
+      display: flex;
+      justify-content: center;
+      padding: 0;
+      min-height: 46px;
+    }
+    .sidebar__nav .workflow-sidebar__more {
+      display: none;
+    }
+    .sidebar__nav .sidebar__management {
+      display: block;
+      font-size: 0;
+      line-height: 0;
+      padding: 0;
+      margin: 10px 0;
+    }
+  }
+}
+.app-shell :is(.topbar-import-button__icon, .topbar-help-icon) svg {
+  vertical-align: middle;
+}
+.app-shell .workspace-history button {
+  border-radius: var(--radius-control);
+}
+.app-shell .page-content {
+  padding-block-start: clamp(12px, 1.35vw, 22px);
+}
+.app-shell :is(.settings-nav__link, .settings-navigation__search) {
+  border-radius: var(--radius-control);
+}
+.app-shell .settings-navigation__search {
+  background: var(--theme-group);
+  border-color: transparent;
+}
+.app-shell .settings-navigation__search:hover {
+  border-color: var(--theme-control-border);
+}
+.app-shell .settings-nav__link[aria-current="location"] {
+  box-shadow: none;
+  background: var(--theme-selected);
+  color: var(--theme-selected-text);
+  font-weight: 700;
+}
+.app-shell .gps-page__header {
+  margin-bottom: 8px;
+}
+.app-shell .gps-page__filter-button svg {
+  vertical-align: middle;
+}
+.app-shell .gps-page__filter-button[aria-expanded="true"] {
+  background: var(--theme-selected);
+  color: var(--theme-selected-text);
+  border-color: var(--theme-action);
+}
+.app-shell .rename-toolbar:has(.rename-toolbar__apply:enabled) {
+  background: var(--theme-panel);
+  border-radius: var(--radius-lg);
+  padding-inline: 12px;
+}
+
+/* Shared by independently lazy-loaded directory, profile and review pages. */
+:is(.review-page, .person-directory, .person-management) .secondary-button,
+.review-page .cluster-action-button:not(.cluster-action-button--primary) {
+  border-color: transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--theme-text-secondary);
+  box-shadow: none;
+  font-size: var(--font-control);
+  font-weight: 650;
+}
+
+:is(.review-page, .person-directory, .person-management) .secondary-button:hover:not(:disabled),
+.review-page .cluster-action-button:not(.cluster-action-button--primary):hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--theme-group);
+  color: var(--theme-text);
+  transform: none;
 }

@@ -4,6 +4,7 @@ from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
+import gzip
 import json
 import unittest
 from unittest.mock import patch
@@ -15,7 +16,7 @@ from backend import app
 from backend.db import schema
 from backend.services import cluster_overview, storage
 from backend.services.cache import app_cache
-from backend.services.person_suggestions import get_person_suggestion_epoch
+from backend.services.library_epoch import get_library_epoch
 
 
 class ClusterOverviewTest(unittest.TestCase):
@@ -36,23 +37,30 @@ class ClusterOverviewTest(unittest.TestCase):
             for cluster in range(1, 601):
                 person = cluster % len(names) or None
                 person = person if person and names[person - 1] is not None else None
-                conn.execute("INSERT INTO cluster(id, label, person_id) VALUES (?, ?, ?)",
-                             (cluster, f"Gruppe {cluster % 7}" if cluster % 3 else None, person))
+                conn.execute(
+                    "INSERT INTO cluster(id, label, person_id) VALUES (?, ?, ?)",
+                    (cluster, f"Gruppe {cluster % 7}" if cluster % 3 else None, person),
+                )
                 for index in range(cluster % 9 + 1):
                     face += 1
-                    conn.execute("INSERT INTO image(id, path, directory, filename) VALUES (?, ?, '', ?)",
-                                 (face, f"{face}.jpg", f"{face}.jpg"))
+                    conn.execute(
+                        "INSERT INTO image(id, path, directory, filename) VALUES (?, ?, '', ?)",
+                        (face, f"{face}.jpg", f"{face}.jpg"),
+                    )
                     status = ("not_face", "unknown_person")[face % 2] if face % 13 == 0 else "active"
-                    conn.execute("""
+                    conn.execute(
+                        """
                         INSERT INTO face(id, image_id, cluster_id, review_status, bbox_x, bbox_y, bbox_w, bbox_h)
                         VALUES (?, ?, ?, ?, 1.5, 2, 30, 40)
-                    """, (face, face, None if face % 17 == 0 else cluster, status))
+                    """,
+                        (face, face, None if face % 17 == 0 else cluster, status),
+                    )
         self.client = TestClient(app.app)
         self.addCleanup(self.client.close)
 
     def legacy_overview(self):
         app_cache.clear()
-        result = {**storage.get_cluster_overview(), "assignment_library_id": get_person_suggestion_epoch()}
+        result = {**storage.get_cluster_overview(), "assignment_library_id": get_library_epoch()}
         app_cache.clear()
         return jsonable_encoder(result)
 
@@ -103,9 +111,38 @@ class ClusterOverviewTest(unittest.TestCase):
         self.assertEqual(flagged, [8])
         self.assertNotIn("placement_pending", self.client.get("/api/clusters").json()[0])
 
+    def test_gzip_is_negotiated_per_request_and_matches_identity_body(self):
+        from backend.services.http_compress import gzip_etag
+
+        for path in ("/api/clusters", "/api/clusters-overview"):
+            with self.subTest(path=path):
+                plain = self.client.get(path, headers={"Accept-Encoding": "identity"})
+                packed = self.client.get(path, headers={"Accept-Encoding": "gzip"})
+                self.assertNotIn("content-encoding", plain.headers)
+                self.assertEqual(packed.headers["content-encoding"], "gzip")
+                self.assertIn("Accept-Encoding", plain.headers["vary"])
+                self.assertIn("Accept-Encoding", packed.headers["vary"])
+                self.assertEqual(packed.headers["etag"], gzip_etag(plain.headers["etag"]))
+                # httpx decodes transparently: the decoded body is the identity body.
+                self.assertEqual(packed.content, plain.content)
+                refused = self.client.get(path, headers={"Accept-Encoding": "gzip;q=0"})
+                self.assertNotIn("content-encoding", refused.headers)
+                for tag in (plain.headers["etag"], packed.headers["etag"]):
+                    for encoding, expected in (("identity", plain), ("gzip", packed)):
+                        again = self.client.get(path, headers={"If-None-Match": tag, "Accept-Encoding": encoding})
+                        self.assertEqual((again.status_code, again.content), (304, b""))
+                        self.assertEqual(again.headers["etag"], expected.headers["etag"])
+                        self.assertIn("Accept-Encoding", again.headers["vary"])
+
+    def test_gzip_form_is_cached_with_the_body(self):
+        first = cluster_overview.cluster_summaries_json()
+        self.assertIs(cluster_overview.cluster_summaries_json(), first)
+        self.assertEqual(gzip.decompress(first.gzipped), first.body)
+        self.assertEqual(gzip.compress(first.body, 4, mtime=0), first.gzipped)
+
     def test_encoded_body_is_plain_json(self):
-        _, body = cluster_overview.cluster_overview_json("library", include_first_cluster=True)
-        self.assertEqual(json.loads(body)["assignment_library_id"], "library")
+        body = cluster_overview.cluster_overview_json("library", include_first_cluster=True)
+        self.assertEqual(json.loads(body.body)["assignment_library_id"], "library")
 
 
 if __name__ == "__main__":

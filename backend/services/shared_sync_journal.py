@@ -24,7 +24,8 @@ _SHA256 = re.compile(r"[0-9a-f]{64}")
 
 def _valid_batch(events, payload: str) -> bool:
     return (
-        isinstance(events, list) and 1 <= len(events) <= MAX_EVENTS_PER_BATCH
+        isinstance(events, list)
+        and 1 <= len(events) <= MAX_EVENTS_PER_BATCH
         and all(isinstance(event, dict) for event in events)
         and len(payload.encode("utf-8")) <= MAX_EVENT_BATCH_BYTES
     )
@@ -136,9 +137,13 @@ class ExchangeJournal:
             """)
             columns = {row[1] for row in connection.execute("PRAGMA table_info(shared_publication_receipt)")}
             if "attempted" not in columns:
-                connection.execute("ALTER TABLE shared_publication_receipt ADD COLUMN attempted INTEGER NOT NULL DEFAULT 1")
+                connection.execute(
+                    "ALTER TABLE shared_publication_receipt ADD COLUMN attempted INTEGER NOT NULL DEFAULT 1"
+                )
             if "acknowledge_rows" not in columns:
-                connection.execute("ALTER TABLE shared_publication_receipt ADD COLUMN acknowledge_rows INTEGER NOT NULL DEFAULT 1")
+                connection.execute(
+                    "ALTER TABLE shared_publication_receipt ADD COLUMN acknowledge_rows INTEGER NOT NULL DEFAULT 1"
+                )
             resolution_columns = {row[1] for row in connection.execute("PRAGMA table_info(shared_resolution_packet)")}
             if "photo_sha256" not in resolution_columns:
                 connection.execute("ALTER TABLE shared_resolution_packet ADD COLUMN photo_sha256 TEXT")
@@ -149,9 +154,7 @@ class ExchangeJournal:
             connection.execute("INSERT OR IGNORE INTO shared_local_producer SELECT id, producer FROM shared_scope")
             version = connection.execute("PRAGMA user_version").fetchone()[0]
             if version < 2:
-                for row in connection.execute(
-                    "SELECT * FROM shared_batch WHERE digest IS NOT NULL ORDER BY rowid"
-                ):
+                for row in connection.execute("SELECT * FROM shared_batch WHERE digest IS NOT NULL ORDER BY rowid"):
                     key = (row["scope_id"], row["producer"], row["batch_number"])
                     events = json.loads(row["payload"])
                     if version < 1:
@@ -222,9 +225,7 @@ class ExchangeJournal:
         with closing(self._connect()) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
             pending = connection.execute("SELECT 1 FROM shared_batch WHERE digest IS NULL LIMIT 1").fetchone()
-            receipts = connection.execute(
-                "SELECT 1 FROM shared_publication_receipt LIMIT 1"
-            ).fetchone()
+            receipts = connection.execute("SELECT 1 FROM shared_publication_receipt LIMIT 1").fetchone()
             if receipts or pending:
                 if not external_rescue:
                     raise SharedStateChanged("Reconcile the previous local publication before rotating identity")
@@ -249,7 +250,11 @@ class ExchangeJournal:
                 connection.execute("INSERT INTO shared_local_producer VALUES (?, ?)", (scope_id, producer))
 
     def stage(
-        self, scope_id: str, events: list[dict], *, local_rows: tuple[tuple[int, int], ...] = (),
+        self,
+        scope_id: str,
+        events: list[dict],
+        *,
+        local_rows: tuple[tuple[int, int], ...] = (),
         acknowledge_rows: bool = True,
     ) -> None:
         payload = encode(events)
@@ -265,12 +270,16 @@ class ExchangeJournal:
                     raise SharedStateChanged("Reconcile the pending batch before staging a new one")
                 guarded = connection.execute(
                     """SELECT rows_json, acknowledge_rows FROM shared_publication_receipt
-                       WHERE scope_id = ? AND batch_number = ?""", (scope_id, latest["batch_number"]),
+                       WHERE scope_id = ? AND batch_number = ?""",
+                    (scope_id, latest["batch_number"]),
                 ).fetchone()
                 if (
                     bool(guarded) != bool(local_rows)
-                    or guarded and (guarded["rows_json"] != encode(local_rows)
-                                    or bool(guarded["acknowledge_rows"]) != acknowledge_rows)
+                    or guarded
+                    and (
+                        guarded["rows_json"] != encode(local_rows)
+                        or bool(guarded["acknowledge_rows"]) != acknowledge_rows
+                    )
                 ):
                     raise SharedStateChanged("The pending batch uses different local publication guards")
                 return
@@ -333,7 +342,8 @@ class ExchangeJournal:
                 (scope_id, producer, batch_number),
             )
             connection.execute(
-                "DELETE FROM shared_publication_receipt WHERE scope_id = ? AND batch_number = ?", (scope_id, batch_number),
+                "DELETE FROM shared_publication_receipt WHERE scope_id = ? AND batch_number = ?",
+                (scope_id, batch_number),
             )
             producer = uuid.uuid4().hex
             connection.execute("UPDATE shared_scope SET producer = ? WHERE id = ?", (producer, scope_id))
@@ -349,12 +359,15 @@ class ExchangeJournal:
                    WHERE r.scope_id = ? ORDER BY r.batch_number LIMIT 1""",
                 (scope_id,),
             ).fetchone()
-            return (row["batch_number"], json.loads(row["rows_json"]) if row["acknowledge_rows"] else []) if row else None
+            return (
+                (row["batch_number"], json.loads(row["rows_json"]) if row["acknowledge_rows"] else []) if row else None
+            )
 
     def forget_local_receipt(self, scope_id: str, batch_number: int) -> None:
         with closing(self._connect()) as connection, connection:
             connection.execute(
-                "DELETE FROM shared_publication_receipt WHERE scope_id = ? AND batch_number = ?", (scope_id, batch_number)
+                "DELETE FROM shared_publication_receipt WHERE scope_id = ? AND batch_number = ?",
+                (scope_id, batch_number),
             )
 
     def checkpoint(self, scope_id: str) -> dict:
@@ -376,7 +389,8 @@ class ExchangeJournal:
                        WHERE s.manifest = ? AND s.id != ? AND b.digest IS NOT NULL AND b.batch_number = (
                            SELECT MAX(batch_number) FROM shared_batch WHERE scope_id = b.scope_id
                              AND producer = b.producer AND digest IS NOT NULL
-                       )""", (scope["manifest"], scope_id),
+                       )""",
+                    (scope["manifest"], scope_id),
                 )
                 for row in aliases:
                     remembered = witnesses.get(row["producer"])
@@ -388,17 +402,24 @@ class ExchangeJournal:
             outgoing = self._latest(connection, scope_id, scope["producer"])
             return {
                 "producer_id": scope["producer"],
-                "local_producers": [row[0] for row in connection.execute(
-                    """SELECT p.producer FROM shared_local_producer p JOIN shared_scope s ON s.id = p.scope_id
-                       WHERE s.id = ? OR s.manifest = ?""", (scope_id, scope["manifest"]),
-                )],
+                "local_producers": [
+                    row[0]
+                    for row in connection.execute(
+                        """SELECT p.producer FROM shared_local_producer p JOIN shared_scope s ON s.id = p.scope_id
+                       WHERE s.id = ? OR s.manifest = ?""",
+                        (scope_id, scope["manifest"]),
+                    )
+                ],
                 "known_manifest": json.loads(scope["manifest"]) if scope["manifest"] is not None else None,
                 "cursor": {row["producer"]: row["batch_number"] for row in rows},
                 "witnesses": witnesses,
                 "outgoing": {
-                    "batch": outgoing["batch_number"], "first_sequence": outgoing["first_sequence"],
+                    "batch": outgoing["batch_number"],
+                    "first_sequence": outgoing["first_sequence"],
                     "events": json.loads(outgoing["payload"]),
-                } if outgoing is not None and outgoing["digest"] is None else None,
+                }
+                if outgoing is not None and outgoing["digest"] is None
+                else None,
             }
 
     def accept(self, scope_id: str, producer: str, batch: dict, verified_digest: str) -> None:
@@ -408,8 +429,10 @@ class ExchangeJournal:
         batch_number, first_sequence, events = batch["batch_no"], batch["first_sequence"], batch["events"]
         payload = encode(events)
         if (
-            type(batch_number) is not int or type(first_sequence) is not int
-            or not _valid_batch(events, payload) or batch.get("producer_id") != producer
+            type(batch_number) is not int
+            or type(first_sequence) is not int
+            or not _valid_batch(events, payload)
+            or batch.get("producer_id") != producer
             or batch.get("last_sequence") != first_sequence + len(events) - 1
         ):
             raise ValueError("The shared event batch has invalid counters or content")
@@ -420,8 +443,11 @@ class ExchangeJournal:
                 (scope_id, producer, batch_number),
             ).fetchone()
             if existing is not None:
-                if (existing["digest"] not in (None, verified_digest) or existing["payload"] != payload
-                        or existing["first_sequence"] != first_sequence):
+                if (
+                    existing["digest"] not in (None, verified_digest)
+                    or existing["payload"] != payload
+                    or existing["first_sequence"] != first_sequence
+                ):
                     raise SharedStateChanged("A shared event slot contains a conflicting payload")
                 connection.execute(
                     """UPDATE shared_batch SET digest = ? WHERE scope_id = ? AND producer = ? AND batch_number = ?""",
@@ -461,7 +487,8 @@ class ExchangeJournal:
         snapshots = [
             (scope_id, producer, event["photo_sha256"], batch_number, position)
             for position, event in enumerate(events)
-            if event.get("type") == "photo_snapshot" and isinstance(event.get("photo_sha256"), str)
+            if event.get("type") == "photo_snapshot"
+            and isinstance(event.get("photo_sha256"), str)
             and len(event["photo_sha256"]) == 64
         ]
         connection.executemany(
@@ -476,7 +503,8 @@ class ExchangeJournal:
     def latest_photo_positions(self, scope_id: str, producer: str, batch_number: int) -> set[int]:
         with closing(self._connect()) as connection:
             return {
-                row[0] for row in connection.execute(
+                row[0]
+                for row in connection.execute(
                     "SELECT position FROM shared_latest_photo WHERE scope_id = ? AND producer = ? AND batch_number = ?",
                     (scope_id, producer, batch_number),
                 )
@@ -488,12 +516,17 @@ class ExchangeJournal:
         return photo if isinstance(photo, str) and _SHA256.fullmatch(photo) else None
 
     @staticmethod
-    def _index_resolution_packets(connection, scope_id: str, producer: str, batch_number: int, events: list[dict]) -> None:
+    def _index_resolution_packets(
+        connection, scope_id: str, producer: str, batch_number: int, events: list[dict]
+    ) -> None:
         connection.executemany(
             """INSERT OR IGNORE INTO shared_resolution_packet (scope_id, producer, batch_number, position, photo_sha256)
                VALUES (?, ?, ?, ?, ?)""",
-            ((scope_id, producer, batch_number, position, ExchangeJournal._resolution_photo(event))
-             for position, event in enumerate(events) if event.get("type") == "conflict_resolution_proof"),
+            (
+                (scope_id, producer, batch_number, position, ExchangeJournal._resolution_photo(event))
+                for position, event in enumerate(events)
+                if event.get("type") == "conflict_resolution_proof"
+            ),
         )
 
     @staticmethod

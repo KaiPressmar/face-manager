@@ -27,11 +27,11 @@ release-prep branch -> PR -----> develop
 
 ## Branch Model
 
-| Branch | Purpose | Accepted changes |
-| --- | --- | --- |
-| `develop` | Integration branch for the next release | Feature, fix, documentation, dependency, and release-preparation changes through pull requests |
-| `main` | Exact source of released versions | Release pull requests whose source branch is `develop` |
-| `feature/*`, `fix/*`, `docs/*`, `chore/*` | Focused work | Changes intended for a pull request into `develop` |
+| Branch                                    | Purpose                                 | Accepted changes                                                                               |
+| ----------------------------------------- | --------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `develop`                                 | Integration branch for the next release | Feature, fix, documentation, dependency, and release-preparation changes through pull requests |
+| `main`                                    | Exact source of released versions       | Release pull requests whose source branch is `develop`                                         |
+| `feature/*`, `fix/*`, `docs/*`, `chore/*` | Focused work                            | Changes intended for a pull request into `develop`                                             |
 
 Do not push feature work directly to `develop` or `main`. Do not open a pull
 request to `main` from any branch other than `develop`; the **Main Branch
@@ -67,10 +67,30 @@ Install or reconcile the Ubuntu/WSL2 development environment:
 ./scripts/setup-dev.sh
 ```
 
-The script is safe to rerun. See the setup and manual development sections in
-`README.md` for CPU/GPU selection, terminal commands, and VS Code launch tasks.
+The script is safe to rerun. It creates `backend/.venv` with Ubuntu's Python
+when needed and installs the frontend from `frontend/package-lock.json`. Node.js
+must be at least the major version in `.nvmrc`, which is also the build and CI
+default. Each clone or worktree has its own environment and dependencies; run
+setup there instead of copying a virtual environment from another checkout.
+Use `--cpu` or `--gpu` to choose a runtime explicitly. Use
+`./scripts/setup-dev.sh --check` to verify the existing environment without
+installing packages or building.
 
-Start the backend with `./scripts/dev-backend.sh` and the frontend with
+Open the repository root in VS Code (in an Ubuntu WSL window on Windows).
+Install the recommended extensions, then use **Setup: Development environment**
+and **Full Stack: Debug**. If VS Code remembers a different interpreter, select
+this checkout's `backend/.venv` with **Python: Select Interpreter**. The debugger
+uses the same interpreter as the editor. Accept the prompt to use the
+workspace TypeScript version so IntelliSense and the build use the same SDK.
+
+Run **Full Stack: Dev servers** or `backend/.venv/bin/python scripts/dev-stack.py`
+to restart both servers. **Full Stack: Debug** performs the same cleanup before
+launching the debugger. Use **Full Stack: Stop dev servers** or add `--stop-only`
+to stop both. Cleanup matches the current user's Uvicorn reloader and Vite in
+this checkout on the configured ports. Other services must be stopped separately.
+Run `./scripts/check-dev-stack.sh` to test restarts on isolated ports.
+
+For separate terminals, start the backend with `./scripts/dev-backend.sh` and the frontend with
 `npm --prefix frontend run dev`. The backend watcher intentionally reloads only
 runtime Python sources; tests, the virtual environment, generated data, and
 frontend changes do not restart it. Vite handles frontend source changes with
@@ -90,8 +110,24 @@ That command runs, in order:
 1. Semantic-version consistency checks.
 2. Changelog format checks.
 3. Packaging metadata and dependency-inventory checks.
-4. Python dependency validation, compilation, and the backend unit tests.
-5. Frontend behavior tests, TypeScript checking, and a production Vite build.
+4. Formatting and lint checks.
+5. Python dependency validation, compilation, and the backend unit tests.
+6. Frontend behavior tests, TypeScript checking, and a production Vite build.
+
+Run `./scripts/check-code-quality.sh` (or **Check: Formatting and lint** in VS
+Code) for a faster, read-only check. Ruff formats and lints Python; Prettier
+formats frontend code and supported repository text files, while ESLint checks
+JavaScript and TypeScript. The formatter skips published notes, third-party
+materials, generated assets and lockfiles. The same pinned tools run in the
+editor, commit hook and release CI; pull requests to `develop` still use local
+validation.
+
+Setup enables the repository's commit hook unless Git already has custom hooks.
+It checks staged files and formats them without staging any extra changes.
+If a formatter changes a file, inspect and stage the intended changes again,
+then repeat the commit. This preserves partially staged work. To run the hooks
+over all tracked files, use `backend/.venv/bin/python -m pre_commit run --all-files`.
+If you maintain a custom hook, chain `.githooks/pre-commit` from it.
 
 Backend tests use an isolated temporary data directory, so validation does not
 initialize or lock the library used by a running development server.
@@ -103,6 +139,23 @@ outputs change.
 Face Manager targets Windows and Ubuntu PCs and laptops. Validate UI changes in
 a desktop window and a smaller laptop window with a mouse and keyboard. Include
 window resizing and text zoom where the change affects layout or navigation.
+Use the [UI guidelines](docs/ui-guidelines.md) when designing and reviewing new or
+changed interfaces.
+
+For changes to library migrations or regrouping, run the **Ubuntu packaged
+regroup smoke test**. Extract the candidate `.deb` with `dpkg-deb -x` and set
+`candidate_bundle` to the extracted `opt/face-manager` directory. Point
+`--legacy-bundle` at a package with an older schema to test the schema upgrade
+as well:
+
+```bash
+/usr/bin/python3 -IB scripts/check-packaged-regroup.py --bundle "$candidate_bundle" --legacy-bundle /opt/face-manager
+```
+
+The test starts the packaged backend without a desktop window and checks that
+review decisions survive a running regroup, cancellation, and a fresh startup.
+It only uses a disposable synthetic library and does not download models.
+Omit `--legacy-bundle` to test a recipe upgrade without changing the schema.
 
 The manually triggered **Windows and Ubuntu SMB interoperability proof** drives
 separate Windows UNC and Ubuntu 26.04 CIFS clients against a temporary Windows
@@ -120,11 +173,11 @@ Before opening or updating a pull request, review the complete change from an
 end-user perspective. Classify the PR using exactly one checkbox in the pull
 request template:
 
-| Classification | Changelog | Pull request |
-| --- | --- | --- |
-| User-visible | Required under `Unreleased` | Summarize user impact and record technical details under **Developer notes** |
-| Internal-only | No release-note item | Explain purpose, implementation, risk, and validation under **Developer notes** |
-| Mixed | Required only for the visible outcome; select **User-visible change** | Keep all internal work under **Developer notes** |
+| Classification | Changelog                                                             | Pull request                                                                    |
+| -------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| User-visible   | Required under `Unreleased`                                           | Summarize user impact and record technical details under **Developer notes**    |
+| Internal-only  | No release-note item                                                  | Explain purpose, implementation, risk, and validation under **Developer notes** |
+| Mixed          | Required only for the visible outcome; select **User-visible change** | Keep all internal work under **Developer notes**                                |
 
 A change is user-visible when someone using the released application can notice
 a meaningful before/after difference: a capability, workflow, corrected bug,
@@ -169,11 +222,10 @@ Validate the format directly when working only on release notes:
 python3 scripts/changelog.py check
 ```
 
-For pull requests, CI compares the branch with its base and reads the selected
-classification from the PR body. User-visible application changes must update
-`CHANGELOG.md`. Internal-only changes may omit it, preventing developer work from
-creating noisy in-app release notes. Missing or contradictory classifications
-fail **Metadata and scripts**.
+Classify each pull request in its description. User-visible application changes
+must update `CHANGELOG.md`; internal-only changes may omit it. On release pull
+requests into `main`, **Metadata and scripts** checks the classification and
+changelog against the base branch.
 
 ### Keep the README and in-app help current
 
@@ -206,26 +258,17 @@ Open the pull request with `develop` as its base branch and complete the pull
 request template. `VERSION` must remain unchanged in ordinary development pull
 requests.
 
-The **CI** workflow runs for pull requests and pushes to `develop` and `main`:
+Pull requests targeting `develop` do not start automatic CI and have no
+required status checks. Merging into `develop` does not start CI either. Run
+`./scripts/check-all.sh` locally and record the results in the pull request
+before merging. The Windows installer migration and SMB workflows use manual
+dispatch. GitHub lists new manual triggers after they reach the default branch.
 
-| Check | What it validates |
-| --- | --- |
-| `Metadata and scripts` | Shell syntax, version and changelog consistency, generated Windows metadata, UPX policy, and dependency inventory generation |
-| `Backend` | Python dependencies, module compilation, backend unit tests, and separate browser workflow and journey suites with a five-minute limit each |
-| `Frontend` | Locked npm installation, TypeScript checking, and production build |
-
-Newer runs on the same branch cancel older in-progress CI runs. A pull request
-is ready to merge only when all required checks pass and review is complete.
-
-Pull requests into `develop` that touch the Windows installer, its runtime
-dependencies, or the release workflow also run **Installer migration
-validation** once they are no longer drafts. It builds the installer once and
-then checks, in parallel on Windows x64, a clean installation and the upgrade
-from the previous published release, which is the path the in-app updater
-takes. Older releases are no longer installed anywhere and are not tested; keep
-each new release able to upgrade the one before it. The release workflow runs
-the same checks through the shared `.github/workflows/windows-installer.yml`
-workflow.
+Ready-for-review release pull requests into `main` run the full suite. Pushes
+to `main` retain the exact-tree reuse check and full fallback before publication.
+The release workflow still verifies a clean Windows x64 installation and an
+upgrade from the previous published release, through the shared
+[Windows installer workflow](.github/workflows/windows-installer.yml).
 
 Use a squash merge for ordinary pull requests into `develop` so each focused
 change has one integration commit.
@@ -270,7 +313,7 @@ change has one integration commit.
   line: the release that adds the key is already signed, while older app
   versions ignore signatures. Check a signature with
   `python3 scripts/update-signing-key.py verify --asset NAME --sha256 HEX
-  --signature-file NAME.sig`.
+--signature-file NAME.sig`.
 
   Rotation: generate a new key and append its public key to the tuple while the
   secret still holds the old key, then release. Only after most installations
@@ -280,6 +323,7 @@ change has one integration commit.
   from the release page. If the private key leaks, remove its public key
   immediately and rotate; already installed versions keep trusting the leaked
   key until they update.
+
 - The WLAN start page is published from `main` by the **LAN start page**
   workflow to GitHub Pages. The repository setting **Settings → Pages →
   Source** must be **GitHub Actions** before the first release that uses it;
@@ -335,9 +379,9 @@ git commit -m "Release v$(cat VERSION)"
 git push -u origin HEAD
 ```
 
-Open a pull request from the preparation branch into `develop`, let CI pass,
-and squash-merge it. This keeps the configured pull-request requirement on
-`develop` intact. Then update the local integration branch:
+Open a pull request from the preparation branch into `develop`, record the
+local validation results, and squash-merge it. No automatic checks are expected
+for this PR. Then update the local integration branch:
 
 ```bash
 git switch develop
@@ -409,19 +453,19 @@ and notes before continuing with the artifacts.
 
 ### Published artifacts
 
-| Artifact | Purpose |
-| --- | --- |
-| `FaceManager-Setup-X.Y.Z.exe` | Shared Windows x64 installer for NVIDIA, Intel GPU and CPU |
-| `FaceManager-Setup-X.Y.Z.exe.sha256` | Windows installer checksum |
-| `FaceManager-Setup-GPU-X.Y.Z.exe` | Byte-identical compatibility copy for legacy Windows GPU updaters |
-| `FaceManager-Setup-GPU-X.Y.Z.exe.sha256` | Windows compatibility checksum with the legacy filename |
-| `face-manager_X.Y.Z_ubuntu-22.04_amd64.deb` | Ubuntu 22.04 amd64 package |
-| `face-manager_X.Y.Z_ubuntu-22.04_amd64.deb.sha256` | Ubuntu 22.04 package checksum |
-| `face-manager_X.Y.Z_ubuntu-24.04_amd64.deb` | Ubuntu 24.04 amd64 package |
-| `face-manager_X.Y.Z_ubuntu-24.04_amd64.deb.sha256` | Ubuntu 24.04 package checksum |
-| `face-manager_X.Y.Z_amd64.deb` | Ubuntu 26.04 amd64 package for NVIDIA, Intel GPU and CPU |
-| `face-manager_X.Y.Z_amd64.deb.sha256` | Ubuntu 26.04 package checksum |
-| `<installer>.sig` | Ed25519 update signature for each installer above, only when update signing is configured |
+| Artifact                                           | Purpose                                                                                   |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `FaceManager-Setup-X.Y.Z.exe`                      | Shared Windows x64 installer for NVIDIA, Intel GPU and CPU                                |
+| `FaceManager-Setup-X.Y.Z.exe.sha256`               | Windows installer checksum                                                                |
+| `FaceManager-Setup-GPU-X.Y.Z.exe`                  | Byte-identical compatibility copy for legacy Windows GPU updaters                         |
+| `FaceManager-Setup-GPU-X.Y.Z.exe.sha256`           | Windows compatibility checksum with the legacy filename                                   |
+| `face-manager_X.Y.Z_ubuntu-22.04_amd64.deb`        | Ubuntu 22.04 amd64 package                                                                |
+| `face-manager_X.Y.Z_ubuntu-22.04_amd64.deb.sha256` | Ubuntu 22.04 package checksum                                                             |
+| `face-manager_X.Y.Z_ubuntu-24.04_amd64.deb`        | Ubuntu 24.04 amd64 package                                                                |
+| `face-manager_X.Y.Z_ubuntu-24.04_amd64.deb.sha256` | Ubuntu 24.04 package checksum                                                             |
+| `face-manager_X.Y.Z_amd64.deb`                     | Ubuntu 26.04 amd64 package for NVIDIA, Intel GPU and CPU                                  |
+| `face-manager_X.Y.Z_amd64.deb.sha256`              | Ubuntu 26.04 package checksum                                                             |
+| `<installer>.sig`                                  | Ed25519 update signature for each installer above, only when update signing is configured |
 
 For public repositories, users can verify without any key that an installer
 or package was built by this repository's release workflow with GitHub CLI:
@@ -492,14 +536,13 @@ Configure branch protection under **Settings > Rules > Rulesets**.
 ### `develop`
 
 - Require a pull request before merging.
-- Require `Backend`, `Frontend`, and `Metadata and scripts`.
-- Require branches to be up to date before merging.
+- Do not require CI status checks; validate changes locally before merging.
 - Block force pushes and deletion.
 
 ### `main`
 
 - Require a pull request before merging.
-- Require the three CI checks and `Require develop as source`.
+- Require `Backend`, `Frontend`, `Metadata and scripts`, and `Require develop as source`.
 - Require branches to be up to date before merging.
 - Block force pushes and deletion.
 - Use merge commits for release pull requests.

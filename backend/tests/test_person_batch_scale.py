@@ -13,7 +13,7 @@ import numpy as np
 from backend.db import schema
 from backend.services import face_action_history as history
 from backend.services import person_face_scoring as scoring
-from backend.services.person_suggestions import get_person_suggestion_epoch
+from backend.services.library_epoch import get_library_epoch
 from backend.services.photo_work import PhotoWork
 
 PROPOSED_FACES = 3000
@@ -61,7 +61,8 @@ class PersonBatchScaleTest(unittest.TestCase):
             ).lastrowid
             conn.execute(
                 "INSERT INTO face(image_id, cluster_id, embedding, bbox_x, bbox_y, bbox_w, bbox_h)"
-                " VALUES (?, ?, ?, 10, 10, 50, 50)", (image, cluster, vector.tobytes()),
+                " VALUES (?, ?, ?, 10, 10, 50, 50)",
+                (image, cluster, vector.tobytes()),
             )
 
     def _anna_entry(self):
@@ -79,7 +80,7 @@ class PersonBatchScaleTest(unittest.TestCase):
         self.assertEqual(accepted, PROPOSED_FACES)
         self.assertLess(accept_seconds, ACCEPT_BUDGET_SECONDS)
 
-        library = get_person_suggestion_epoch()
+        library = get_library_epoch()
         revision = history.face_action_history(library)["revision"]
         started = time.perf_counter()
         history.replay_face_action(action["id"], revision, library)
@@ -113,11 +114,68 @@ class PersonBatchScaleTest(unittest.TestCase):
             time.sleep(0.02)
         started = time.monotonic()
         with patch.object(scoring, "_QUERY_CHUNK", 64):
-            self.assertTrue(scoring.refresh_person_face_scores(
-                work.may_start, may_continue=lambda: True, may_progress=work.writes_idle,
-            ))
+            self.assertTrue(
+                scoring.refresh_person_face_scores(
+                    work.may_start,
+                    may_continue=lambda: True,
+                    may_progress=work.writes_idle,
+                )
+            )
         self.assertLess(time.monotonic() - started, 30)
         self.assertFalse(scoring.get_person_batch_suggestions()["pending"])
+
+
+class MergedHistoryScaleTest(unittest.TestCase):
+    """Three 5,000-face parts journal as one entry; undo stays one short transaction (#294 item 10).
+
+    Measured locally with 10 parts: <= 0.5 s per part, 1.5 s undo, 30 MB stored states.
+    """
+
+    PARTS, PART_FACES = 3, 5000
+
+    def test_parts_merge_into_one_entry_and_undo_in_one_step(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        database = patch.object(schema, "DB_PATH", str(Path(directory.name) / "database.sqlite"))
+        database.start()
+        self.addCleanup(database.stop)
+        schema.init_db(scan_sources=False)
+        total = self.PARTS * self.PART_FACES
+        with closing(schema.get_conn()) as conn, conn:
+            conn.execute("INSERT INTO person(id, name) VALUES (1, 'Anna')")
+            conn.execute("INSERT INTO cluster(id, person_id) VALUES (1, 1)")
+            conn.executemany(
+                "INSERT INTO image(id, path, directory, filename) VALUES (?, ?, '', ?)",
+                [(i, f"{i}.jpg", f"{i}.jpg") for i in range(1, total + 1)],
+            )
+            conn.executemany(
+                "INSERT INTO face(id, image_id, review_status, bbox_x, bbox_y, bbox_w, bbox_h) VALUES (?, ?, 'active', 1, 1, 5, 5)",
+                [(i, i) for i in range(1, total + 1)],
+            )
+        entry = None
+        for part in range(self.PARTS):
+            first, last = part * self.PART_FACES + 1, (part + 1) * self.PART_FACES
+            with closing(schema.get_conn()) as conn, conn:
+                cur = conn.cursor()
+                cur.execute("BEGIN IMMEDIATE")
+                started = time.perf_counter()
+                _, entry = history.record_face_action(
+                    cur,
+                    list(range(first, last + 1)),
+                    "accept_person_batch",
+                    lambda: cur.execute("UPDATE face SET cluster_id = 1 WHERE id BETWEEN ? AND ?", (first, last)),
+                    continue_entry=entry and entry["id"],
+                )
+                self.assertLess(time.perf_counter() - started, ACCEPT_BUDGET_SECONDS)
+        self.assertEqual(entry["face_count"], total)
+        library = get_library_epoch()
+        snapshot = history.face_action_history(library)
+        self.assertEqual([row["face_count"] for row in snapshot["entries"]], [total])
+        started = time.perf_counter()
+        history.replay_face_action(entry["id"], snapshot["revision"], library)
+        self.assertLess(time.perf_counter() - started, UNDO_BUDGET_SECONDS)
+        with closing(schema.get_conn()) as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM face WHERE cluster_id IS NOT NULL").fetchone()[0], 0)
 
 
 if __name__ == "__main__":

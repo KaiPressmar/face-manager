@@ -31,27 +31,43 @@ class ClusteringEvidenceTest(unittest.TestCase):
         angles = [-71, -27, 2, 22, 46, 71, 84, 91]
         values = np.vstack([vector(angle) for angle in angles + [84] * 16])
         photos = list(range(len(values)))
-        captures = [capture_evidence({"image_id": photo, "visual_hash": "copy" if photo == 6 or photo >= 8 else None})
-                    for photo in photos]
+        captures = [
+            capture_evidence({"image_id": photo, "visual_hash": "copy" if photo == 6 or photo >= 8 else None})
+            for photo in photos
+        ]
         boxes = [(0, 0, 30, 30)] * len(photos)
         original = cluster_inbox_faces(
-            values[:8], 0.3, photo_ids=photos[:8], capture_ids=captures[:8], boxes=boxes[:8],
+            values[:8],
+            0.3,
+            photo_ids=photos[:8],
+            capture_ids=captures[:8],
+            boxes=boxes[:8],
         )
         order = np.random.default_rng(78).permutation(len(values))
         copied = cluster_inbox_faces(
-            values[order], 0.3, photo_ids=np.asarray(photos)[order],
-            capture_ids=np.asarray(captures)[order], boxes=np.asarray(boxes)[order],
+            values[order],
+            0.3,
+            photo_ids=np.asarray(photos)[order],
+            capture_ids=np.asarray(captures)[order],
+            boxes=np.asarray(boxes)[order],
         )[np.argsort(order)]
         np.testing.assert_array_equal(original[:, None] == original, copied[:8, None] == copied[:8])
         self.assertTrue(np.all(copied[8:] == copied[6]))
 
     def test_seed_crops_require_exact_photo_and_valid_overlapping_boxes(self):
         photos = list(range(7))
-        captures = [capture_evidence({"image_id": photo, "visual_hash": "exact" if photo < 6 else "different",
-                                      "directory": "/photos", "captured_at": "2024-10-01T12:00:00"})
-                    for photo in photos]
-        boxes = [(0, 0, 30, 30), (2, 2, 30, 30), (50, 50, 30, 30), (52, 52, 30, 30), None,
-                 (0, 0, 0, 0), (0, 0, 30, 30)]
+        captures = [
+            capture_evidence(
+                {
+                    "image_id": photo,
+                    "visual_hash": "exact" if photo < 6 else "different",
+                    "directory": "/photos",
+                    "captured_at": "2024-10-01T12:00:00",
+                }
+            )
+            for photo in photos
+        ]
+        boxes = [(0, 0, 30, 30), (2, 2, 30, 30), (50, 50, 30, 30), (52, 52, 30, 30), None, (0, 0, 0, 0), (0, 0, 30, 30)]
         representatives = _exact_crop_representatives(range(7), photos, captures, boxes)
         self.assertEqual(list(representatives.values()), [0, 0, 2, 2, 4, 5, 6])
         overlap_chain = [(0, 0, 30, 30), (8, 0, 30, 30), (-8, 0, 30, 30)]
@@ -63,12 +79,19 @@ class ClusteringEvidenceTest(unittest.TestCase):
         values = np.vstack([vector(angle) for angle in angles])
         photos = list(range(len(angles)))
         boxes = [(0, 0, 30, 30)] * len(angles)
-        captures = [capture_evidence({"image_id": photo, "visual_hash": "copy" if photo == 5 or photo >= 8 else None})
-                    for photo in photos]
+        captures = [
+            capture_evidence({"image_id": photo, "visual_hash": "copy" if photo == 5 or photo >= 8 else None})
+            for photo in photos
+        ]
         labels = np.ones(len(angles), dtype=int)
         independent = split_heterogeneous_clusters(values, labels, 0.3, photo_ids=photos, boxes=boxes)
         aliases = split_heterogeneous_clusters(
-            values, labels, 0.3, capture_ids=captures, photo_ids=photos, boxes=boxes,
+            values,
+            labels,
+            0.3,
+            capture_ids=captures,
+            photo_ids=photos,
+            boxes=boxes,
         )
         self.assertEqual(independent[:8].tolist(), [1] * 4 + [2] * 4)
         np.testing.assert_array_equal(aliases, labels)
@@ -79,13 +102,18 @@ class ClusteringEvidenceTest(unittest.TestCase):
         photos = list(range(len(angles)))
         labels = np.ones(len(angles), dtype=int)
         boxes = [(0, 0, 30, 30)] * 14 + [(50, 50, 30, 30), (1, 1, 30, 30)]
-        captures = [capture_evidence({"image_id": photo, "visual_hash": "copy" if photo >= 12 else None})
-                    for photo in photos]
+        captures = [
+            capture_evidence({"image_id": photo, "visual_hash": "copy" if photo >= 12 else None}) for photo in photos
+        ]
         kwargs = {"capture_ids": captures, "photo_ids": photos, "boxes": boxes, "separate_small_outliers": True}
         split = split_heterogeneous_clusters(values, labels, 0.5, **kwargs)
         self.assertEqual(split.tolist(), [1] * 12 + [2, 2, 3, 2])
         protected = split_heterogeneous_clusters(
-            values, labels, 0.5, movable_mask=np.arange(len(angles)) != 15, **kwargs,
+            values,
+            labels,
+            0.5,
+            movable_mask=np.arange(len(angles)) != 15,
+            **kwargs,
         )
         np.testing.assert_array_equal(protected, labels)
 
@@ -97,35 +125,51 @@ class ClusteringEvidenceTest(unittest.TestCase):
             duplicate = capture_evidence({"image_id": 11, "directory": "/photos", field: "2024-01-01T10:00:00"})
             for second_box in ((2, 2, 20, 20), (50, 50, 20, 20)):
                 expect_group = second_box[0] == 2 or field == "captured_at"
-                context = {"capture_ids": [ordinary, duplicate], "photo_ids": photos,
-                           "boxes": [(0, 0, 20, 20), second_box]}
+                context = {
+                    "capture_ids": [ordinary, duplicate],
+                    "photo_ids": photos,
+                    "boxes": [(0, 0, 20, 20), second_box],
+                }
                 with self.subTest(field=field, second_box=second_box):
                     offline = cluster_inbox_faces(values, **context)
                     self.assertEqual(offline[0] == offline[1], expect_group)
                     online = FaceClustering(dim=2, capacity=len(values))
                     online.load_existing(values[:1], np.array([7]), **{key: rows[:1] for key, rows in context.items()})
                     labels, _ = online.add_and_assign(
-                        values[1:], allow_person_matches=False, **{key: rows[1:] for key, rows in context.items()},
+                        values[1:],
+                        allow_person_matches=False,
+                        **{key: rows[1:] for key, rows in context.items()},
                     )
                     self.assertEqual(labels[0] == 7, expect_group)
 
     def test_consolidation_keeps_distinct_boxes_across_aliases(self):
         values = np.vstack([vector(angle) for angle in (0, 5, 10, 18)])
         photos = [1, 2, 3, 4]
-        captures = [capture_evidence({"image_id": photo, "visual_hash": "exact" if photo in (1, 4) else None})
-                    for photo in photos]
+        captures = [
+            capture_evidence({"image_id": photo, "visual_hash": "exact" if photo in (1, 4) else None})
+            for photo in photos
+        ]
         labels = consolidate_small_clusters(
-            values, np.array([1, 1, 1, 2]), 0.02, capture_ids=captures, photo_ids=photos,
+            values,
+            np.array([1, 1, 1, 2]),
+            0.02,
+            capture_ids=captures,
+            photo_ids=photos,
             boxes=[(0, 0, 20, 20)] * 3 + [(50, 50, 20, 20)],
         )
         self.assertEqual(labels.tolist(), [1, 1, 1, 2])
 
         values = np.vstack([vector(angle) for angle in (0, 1, 2, 7, 8)])
         photos = [1, 2, 3, 4, 5]
-        captures = [capture_evidence({"image_id": photo, "visual_hash": "exact" if photo > 3 else None})
-                    for photo in photos]
+        captures = [
+            capture_evidence({"image_id": photo, "visual_hash": "exact" if photo > 3 else None}) for photo in photos
+        ]
         legacy_source = consolidate_small_clusters(
-            values, np.array([1, 1, 1, 2, 2]), 0.5, capture_ids=captures, photo_ids=photos,
+            values,
+            np.array([1, 1, 1, 2, 2]),
+            0.5,
+            capture_ids=captures,
+            photo_ids=photos,
             boxes=[(0, 0, 20, 20)] * 4 + [(50, 50, 20, 20)],
         )
         self.assertEqual(legacy_source.tolist(), [1, 1, 1, 2, 2])
@@ -133,12 +177,14 @@ class ClusteringEvidenceTest(unittest.TestCase):
     def test_exact_copies_have_one_centroid_vote_after_streaming_or_replay(self):
         values = np.vstack([vector(angle) for angle in [0, -1] + [35] * 24])
         photos = list(range(1, 27))
-        captures = [capture_evidence({"image_id": photo, "visual_hash": "copies" if photo > 2 else None})
-                    for photo in photos]
+        captures = [
+            capture_evidence({"image_id": photo, "visual_hash": "copies" if photo > 2 else None}) for photo in photos
+        ]
         boxes = [(0, 0, 20, 20)] * len(photos)
         online = FaceClustering(dim=2, capacity=27)
-        labels, _ = online.add_and_assign(values, allow_person_matches=False,
-                                          capture_ids=captures, photo_ids=photos, boxes=boxes)
+        labels, _ = online.add_and_assign(
+            values, allow_person_matches=False, capture_ids=captures, photo_ids=photos, boxes=boxes
+        )
         replay = FaceClustering(dim=2, capacity=27)
         replay.load_existing(values, labels, capture_ids=captures, photo_ids=photos, boxes=boxes)
         np.testing.assert_array_equal(replay._cluster_centroid(1), online._cluster_centroid(1))
@@ -161,9 +207,13 @@ class ClusteringEvidenceTest(unittest.TestCase):
                         ).lastrowid
                         conn.commit()
                         processor._commit_faces(
-                            conn.cursor(), conn, image_id,
+                            conn.cursor(),
+                            conn,
+                            image_id,
                             [{"embedding": vector(angle, 512), "bbox": (x, 10, 30, 30)}],
-                            resources.get_clusterer(), 0.5, None,
+                            resources.get_clusterer(),
+                            0.5,
+                            None,
                         )
                     self.assertEqual(conn.execute("SELECT COUNT(DISTINCT cluster_id) FROM face").fetchone()[0], 2)
                     self.assertEqual(recluster_unassigned_faces(), 2)
@@ -196,12 +246,8 @@ class ClusteringEvidenceTest(unittest.TestCase):
     def test_duplicate_capture_does_not_create_consolidation_consensus(self):
         values = np.vstack([vector(degrees) for degrees in (0, 5, 10, 18)])
         labels = np.array([1, 1, 1, 2])
-        repeated = consolidate_small_clusters(
-            values, labels, 0.02, capture_ids=["burst", "burst", "burst", "new"]
-        )
-        independent = consolidate_small_clusters(
-            values, labels, 0.02, capture_ids=["a", "b", "c", "new"]
-        )
+        repeated = consolidate_small_clusters(values, labels, 0.02, capture_ids=["burst", "burst", "burst", "new"])
+        independent = consolidate_small_clusters(values, labels, 0.02, capture_ids=["a", "b", "c", "new"])
         self.assertEqual(repeated.tolist(), [1, 1, 1, 2])
         self.assertEqual(independent.tolist(), [1, 1, 1, 1])
 
@@ -214,7 +260,10 @@ class ClusteringEvidenceTest(unittest.TestCase):
             with self.subTest(angles=angles):
                 values = np.vstack([vector(angle) for angle in angles])
                 result = consolidate_small_clusters(
-                    values, np.array([1, 1, 1, 2, 2]), 0.5, capture_ids=captures,
+                    values,
+                    np.array([1, 1, 1, 2, 2]),
+                    0.5,
+                    capture_ids=captures,
                 )
                 self.assertEqual(result.tolist(), [1, 1, 1, 2, 2])
 
@@ -224,8 +273,12 @@ class ClusteringEvidenceTest(unittest.TestCase):
         captures = ["a", "b", "c", "d", "e"]
         supported = consolidate_small_clusters(values, labels, 0.5, capture_ids=captures)
         same_photo = consolidate_small_clusters(
-            values, labels, 0.5, capture_ids=captures,
-            photo_ids=[1, 2, 3, 4, 1], boxes=[(0, 0, 20, 20)] * 4 + [(50, 50, 20, 20)],
+            values,
+            labels,
+            0.5,
+            capture_ids=captures,
+            photo_ids=[1, 2, 3, 4, 1],
+            boxes=[(0, 0, 20, 20)] * 4 + [(50, 50, 20, 20)],
         )
         self.assertEqual(supported.tolist(), [1, 1, 1, 1, 1])
         self.assertEqual(same_photo.tolist(), [1, 1, 1, 2, 2])
@@ -239,15 +292,16 @@ class ClusteringEvidenceTest(unittest.TestCase):
             np.array([50] * len(known) + [7] * len(unknown)),
             person_ids=np.array([3] * len(known) + [-1] * len(unknown)),
         )
-        labels, _ = clusterer.add_and_assign(
-            vector(0)[None, :], allow_person_matches=False
-        )
+        labels, _ = clusterer.add_and_assign(vector(0)[None, :], allow_person_matches=False)
         self.assertEqual(labels.tolist(), [7])
 
     def test_inbox_retries_only_saturated_capture_neighborhoods_with_a_bounded_budget(self):
         rng = np.random.default_rng(43)
         for copies, expected_label, budgets in (
-            (63, 7, [64]), (64, 7, [64, 66]), (200, 7, [64, 202]), (300, 8, [64, 256]),
+            (63, 7, [64]),
+            (64, 7, [64, 66]),
+            (200, 7, [64, 202]),
+            (300, 8, [64, 256]),
         ):
             captures = np.array(["burst"] * copies + ["first", "second"])
             for shuffled in (False, True):
@@ -279,8 +333,10 @@ class ClusteringEvidenceTest(unittest.TestCase):
         model.load_existing(values[:66], labels[:66], capture_ids=captures[:66], photo_ids=photo_ids, boxes=boxes)
         model.index = Mock(wraps=model.index)
         result, _ = model.add_and_assign(
-            vector(0)[None, :], allow_person_matches=False,
-            photo_ids=[33], boxes=[(50, 50, 20, 20)],
+            vector(0)[None, :],
+            allow_person_matches=False,
+            photo_ids=[33],
+            boxes=[(50, 50, 20, 20)],
         )
         self.assertEqual(result.tolist(), [8])
         self.assertEqual([call.kwargs["k"] for call in model.index.knn_query.call_args_list], [64])
@@ -317,7 +373,10 @@ class ClusteringEvidenceTest(unittest.TestCase):
         labels = np.ones(len(values), dtype=int)
         split = split_heterogeneous_clusters(values, labels, 0.5, separate_small_outliers=True)
         repeated = split_heterogeneous_clusters(
-            values, labels, 0.5, separate_small_outliers=True,
+            values,
+            labels,
+            0.5,
+            separate_small_outliers=True,
             capture_ids=["one-burst"] * 24 + ["a", "b"],
         )
         self.assertEqual(split.tolist(), [1] * 24 + [2, 2])
@@ -349,15 +408,24 @@ class ClusteringEvidenceTest(unittest.TestCase):
                     resources = ImportResources()
                     processor = ImportProcessor(resources)
                     processor._commit_faces(
-                        conn.cursor(), conn, 68,
-                        [{"embedding": vector(0, 512), "bbox": box} for box in
-                         ((0, 0, 20, 20), (1, 1, 20, 20), (50, 50, 20, 20))],
-                        resources.get_clusterer(), 0.5, None,
+                        conn.cursor(),
+                        conn,
+                        68,
+                        [
+                            {"embedding": vector(0, 512), "bbox": box}
+                            for box in ((0, 0, 20, 20), (1, 1, 20, 20), (50, 50, 20, 20))
+                        ],
+                        resources.get_clusterer(),
+                        0.5,
+                        None,
                     )
-                    imported = [tuple(row) for row in conn.execute(
-                        """SELECT f.cluster_id, c.person_id FROM face f
+                    imported = [
+                        tuple(row)
+                        for row in conn.execute(
+                            """SELECT f.cluster_id, c.person_id FROM face f
                            JOIN cluster c ON c.id = f.cluster_id WHERE image_id = 68 ORDER BY f.id"""
-                    )]
+                        )
+                    ]
                     self.assertEqual(imported[:2], [(7, None), (7, None)])
                     self.assertEqual(len(imported), 3)
                     self.assertGreater(imported[2][0], 50)

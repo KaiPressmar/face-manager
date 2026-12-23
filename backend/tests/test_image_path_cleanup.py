@@ -1,13 +1,19 @@
+import os
 import sqlite3
+import stat
 import tempfile
 import threading
 import unittest
+from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from backend.db import schema
-from backend.services.image_path_cleanup import CleanupReviewChanged, ImagePathCleanup
+from backend.services.filesystem_paths import stored_path
+from backend.services.image_path_cleanup import CleanupBusy, CleanupReviewChanged, ImagePathCleanup
 from backend.services.image_listing import _descendant_filter
+from backend.services.scoped_image_path_cleanup import FolderCleanupScope
 
 
 class FolderDescendantFilterTest(unittest.TestCase):
@@ -44,6 +50,196 @@ class ImagePathCleanupTest(unittest.TestCase):
         self.assertIn(state["status"], ("completed", "failed"))
         return state
 
+    def scoped_library(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name) / "Photos"
+        root.mkdir()
+        db = patch.object(schema, "DB_PATH", str(root.parent / "test.sqlite"))
+        db.start()
+        self.addCleanup(db.stop)
+        schema.init_db(scan_sources=False)
+        with closing(schema.get_conn()) as conn, conn:
+            conn.execute("INSERT INTO import_source(id, folder_path) VALUES ('source', ?)", (str(root),))
+        cleanup = ImagePathCleanup(is_idle=lambda: True, check_delay_seconds=0)
+        self.addCleanup(cleanup.stop)
+        return root, cleanup
+
+    @staticmethod
+    def seed_scoped_photo(conn, path, device, image_id=None):
+        if image_id is None:
+            image_id = conn.execute(
+                "INSERT INTO image(path, directory, filename) VALUES (?, ?, ?)",
+                (str(path), str(path.parent), path.name),
+            ).lastrowid
+        conn.execute(
+            "INSERT INTO image_location(image_id, path, directory, filename, file_device) VALUES (?, ?, ?, ?, ?)",
+            (image_id, str(path), str(path.parent), path.name, device),
+        )
+        return image_id
+
+    def test_scoped_cleanup_of_deleted_branch_keeps_sibling_and_other_location(self):
+        root, cleanup = self.scoped_library()
+        duplicate = root / "2024" / "Trip" / "deep" / "with-copy.jpg"
+        deleted = root / "2024" / "Trip" / "missing.jpg"
+        sibling = root / "2024" / "Trip-previous" / "missing.jpg"
+        copy = root / "copy.jpg"
+        copy.write_bytes(b"not removed")
+        with closing(schema.get_conn()) as conn, conn:
+            device = root.stat().st_dev
+            retained_id = self.seed_scoped_photo(conn, duplicate, device)
+            self.seed_scoped_photo(conn, copy, device, retained_id)
+            self.seed_scoped_photo(conn, deleted, device)
+            self.seed_scoped_photo(conn, sibling, device)
+            retained_cluster = conn.execute("INSERT INTO cluster DEFAULT VALUES").lastrowid
+            conn.execute("INSERT INTO face(image_id, cluster_id) VALUES (?, ?)", (retained_id, retained_cluster))
+            unrelated_empty_cluster = conn.execute("INSERT INTO cluster DEFAULT VALUES").lastrowid
+        scope = FolderCleanupScope.resolve("source", "library", "2024/Trip")
+        result = self.finish_task(cleanup, "manual_review", generation=1, scope=scope)
+        review = result["review"]
+        self.assertEqual((result["scanned_paths"], review["paths"], review["photos"], review["faces"]), (2, 2, 1, 0))
+        self.assertIsNone(result["last_check"], "a scoped review must not replace the global check")
+
+        with self.assertRaises(CleanupReviewChanged):
+            cleanup.start("manual", generation=1, review_token=review["token"])
+        other = FolderCleanupScope.resolve("source", "library", "2024")
+        with self.assertRaises(CleanupReviewChanged):
+            cleanup.start("manual", generation=1, review_token=review["token"], scope=other)
+
+        result = self.finish_task(cleanup, "manual", generation=1, review_token=review["token"], scope=scope)
+        self.assertEqual((result["removed_paths"], result["removed_images"]), (2, 1))
+        with closing(schema.get_conn()) as conn:
+            self.assertEqual(
+                {row[0] for row in conn.execute("SELECT path FROM image_location")}, {str(copy), str(sibling)}
+            )
+            self.assertEqual(
+                conn.execute("SELECT path FROM image WHERE id = ?", (retained_id,)).fetchone()[0], str(copy)
+            )
+            self.assertEqual(
+                conn.execute("SELECT cluster_id FROM face WHERE image_id = ?", (retained_id,)).fetchone()[0],
+                retained_cluster,
+            )
+            self.assertIsNotNone(
+                conn.execute("SELECT 1 FROM cluster WHERE id = ?", (unrelated_empty_cluster,)).fetchone()
+            )
+        self.assertTrue(copy.is_file())
+
+    def test_scoped_cleanup_rejects_moved_registry_source_and_offline_root(self):
+        root, cleanup = self.scoped_library()
+        missing = root / "gone" / "photo.jpg"
+        with closing(schema.get_conn()) as conn, conn:
+            self.seed_scoped_photo(conn, missing, root.stat().st_dev)
+        scope = FolderCleanupScope.resolve("source", "library", "")
+        review = self.finish_task(cleanup, "manual_review", generation=1, scope=scope)["review"]
+        with closing(schema.get_conn()) as conn, conn:
+            conn.execute("UPDATE import_source SET revision = revision + 1 WHERE id = 'source'")
+        new_scope = FolderCleanupScope.resolve("source", "library", "")
+        with self.assertRaises(CleanupReviewChanged):
+            cleanup.start("manual", generation=1, review_token=review["token"], scope=new_scope)
+
+        review = self.finish_task(cleanup, "manual_review", generation=1, scope=new_scope)["review"]
+        root.rename(root.with_name("Offline"))
+        result = self.finish_task(cleanup, "manual", generation=1, review_token=review["token"], scope=new_scope)
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("nicht erreichbar", result["error"])
+        with closing(schema.get_conn()) as conn:
+            self.assertEqual(conn.execute("SELECT path FROM image_location").fetchone()[0], str(missing))
+
+    def test_scoped_cleanup_skips_a_missing_nested_mount_but_keeps_checks_in_sibling_branches(self):
+        root, cleanup = self.scoped_library()
+        mounted = root / "Trip" / "USB"
+        with closing(schema.get_conn()) as conn, conn:
+            self.seed_scoped_photo(conn, mounted / "offline.jpg", root.stat().st_dev)
+            self.seed_scoped_photo(conn, root / "Trip" / "missing.jpg", root.stat().st_dev)
+            conn.execute("INSERT INTO photo_source_mount(path) VALUES (?)", (str(mounted),))
+        scope = FolderCleanupScope.resolve("source", "library", "Trip")
+        with patch("backend.services.source_availability._linux_mountpoints", return_value=set()):
+            result = self.finish_task(cleanup, "manual_review", generation=1, scope=scope)
+            self.assertEqual(result["review"]["paths"], 1)
+            self.finish_task(cleanup, "manual", generation=1, scope=scope, review_token=result["review"]["token"])
+        with closing(schema.get_conn()) as conn:
+            self.assertEqual(
+                [row[0] for row in conn.execute("SELECT path FROM image_location")], [str(mounted / "offline.jpg")]
+            )
+
+    def test_scoped_cleanup_does_not_trust_a_present_same_device_nested_mount(self):
+        root, cleanup = self.scoped_library()
+        mounted = root / "Trip" / "USB"
+        mounted.mkdir(parents=True)
+        with closing(schema.get_conn()) as conn, conn:
+            self.seed_scoped_photo(conn, mounted / "possibly-on-another-bind.jpg", root.stat().st_dev)
+            conn.execute("INSERT INTO photo_source_mount(path) VALUES (?)", (str(mounted),))
+        scope = FolderCleanupScope.resolve("source", "library", "Trip")
+        with patch("backend.services.source_availability._linux_mountpoints", return_value={str(mounted)}):
+            result = self.finish_task(cleanup, "manual_review", generation=1, scope=scope)
+        self.assertEqual((result["scanned_paths"], result["review"]["paths"]), (1, 0))
+
+    def test_scoped_cleanup_does_not_follow_dangling_links_or_reparse_directories(self):
+        root, cleanup = self.scoped_library()
+        dangling = root / "Dangling"
+        try:
+            dangling.symlink_to(root / "not-mounted", target_is_directory=True)
+        except OSError as error:
+            self.skipTest(f"Cannot create a directory link on this system: {error}")
+        junction = root / "Junction"
+        junction.mkdir()
+        device = root.stat().st_dev
+        with closing(schema.get_conn()) as conn, conn:
+            for path in (dangling / "a.jpg", junction / "b.jpg", root / "Ordinary missing" / "c.jpg"):
+                self.seed_scoped_photo(conn, path, device)
+        scope = FolderCleanupScope.resolve("source", "library", "")
+        real_lstat = os.lstat
+
+        def reparse_lstat(path, *args, **kwargs):
+            info = real_lstat(path, *args, **kwargs)
+            if Path(stored_path(path)) == junction:
+                return SimpleNamespace(
+                    st_mode=info.st_mode, st_dev=info.st_dev, st_file_attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT
+                )
+            return info
+
+        with patch("backend.services.scoped_image_path_cleanup.os.lstat", side_effect=reparse_lstat):
+            review = self.finish_task(cleanup, "manual_review", generation=1, scope=scope)["review"]
+            self.assertEqual(review["paths"], 1)
+            self.finish_task(cleanup, "manual", generation=1, scope=scope, review_token=review["token"])
+        with closing(schema.get_conn()) as conn:
+            remaining = {row[0] for row in conn.execute("SELECT path FROM image_location")}
+        self.assertEqual(remaining, {str(dangling / "a.jpg"), str(junction / "b.jpg")})
+
+    def test_scoped_removal_expires_the_review_without_waiting_for_a_busy_writer(self):
+        root, cleanup = self.scoped_library()
+        path = root / "temporarily-absent.jpg"
+        with closing(schema.get_conn()) as conn, conn:
+            self.seed_scoped_photo(conn, path, root.stat().st_dev)
+        scope = FolderCleanupScope.resolve("source", "library", "")
+        review = self.finish_task(cleanup, "manual_review", generation=1, scope=scope)["review"]
+        with closing(schema.get_conn()) as writer:
+            writer.execute("BEGIN IMMEDIATE")
+            result = self.finish_task(cleanup, "manual", generation=1, scope=scope, review_token=review["token"])
+            self.assertEqual(result["status"], "failed")
+            self.assertIn("erneut", result["error"])
+            path.touch()
+        with closing(schema.get_conn()) as conn:
+            self.assertEqual(conn.execute("SELECT path FROM image_location").fetchone()[0], str(path))
+
+    def test_scoped_and_global_reviews_do_not_reuse_each_others_active_work(self):
+        root, cleanup = self.scoped_library()
+        ready = threading.Event()
+        cleanup._is_idle = ready.is_set
+        scope = FolderCleanupScope.resolve("source", "library", "")
+        first = cleanup.start("manual_review", generation=1, scope=scope)
+        self.assertEqual(cleanup.start("manual_review", generation=1, scope=scope), first)
+        with self.assertRaises(CleanupBusy):
+            cleanup.start("manual_review", generation=1)
+        worker = cleanup._worker
+        ready.set()
+        worker.join(3)
+        self.assertFalse(worker.is_alive())
+        ready.clear()
+        cleanup.start("manual_review", generation=1)
+        with self.assertRaises(CleanupBusy):
+            cleanup.start("manual_review", generation=1, scope=scope)
+
     def test_startup_only_counts_unavailable_paths_and_manual_keeps_offline_volumes(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
@@ -69,7 +265,8 @@ class ImagePathCleanupTest(unittest.TestCase):
 
                 cleanup = ImagePathCleanup(is_idle=lambda: True, check_delay_seconds=0)
                 self.assertEqual(
-                    self.finish_task(cleanup, "startup")["last_check"]["unavailable_paths"], 2,
+                    self.finish_task(cleanup, "startup")["last_check"]["unavailable_paths"],
+                    2,
                 )
                 with self.assertRaises(CleanupReviewChanged):
                     cleanup.start("manual", generation=1)
@@ -228,8 +425,9 @@ class ImagePathCleanupTest(unittest.TestCase):
             missing_duplicate = root / "missing duplicate.jpg"
             missing_only = root / "missing-only.jpg"
 
-            with patch.object(schema, "DB_PATH", str(db_path)), patch(
-                "backend.services.image_path_cleanup.get_conn", schema.get_conn
+            with (
+                patch.object(schema, "DB_PATH", str(db_path)),
+                patch("backend.services.image_path_cleanup.get_conn", schema.get_conn),
             ):
                 schema.init_db()
                 conn = schema.get_conn()
@@ -267,15 +465,9 @@ class ImagePathCleanupTest(unittest.TestCase):
                 result = self.finish_task(cleanup, "manual", generation=1, review_token=review["token"])
                 self.assertEqual((result["removed_paths"], result["removed_images"]), (2, 1))
                 conn = schema.get_conn()
-                remaining = conn.execute(
-                    "SELECT path FROM image_location ORDER BY path"
-                ).fetchall()
-                canonical = conn.execute(
-                    "SELECT path FROM image WHERE id = ?", (first_id,)
-                ).fetchone()["path"]
-                removed = conn.execute(
-                    "SELECT 1 FROM image WHERE id = ?", (second_id,)
-                ).fetchone()
+                remaining = conn.execute("SELECT path FROM image_location ORDER BY path").fetchall()
+                canonical = conn.execute("SELECT path FROM image WHERE id = ?", (first_id,)).fetchone()["path"]
+                removed = conn.execute("SELECT 1 FROM image WHERE id = ?", (second_id,)).fetchone()
                 conn.close()
 
                 self.assertEqual([row["path"] for row in remaining], [str(available)])
@@ -289,8 +481,9 @@ class ImagePathCleanupTest(unittest.TestCase):
             restored = root / "restored.jpg"
             restored.write_bytes(b"back")
 
-            with patch.object(schema, "DB_PATH", str(db_path)), patch(
-                "backend.services.image_path_cleanup.get_conn", schema.get_conn
+            with (
+                patch.object(schema, "DB_PATH", str(db_path)),
+                patch("backend.services.image_path_cleanup.get_conn", schema.get_conn),
             ):
                 schema.init_db()
                 conn = schema.get_conn()

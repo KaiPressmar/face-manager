@@ -24,12 +24,14 @@ _real_isdir = os.path.isdir
 
 def _isdir_for(path, result):
     """Fake the folder check for one path only; library folders stay real."""
+
     def check(candidate):
         if os.fspath(candidate) != path:
             return _real_isdir(candidate)
         if isinstance(result, BaseException):
             raise result
         return result
+
     return check
 
 
@@ -45,9 +47,7 @@ class ImportApiTest(unittest.TestCase):
 
     @staticmethod
     def make_request(display_platform: str = "linux"):
-        return SimpleNamespace(
-            headers={"x-face-manager-display-platform": display_platform}
-        )
+        return SimpleNamespace(headers={"x-face-manager-display-platform": display_platform})
 
     @patch.object(app, "import_queue")
     @patch("backend.app.os.path.isdir", side_effect=_isdir_for("/photos", True))
@@ -89,7 +89,7 @@ class ImportApiTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             chosen, nearby = root / "Urlaub ", root / "Urlaub"
-            for folder, filename in ((chosen, "gewaehlt.heic"), (nearby, "nachbar.webp")):
+            for folder, filename in ((chosen, "gewaehlt.dng"), (nearby, "nachbar.jxl")):
                 folder.mkdir()
                 (folder / filename).touch()
             with patch.object(schema, "DB_PATH", str(root / "library.sqlite")):
@@ -115,7 +115,7 @@ class ImportApiTest(unittest.TestCase):
                             sleep(0.02)
                             jobs = queue.snapshot()["jobs"]
                         by_path = {job["folder_path"]: job for job in jobs}
-                        for folder, format_name in ((chosen, "heic"), (nearby, "webp")):
+                        for folder, format_name in ((chosen, "dng"), (nearby, "jxl")):
                             job = by_path[str(folder)]
                             self.assertEqual(job["status"], "completed", job)
                             self.assertEqual(job["unsupported_format_scan"]["counts"], {format_name: 1})
@@ -160,8 +160,10 @@ class ImportApiTest(unittest.TestCase):
                         self.assertEqual(sources[0]["id"], known["id"])
 
     @patch.object(app, "import_queue")
-    @patch("backend.app.os.path.isdir", side_effect=_isdir_for(
-        "/mnt/family/event", AssertionError("Shared folders are checked by the worker")))
+    @patch(
+        "backend.app.os.path.isdir",
+        side_effect=_isdir_for("/mnt/family/event", AssertionError("Shared folders are checked by the worker")),
+    )
     @patch.object(app.shared_library_preview, "contains_source", return_value=True)
     def test_import_from_a_configured_share_does_not_wait_for_filesystem(self, _, directory_check, queue):
         queue.enqueue.return_value = {"folder_path": "/mnt/family/event", "status": "queued"}
@@ -174,9 +176,7 @@ class ImportApiTest(unittest.TestCase):
     @patch("backend.app.os.path.isdir", side_effect=_isdir_for("/photos", True))
     @patch("backend.app.normalize_import_folder_path", return_value="/photos")
     @patch("backend.app.to_display_path")
-    def test_linux_client_keeps_unix_paths(
-        self, to_display_path, normalize_import_folder_path, _, import_queue
-    ):
+    def test_linux_client_keeps_unix_paths(self, to_display_path, normalize_import_folder_path, _, import_queue):
         import_queue.enqueue.return_value = {
             "id": "job-1",
             "status": "queued",
@@ -196,9 +196,7 @@ class ImportApiTest(unittest.TestCase):
     @patch("backend.app.pick_folder", return_value="/photos/library")
     @patch("backend.app.to_display_path", return_value=r"D:\Photos\Library")
     @patch("backend.app.is_wsl_host", return_value=True)
-    def test_select_folder_returns_normalized_folder(
-        self, _, to_display_path, pick_folder
-    ):
+    def test_select_folder_returns_normalized_folder(self, _, to_display_path, pick_folder):
         with patch("backend.app.normalize_import_folder_path", return_value="/photos/library"):
             result = app.api_select_folder(self.make_request("windows"))
 
@@ -239,7 +237,9 @@ class ImportApiTest(unittest.TestCase):
     @patch.object(app, "import_queue")
     def test_retry_only_uses_recorded_job_id(self, import_queue):
         import_queue.retry_issues.return_value = {
-            "id": "new-job", "status": "queued", "folder_path": "/photos",
+            "id": "new-job",
+            "status": "queued",
+            "folder_path": "/photos",
         }
 
         result = app.api_retry_import_issues(self.make_request(), "old-job")

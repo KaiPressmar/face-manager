@@ -1,0 +1,60 @@
+.review-placeholder {
+  position: relative;
+  min-inline-size: 0;
+  pointer-events: none;
+}
+
+.review-placeholder__label {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.review-placeholder__toolbar {
+  display: flex;
+  align-items: center;
+  min-block-size: 44px;
+  margin-block-end: 12px;
+}
+.review-placeholder__toolbar > span {
+  inline-size: min(24rem, 100%);
+  block-size: var(--control-height);
+  border-radius: var(--radius-control);
+}
+
+.review-placeholder__item {
+  display: grid;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  grid-template-columns: min(28%, 3rem) minmax(0, 1fr);
+}
+
+.review-placeholder__item > span:first-child {
+  aspect-ratio: 1;
+  inline-size: 100%;
+  border-radius: var(--radius-md);
+}
+
+.review-placeholder__item > span:last-child {
+  inline-size: min(60%, 14rem);
+  block-size: 0.75rem;
+  border-radius: var(--radius-pill);
+}
+
+.review-placeholder__portraits {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--tile-size, 8rem)), 1fr));
+  gap: clamp(8px, 1.6vw, 20px);
+}
+.review-placeholder__portraits .review-placeholder__item {
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  padding: 5px;
+}
+.review-placeholder__portraits .review-placeholder__item > span:first-child {
+  border-radius: 50%;
+}

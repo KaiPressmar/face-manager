@@ -1,3 +1,4 @@
+import { ActionButton } from "../shared/ActionButton";
 import React, { useRef } from "react";
 import { useModalFocus } from "../../hooks/useModalFocus";
 import type { ReleaseNotes } from "../../utils/api";
@@ -49,17 +50,16 @@ const WhatsNewModal: React.FC<Props> = ({
     : multiple
       ? "Das ist neu seit deiner letzten Version"
       : `Neu in Face Manager ${latest?.version ?? ""}`.trim();
-  const subtitle =
-    isHistory
-      ? "Alle veröffentlichten Neuerungen im Überblick."
-      : multiple
-        ? `Neuerungen aus ${releases.length} Versionen – keine wird übersprungen.`
-        : latest
-          ? (() => {
-              const releaseDate = formatReleaseDate(latest.date);
-              return releaseDate ? `Veröffentlicht am ${releaseDate}` : null;
-            })()
-          : null;
+  const subtitle = isHistory
+    ? "Alle veröffentlichten Neuerungen im Überblick."
+    : multiple
+      ? `Neuerungen aus ${releases.length} Versionen – keine wird übersprungen.`
+      : latest
+        ? (() => {
+            const releaseDate = formatReleaseDate(latest.date);
+            return releaseDate ? `Veröffentlicht am ${releaseDate}` : null;
+          })()
+        : null;
 
   return (
     <div
@@ -97,7 +97,11 @@ const WhatsNewModal: React.FC<Props> = ({
           {error && (
             <div role="alert">
               <p>{error}</p>
-              {onRetry && <button type="button" className="secondary-button" onClick={onRetry}>Erneut versuchen</button>}
+              {onRetry && (
+                <button type="button" className="secondary-button" onClick={onRetry}>
+                  Erneut versuchen
+                </button>
+              )}
             </div>
           )}
           {!loading && !error && releases.length === 0 && (
@@ -122,9 +126,7 @@ const WhatsNewModal: React.FC<Props> = ({
                 {release.sections.map((section) => (
                   <section className="whats-new-section" key={section.title}>
                     <h4>
-                      <span aria-hidden="true">
-                        {CATEGORY_ICONS[section.title] ?? "•"}
-                      </span>
+                      <span aria-hidden="true">{CATEGORY_ICONS[section.title] ?? "•"}</span>
                       {section.title}
                     </h4>
                     <ul>
@@ -141,9 +143,9 @@ const WhatsNewModal: React.FC<Props> = ({
 
         <footer className="whats-new-modal__footer">
           {isHistory ? (
-            <button type="button" className="primary-button" onClick={onClose} autoFocus>
+            <ActionButton variant="primary" onClick={onClose} autoFocus>
               Schließen
-            </button>
+            </ActionButton>
           ) : (
             <>
               <p>
@@ -159,9 +161,9 @@ const WhatsNewModal: React.FC<Props> = ({
                   "Diese Hinweise kannst du später über die Versionsnummer erneut öffnen."
                 )}
               </p>
-              <button type="button" className="primary-button" onClick={onClose} autoFocus>
+              <ActionButton variant="primary" onClick={onClose} autoFocus>
                 Weiter zu Face Manager
-              </button>
+              </ActionButton>
             </>
           )}
         </footer>

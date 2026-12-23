@@ -18,7 +18,11 @@ export const initialPersonClusterRange = (total: number): SectionRange => ({
  * Keeps the active subgroup inside the window. A nearby one extends it (never
  * beyond the maximum); a far one starts a fresh window just above it.
  */
-export function personRangeAroundActive(range: SectionRange, total: number, activeIndex: number): SectionRange {
+export function personRangeAroundActive(
+  range: SectionRange,
+  total: number,
+  activeIndex: number,
+): SectionRange {
   const current = clampSectionRange(range, total);
   if (activeIndex < 0 || activeIndex >= total) return current;
   if (activeIndex >= current.start && activeIndex < current.end) return current;
@@ -26,5 +30,8 @@ export function personRangeAroundActive(range: SectionRange, total: number, acti
   const end = Math.max(current.end, activeIndex + 1);
   if (end - start <= PERSON_CLUSTER_WINDOW) return { start, end };
   const freshStart = Math.max(0, activeIndex - SECTION_LEAD);
-  return { start: freshStart, end: Math.min(total, freshStart + Math.max(SECTION_BATCH_SIZE, PERSON_CLUSTER_WINDOW)) };
+  return {
+    start: freshStart,
+    end: Math.min(total, freshStart + Math.max(SECTION_BATCH_SIZE, PERSON_CLUSTER_WINDOW)),
+  };
 }

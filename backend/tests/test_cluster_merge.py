@@ -45,8 +45,15 @@ class ClusterMergeGuardTest(unittest.TestCase):
     def test_two_distinct_faces_of_one_photo_never_share_a_group(self):
         values, labels = _fragments()
         photos = [1, 2, 3, 1, 4, 5, 6]
-        boxes = [(0, 0, 10, 10), (0, 0, 10, 10), (0, 0, 10, 10), (40, 0, 10, 10),
-                 (0, 0, 10, 10), (0, 0, 10, 10), (0, 0, 10, 10)]
+        boxes = [
+            (0, 0, 10, 10),
+            (0, 0, 10, 10),
+            (0, 0, 10, 10),
+            (40, 0, 10, 10),
+            (0, 0, 10, 10),
+            (0, 0, 10, 10),
+            (0, 0, 10, 10),
+        ]
 
         merged = merge_clusters_by_centroid(values, labels, 0.3, 0.6, photo_ids=photos, boxes=boxes)
 
@@ -125,8 +132,13 @@ class ClusterMergeGuardTest(unittest.TestCase):
 
         first = cluster_inbox_faces(values, 0.5, stable_ids=ids, merge_threshold=0.3, merge_constraints=constraints)
         order = np.random.default_rng(1).permutation(len(ids))
-        shuffled = cluster_inbox_faces(values[order], 0.5, stable_ids=[ids[row] for row in order],
-                                       merge_threshold=0.3, merge_constraints=constraints)
+        shuffled = cluster_inbox_faces(
+            values[order],
+            0.5,
+            stable_ids=[ids[row] for row in order],
+            merge_threshold=0.3,
+            merge_constraints=constraints,
+        )
         partition = {frozenset(np.flatnonzero(first == label)) for label in set(first.tolist())}
         restored = np.empty_like(shuffled)
         restored[order] = shuffled
@@ -143,10 +155,15 @@ class ClusterMergeGuardTest(unittest.TestCase):
             return labels
 
         with patch("backend.services.cluster_merge.merge_clusters_by_centroid", spy):
-            cluster_inbox_faces(values, 0.5, stable_ids=ids, merge_threshold=0.3, merge_constraints=MergeConstraints(
-                cannot_link=((100, 107),), rejections={103: frozenset({7})}))
+            cluster_inbox_faces(
+                values,
+                0.5,
+                stable_ids=ids,
+                merge_threshold=0.3,
+                merge_constraints=MergeConstraints(cannot_link=((100, 107),), rejections={103: frozenset({7})}),
+            )
 
-        (first, second), = seen["pairs"]
+        ((first, second),) = seen["pairs"]
         ordered = {tuple(np.round(row, 5)) for row in seen["values"][[first, second]]}
         self.assertEqual(ordered, {tuple(np.round(values[0], 5)), tuple(np.round(values[7], 5))})
         self.assertEqual(sum(bool(item) for item in seen["rejections"]), 1)
@@ -246,8 +263,11 @@ class MergeProfileTest(unittest.TestCase):
             conn.execute("INSERT INTO cluster(id) VALUES (1)")
             conn.execute("INSERT INTO image(id, path, directory, filename) VALUES (1, '/a.jpg', '/', 'a.jpg')")
             for face_id in (1, 2, 3):
-                conn.execute("INSERT INTO face(id, image_id, cluster_id, bbox_x, bbox_y, bbox_w, bbox_h) "
-                             "VALUES (?, 1, 1, ?, 0, 10, 10)", (face_id, 20 * face_id))
+                conn.execute(
+                    "INSERT INTO face(id, image_id, cluster_id, bbox_x, bbox_y, bbox_w, bbox_h) "
+                    "VALUES (?, 1, 1, ?, 0, 10, 10)",
+                    (face_id, 20 * face_id),
+                )
             conn.execute("INSERT INTO face_pair_separation VALUES (1, 2)")
             conn.execute("INSERT INTO face_person_rejection VALUES (3, 7)")
             conn.execute("""INSERT INTO cluster_person_suggestion(cluster_id, person_id, confidence, best_distance,
@@ -274,17 +294,25 @@ class LegacyProfileSourceTest(unittest.TestCase):
 
     def test_values_from_the_settings_count_as_manual(self):
         profile = storage._derive_clustering_profile(0.42)
-        settings = {f"cluster_{key}": str(profile[key]) for key in (
-            "cohesion_threshold", "person_anchor_threshold", "ambiguity_margin", "outlier_threshold")}
+        settings = {
+            f"cluster_{key}": str(profile[key])
+            for key in ("cohesion_threshold", "person_anchor_threshold", "ambiguity_margin", "outlier_threshold")
+        }
 
         self.assertTrue(self._manual({"cluster_distance_threshold": "0.42", **settings}))
         self.assertTrue(self._manual({"cluster_distance_threshold": "0.42"}))
 
     def test_auto_tuned_values_and_defaults_stay_automatic(self):
-        self.assertFalse(self._manual({
-            "cluster_distance_threshold": "0.7", "cluster_cohesion_threshold": "0.6004921197891235",
-            "cluster_person_anchor_threshold": "0.48", "cluster_outlier_threshold": "0.7",
-        }))
+        self.assertFalse(
+            self._manual(
+                {
+                    "cluster_distance_threshold": "0.7",
+                    "cluster_cohesion_threshold": "0.6004921197891235",
+                    "cluster_person_anchor_threshold": "0.48",
+                    "cluster_outlier_threshold": "0.7",
+                }
+            )
+        )
         self.assertFalse(self._manual({}))
 
     def test_a_recorded_source_wins(self):

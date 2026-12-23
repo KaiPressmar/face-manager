@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { setFavorites, setImageFavorite } from "./api";
-import { getVerifiedWorkspaceLibraryId, subscribeToTopic, subscribeToVerifiedLibraryIdentity } from "./events";
+import {
+  getVerifiedWorkspaceLibraryId,
+  subscribeToTopic,
+  subscribeToVerifiedLibraryIdentity,
+} from "./events";
 
 /**
  * Shared favorite state for every photo view.
@@ -100,7 +104,8 @@ function settleDeferred(imageId: number) {
   const remote = deferredRemote.get(imageId);
   if (!remote || isBusy(imageId)) return;
   deferredRemote.delete(imageId);
-  if (remote.revision !== undefined && (localRevisions.get(imageId) ?? -1) >= remote.revision) return;
+  if (remote.revision !== undefined && (localRevisions.get(imageId) ?? -1) >= remote.revision)
+    return;
   overrides.set(imageId, remote.favorite);
 }
 
@@ -115,7 +120,8 @@ function handleEvent(event: FavoriteEvent | null) {
   const verified = getVerifiedWorkspaceLibraryId();
   if (!event.library_id || !verified || event.library_id !== verified) return;
   const revision = typeof event.revision === "number" ? event.revision : undefined;
-  const missed = revision !== undefined && lastRevision !== undefined && revision > lastRevision + 1;
+  const missed =
+    revision !== undefined && lastRevision !== undefined && revision > lastRevision + 1;
   if (revision !== undefined && lastRevision !== undefined && revision <= lastRevision) return;
   if (revision !== undefined) lastRevision = revision;
   if (missed || !Array.isArray(event.image_ids) || typeof event.favorite !== "boolean") {
@@ -125,7 +131,8 @@ function handleEvent(event: FavoriteEvent | null) {
       if (!isBusy(id)) overrides.delete(id);
     }
     localRevisions.clear();
-    if (Array.isArray(event.image_ids) && typeof event.favorite === "boolean") applyRemote(event.image_ids, event.favorite, revision);
+    if (Array.isArray(event.image_ids) && typeof event.favorite === "boolean")
+      applyRemote(event.image_ids, event.favorite, revision);
     emitStore();
     emitChange({ imageIds: null, origin: "remote" });
     return;
@@ -152,7 +159,8 @@ function applyRemote(ids: number[], favorite: boolean, revision: number | undefi
 }
 
 function ensureSubscriptions() {
-  if (!eventSubscription) eventSubscription = subscribeToTopic<FavoriteEvent>("favorites", handleEvent);
+  if (!eventSubscription)
+    eventSubscription = subscribeToTopic<FavoriteEvent>("favorites", handleEvent);
   if (!identitySubscription) {
     identitySubscription = subscribeToVerifiedLibraryIdentity((id) => {
       if (libraryId && libraryId !== id) resetStore();
@@ -217,7 +225,11 @@ async function sendFavorite(imageId: number, source?: string) {
     if (state.base === undefined) overrides.delete(imageId);
     else overrides.set(imageId, state.base);
     settleDeferred(imageId);
-    setFailure(imageId, error instanceof Error ? error.message : "Der Favorit konnte nicht gespeichert werden.", source);
+    setFailure(
+      imageId,
+      error instanceof Error ? error.message : "Der Favorit konnte nicht gespeichert werden.",
+      source,
+    );
     emitStore();
   }
 }
@@ -245,7 +257,11 @@ export function toggleFavorite(imageId: number, loaded?: boolean) {
  * Mark or unmark several photos. The change shows at once and is undone when
  * saving fails; the error is rethrown for the caller's notice.
  */
-export async function updateFavorites(imageIds: number[], favorite: boolean): Promise<number> {
+export async function updateFavorites(
+  imageIds: number[],
+  favorite: boolean,
+  libraryId?: string,
+): Promise<number[]> {
   ensureSubscriptions();
   const unique = [...new Set(imageIds)];
   // A photo whose heart is being saved follows the newest wish through that request.
@@ -253,7 +269,7 @@ export async function updateFavorites(imageIds: number[], favorite: boolean): Pr
     if (pending.has(id)) setFavorite(id, favorite);
   }
   const ids = unique.filter((id) => !pending.has(id));
-  if (!ids.length) return 0;
+  if (!ids.length) return [];
   const epoch = storeEpoch;
   const previous = new Map(ids.map((id) => [id, overrides.get(id)] as const));
   for (const id of ids) {
@@ -270,14 +286,22 @@ export async function updateFavorites(imageIds: number[], favorite: boolean): Pr
     }
   };
   try {
-    const result = await setFavorites(ids, favorite);
-    if (epoch !== storeEpoch) return result.changed;
-    recordRevision(ids, result.revision);
+    const result = await setFavorites(ids, favorite, libraryId);
+    if (epoch !== storeEpoch) return [];
+    const acknowledged = new Set(result.image_ids);
+    recordRevision(result.image_ids, result.revision);
     release();
-    ids.forEach(settleDeferred);
+    for (const [id, value] of previous) {
+      if (!acknowledged.has(id) && !isBusy(id)) {
+        if (value === undefined) overrides.delete(id);
+        else overrides.set(id, value);
+      }
+      settleDeferred(id);
+    }
     emitStore();
-    emitChange({ imageIds: ids, favorite, origin: "local" });
-    return result.changed;
+    if (result.image_ids.length)
+      emitChange({ imageIds: result.image_ids, favorite, origin: "local" });
+    return result.image_ids;
   } catch (error) {
     if (epoch !== storeEpoch) throw error;
     release();
@@ -330,8 +354,12 @@ export function useFavoritesRefresh(filtered: boolean, refresh: () => void, dela
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => refreshRef.current(), delay);
   }, [delay]);
-  useEffect(() => subscribeToFavoriteChanges((change) => {
-    if (filtered || change.imageIds === null) schedule();
-  }), [filtered, schedule]);
+  useEffect(
+    () =>
+      subscribeToFavoriteChanges((change) => {
+        if (filtered || change.imageIds === null) schedule();
+      }),
+    [filtered, schedule],
+  );
   useEffect(() => () => window.clearTimeout(timer.current), []);
 }

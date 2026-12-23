@@ -16,7 +16,7 @@ from ..services.filename_rename import (
     recover_interrupted_image_renames,
     rename_image_locations_to_match_people,
 )
-from ..services.person_suggestions import get_person_suggestion_epoch
+from ..services.library_epoch import get_library_epoch
 from ..services.image_listing import list_available_image_persons
 
 
@@ -46,8 +46,7 @@ def create_image_renames_router(get_display_platform, notify_clusters_changed, s
             for group in ("pending", "quarantined"):
                 if group in result:
                     result[group] = [
-                        {key: to_display_path(value) for key, value in item.items()}
-                        for item in result[group]
+                        {key: to_display_path(value) for key, value in item.items()} for item in result[group]
                     ]
         return result
 
@@ -72,6 +71,7 @@ def create_image_renames_router(get_display_platform, notify_clusters_changed, s
             sort_direction=sort_direction,
             limit=limit,
             offset=offset,
+            allow_prefix=not include_total,
         )
         if include_total:
             total = count_filename_rename_candidates(
@@ -86,23 +86,15 @@ def create_image_renames_router(get_display_platform, notify_clusters_changed, s
         items = []
         for candidate in candidates:
             display_directory = (
-                to_display_path(candidate["directory"])
-                if display_platform == "windows"
-                else candidate["directory"]
+                to_display_path(candidate["directory"]) if display_platform == "windows" else candidate["directory"]
             )
-            display_path = (
-                to_display_path(candidate["path"])
-                if display_platform == "windows"
-                else candidate["path"]
-            )
+            display_path = to_display_path(candidate["path"]) if display_platform == "windows" else candidate["path"]
             items.append(
                 {
                     **candidate,
                     "directory": display_directory,
                     "path": display_path,
-                    "proposed_path": os.path.join(
-                        display_directory, candidate["proposed_filename"]
-                    ),
+                    "proposed_path": os.path.join(display_directory, candidate["proposed_filename"]),
                 }
             )
 
@@ -135,7 +127,7 @@ def create_image_renames_router(get_display_platform, notify_clusters_changed, s
     @router.post("/preview")
     def api_preview_image_rename_candidates(request: Request, data: dict = Body(...)):
         generation = library.get_generation()
-        library_id = get_person_suggestion_epoch()
+        library_id = get_library_epoch()
         preview = preview_image_location_renames(**_image_rename_selection(data))
         library.get_generation(generation)
         if get_display_platform(request) == "windows":
@@ -159,7 +151,9 @@ def create_image_renames_router(get_display_platform, notify_clusters_changed, s
         try:
             report = recover_interrupted_image_renames()
         except OSError as exc:
-            raise HTTPException(status_code=409, detail="Umbenennungen werden bereits geprüft. Versuche es erneut.") from exc
+            raise HTTPException(
+                status_code=409, detail="Umbenennungen werden bereits geprüft. Versuche es erneut."
+            ) from exc
         if report["resolved_count"]:
             notify_clusters_changed("image_rename_recovery")
         return _display_rename_recovery(request, report)
@@ -169,14 +163,19 @@ def create_image_renames_router(get_display_platform, notify_clusters_changed, s
     def api_apply_image_rename_candidates(data: dict = Body(...)):
         """Rename selected image paths and update the database."""
         library.get_generation()
-        if "expected_library_id" in data and data["expected_library_id"] != get_person_suggestion_epoch():
-            raise HTTPException(status_code=409, detail="Die Bibliothek wurde gewechselt. Prüfe die Dateinamenvorschläge erneut.")
+        if "expected_library_id" in data and data["expected_library_id"] != get_library_epoch():
+            raise HTTPException(
+                status_code=409, detail="Die Bibliothek wurde gewechselt. Prüfe die Dateinamenvorschläge erneut."
+            )
         selection = _image_rename_selection(data)
         targets = data.get("confirmed_targets")
         if targets is not None:
             if not isinstance(targets, dict) or not all(
-                isinstance(path, str) and path.strip() and isinstance(confirmation, dict)
-                and isinstance(confirmation.get("target_path"), str) and confirmation["target_path"].strip()
+                isinstance(path, str)
+                and path.strip()
+                and isinstance(confirmation, dict)
+                and isinstance(confirmation.get("target_path"), str)
+                and confirmation["target_path"].strip()
                 and isinstance(confirmation.get("source_token"), str)
                 and re.fullmatch(r"[a-f0-9]{64}", confirmation["source_token"])
                 for path, confirmation in targets.items()

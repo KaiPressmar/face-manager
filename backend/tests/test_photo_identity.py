@@ -3,6 +3,7 @@ import tempfile
 import threading
 import unittest
 from contextlib import ExitStack, closing
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -41,7 +42,11 @@ class PhotoIdentityTest(unittest.IsolatedAsyncioTestCase):
         with closing(schema.get_conn()) as conn:
             photo = conn.execute("SELECT id, content_hash FROM image").fetchone()
         face_id, _ = storage.create_manual_face(
-            photo["id"], photo["content_hash"], (1, 64, 48), (10, 12, 15, 16), "Anna",
+            photo["id"],
+            photo["content_hash"],
+            (1, 64, 48),
+            (10, 12, 15, 16),
+            "Anna",
         )
         with closing(schema.get_conn()) as conn, conn:
             conn.execute("INSERT INTO album(id, name, created_at, updated_at) VALUES ('a', 'Familie', 'now', 'now')")
@@ -50,7 +55,9 @@ class PhotoIdentityTest(unittest.IsolatedAsyncioTestCase):
 
     def assert_links_preserved(self, photo, face_id):
         with closing(schema.get_conn()) as conn:
-            self.assertEqual(conn.execute("SELECT image_id FROM face WHERE id = ?", (face_id,)).fetchone()[0], photo["id"])
+            self.assertEqual(
+                conn.execute("SELECT image_id FROM face WHERE id = ?", (face_id,)).fetchone()[0], photo["id"]
+            )
             self.assertEqual(conn.execute("SELECT image_id FROM album_photo").fetchone()[0], photo["id"])
 
     @staticmethod
@@ -142,8 +149,9 @@ class PhotoIdentityTest(unittest.IsolatedAsyncioTestCase):
         self.import_pictures()
         self.assert_links_preserved(photo, face_id)
         self.assertEqual(storage.get_available_image_path(photo["id"], str(path), require_preferred=True), str(path))
-        self.assertEqual(storage.get_available_image_path(photo["id"], str(alternate), require_preferred=True),
-                         str(alternate))
+        self.assertEqual(
+            storage.get_available_image_path(photo["id"], str(alternate), require_preferred=True), str(alternate)
+        )
         self.model.detect_and_embed.assert_called_once()
 
     async def test_verified_original_supports_byte_ranges(self):
@@ -152,6 +160,52 @@ class PhotoIdentityTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 206)
         self.assertEqual(response.headers["content-range"], f"bytes 10-20/{path.stat().st_size}")
         self.assertEqual(await self.response_body(response), path.read_bytes()[10:21])
+
+    async def test_browser_display_uses_first_frame_and_keeps_original_available(self):
+        for extension in ("gif", "webp", "tiff"):
+            path = self.pictures / f"animated.{extension}"
+            first = Image.new("RGB", (64, 48), "red")
+            later = Image.new("RGB", (64, 48), "blue")
+            exif = Image.Exif()
+            if extension == "tiff":
+                exif[274] = 6
+                first.paste("lime", (0, 0, 24, 48))
+            first.save(path, save_all=True, append_images=[later], duration=100, exif=exif)
+        self.import_pictures()
+        with closing(schema.get_conn()) as conn:
+            photos = conn.execute("SELECT id, path, raw_width, raw_height, exif_orientation FROM image").fetchall()
+        self.assertEqual(len(photos), 3)
+        for photo in photos:
+            path = Path(photo["path"])
+            with self.subTest(format=path.suffix):
+                response = await app.get_image(photo["id"], browser=True)
+                self.assertEqual(response.headers["content-type"], "image/jpeg")
+                with Image.open(BytesIO(response.body)) as still:
+                    expected_size = (48, 64) if path.suffix == ".tiff" else (64, 48)
+                    self.assertEqual(still.size, expected_size)
+                    self.assertEqual((photo["raw_width"], photo["raw_height"]), expected_size)
+                    self.assertEqual(photo["exif_orientation"], 1)
+                    red, green, blue = still.getpixel((32, 36))
+                    self.assertGreater(red, 225)
+                    self.assertLess(max(green, blue), 25)
+                    if path.suffix == ".tiff":
+                        self.assertGreater(still.getpixel((32, 12))[1], 225)
+                self.assertEqual(await self.original_body(photo["id"]), path.read_bytes())
+
+    async def test_browser_display_preserves_avif_transparency(self):
+        path = self.pictures / "transparent.avif"
+        Image.new("RGBA", (64, 48), (255, 0, 0, 80)).save(path)
+        self.import_pictures()
+        with closing(schema.get_conn()) as conn:
+            image_id = conn.execute("SELECT id FROM image").fetchone()[0]
+
+        response = await app.get_image(image_id, browser=True)
+        self.assertEqual(response.headers["content-type"], "image/png")
+        with Image.open(BytesIO(response.body)) as still:
+            self.assertEqual(still.size, (64, 48))
+            self.assertEqual(still.mode, "RGBA")
+            self.assertEqual(still.getpixel((32, 24))[3], 80)
+        self.assertEqual(await self.original_body(image_id), path.read_bytes())
 
     async def test_orientation_only_change_requires_explicit_resolution(self):
         path, photo, face_id = self.create_photo()

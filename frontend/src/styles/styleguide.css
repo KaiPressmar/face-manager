@@ -1,0 +1,76 @@
+.specimen {
+  max-inline-size: 64rem;
+  margin: auto;
+  padding: var(--workspace-inline);
+  overflow-wrap: anywhere;
+}
+.specimen header,
+.specimen header > div,
+.specimen-row,
+.specimen-row > span {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--toolbar-gap);
+}
+.specimen header {
+  justify-content: space-between;
+  font-weight: 650;
+}
+.specimen h1 {
+  font-size: var(--font-title);
+  letter-spacing: -0.03em;
+  margin: 2.5rem 0 0;
+}
+.specimen h2 {
+  font-size: var(--font-section);
+}
+.specimen section {
+  border-block-start: 1px solid var(--theme-border);
+  padding-block: 8px 20px;
+}
+.specimen p,
+.specimen code {
+  color: var(--theme-text-secondary);
+}
+.specimen-colors {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  padding: 0;
+  gap: 16px;
+}
+.specimen-colors li {
+  display: grid;
+  gap: 4px;
+  font-size: var(--font-control);
+}
+.specimen-colors span {
+  height: 3rem;
+  border: 1px solid var(--theme-border);
+  border-radius: var(--radius-md);
+}
+.specimen-search {
+  flex: 1 1 16rem;
+  max-width: 22rem;
+}
+.specimen-row > span {
+  margin-inline-end: auto;
+}
+.specimen-activity {
+  display: grid;
+  gap: 12px;
+  max-inline-size: 27rem;
+  font-size: var(--font-control);
+  background: var(--theme-overlay);
+  padding: 16px;
+  border: 1px solid var(--theme-border);
+  border-radius: var(--radius-lg);
+}
+.specimen-activity > button {
+  justify-self: start;
+}
+.specimen-activity > div:last-child {
+  border-top: 1px solid var(--theme-border);
+  padding-top: 12px;
+  color: var(--theme-text-secondary);
+}
