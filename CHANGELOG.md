@@ -94,7 +94,7 @@ Requests, nicht in diese Versionshinweise.
 - Bei einer unvollständigen Favoritenänderung siehst du, wie viele Fotos bestätigt wurden und für welche noch keine Bestätigung vorliegt.
 - Eine beschädigte Bibliothek wird im laufenden Betrieb nicht mehr automatisch durch eine leere ersetzt.
 - Der Fotovergleich zeigt für jedes Bild getrennt, ob das Original oder die Vorschau lädt. Ist ein Foto nicht erreichbar, kannst du es erneut laden, ohne den Vergleich zu schließen.
-- In sehr kleinen Fenstern sind das erste Foto im Personenprofil und die ersten Prüfhinweise wieder ohne Scrollen erreichbar.
+- In sehr kleinen Fenstern lässt die Navigation mehr Platz für Fotos. Das erste Foto im Personenprofil und die ersten Prüfhinweise sind wieder ohne Scrollen erreichbar.
 - Unter „Ohne Namen“ zeigen Überschrift, Gesichter und Aktionen nach einer Zuordnung oder nach dem Umsortieren der Liste wieder dieselbe Gruppe.
 - Hintergrundaufgaben bleiben in Containern oder Diensten mit Speicherlimit nicht mehr dauerhaft auf „Pausiert“ stehen.
 - Fotos, die über verknüpfte Ordner (Symlinks) mehrfach gefunden wurden, erscheinen nach dem Start, einem Import oder einer Wiederherstellung nur noch einmal.

@@ -400,6 +400,10 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
     assert.equal(await list.isVisible(), false);
 
     await back.click();
+    const switcher = page
+      .getByRole("navigation", { name: "Prüfbereiche" })
+      .locator("[data-section-switch]");
+    if (await switcher.isVisible()) await switcher.click();
     await page.getByRole("button", { name: /^Aussortiert/ }).click();
     await list.getByRole("button", { name: /^Einzelne Gesichter/ }).click();
     const ungrouped = page.locator('[data-section-key="ungrouped"]');

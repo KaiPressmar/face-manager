@@ -201,7 +201,7 @@
 }
 
 .review-page .cluster-workspace:not([data-overview]) {
-  grid-template-columns: clamp(240px, 24%, 280px) minmax(0, 1fr);
+  grid-template-columns: clamp(240px, 23%, 280px) minmax(0, 1fr);
   gap: 16px;
 }
 
