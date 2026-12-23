@@ -593,11 +593,18 @@ async function suggestionModeStaysWhileInUse(browser, errors, newPage, webBase) 
     const groupsHeld = new Promise((resolve) => {
       releaseGroups = resolve;
     });
+    // A background refresh can supersede the overview while the count is pending.
+    const groups = [group(63, null)];
+    await page.route("**/api/clusters", async (route) => {
+      await groupsHeld;
+      return route.fulfill({ json: groups });
+    });
+    await page.route("**/api/face-review-groups", (route) => route.fulfill({ json: [] }));
     await page.route("**/api/clusters-overview", async (route) => {
       await groupsHeld;
       return route.fulfill({
         json: {
-          clusters: [group(63, null)],
+          clusters: groups,
           review_groups: [],
           first_cluster: null,
           assignment_library_id: libraryId,

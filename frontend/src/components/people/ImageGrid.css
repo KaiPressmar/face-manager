@@ -726,6 +726,14 @@
   }
 }
 
+/* Keep the actions on one line at 640 × 360 even with wider system fonts. */
+@media (max-height: 500px) {
+  :root[data-workspace-compact] .app-shell--photos .filter-bar__browse-actions > button {
+    padding-inline: 4px;
+    gap: 3px;
+  }
+}
+
 :root[data-workspace-tight] .app-shell--photos .filter-bar.filter-bar--photos {
   gap: 0.35rem 0.5rem;
 }

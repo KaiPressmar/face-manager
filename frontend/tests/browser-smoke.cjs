@@ -3248,6 +3248,10 @@ async function reviewInboxFlow(browser, errors) {
 
     await page.setViewportSize({ width: 768, height: 1024 });
     await open.click();
+    // Explicitly exclude every face before choosing a subset. Visible previews
+    // otherwise become selected while the test is working through the boxes.
+    const clearSelection = dialog.getByRole("button", { name: "Auswahl aufheben", exact: true });
+    await clearSelection.click();
     await selectReviewFaces(dialog, proposal, []);
     assert.ok(await apply.isDisabled(), "Empty selection could be submitted");
     await selectReviewFaces(dialog, proposal, [1, 3]);
@@ -3273,6 +3277,7 @@ async function reviewInboxFlow(browser, errors) {
     );
 
     await dialog.getByRole("button", { name: "Aktuellen Vorschlag laden" }).click();
+    await clearSelection.click();
     await selectReviewFaces(dialog, updated, [5]);
     await apply.click();
     await inbox.getByRole("heading", { name: "Keine Vorschläge offen" }).waitFor();
