@@ -745,3 +745,23 @@
     min-height: 44px;
   }
 }
+
+.gps-map__frame {
+  fill: #fff;
+  stroke: #162226;
+  stroke-width: 1;
+}
+.gps-map__preview image {
+  clip-path: inset(0 round 4px) fill-box;
+}
+.gps-map__badge {
+  fill: var(--theme-action);
+  stroke: var(--theme-on-action);
+}
+.gps-map__marker .gps-map__preview text {
+  fill: var(--theme-on-action);
+}
+.gps-map__marker:is(:hover, :focus-visible, [aria-pressed="true"]) .gps-map__frame {
+  stroke: #49f0ed;
+  stroke-width: 4;
+}

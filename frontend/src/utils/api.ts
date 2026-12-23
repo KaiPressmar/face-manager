@@ -2974,6 +2974,7 @@ export interface MapFilters {
 }
 
 export interface MapPoint {
+  preview_id?: number;
   x: number;
   y: number;
   latitude: number;

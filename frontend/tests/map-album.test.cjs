@@ -747,3 +747,23 @@ test("high-resolution landscape relief is independent of the unavailable overvie
     assert.match(page.svg, /Kartendaten von Natural Earth/);
   }
 });
+
+test("a spread keeps dates opposite the title and places labels away from the route", async () => {
+  const stops = [
+    { id: "1", number: 1, title: "West", placeName: "West", longitude: 1, latitude: 0 },
+    { id: "2", number: 2, title: "Ost", placeName: "Ost", longitude: 2, latitude: 0 },
+  ];
+  const [page] = await buildMapAlbumArtwork({
+    ...artwork,
+    format: "book-spread",
+    period: "Juli 2025",
+    stops,
+    showStopsList: false,
+    connections: [{ from: stops[0], to: stops[1] }],
+    fitJourney: true,
+  });
+  assert.match(page.svg, /data-album-period="true"[^>]*text-anchor="end">Juli 2025<\/text>/);
+  const markerX = page.svg.match(/data-album-marker="1"[^>]*>\s*<circle cx="([\d.]+)"/);
+  const labelX = page.svg.match(/<text x="([\d.]+)" [^>]*data-album-place-label="true"[^>]*>West</);
+  assert.ok(markerX && labelX && Number(labelX[1]) < Number(markerX[1]));
+});

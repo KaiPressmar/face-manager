@@ -165,7 +165,7 @@ export default function MapJourney({
           className="map-search-field"
           label="Stoppliste durchsuchen"
           clearLabel="Stoppliste durchsuchen – Suche leeren"
-          placeholder="Ort, Datum oder Stoppnummer"
+          placeholder="Ort, Datum oder Nr."
           value={search}
           onChange={setSearch}
         />
