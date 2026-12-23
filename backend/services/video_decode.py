@@ -116,7 +116,7 @@ def _validate_video_header(source: BinaryIO) -> int | None:
     raise OSError("Die Datei ist kein unterstütztes Video.")
 
 
-class VideoReader:
+class _NativeVideoReader:
     """Decode a local video's upright RGB frames using a seekable binary handle.
 
     An open handle stays owned by the caller. Passing a handle lets a caller
@@ -126,15 +126,19 @@ class VideoReader:
     def __init__(self, source: MediaSource):
         self._source = source
 
-    def __enter__(self) -> VideoReader:
+    def __enter__(self) -> _NativeVideoReader:
         with ExitStack() as stack:
             source = _media_source(self._source, stack)
             duration_ms = _validate_video_header(source)
             capture = cv2.VideoCapture()
             stack.callback(capture.release)
+            # Use FFmpeg's native file I/O where the verified handle can be
+            # addressed directly, avoiding callbacks into Python during seeks.
+            descriptor = f"/proc/self/fd/{source.fileno()}"
+            decoder_source = descriptor if os.path.isdir("/proc/self/fd") else source
             try:
                 opened = capture.open(
-                    source,
+                    decoder_source,
                     cv2.CAP_FFMPEG,
                     [
                         cv2.CAP_PROP_OPEN_TIMEOUT_MSEC,
@@ -229,6 +233,45 @@ class VideoReader:
             return VideoFrame(position, cv2.cvtColor(pixels, cv2.COLOR_BGR2RGB))
         except cv2.error as error:
             raise OSError("Das Videobild konnte nicht gelesen werden.") from error
+
+
+class VideoReader:
+    """Read an open, verified file through an isolated native decoder."""
+
+    def __init__(self, source: MediaSource):
+        self._source = source
+
+    def __enter__(self) -> VideoReader:
+        from .decode_workers import SourceChangedError, VideoDecoderSession
+        from .photo_identity import RegisteredPhotoChanged, file_identity
+
+        with ExitStack() as stack:
+            source = _media_source(self._source, stack)
+            if not isinstance(getattr(source, "name", None), (str, os.PathLike)):
+                raise OSError("Das Video muss als lokale Datei vorliegen.")
+            identity = file_identity(os.fstat(source.fileno()))
+            session = VideoDecoderSession(os.path.abspath(source.name), identity)
+            stack.callback(session.close)
+            try:
+                self.metadata = MediaMetadata(**session.open())
+            except SourceChangedError as exc:
+                raise RegisteredPhotoChanged(str(exc)) from exc
+            self._session = session
+            self._stack = stack.pop_all()
+        return self
+
+    def __exit__(self, *_exception):
+        self._stack.close()
+
+    def frame_at(self, timestamp_ms: int, *, step: int = 0) -> VideoFrame:
+        from .decode_workers import SourceChangedError
+        from .photo_identity import RegisteredPhotoChanged
+
+        try:
+            reply = self._session.frame(timestamp_ms, step)
+        except SourceChangedError as exc:
+            raise RegisteredPhotoChanged(str(exc)) from exc
+        return VideoFrame(reply["time_ms"], reply["pixels"])
 
     def sample_frames(self) -> Iterator[VideoFrame]:
         """Sample short clips frequently and bound the work for long videos."""

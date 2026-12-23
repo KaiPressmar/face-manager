@@ -1,3 +1,4 @@
+import sys
 import tempfile
 import unittest
 from io import BytesIO
@@ -8,10 +9,34 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from backend.services import decode_workers
 from backend.services.video_decode import GifReader, VideoReader, _validate_video_header
 
 
 class VideoDecodeTest(unittest.TestCase):
+    def test_video_helper_exit_is_bounded_and_other_reads_survive(self):
+        project = Path(__file__).resolve().parents[2]
+        command = [sys.executable, "-E", "-s", "-m", "backend.tests.video_worker_faults"]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "clip.mp4"
+            writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), 4, (64, 48))
+            self.assertTrue(writer.isOpened())
+            try:
+                for _ in range(4):
+                    writer.write(np.zeros((48, 64, 3), dtype=np.uint8))
+            finally:
+                writer.release()
+
+            with patch.object(decode_workers, "_worker_command", return_value=(command, {"cwd": project})):
+                with VideoReader(path) as video:
+                    with (
+                        self.assertLogs("face_manager.decode_workers", "WARNING") as logs,
+                        self.assertRaises(decode_workers.VideoDecodeInterrupted),
+                    ):
+                        video.frame_at(500)
+                    self.assertEqual(len(logs.records), 2)
+                    self.assertEqual(video.frame_at(250).timestamp_ms, 250)
+
     def test_seek_uses_the_visible_frame_and_leaves_the_handle_open(self):
         colors = ((255, 0, 0), (0, 255, 0), (0, 0, 255), (200, 200, 200))
         with tempfile.TemporaryDirectory() as directory:

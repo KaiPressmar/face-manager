@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import numpy as np
 from PIL import Image
 
-from .decode_workers import ImageDecodeError, SourceChangedError
+from .decode_workers import ImageDecodeError, SourceChangedError, VideoDecodeInterrupted
 from .face_geometry import face_boxes_overlap
 from .face_image_quality import face_comparison_quality
 from .face_thumbnails import face_preview_content_version, write_face_thumbnails
@@ -33,8 +33,10 @@ def open_import_video(path, content_hash, identity):
             with VideoReader(source) as video:
                 yield video, verify
             verify()
-        except SourceChangedError:
+        except (SourceChangedError, VideoDecodeInterrupted):
             raise
+        except RegisteredPhotoChanged as error:
+            raise SourceChangedError(str(error)) from error
         except OSError as error:
             verify()
             if error.errno is not None or getattr(error, "winerror", None) is not None:
