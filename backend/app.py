@@ -32,6 +32,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from .api import library
+from .api.album_suggestions import create_album_suggestions_router
 from .api.albums import router as albums_router
 from .api.favorites import router as favorites_router
 from .api.assignment_review import create_assignment_review_router
@@ -4638,6 +4639,7 @@ def api_face_image(request: Request, face_id: int, proposal_token: str | None = 
 
 
 app.include_router(albums_router)
+app.include_router(create_album_suggestions_router(visual_search))
 app.include_router(favorites_router)
 app.include_router(map_router)
 app.include_router(

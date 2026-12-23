@@ -69,6 +69,25 @@ class AlbumsTest(unittest.TestCase):
         self.assertEqual(album["photo_count"], 1)
         self.assertEqual(albums.list_albums(), [album])
 
+    def test_suggestion_album_can_be_retried_and_category_changed(self):
+        self._photos([(1, 0, 0, None), (2, 0, 0, None)])
+        original = album_api._AlbumCreateBody(
+            name="Ausflug",
+            kind="trip",
+            suggestion_id="a" * 32,
+            expected_library_id=album_api.get_library_epoch(),
+            image_ids=[1],
+        )
+        created = album_api.create_album(original)
+        self.assertEqual(created["kind"], "trip")
+        self.assertEqual(created["suggestion_id"], original.suggestion_id)
+        changed = album_api.update_album(created["id"], album_api._AlbumUpdateBody(name="Urlaub", kind="vacation"))
+        retry = original.model_copy(update={"image_ids": [2]})
+        self.assertEqual(album_api.create_album(retry), changed)
+        with closing(schema.get_conn()) as conn:
+            self.assertEqual([row[0] for row in conn.execute("SELECT image_id FROM album_photo")], [1])
+        self.assertEqual(album_api.update_album(created["id"], album_api._AlbumUpdateBody(kind=None))["kind"], None)
+
     def test_map_album_snapshot_keeps_original_ids_and_rejects_replaced_library(self):
         self._photos([(1, 0, 0, None), (2, 20, 20, None)])
         selection = _GeoSelectionBody(bounds={"south": -1, "north": 1, "west": -1, "east": 1})

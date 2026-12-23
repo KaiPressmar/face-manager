@@ -425,6 +425,8 @@ async function albumLibraryFlow(browser, errors, newPage, webBase) {
     await switcher.press("ArrowDown");
     await page.getByRole("button", { name: "Reisealben" }).and(page.locator(":focus")).waitFor();
     await page.keyboard.press("End");
+    await page.getByRole("button", { name: "Vorschläge" }).and(page.locator(":focus")).waitFor();
+    await page.keyboard.press("ArrowUp");
     await page
       .getByRole("button", { name: "Fotobuchentwürfe" })
       .and(page.locator(":focus"))
@@ -439,15 +441,105 @@ async function albumLibraryFlow(browser, errors, newPage, webBase) {
     await page.goBack();
     await cover.waitFor();
     assert.equal(await albumSearch.inputValue(), "Nur ein Foto");
+
+    const albumSuggestion = {
+      id: "ab".repeat(16),
+      kind: "trip",
+      possible_vacation: true,
+      title: "Testreise",
+      from_date: "2025-08-03",
+      to_date: "2025-08-08",
+      photo_count: 2,
+      cover_image_id: firstPhotos[0].id,
+      reason: "Aufnahmen an mehreren Tagen",
+    };
+    const snapshot = await page.request.post(`${webBase}/api/albums/photo-selection`, {
+      data: { image_ids: firstPhotos.map(({ id }) => id) },
+    });
+    assert.ok(snapshot.ok());
+    const { expected_library_id } = await snapshot.json();
+    await page.route(/\/api\/album-suggestions(?:\/|\?|$)/, (route) => {
+      const { pathname } = new URL(route.request().url());
+      return route.fulfill({
+        json: pathname.endsWith(albumSuggestion.id)
+          ? {
+              ...albumSuggestion,
+              image_ids: firstPhotos.slice(0, 2).map(({ id }) => id),
+              inferred_ids: [firstPhotos[1].id],
+              optional_images: [
+                { id: firstPhotos[2].id, reason: "Ähnliches Motiv zur selben Zeit" },
+              ],
+              expected_library_id,
+            }
+          : { year: 2025, years: [2025, 2024], suggestions: [albumSuggestion] },
+      });
+    });
+    await switcher.click();
+    await page.getByRole("button", { name: "Vorschläge", exact: true }).click();
+    const card = page.getByRole("button", { name: "Vorschlag Testreise prüfen" });
+    await card.waitFor();
+    const type = page.getByRole("combobox", { name: "Vorschlagstyp" });
+    await type.selectOption("event");
+    await page.getByText("Keine passenden Albumvorschläge gefunden.").waitFor();
+    await type.selectOption("vacation");
+    await card.click();
+    const review = page.getByRole("dialog", { name: "Testreise" });
+    const extra = review.getByRole("checkbox", { name: /Mögliche Ergänzungen/ });
+    await extra.waitFor();
+    assert.equal(await extra.isChecked(), false);
+    await page.keyboard.press("Escape");
+    await card.and(page.locator(":focus")).waitFor();
+    await card.click();
+    await review.getByRole("checkbox", { name: /Nach Aufnahmezeit zugeordnet/ }).uncheck();
+    await review.getByRole("button", { name: "Auswahl in Bilder öffnen" }).click();
+    await page.getByRole("button", { name: "Albumvorschlag entfernen" }).waitFor();
+    await filters.locator(".filter-bar__result").getByText("1", { exact: true }).waitFor();
+    assert.deepEqual(await photoIds(), [firstPhotos[0].id]);
+    await page.goBack();
+    await card.waitFor();
+    assert.equal(await type.inputValue(), "vacation");
+    await card.click();
+    await extra.check();
+    await review.getByRole("combobox", { name: "Albumtyp" }).selectOption("vacation");
+    await review.getByRole("textbox", { name: "Albumname" }).fill("Urlaub aus Vorschlag");
+    await review.getByRole("button", { name: "Album mit 3 Fotos erstellen" }).click();
+    await page.getByRole("button", { name: "Albumfilter entfernen" }).waitFor();
+    const { albums: savedSuggestions } = await (
+      await page.request.get(`${webBase}/api/albums`)
+    ).json();
+    const savedSuggestion = savedSuggestions.find(
+      (album) => album.suggestion_id === albumSuggestion.id,
+    );
+    assert.equal(savedSuggestion.kind, "vacation");
+    assert.equal(savedSuggestion.photo_count, 3);
+    await page.goBack();
+    const linkedAlbum = page.getByRole("button", { name: "Album Urlaub aus Vorschlag öffnen" });
+    await linkedAlbum.waitFor();
+    await type.selectOption("trip");
+    await page.getByText("Keine passenden Albumvorschläge gefunden.").waitFor();
+    await type.selectOption("vacation");
+    await page
+      .getByRole("searchbox", { name: "Albumvorschlag suchen" })
+      .fill("Urlaub aus Vorschlag");
+    await linkedAlbum.waitFor();
+
     console.log(
-      "PASS albums: selection, fullscreen addition, cover, edits, nested creation and focus at 320px",
+      "PASS albums: selection, fullscreen addition, cover, edits, suggestions and focus at 320px",
     );
   } finally {
     const response = await page.request.get(`${webBase}/api/albums`);
     if (response.ok()) {
       const { albums } = await response.json();
       for (const { id, name } of albums) {
-        if (["Sommerwege", "Sommerstreifzug", "Nur ein Foto", "Leeres Testalbum"].includes(name)) {
+        if (
+          [
+            "Sommerwege",
+            "Sommerstreifzug",
+            "Nur ein Foto",
+            "Leeres Testalbum",
+            "Urlaub aus Vorschlag",
+          ].includes(name)
+        ) {
           await page.request.delete(`${webBase}/api/albums/${id}`);
         }
       }

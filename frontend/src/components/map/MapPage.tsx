@@ -1874,8 +1874,8 @@ const MapPage: React.FC<Props> = ({
         Passende Fotos ohne Standort einbeziehen
       </label>
       <p id="gps-journey-inference-note">
-        Ein Foto ohne Standort kann zu einem Stopp passen, wenn es kurz zwischen zwei Fotos von dort
-        aufgenommen wurde.
+        Einzelne Fotos oder kurze Serien können zu einem Stopp passen, wenn sie zwischen Aufnahmen
+        mit verlässlichen Zeiten und nahe beieinanderliegenden Standorten liegen.
       </p>
     </div>
   );

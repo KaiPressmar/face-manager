@@ -320,6 +320,18 @@ def _add_motion_media(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE face ADD COLUMN video_time_ms INTEGER CHECK (video_time_ms >= 0)")
 
 
+def _add_album_suggestion_metadata(conn: sqlite3.Connection) -> None:
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(album)")}
+    if "kind" not in columns:
+        conn.execute("ALTER TABLE album ADD COLUMN kind TEXT CHECK (kind IN ('event', 'trip', 'vacation'))")
+        conn.execute("UPDATE album SET kind = 'trip' WHERE journey IS NOT NULL")
+    if "suggestion_id" not in columns:
+        conn.execute("ALTER TABLE album ADD COLUMN suggestion_id TEXT")
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS album_suggestion_id ON album(suggestion_id) WHERE suggestion_id IS NOT NULL"
+    )
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(2, "Record the embedding space of stored faces", _add_face_embedding_space),
     Migration(3, "Track photos whose analysis ended the app", _add_import_crash_tracking),
@@ -334,6 +346,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(10, "Remember which managed folder branches are hidden from the catalog", _add_catalog_visibility),
     Migration(11, "Keep imported photos awaiting face analysis", create_pending_face_analysis_schema),
     Migration(12, "Record video duration and the time of each detected face", _add_motion_media),
+    Migration(13, "Keep album categories and suggestion links", _add_album_suggestion_metadata),
 )
 SCHEMA_VERSION = MIGRATIONS[-1].version if MIGRATIONS else BASELINE_SCHEMA_VERSION
 

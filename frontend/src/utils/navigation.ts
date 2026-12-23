@@ -38,6 +38,7 @@ export interface NavigationEntry {
   settingsSection?: SettingsSection;
   geoSelection?: GeoPhotoSelection;
   geoSelectionEpoch?: number;
+  albumSuggestions?: true;
   mapAlbumId?: string;
   mapAlbumDraft?: true;
   mapPhotoId?: number;
@@ -98,7 +99,7 @@ export function workspaceHistoryMarker(state: unknown): WorkspaceHistoryMarker |
 export function workspaceHistoryState(entry: NavigationEntry, marker: WorkspaceHistoryMarker) {
   const { geoSelection, geoSelectionEpoch: _oldEpoch, ...durable } = entry;
   if (!geoSelection) return { ...durable, faceManagerWorkspace: marker };
-  const { image_ids, ...filters } = geoSelection;
+  const { image_ids, album_suggestion_label: _suggestionLabel, ...filters } = geoSelection;
   const limited = Boolean(image_ids && image_ids.length > MAX_HISTORY_PHOTO_IDS);
   const savedSelection = limited ? filters : geoSelection;
   const selection = Object.values(savedSelection).some((value) => value !== undefined)
@@ -215,6 +216,7 @@ export function navigationHash(entry: NavigationEntry): string {
   if (entry.page === "settings" && entry.settingsSection !== undefined) {
     return `${base}/${entry.settingsSection}`;
   }
+  if (entry.page === "albums" && entry.albumSuggestions) return `${base}/vorschlaege`;
   if (entry.page === "people" && entry.geoSelection) return `${base}/auswahl`;
   // Bilder with one person preselected, e.g. from the profile. Only the unique `person.name` is used.
   if (entry.page === "people" && entry.personName)
@@ -284,6 +286,8 @@ export function parseNavigationHash(hash: string, state?: NavigationEntry | null
       ...(clusterId === undefined ? {} : { clusterId }),
     };
   }
+
+  if (page === "albums" && segments[1] === "vorschlaege") return { page, albumSuggestions: true };
 
   // Exact selections can include thousands of photo IDs. Keep the selection
   // in browser history state so neither the URL nor a copied link contains it.

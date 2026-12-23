@@ -731,8 +731,17 @@
   display: block;
   color: var(--text-muted);
 }
+.gps-map-trips__albums-link {
+  display: grid;
+  align-content: center;
+  justify-self: start;
+  min-height: 36px;
+  padding-inline: 9px;
+  color: var(--accent-text);
+}
 @media (max-width: 540px) {
-  .gps-map-discovery :where(input:not([type="checkbox"]), select, button) {
+  .gps-map-discovery :where(input:not([type="checkbox"]), select, button),
+  .gps-map-trips__albums-link {
     min-height: 44px;
   }
 }

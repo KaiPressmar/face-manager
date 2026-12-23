@@ -332,7 +332,7 @@ Die Beispielporträts stammen von der NASA und der U.S. Navy. [NASA-Porträt in 
 <details>
 <summary>Dateinamen</summary>
 
-Unter **Einstellungen → Dateinamen** legst du fest, welcher Name in die Dateinamen kommt: **Vollständiger Name**, **Vorname** oder **Spitzname, sonst Vorname**. So kannst du vollständige Namen pflegen und trotzdem kurze Dateinamen wie „IMG_1234 Anna, Tom.jpg“ erhalten. Sind zwei Personen mit gleichem Vornamen auf einem Foto, ergänzt Face Manager den Anfang des Nachnamens. Wechselst du die Namensform, ersetzt die nächste Umbenennung den früher angehängten Namensblock, statt einen zweiten anzuhängen. Das gilt auch für Dateien, die eine ältere Version benannt hat, etwa mit „und“ zwischen den Namen, einem Unterstrich als Trennzeichen oder einer Person, die nicht mehr im Foto ist. Nur Namen, die du inzwischen geändert hast, erkennt Face Manager in älteren Dateinamen nicht mehr; die Vorschau zeigt das vor dem Umbenennen.
+Unter **Einstellungen → Dateinamen** legst du fest, welcher Name in die Dateinamen kommt: **Vollständiger Name**, **Vorname** oder **Spitzname, sonst Vorname**. So kannst du vollständige Namen pflegen und trotzdem kurze Dateinamen wie „IMG_1234 Anna, Tom.jpg“ erhalten. Sind zwei Personen mit gleichem Vornamen auf einem Foto, ergänzt Face Manager den Anfang des Nachnamens. Wechselst du die Namensform, ersetzt die nächste Umbenennung den früher angehängten Namensblock, statt einen zweiten anzuhängen. Das gilt auch für Dateien, die eine ältere Version benannt hat, etwa mit einem einzelnen Vornamen, einem abgekürzten Namen, „und“ zwischen den Namen oder einem Unterstrich als Trennzeichen. In der Vorschau siehst du, wie Face Manager ältere Dateinamen einordnet. Prüfe sie besonders bei früheren Namen oder eigenen Trennzeichen.
 
 ![Einstellungen für Dateinamen mit der Auswahl Welcher Name und der Vorschau Sommerurlaub Anna, Tom](docs/screenshots/settings-filenames.webp)
 
@@ -392,6 +392,14 @@ Mit **Sichtbaren Bereich wählen** übernimmst du den aktuellen Ausschnitt. Übe
 ![Albumübersicht mit Titelsuche, Reisealben und Fotobuchentwürfen](docs/screenshots/albums.webp)
 
 ![Albumübersicht im schmalen Fenster](docs/screenshots/albums-compact.webp)
+
+Öffne **Alben → Vorschläge**, um Ereignisse, Reisen und mögliche Urlaube nach Typ und Jahr einzugrenzen. Wähle einen Vorschlag, prüfe die vorausgewählten Fotos und füge bei Bedarf weitere mögliche Treffer hinzu. Ein kurzer Abschnitt ohne GPS kann zur Reise gehören, wenn die Standortaufnahmen davor und danach zusammenpassen. Vorhandene Bildähnlichkeit und bestätigte Personen helfen, weitere passende Fotos anzubieten. Wähle Titel und Kategorie und speichere anschließend das Album mit der angezeigten Fotoanzahl.
+
+![Albumvorschläge mit Filtern für Ereignisse, Reisen, Urlaube und Aufnahmejahr](docs/screenshots/album-suggestions.webp)
+
+![Fotoauswahl eines Albumvorschlags im schmalen Fenster](docs/screenshots/album-suggestion-compact.webp)
+
+Mit **Auswahl in Bilder öffnen** siehst du die ausgewählte Fotogruppe im normalen Raster. Dort kannst du zum Beispiel nach einer Person filtern oder nur Favoriten anzeigen. Den Einstieg findest du auch unter **Bilder → Filter → Ereignis, Reise oder Urlaub auswählen** und in der Karte unter **Reisen entdecken**.
 
 Für ein leeres Album wählst du **Alben → Neues Album**. Gib einen Namen ein und bestätige mit **Album erstellen**. Mit **Schließen** oder **Esc** kehrst du zu derselben Stelle in der Albenliste zurück. Beim Erstellen unter **Alben** öffnen sich die enthaltenen Fotos direkt. Nach dem Hinzufügen von Bildern kannst du **Album anzeigen** in der Meldung wählen.
 

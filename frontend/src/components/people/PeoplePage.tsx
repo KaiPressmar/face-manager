@@ -1431,7 +1431,9 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
     geoSelection?.visual_search === true && "Ähnliche Fotos",
     geoSelection?.bounds && "Kartenausschnitt",
     geoSelection?.import_job_id && "Ausgewählter Import",
-    geoSelection?.image_ids && !geoSelection.visual_search && "Reisestopp",
+    geoSelection?.image_ids &&
+      !geoSelection.visual_search &&
+      (geoSelection.album_suggestion_label || "Reisestopp"),
     favoritesOnly && "Favoriten",
     mediaType === "photo" ? "Nur Fotos" : mediaType === "video" ? "Nur Videos" : "",
     dateRange,
@@ -1500,6 +1502,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
   };
   // Months need the file date order; an explicit list of photos (similar-photo search) has no timeline.
   const timelineAvailable = groupingMode === "date" && geoSelection?.image_ids === undefined;
+  const exactScopeLabel = geoSelection?.album_suggestion_label || "Reisestopp";
   const activeFilterChips =
     geoSelection?.import_job_id ||
     albumId ||
@@ -1588,13 +1591,16 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
                 ? "Treffer der Inhaltssuche entfernen"
                 : geoSelection.visual_search
                   ? "Filter für ähnliche Fotos entfernen"
-                  : "Reisestopp entfernen"
+                  : geoSelection.album_suggestion_label
+                    ? "Albumvorschlag entfernen"
+                    : "Reisestopp entfernen"
             }
             onClick={() =>
               onChangeGeoSelection({
                 ...geoSelection,
                 image_ids: undefined,
                 visual_search: undefined,
+                album_suggestion_label: undefined,
               })
             }
           >
@@ -1602,7 +1608,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
               ? "Inhaltssuche"
               : geoSelection.visual_search
                 ? "Ähnliche Fotos"
-                : "Reisestopp"}{" "}
+                : exactScopeLabel}{" "}
             <b aria-hidden="true">×</b>
           </button>
         )}
@@ -2122,6 +2128,9 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
               onChange={(value) => changeMediaType(value === "all" ? undefined : value)}
             />
             <PhotoDateFilter from={startDate} to={endDate} onApply={setDateRange} />
+            <a href={navigationHash({ page: "albums", albumSuggestions: true })}>
+              Ereignis, Reise oder Urlaub auswählen
+            </a>
           </>
         }
         photoTools={
