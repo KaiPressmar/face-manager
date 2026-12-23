@@ -340,6 +340,23 @@ LABEL_BASES: dict[str, Callable] = {
 }
 
 
+def person_label_abbreviations(person) -> set[str]:
+    """Return filename labels that could have been shortened with a different group of people."""
+    last = _part(person, "last_name")
+    if not last:
+        return set()
+    core = _graphemes(_last_name_core(last))
+    bases = {label for label, _ in (first_name_base(person), display_base(person)) if label}
+    labels = set()
+    for length in range(1, len(core) - 1):
+        if core[length - 1] in _LABEL_SEPARATORS or core[length] in _LABEL_SEPARATORS:
+            continue
+        prefix = "".join(core[:length])
+        for base in bases:
+            labels.update((f"{base} {prefix}", f"{base} {prefix}."))
+    return labels
+
+
 def compute_person_labels(
     persons: Iterable,
     base: str | Callable = "display",
