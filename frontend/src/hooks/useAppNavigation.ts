@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { fetchLibraryIdentity } from "../utils/api";
 import {
   publishWorkspaceLibraryId,
@@ -191,6 +191,14 @@ export function useAppNavigation(
   const cursorReturn = useRef<string>();
   const deferredLibraryUpdate = useRef<() => void>();
   const presentation = useRef(0);
+  const positionOnCommit = useRef<() => void>();
+  // The target pane and its children now exist. Position retained content before
+  // its first paint instead of flashing the previous visit's offset.
+  useLayoutEffect(() => {
+    const position = positionOnCommit.current;
+    positionOnCommit.current = undefined;
+    position?.();
+  }, [record]);
 
   const captureCurrent = useCallback(() => {
     const origin = current.current;
@@ -220,6 +228,7 @@ export function useAppNavigation(
   const activate = useCallback(
     (next: RecordEntry, restore: boolean, snapshot?: Snapshot, updateRoute = true) => {
       const serial = ++presentation.current;
+      positionOnCommit.current = undefined;
       const focusAtActivation = document.activeElement;
       current.current = next;
       known.current.set(next.position, next);
@@ -232,6 +241,8 @@ export function useAppNavigation(
       if (binding) binding.restore(snapshot?.state);
       else if (scope) pending.current = { id: next.id, snapshot };
 
+      // A section link owns its anchor unless Back/Forward has a saved offset.
+      if (!snapshot && next.entry.page === "settings" && next.entry.settingsSection) return;
       // Data-dependent pages may need several frames to rebuild the old scroll range.
       let tries = 0;
       const positionPane = () => {
@@ -259,7 +270,7 @@ export function useAppNavigation(
         }
         if (++tries <= 45) window.requestAnimationFrame(positionPane);
       };
-      window.requestAnimationFrame(() => window.requestAnimationFrame(positionPane));
+      positionOnCommit.current = positionPane;
     },
     [applyEntry],
   );

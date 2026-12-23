@@ -149,6 +149,7 @@ def _matching_images_cte(
     import_job_id=None,
     search="",
     materialize_matches=False,
+    media_type=None,
 ):
     """Select one matching image ID, with preferred location details when requested."""
     folders = folders or []
@@ -180,6 +181,12 @@ def _matching_images_cte(
     if import_job_id is not None:
         import_join = "JOIN import_photo ON import_photo.image_id = i.id AND import_photo.job_id = ?"
         import_params = [import_job_id]
+
+    media_clause = ""
+    if media_type == "video":
+        media_clause = "AND i.media_type = 'video'"
+    elif media_type == "photo":
+        media_clause = "AND i.media_type != 'video'"
 
     face_clause = ""
     face_params = []
@@ -273,6 +280,7 @@ def _matching_images_cte(
         JOIN location_matches ON location_matches.image_id = i.id
         {location_join}
         WHERE {selection_sql}
+        {media_clause}
         {face_clause}
         {person_clause}
         {status_clause}
@@ -346,15 +354,15 @@ def _list_library_persons():
     return [row["person_name"] for row in rows]
 
 
-def list_available_image_persons(folders=None, *, import_job_id=None):
+def list_available_image_persons(folders=None, *, import_job_id=None, media_type=None):
     """List person names available within the current folder selection."""
     folders = folders or []
-    cache_key = ("available_persons", tuple(folders))
+    cache_key = ("available_persons", tuple(folders), media_type)
 
     def load_people():
-        if not folders and import_job_id is None:
+        if not folders and import_job_id is None and media_type is None:
             return _list_library_persons()
-        cte, params = _matching_images_cte(folders=folders, import_job_id=import_job_id)
+        cte, params = _matching_images_cte(folders=folders, import_job_id=import_job_id, media_type=media_type)
         conn = get_conn()
         rows = conn.execute(
             f"""
@@ -402,6 +410,7 @@ def list_images_page(
     person_id: int | None = None,
     import_job_id: str | None = None,
     search: str | None = None,
+    media_type: str | None = None,
 ):
     """List one page of images with clustered faces and preferred locations."""
     folders = folders or []
@@ -428,6 +437,7 @@ def list_images_page(
         all_photos,
         person_id,
         search,
+        media_type,
     )
 
     # Unfiltered browsing (no search, selection or import) is cached for longer,
@@ -449,6 +459,7 @@ def list_images_page(
             person_id=person_id,
             import_job_id=import_job_id,
             search=search,
+            media_type=media_type,
         )
         materialize_matches = bool(search) and sqlite3.sqlite_version_info >= (3, 35, 0)
         page_cte, page_params = _matching_images_cte(
@@ -495,6 +506,7 @@ def list_images_page(
                 paged_images.created_at,
                 i.content_hash,
                 i.raw_width, i.raw_height, i.exif_orientation,
+                i.media_type, i.duration_ms,
                 EXISTS (SELECT 1 FROM pending_face_analysis pa WHERE pa.image_id = i.id) AS face_analysis_pending,
                 {location_count} AS location_count,
                 f.id AS face_id,
@@ -502,6 +514,7 @@ def list_images_page(
                 f.bbox_y,
                 f.bbox_w,
                 f.bbox_h,
+                f.video_time_ms,
                 f.cluster_id,
                 p.name AS person_name,
                 f.review_status,
@@ -581,6 +594,7 @@ def list_images(folders=None):
             location.filename,
             i.content_hash,
             i.raw_width, i.raw_height, i.exif_orientation,
+            i.media_type, i.duration_ms,
             (
                 SELECT COUNT(*) FROM catalog_image_location all_locations
                 WHERE all_locations.image_id = i.id
@@ -590,6 +604,7 @@ def list_images(folders=None):
             f.bbox_y,
             f.bbox_w,
             f.bbox_h,
+            f.video_time_ms,
             f.cluster_id,
             p.name AS person_name,
             f.review_status

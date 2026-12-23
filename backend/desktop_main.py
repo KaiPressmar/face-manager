@@ -47,6 +47,7 @@ from backend.services.desktop_preferences import (
     save_window_preferences,
 )
 from backend.services.export_file import destination_identity, write_export_file
+from backend.services.motion_export import create_motion_export
 from backend.services.filesystem_paths import filesystem_path
 from backend.services.update_manager import register_shutdown_callback
 
@@ -612,6 +613,7 @@ def main() -> None:
             save_library_backup,
             _folder_bridge(is_app_page),
             _lan_access_bridge(lan, is_app_page),
+            create_motion_export(choose_destination, confirm_overwrite),
             get_workspace_zoom,
             set_workspace_zoom,
         )

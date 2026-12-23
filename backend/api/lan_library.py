@@ -19,6 +19,7 @@ from ..services.image_thumbnails import (
     write_image_thumbnail,
 )
 from ..services.manual_face_preview import render_face_preview
+from ..services.motion_media import encode_video_poster
 from ..services.preview_cache import FACE_PREVIEW_MAX_SOURCE_BYTES, bounded_upright_face_preview
 from ..services.preview_cache_budget import read_preview_bytes
 from ..services.storage import get_image_preview_source, list_image_locations, open_available_image_file
@@ -152,6 +153,20 @@ def _photo_preview(photo_id: int, size: str, generation: int) -> bytes:
                 cached = b""
             if 0 < len(cached) <= _JPEG_MAX_BYTES:
                 return cached
+
+    if "media_type" in image.keys() and image["media_type"] == "video":
+        try:
+            available = open_available_image_file(photo_id)
+            body = (
+                encode_video_poster(available, IMAGE_THUMBNAIL_MAX_SIZE if size == "grid" else 1536)
+                if available
+                else None
+            )
+        except (OSError, ValueError):
+            body = None
+        if not body or len(body) > _JPEG_MAX_BYTES:
+            raise HTTPException(404, "Die Videovorschau ist nicht verfügbar.")
+        return body
 
     locations = list_image_locations([photo_id], include_source_hash=True).get(photo_id, [])
     sources = [

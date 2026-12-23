@@ -1,0 +1,48 @@
+.option-group {
+  display: grid;
+  min-inline-size: 0;
+  gap: 2px;
+}
+.option-group + .option-group {
+  padding-block-start: 6px;
+  border-block-start: 1px solid var(--theme-border);
+}
+.option-group__label {
+  padding: 5px 10px;
+  color: var(--theme-text-secondary);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.option-group > button.option-group__choice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  gap: 12px;
+  min-height: var(--control-height);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-control);
+  text-align: start;
+  font: inherit;
+  font-size: var(--font-control);
+  color: var(--theme-text);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.option-group__choice svg {
+  flex: none;
+}
+.option-group > button.option-group__choice:hover {
+  background: var(--theme-group);
+}
+.option-group > button.option-group__choice[aria-pressed="true"] {
+  background: var(--theme-selected);
+  color: var(--theme-selected-text);
+  font-weight: 600;
+}
+@media (pointer: coarse) {
+  .option-group > button.option-group__choice {
+    min-height: 44px;
+  }
+}

@@ -310,7 +310,7 @@
 .rename-page .rename-pagination__jump input {
   min-height: 36px;
   padding: 6px 8px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
 }
 
 .rename-page .rename-pagination__field select {
@@ -495,7 +495,7 @@
   min-height: 36px;
   padding-inline: 10px;
   border-color: transparent;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: transparent;
   font-size: 12px;
 }

@@ -1,8 +1,12 @@
+import ReviewPlaceholder from "./ReviewPlaceholder";
+import ReviewNavigation from "./ReviewNavigation";
+import FaceActionHistory from "./FaceActionHistory";
+import PersonGridAppearance, { PersonListTools, type GridSize } from "./PersonGridAppearance";
+import SearchField from "../shared/SearchField";
 import LoadingStatus from "../shared/LoadingStatus";
 import React, {
   useCallback,
   useEffect,
-  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -13,7 +17,7 @@ import { faceCropUrl, imageThumbnailUrl, type FaceImage } from "../../utils/api"
 import { subscribeToTopic } from "../../utils/events";
 import { useFavoritesRefresh } from "../../utils/favorites";
 import { countWithLabel } from "../../utils/germanFormatting";
-import { navigationHash } from "../../utils/navigation";
+import { navigationHash, type ReviewView } from "../../utils/navigation";
 import { pathBasename } from "../../utils/pathDisplay";
 import { undoRecordedPersonChange } from "../../utils/personChangeUndo";
 import {
@@ -29,6 +33,8 @@ import { personInitials } from "../../utils/personNameCore";
 import { usePersons } from "../../utils/personNames";
 import type { NavigateToFaceGroup } from "../people/FaceOverlay";
 import FullscreenImageGallery from "../people/FullscreenImageGallery";
+import { formatMediaTime } from "../people/GalleryMotion";
+import { Icon } from "../shared/Icon";
 import FavoriteToggle, { FavoriteHeartIcon } from "../shared/FavoriteToggle";
 import { REVIEW_TERMS } from "../shared/reviewTerms";
 import {
@@ -41,7 +47,6 @@ import {
   writeDirectorySort,
 } from "./personDirectorySort";
 import PersonManagement, { type PersonChangeOutcome } from "./PersonManagement";
-import ReviewActionPopover from "./ReviewActionPopover";
 import "./person-directory.css";
 
 const PAGE_SIZE = 32;
@@ -249,7 +254,8 @@ interface PersonDirectoryProps {
   active: boolean;
   onOpenPerson: (id: number) => void;
   onBack: () => void;
-  onReview: () => void;
+  onOpenReviewArea: (area: ReviewView) => void;
+  sharedLibraryConfigured: boolean;
   navigation?: ReactNode;
   reviewCount?: number;
   onNavigateToCluster: NavigateToFaceGroup;
@@ -262,7 +268,8 @@ export default function PersonDirectory({
   active,
   onOpenPerson,
   onBack,
-  onReview,
+  onOpenReviewArea,
+  sharedLibraryConfigured,
   navigation,
   reviewCount,
   onNavigateToCluster,
@@ -272,11 +279,14 @@ export default function PersonDirectory({
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [needsReviewOnly, setNeedsReviewOnly] = useState(false);
+  const [portraitSize, setPortraitSize] = useState<GridSize>("standard");
+  const [photoSize, setPhotoSize] = useState<GridSize>("standard");
   const [sort, setSort] = useState<DirectorySort>(() => readDirectorySort(sessionSortStorage()));
+  const [historyBusy, setHistoryBusy] = useState(false);
+  const [directoryTotal, setDirectoryTotal] = useState<number>();
   const [reviewCounts, setReviewCounts] = useState<PersonReviewCounts>();
   const [notice, setNotice] = useState<{ message: string; actionId?: string; error?: boolean }>();
   const reviewNameCount = usePersons().filter((candidate) => candidate.needsReview).length;
-  const sortId = useId();
   const root = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const searchField = useRef<HTMLInputElement>(null);
@@ -332,6 +342,7 @@ export default function PersonDirectory({
         needsReview: needsReviewOnly,
         sort: directorySortParam(sort),
       });
+      if (!query && !needsReviewOnly && !signal.aborted) setDirectoryTotal(result.total);
       if (result.review_counts && !signal.aborted) setReviewCounts(result.review_counts);
       return result;
     },
@@ -397,6 +408,8 @@ export default function PersonDirectory({
       window.clearTimeout(refreshTimer);
       if (event?.reason === "database_import") {
         lastPerson.current = undefined;
+        setDirectoryTotal(undefined);
+        setReviewCounts(undefined);
         setLibraryRevision((value) => value + 1);
         setProfile(undefined);
         setManaging(false);
@@ -499,46 +512,6 @@ export default function PersonDirectory({
     }
   }, [nextPhotoId]);
 
-  // The directory reports the open groups of unnamed faces itself; a count from the caller wins.
-  const openCount = reviewCount ?? reviewCounts?.open_groups ?? 0;
-  const withSuggestion = reviewCount === undefined ? (reviewCounts?.suggestions ?? 0) : 0;
-  const review = (
-    <button
-      type="button"
-      className="person-directory__review primary-button"
-      data-help-anchor="review-entry"
-      onClick={onReview}
-      aria-label={
-        openCount
-          ? `Gesichter prüfen, ${countWithLabel(openCount, "offene Gruppe", "offene Gruppen")}` +
-            (withSuggestion
-              ? `, davon ${withSuggestion.toLocaleString("de-DE")} mit Vorschlag`
-              : "")
-          : "Gesichter prüfen"
-      }
-      title={
-        openCount
-          ? `${countWithLabel(openCount, "Gruppe", "Gruppen")} unbenannter Gesichter warten auf eine Prüfung` +
-            (withSuggestion
-              ? `, ${withSuggestion.toLocaleString("de-DE")} davon mit Vorschlag`
-              : "")
-          : undefined
-      }
-    >
-      <span className="person-directory__review-label" aria-hidden="true">
-        Gesichter prüfen
-      </span>
-      <span className="person-directory__review-short" aria-hidden="true">
-        Prüfen
-      </span>
-      {openCount > 0 && (
-        <span className="person-directory__review-count" aria-hidden="true">
-          {openCount.toLocaleString("de-DE")}
-        </span>
-      )}
-    </button>
-  );
-
   useEffect(() => {
     if (!notice) return undefined;
     const timer = window.setTimeout(() => setNotice(undefined), NOTICE_LIFETIME_MS);
@@ -616,74 +589,86 @@ export default function PersonDirectory({
       ref={root}
     >
       {!profileOpen ? (
-        <>
-          <header className="person-directory__heading">
+        <div className="person-directory__layout">
+          <header className="person-directory__heading" data-help-anchor="review-entry">
             <h1 ref={heading} tabIndex={-1} data-workspace-entry-heading>
               Personen
             </h1>
-            {review}
+            <FaceActionHistory
+              active={active}
+              compact
+              busy={historyBusy}
+              revision={version}
+              onBusy={setHistoryBusy}
+              onChanged={async () => {
+                setNotice(undefined);
+                setLocalRevision((value) => value + 1);
+              }}
+            />
           </header>
+          {active && (
+            <ReviewNavigation
+              current="directory"
+              counts={{
+                directory: directoryTotal,
+                open: reviewCount ?? reviewCounts?.open_groups ?? (people.page ? undefined : null),
+                suggestions: reviewCounts?.suggestions ?? (people.page ? undefined : null),
+              }}
+              sharedLibraryConfigured={sharedLibraryConfigured}
+              onSelect={onOpenReviewArea}
+            />
+          )}
           <div className="person-directory__toolbar">
-            <div
-              className="person-directory__search"
-              role="search"
-              aria-label="Personenverzeichnis"
+            <PersonListTools
+              sort={sort}
+              options={DIRECTORY_SORTS}
+              onSort={changeSort}
+              size={{ label: "Porträtgröße", value: portraitSize, onChange: setPortraitSize }}
             >
-              <div className="person-directory__search-field">
-                <input
-                  ref={searchField}
-                  type="search"
-                  placeholder="Person suchen"
-                  aria-label="Person suchen"
+              <div
+                className="person-directory__search"
+                role="search"
+                aria-label="Personenverzeichnis"
+              >
+                <SearchField
+                  pageSearch
+                  label="Person suchen"
+                  className="person-directory__search-field"
+                  inputRef={searchField}
                   value={search}
-                  onChange={(event) => setSearch(event.target.value)}
+                  onChange={setSearch}
+                  onClear={clearSearch}
                 />
-                {search && (
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    aria-label="Suche leeren"
-                    title="Suche leeren"
-                    onClick={clearSearch}
-                  >
-                    <span aria-hidden="true">×</span>
-                  </button>
-                )}
               </div>
-            </div>
-            <ReviewActionPopover label={needsReviewOnly ? "Filter · Namen prüfen" : "Filter"}>
-              <div className="person-directory__sort">
-                <label htmlFor={sortId}>Sortieren nach</label>
-                <select
-                  id={sortId}
-                  className="app-select"
-                  value={sort}
-                  onChange={(event) => changeSort(event.target.value)}
-                >
-                  {DIRECTORY_SORTS.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              {(reviewNameCount > 0 || needsReviewOnly) && (
-                <button
-                  type="button"
-                  className="secondary-button"
-                  aria-pressed={needsReviewOnly}
-                  onClick={() => setNeedsReviewOnly((value) => !value)}
-                >
-                  {needsReviewOnly ? "Alle Personen zeigen" : REVIEW_TERMS.nameParts.label}
-                  {!needsReviewOnly && ` · ${reviewNameCount.toLocaleString("de-DE")}`}
-                </button>
-              )}
-            </ReviewActionPopover>
+            </PersonListTools>
+            {(reviewNameCount > 0 || needsReviewOnly) && (
+              <button
+                type="button"
+                className="secondary-button person-directory__name-filter"
+                aria-pressed={needsReviewOnly}
+                onClick={() => setNeedsReviewOnly((value) => !value)}
+              >
+                {REVIEW_TERMS.nameParts.label} · {reviewNameCount.toLocaleString("de-DE")}
+                {needsReviewOnly && <span aria-hidden="true"> ×</span>}
+              </button>
+            )}
           </div>
-          {noticeBox}
-          <div aria-busy={people.loading || query !== search.trim()}>
+          <div
+            className="person-directory__results"
+            aria-busy={people.loading || query !== search.trim()}
+          >
+            {noticeBox}
+            {(query || needsReviewOnly) &&
+              people.page &&
+              !people.loading &&
+              query === search.trim() &&
+              people.page.total > 0 && (
+                <p className="person-directory__hits">
+                  {countWithLabel(people.page.total, "Treffer", "Treffer")}
+                </p>
+              )}
             {people.page?.items.length ? (
-              <ul className="person-directory__grid">
+              <ul className="person-directory__grid" data-size={portraitSize}>
                 {people.page.items.map((entry, index) => (
                   <li key={entry.id}>
                     <button
@@ -706,34 +691,51 @@ export default function PersonDirectory({
                 ))}
               </ul>
             ) : people.page && query === search.trim() && !people.loading ? (
-              query ? (
-                <p>Keine Personen für „{query}“ gefunden.</p>
+              query || needsReviewOnly ? (
+                <div className="person-directory__empty">
+                  <p>
+                    {query
+                      ? `Keine Personen für „${query}“ gefunden.`
+                      : "Keine Namen mehr zu prüfen."}
+                  </p>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => {
+                      clearSearch();
+                      setNeedsReviewOnly(false);
+                    }}
+                  >
+                    Alle Personen zeigen
+                  </button>
+                </div>
               ) : (
                 <div className="person-directory__empty">
                   <p>
-                    Es sind noch keine Personen benannt. Wähle eine Gesichtsgruppe aus und gib
-                    passenden Gesichtern einen Namen.
+                    Es sind noch keine Personen benannt. Öffne „Ohne Namen“ und gib einer
+                    Gesichtsgruppe einen Namen.
                   </p>
-                  <a
-                    className="secondary-button"
-                    href={navigationHash({ page: "review", reviewView: "open" })}
-                  >
-                    Unbenannte Gesichter ansehen
-                  </a>
                 </div>
               )
             ) : null}
-            <PageControls
-              loading={people.loading}
-              error={people.error}
-              hasMore={people.page?.has_more}
-              loadMore={people.loadMore}
-              itemLabel="Personen"
-            />
+            {people.loading && !people.page ? (
+              <ReviewPlaceholder portraits size={portraitSize}>
+                Personen werden geladen …
+              </ReviewPlaceholder>
+            ) : (
+              <PageControls
+                loading={people.loading}
+                error={people.error}
+                hasMore={people.page?.has_more}
+                loadMore={people.loadMore}
+                itemLabel="Personen"
+              />
+            )}
           </div>
-        </>
+        </div>
       ) : (
         <>
+          {navigation}
           <header className="person-directory__profile">
             {person && <Portrait person={person} eager />}
             <div className="person-directory__identity">
@@ -775,7 +777,6 @@ export default function PersonDirectory({
               </button>
             )}
           </header>
-          {navigation}
           {noticeBox}
           {activeProfile?.error ? (
             <div className="person-directory__paging">
@@ -802,7 +803,11 @@ export default function PersonDirectory({
                 aria-label="Fotos"
                 aria-busy={photos.loading}
               >
-                <div className="person-directory__photo-tools" role="group" aria-label="Fotofilter">
+                <div
+                  className="person-directory__photo-tools"
+                  role="group"
+                  aria-label="Fotoansicht"
+                >
                   <button
                     type="button"
                     className={`secondary-button person-directory__favorites${favoritesOnly ? " person-directory__favorites--active" : ""}`}
@@ -818,27 +823,42 @@ export default function PersonDirectory({
                     <FavoriteHeartIcon filled={favoritesOnly} />
                     Favoriten
                   </button>
+                  <PersonGridAppearance
+                    label="Fotogröße"
+                    value={photoSize}
+                    onChange={setPhotoSize}
+                  />
                   <a
                     className="person-directory__manage person-directory__show-photos"
+                    aria-label="In Bilder anzeigen"
                     href={navigationHash({ page: "people", personName: person.name })}
                   >
-                    In Bilder anzeigen
+                    In Bilder<span className="person-directory__link-verb"> anzeigen</span>
                   </a>
                 </div>
                 {listedPhotos.length > 0 && (
-                  <ul className="person-directory__grid person-directory__grid--photos">
+                  <ul
+                    className="person-directory__grid person-directory__grid--photos"
+                    data-size={photoSize}
+                  >
                     {listedPhotos.map((photo) => (
                       <li key={photo.id} data-image-id={photo.id}>
                         <button
                           type="button"
                           className="person-directory__tile"
-                          aria-label={`Foto öffnen: ${photo.filename || pathBasename(photo.image_path) || "Foto"}`}
+                          aria-label={`${photo.media_type === "video" ? "Video öffnen" : "Foto öffnen"}: ${photo.filename || pathBasename(photo.image_path) || "Bild"}`}
                           onClick={() => openPhoto(photo.id)}
                         >
                           <Preview
                             src={imageThumbnailUrl(photo)}
                             fallback="Vorschau nicht verfügbar"
                           />
+                          {photo.media_type === "video" && (
+                            <span className="person-directory__video-duration" aria-hidden="true">
+                              <Icon name="play" size={14} />
+                              {photo.duration_ms ? formatMediaTime(photo.duration_ms) : "Video"}
+                            </span>
+                          )}
                         </button>
                         <FavoriteToggle
                           imageId={photo.id}
@@ -885,6 +905,7 @@ export default function PersonDirectory({
                 <FullscreenImageGallery
                   images={photoItems}
                   activeIndex={galleryIndex}
+                  preferredPersonName={person.name}
                   visualSearchScope={
                     favoritesOnly
                       ? {

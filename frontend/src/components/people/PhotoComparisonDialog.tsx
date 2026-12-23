@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { useModalFocus } from "../../hooks/useModalFocus";
-import { imageFileUrl, imageThumbnailUrl } from "../../utils/api";
+import { imageDisplayUrl, imageThumbnailUrl } from "../../utils/api";
 import FavoriteToggle from "../shared/FavoriteToggle";
 import LoadingStatus from "../shared/LoadingStatus";
 import "./PhotoComparisonDialog.css";
@@ -166,7 +166,7 @@ function PhotoPane({
             src={
               media.source === "preview"
                 ? imageThumbnailUrl(photo, retry)
-                : imageFileUrl(photo.id, retry)
+                : imageDisplayUrl(photo.id, retry)
             }
             style={
               media.kind === "ready"

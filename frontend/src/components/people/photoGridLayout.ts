@@ -1,7 +1,7 @@
 import { imageThumbnailUrl, type FaceImage } from "../../utils/api";
 import { imageAspectRatiosMatch } from "../../utils/imageGeometry";
 
-export const CARD_GAP = 16;
+export const CARD_GAP = 6;
 export const PHOTO_WINDOW_BAND = 128;
 
 export function photoWindowBand(top: number) {

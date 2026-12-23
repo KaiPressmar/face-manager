@@ -80,7 +80,7 @@
   gap: 6px;
   padding: 0 10px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--surface-2);
   color: var(--neon-grey);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -109,7 +109,7 @@
   height: 36px;
   padding: 0 12px;
   border: 1px solid var(--accent-border);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--accent-soft);
   color: var(--accent-text);
   font-size: 11px;
@@ -171,7 +171,7 @@
   height: 36px;
   padding: 0 10px;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: var(--radius-control);
   background: var(--surface-2);
   color: var(--text-muted);
   font-size: 11px;
@@ -431,7 +431,7 @@ button.sidebar__version:hover {
   gap: 8px;
   padding: 0 10px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--surface-2);
   color: var(--text-muted);
   line-height: 1;
@@ -613,7 +613,7 @@ button.sidebar__version:hover {
 .activity-center__section-title button,
 .activity-task__actions button {
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: var(--surface-1);
   color: var(--text-muted);
   cursor: pointer;
@@ -662,7 +662,7 @@ button.sidebar__version:hover {
   place-items: center;
   padding: 0;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   background: color-mix(in srgb, var(--surface-1) 84%, transparent);
   color: var(--text-muted);
   cursor: pointer;
@@ -914,65 +914,6 @@ body {
   background: var(--accent-soft);
 }
 
-.masonry-grid {
-  display: flex;
-  margin-left: -16px;
-  width: auto;
-}
-
-.masonry-column {
-  padding-left: 16px;
-  background-clip: padding-box;
-}
-
-.masonry-column > div {
-  margin-bottom: 16px;
-}
-
-/* Pulsierender Cyberpunk-Lade-Placeholder */
-@keyframes shimmerGlow {
-  0% {
-    background-color: var(--surface-1);
-    border-color: #222;
-  }
-  50% {
-    background-color: var(--surface-raise);
-    border-color: rgba(0, 229, 255, 0.15); /* Minimaler Neon-Cyan Schimmer */
-  }
-  100% {
-    background-color: var(--surface-1);
-    border-color: #222;
-  }
-}
-
-.shimmer-placeholder {
-  animation: shimmerGlow 1.5s infinite ease-in-out;
-}
-
-/* Animierte Platzhalter für den ersten Ladevorgang */
-.skeleton-card {
-  width: 100%;
-  border-radius: 6px;
-  background: linear-gradient(
-    90deg,
-    var(--surface-1) 25%,
-    var(--surface-raise) 50%,
-    var(--surface-1) 75%
-  );
-  background-size: 200% 100%;
-  border: 1px solid var(--surface-raise);
-  animation: skeletonLoading 1.5s infinite linear;
-}
-
-@keyframes skeletonLoading {
-  0% {
-    background-position: 200% 0;
-  }
-  100% {
-    background-position: -200% 0;
-  }
-}
-
 /* Animationen für das Gesichter-Grid */
 .face-grid-tile {
   transition:
@@ -1044,7 +985,7 @@ body {
   min-height: 36px;
   padding: 6px 9px;
   border: 1px solid transparent;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   background: var(--theme-selected);
   color: var(--theme-selected-text);
   display: flex;
@@ -1114,7 +1055,7 @@ body {
   width: 34px;
   height: 34px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   background: var(--surface-2);
   color: var(--text);
   font-size: 24px;
@@ -1137,29 +1078,7 @@ body {
 
 .folder-search {
   flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 0 12px;
-  border: 1px solid var(--theme-control-border);
-  border-radius: var(--radius-md);
-  background: var(--theme-canvas);
-  color: var(--neon-cyan);
-}
-
-.folder-search:focus-within {
-  border-color: var(--accent-border);
-  box-shadow: var(--focus-ring);
-}
-
-.folder-search input {
-  width: 100%;
-  padding: 11px 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--text-strong);
+  align-self: center;
 }
 
 .folder-browser-toolbar > button,
@@ -1227,7 +1146,7 @@ body {
   min-inline-size: var(--control-min-height);
   min-block-size: var(--control-min-height);
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--theme-text-secondary);
 }
@@ -1479,7 +1398,7 @@ button.folder-expand-button:hover:not(:disabled) {
   min-height: 28px;
   padding: 5px 7px;
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: rgb(17 19 24 / 0.9);
   color: #fff;
   font-size: 0.75rem;
@@ -1646,7 +1565,7 @@ button.folder-expand-button:hover:not(:disabled) {
   align-items: center;
   gap: 7px;
   padding: 0 13px;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   font-size: 12px;
   font-weight: 700;
 }
@@ -1801,7 +1720,7 @@ button.folder-expand-button:hover:not(:disabled) {
 .gallery-location-row button {
   padding: 4px 7px;
   border: 1px solid var(--wash-5);
-  border-radius: 5px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
@@ -2032,7 +1951,7 @@ button.folder-expand-button:hover:not(:disabled) {
   width: 100%;
   padding: 13px 14px;
   border: 1px solid var(--border-solid);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   outline: 0;
   background: var(--surface-1);
   color: var(--text-strong);

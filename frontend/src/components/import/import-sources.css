@@ -76,14 +76,14 @@
   min-width: 0;
   min-block-size: 40px;
   border: 1px solid var(--theme-control-border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   color: var(--theme-text);
   font-size: var(--font-control);
 }
 
 .import-sources-modal :is(.primary-button, .secondary-button, .modal-close-button) {
   min-block-size: 40px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   font-size: var(--font-control);
 }
 
@@ -527,7 +527,7 @@
   min-block-size: 40px;
   padding: 6px 8px;
   border: 1px solid var(--theme-control-border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: var(--theme-overlay);
   color: var(--theme-text);
 }

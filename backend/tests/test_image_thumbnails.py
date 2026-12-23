@@ -26,11 +26,13 @@ class ImageThumbnailTest(unittest.TestCase):
             digest = hashlib.sha256(online.read_bytes()).hexdigest()
             database = root / "photos.sqlite"
             with sqlite3.connect(database) as conn:
-                conn.execute("CREATE TABLE image(id INTEGER PRIMARY KEY, content_hash TEXT)")
+                conn.execute(
+                    "CREATE TABLE image(id INTEGER PRIMARY KEY, content_hash TEXT, media_type TEXT DEFAULT 'photo')"
+                )
                 conn.execute(
                     "CREATE TABLE image_location(id INTEGER PRIMARY KEY, image_id INTEGER, path TEXT, content_hash TEXT)"
                 )
-                conn.execute("INSERT INTO image VALUES (1, ?), (2, NULL)", (digest,))
+                conn.execute("INSERT INTO image(id, content_hash) VALUES (1, ?), (2, NULL)", (digest,))
                 conn.execute(
                     "INSERT INTO image_location VALUES (1, 1, ?, NULL), (2, 1, ?, NULL)", (offline, str(online))
                 )
@@ -66,9 +68,13 @@ class ImageThumbnailTest(unittest.TestCase):
             recovered = root / "recovered"
             sibling = root / "recovered-old"
             with sqlite3.connect(database) as conn:
-                conn.execute("CREATE TABLE image(id INTEGER PRIMARY KEY, content_hash TEXT)")
+                conn.execute(
+                    "CREATE TABLE image(id INTEGER PRIMARY KEY, content_hash TEXT, media_type TEXT DEFAULT 'photo')"
+                )
                 conn.execute("CREATE TABLE image_location(image_id INTEGER, path TEXT)")
-                conn.executemany("INSERT INTO image VALUES (?, 'hash')", ((i,) for i in range(1, 516)))
+                conn.executemany(
+                    "INSERT INTO image(id, content_hash) VALUES (?, 'hash')", ((i,) for i in range(1, 516))
+                )
                 conn.executemany(
                     "INSERT INTO image_location VALUES (?, ?)",
                     ((i, str((recovered if i < 515 else sibling) / f"{i}.jpg")) for i in range(1, 516)),

@@ -1,186 +1,116 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-
-import { formatCount } from "../../utils/germanFormatting";
+import { preloadWorkspace } from "../layout/workspaceModules";
+import { useReviewTotals, type ReviewCount, type ReviewTotals } from "./useReviewTotals";
 import { navigationHash } from "../../utils/navigation";
-import { useBoundedPanel } from "../layout/useBoundedPanel";
 import { REVIEW_TERMS } from "../shared/reviewTerms";
+import { SectionNavigation } from "../shared/SectionNavigation";
+import ReviewPlaceholder from "./ReviewPlaceholder";
 import "./review-navigation.css";
 
-/** The review areas the tab bar can open. */
-export type ReviewNavigationTarget =
-  "directory" | "suggestions" | "open" | "assignments" | "people" | "archive";
-
-/** A tab count: a number, `null` while it is loading, or left out to show no count at all. */
-export type ReviewNavigationCount = number | null;
+const destinations = {
+  directory: "Alle Personen",
+  suggestions: REVIEW_TERMS.suggestions.label,
+  open: "Ohne Namen",
+  assignments: REVIEW_TERMS.possibleErrors.label,
+  archive: REVIEW_TERMS.archive.label,
+  shared: "Abgleich prüfen",
+  people: "Alle Zuordnungen",
+};
+const sectionIcons = {
+  directory: "people",
+  suggestions: "suggestion",
+  open: "unknown",
+  assignments: "inspect",
+  archive: "archive",
+  shared: "check",
+  people: "user",
+} as const;
+type Destination = keyof typeof destinations;
+export type ReviewNavigationTarget = Exclude<Destination, "shared">;
 
 interface Props {
-  /** The area that is shown now; it carries `aria-current="page"`. */
-  current: ReviewNavigationTarget | "shared" | null;
-  counts?: Partial<Record<"suggestions" | "open" | "archive", ReviewNavigationCount>>;
+  current: Destination;
+  /** A missing value means the source does not report this total. Null means loading. */
+  counts?: ReviewTotals;
+  loading?: boolean;
   sharedLibraryConfigured?: boolean;
-  /** Width decision of the page; measured from the bar itself when left out. */
-  narrow?: boolean;
-  /** Extra controls at the end of the bar, such as saved filters. */
-  extra?: ReactNode;
   onSelect: (target: ReviewNavigationTarget) => void;
 }
 
-const NARROW_WIDTH = 600;
+const helpAnchor = (target: Destination) =>
+  target === "suggestions" ? "suggestions" : target === "open" ? "unnamed" : undefined;
 
-/** Count placeholder while loading: screen readers hear „wird geladen“, not the glyph (it stays out of the tab name). */
-export const loadingCount = (
-  <>
-    <b aria-hidden="true">…</b>
-    <span className="review-nav-busy">wird geladen</span>
-  </>
-);
+const countLabels: Partial<Record<Destination, string>> = {
+  suggestions: "Gruppen mit Namensvorschlag",
+  open: "Offene Gesichtsgruppen",
+  directory: "Benannte Personen",
+  assignments: "Offene Hinweise der abgeschlossenen Prüfung",
+  archive: "Aussortierte Gesichter",
+};
 
-/** Areas behind „Mehr“: fewer tabs for beginners (#321), the addresses stay the same. */
-type MoreTarget = "assignments" | "people" | "shared";
+/** Keep the same heading and usable section links while a lazy workspace loads. */
+export function ReviewLoading(props: Props) {
+  return (
+    <section className="review-loading">
+      <header>
+        <h1 tabIndex={-1} data-workspace-entry-heading>
+          Personen
+        </h1>
+      </header>
+      <ReviewNavigation {...props} loading />
+      <ReviewPlaceholder portraits={props.current === "directory"} toolbar>
+        Bereich wird geladen …
+      </ReviewPlaceholder>
+    </section>
+  );
+}
 
-/**
- * Tab bar of „Gesichter prüfen“ („Prüfbereiche“). Shared by the review page and „Mögliche Fehler“, so
- * every area can be reached from every other one with one click (or two, behind „Mehr“).
- */
+/** The same ordered destinations on every library-wide people page. */
 export default function ReviewNavigation({
   current,
   counts,
+  loading,
   sharedLibraryConfigured,
-  narrow,
-  extra,
   onSelect,
 }: Props) {
-  const navRef = useRef<HTMLElement>(null);
-  const moreRef = useRef<HTMLButtonElement>(null);
-  const morePanelRef = useRef<HTMLDivElement>(null);
-  const moreId = useId();
-  const [moreOpen, setMoreOpen] = useState(false);
-  const [measuredNarrow, setMeasuredNarrow] = useState(() => window.innerWidth <= NARROW_WIDTH);
-  useBoundedPanel(moreOpen, moreRef, morePanelRef);
-  useLayoutEffect(() => {
-    // The bar is a block that spans its container, so its own width is the width available.
-    const container = narrow === undefined ? navRef.current : null;
-    if (!container) return;
-    const update = () => {
-      if (container.clientWidth) setMeasuredNarrow(container.clientWidth <= NARROW_WIDTH);
-    };
-    const observer = new ResizeObserver(update);
-    update();
-    observer.observe(container);
-    return () => observer.disconnect();
-  }, [narrow]);
-  const isNarrow = narrow ?? measuredNarrow;
-  // A chosen area closes the menu; its tab then shows next to „Mehr“.
-  useEffect(() => setMoreOpen(false), [current]);
-  useEffect(() => {
-    if (!moreOpen) return;
-    morePanelRef.current?.querySelector<HTMLElement>("button, a")?.focus({ preventScroll: true });
-    const dismissOutside = (event: PointerEvent) => {
-      if (
-        event.target instanceof Node &&
-        !moreRef.current?.contains(event.target) &&
-        !morePanelRef.current?.contains(event.target)
-      )
-        setMoreOpen(false);
-    };
-    document.addEventListener("pointerdown", dismissOutside);
-    return () => document.removeEventListener("pointerdown", dismissOutside);
-  }, [moreOpen]);
-
-  const select = (target: ReviewNavigationTarget) => {
-    setMoreOpen(false);
-    onSelect(target);
-  };
-  const tab = (target: ReviewNavigationTarget, label: string, helpAnchor?: string) => {
-    const hasCount = counts !== undefined && target in counts;
-    const count = counts?.[target as keyof typeof counts];
-    const loading = hasCount && count === null;
-    return (
-      <button
-        type="button"
-        key={target}
-        data-help-anchor={helpAnchor}
-        aria-current={current === target ? "page" : undefined}
-        aria-busy={loading || undefined}
-        onClick={() => select(target)}
-      >
-        {label}
-        {hasCount && <> {loading ? loadingCount : <b>{formatCount(count ?? 0)}</b>}</>}
-      </button>
-    );
-  };
-
-  const more: [MoreTarget, ReactNode][] = [
-    ["assignments", tab("assignments", REVIEW_TERMS.possibleErrors.label)],
-  ];
-  // An existing link still opens the old overview, but routine corrections live in the profile.
-  if (current === "people") more.push(["people", tab("people", "Alle Zuordnungen")]);
-  if (sharedLibraryConfigured)
-    more.push([
-      "shared",
-      <a
-        key="shared"
-        aria-current={current === "shared" ? "page" : undefined}
-        href={navigationHash({ page: "review", reviewView: "shared" })}
-        onClick={() => setMoreOpen(false)}
-      >
-        Abgleich prüfen
-      </a>,
-    ]);
-  // Keep the active destination visible, even when there are no other secondary destinations.
-  const shownMore = more.find(([target]) => target === current)?.[1];
-  const menu = more.filter(([target]) => target !== current).map(([, item]) => item);
+  const totals: Partial<Record<Destination, ReviewCount>> = useReviewTotals(
+    current,
+    counts,
+    loading,
+  );
+  const targets = (Object.keys(destinations) as Destination[]).filter((target) => {
+    if (target === "shared") return sharedLibraryConfigured || current === target;
+    // Old bookmarks can still open the legacy cross-person editor.
+    return target !== "people" || current === target;
+  });
 
   return (
-    <nav
-      ref={navRef}
+    <SectionNavigation
+      label="Prüfbereiche"
+      switchLabel="Prüfbereich wechseln"
       className="person-review-navigation"
-      data-narrow={isNarrow || undefined}
-      aria-label="Prüfbereiche"
-    >
-      <div className="person-review-navigation__primary">
-        {tab("directory", "Personenverzeichnis")}
-        {tab("suggestions", REVIEW_TERMS.suggestions.label, "suggestions")}
-        {tab("open", "Ohne Namen", "unnamed")}
-        {tab("archive", REVIEW_TERMS.archive.label)}
-      </div>
-      <div
-        className="person-review-navigation__more"
-        onBlur={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget)) setMoreOpen(false);
-        }}
-        onKeyDown={(event) => {
-          if (event.key !== "Escape" || !moreOpen || event.defaultPrevented) return;
-          event.preventDefault();
-          setMoreOpen(false);
-          moreRef.current?.focus();
-        }}
-      >
-        {shownMore}
-        {menu.length > 0 && (
-          <button
-            ref={moreRef}
-            type="button"
-            className="person-review-navigation__more-toggle"
-            aria-label="Mehr Prüfbereiche"
-            aria-expanded={moreOpen}
-            aria-controls={moreId}
-            onClick={() => setMoreOpen((open) => !open)}
-          >
-            Mehr
-            <span aria-hidden="true" className="person-review-navigation__chevron" />
-          </button>
-        )}
-        <div
-          ref={morePanelRef}
-          id={moreId}
-          className="person-review-navigation__secondary"
-          hidden={!moreOpen}
-        >
-          {menu}
-        </div>
-      </div>
-      {extra}
-    </nav>
+      current={current}
+      threshold={874 + (targets.length - 5) * 145}
+      options={targets.map((target) => ({
+        value: target,
+        onIntent: () => preloadWorkspace("review", target),
+        label: destinations[target],
+        icon: sectionIcons[target],
+        anchor: helpAnchor(target),
+        count: totals[target],
+        countLabel:
+          totals[target] === "–"
+            ? target === "assignments"
+              ? "Noch kein vollständiges Prüfergebnis verfügbar"
+              : "Anzahl nicht verfügbar"
+            : countLabels[target],
+        href:
+          target === "shared"
+            ? navigationHash({ page: "review", reviewView: "shared" })
+            : undefined,
+      }))}
+      onChange={(target) => {
+        if (target !== "shared") onSelect(target);
+      }}
+    />
   );
 }

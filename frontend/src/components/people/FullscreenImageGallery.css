@@ -7,7 +7,7 @@
 .fullscreen-gallery .gallery-header {
   grid-area: header;
   padding-block: 8px;
-  border-block-end: 1px solid #2b2e37;
+  border-block-end: 1px solid var(--border-solid);
 }
 
 .fullscreen-gallery .gallery-footer {
@@ -33,7 +33,7 @@
   min-width: 44px;
   min-height: 44px;
   border-color: transparent;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: transparent;
   backdrop-filter: none;
 }
@@ -45,7 +45,7 @@
 }
 
 .fullscreen-gallery .gallery-nav {
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
 }
 
 .gallery-face-archive > summary[aria-disabled="true"] {
@@ -55,8 +55,8 @@
 
 .fullscreen-gallery .gallery-header .gallery-actions .gallery-action--assign-face {
   white-space: normal;
-  background: #d7edfa;
-  color: #0c212f;
+  background: var(--media-action);
+  color: var(--media-on-action);
   font-weight: 650;
 }
 
@@ -64,7 +64,7 @@
   .gallery-header
   .gallery-actions
   .gallery-action--assign-face:hover:not(:disabled) {
-  background: #f0f8ff;
+  background: var(--media-action-hover);
 }
 
 .modal-backdrop.gallery-face-assignment-backdrop {
@@ -81,7 +81,7 @@
   gap: 6px;
   min-block-size: 44px;
   padding-inline: 8px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   color: var(--text-strong);
   font-size: 0.8125rem;
   font-weight: 700;
@@ -123,7 +123,7 @@
   overflow: auto;
   padding: 4px;
   border: 1px solid var(--border-solid);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   background: var(--surface-1);
   box-shadow: var(--shadow-dialog);
 }
@@ -302,7 +302,7 @@
   min-inline-size: 44px;
   min-block-size: 44px;
   border: 1px solid var(--wash-5);
-  border-radius: 999px;
+  border-radius: var(--radius-control);
   background: rgba(18, 22, 29, 0.78);
   color: var(--text-strong);
   font-weight: 700;
@@ -530,7 +530,7 @@
   min-height: 36px;
   padding: 0 13px;
   border: 1px solid var(--theme-danger);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: var(--theme-danger-surface);
   color: var(--theme-danger);
   font-size: 12px;

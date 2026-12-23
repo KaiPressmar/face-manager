@@ -21,6 +21,7 @@ export interface MapGalleryOpening {
   index: number | null;
   label: string;
   inferredImageIds?: readonly number[];
+  selecting?: boolean;
 }
 
 interface Props {
@@ -44,7 +45,7 @@ export default function MapGallery({
   const [pageError, setPageError] = useState("");
   const [detailError, setDetailError] = useState("");
   const [retry, setRetry] = useState(0);
-  const [selecting, setSelecting] = useState(false);
+  const [selecting, setSelecting] = useState(opening.selecting ?? false);
   const [marked, setMarked] = useState<ReadonlySet<number>>(() => new Set());
   const [detail, setDetail] = useState<{ index: number; image: FaceImage } | null>(null);
   const more = useRef<AbortController | null>(null);

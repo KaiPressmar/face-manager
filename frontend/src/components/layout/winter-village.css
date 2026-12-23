@@ -1,0 +1,48 @@
+.winter-village {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.winter-village__star {
+  fill: #ffe4a1;
+}
+.winter-village__smoke {
+  stroke: #d7eff3;
+  opacity: 0.48;
+}
+
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .winter-village__smoke path {
+    stroke-dasharray: 21 24;
+    animation: winter-chimney 5s linear infinite;
+  }
+  .winter-village__smoke path + path {
+    animation-delay: -2.5s;
+  }
+  .winter-village__light {
+    animation: winter-glimmer 3.8s ease-in-out infinite alternate;
+  }
+  .winter-village__light:nth-of-type(even) {
+    animation-delay: -2.4s;
+  }
+}
+
+@keyframes winter-chimney {
+  from {
+    stroke-dashoffset: 22;
+  }
+  to {
+    stroke-dashoffset: -23;
+  }
+}
+@keyframes winter-glimmer {
+  from {
+    opacity: 0.68;
+  }
+  to {
+    opacity: 1;
+  }
+}

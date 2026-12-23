@@ -233,7 +233,7 @@
   min-height: 36px;
   padding: 0 10px;
   border: 1px solid var(--theme-control-border, var(--border-solid));
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: var(--surface-2);
   color: var(--text);
   font: inherit;

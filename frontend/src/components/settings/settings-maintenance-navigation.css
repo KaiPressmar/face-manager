@@ -1,18 +1,3 @@
-.settings-page {
-  width: min(100%, 70rem);
-  gap: clamp(16px, 2.5vw, 32px);
-}
-
-.settings-page .settings-page__header {
-  padding: clamp(12px, 1.5vw, 20px) 0 16px;
-  border-block-end: 1px solid var(--theme-border);
-}
-
-.settings-page .settings-page__title {
-  margin: 0;
-  letter-spacing: -0.04em;
-}
-
 .settings-navigation {
   position: sticky;
   inset-block-start: 0;
@@ -54,28 +39,6 @@
 .settings-task-search footer {
   display: flex;
   justify-content: flex-end;
-}
-
-.settings-task-search input {
-  min-block-size: 40px;
-  min-inline-size: 0;
-  padding-inline: 10px;
-  border: 1px solid var(--theme-control-border);
-  border-radius: var(--radius-sm);
-  background: var(--theme-panel);
-  color: var(--text);
-  font: inherit;
-}
-
-.settings-task-search input:focus-visible {
-  outline: 2px solid var(--theme-focus);
-  outline-offset: 2px;
-}
-
-.settings-task-search ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
 }
 
 .settings-page .settings-nav {
@@ -202,7 +165,7 @@
 
 .settings-page .settings-text-button {
   min-block-size: 36px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
 }
 
 .settings-page .settings-clustering-details__values > span {
@@ -240,7 +203,7 @@
 .settings-page :is(.settings-format-preset, .settings-theme-option, .settings-toggle-row) {
   padding: 10px 12px;
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: var(--theme-group);
   box-shadow: none;
 }
@@ -271,7 +234,7 @@
 
 .settings-page :is(.settings-number-input, .app-select) {
   min-block-size: 40px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
 }
 
 .settings-page .app-select {
@@ -285,16 +248,52 @@
 }
 
 .settings-maintenance-nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding-block: 0 14px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: 16px 24px;
+  padding-block-end: 20px;
 }
 
-.settings-maintenance-nav .settings-nav__link {
-  width: auto;
+.settings-tasks h3 {
+  margin: 0 0 4px;
+  color: var(--theme-text-secondary);
+  font-size: var(--font-control);
+}
+
+.settings-tasks ul {
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  border-radius: var(--radius-md);
   background: var(--theme-group);
-  color: var(--text);
+}
+
+.settings-tasks .settings-nav__link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-block-size: 40px;
+  color: var(--theme-text);
+  font-size: var(--font-control);
+}
+
+.settings-tasks .settings-nav__link:hover {
+  background: var(--theme-selected);
+  color: var(--theme-selected-text);
+}
+
+.settings-tasks svg {
+  flex: none;
+  color: var(--theme-text-secondary);
+}
+
+.settings-task-results {
+  display: grid;
+  gap: 16px;
+  max-block-size: min(52dvh, 32rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .settings-maintenance-group {
@@ -367,6 +366,7 @@
 }
 
 @media (pointer: coarse), (max-width: 700px) {
+  .settings-tasks .settings-nav__link,
   .settings-page
     :is(
       .settings-nav__link,
@@ -387,4 +387,61 @@
 
 .settings-page .filename-rule-card--name .settings-format-presets {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+}
+
+/* Wide windows keep destinations in a single index. Only the index scrolls
+   when a long task list does not fit beside the form. */
+@media (min-width: 901px) {
+  .settings-page .settings-layout {
+    grid-template-columns: minmax(13rem, 23%) minmax(0, 1fr);
+  }
+  .settings-page .settings-navigation .settings-navigation__search,
+  .settings-maintenance-compact {
+    display: none;
+  }
+  .settings-index {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 12px;
+    min-width: 0;
+    max-block-size: calc(100dvh / var(--app-view-scale, 1) - 6rem);
+  }
+  .settings-index__targets {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    overflow: auto;
+    padding: 3px;
+  }
+  .settings-index .settings-nav,
+  .settings-index .settings-maintenance-nav {
+    flex: none;
+  }
+  .settings-index .settings-tasks ul {
+    background: transparent;
+    padding: 0;
+  }
+  .settings-index .settings-tasks h3 {
+    padding-inline: 10px;
+    font-size: var(--font-meta);
+  }
+  .settings-index .settings-tasks .settings-nav__link {
+    min-height: 36px;
+    font-weight: 500;
+    line-height: 1.35;
+  }
+  .settings-index .settings-tasks svg {
+    display: none;
+  }
+  .settings-index .settings-tasks .settings-nav__link:hover {
+    background: var(--theme-group);
+  }
+  .settings-index .settings-nav__link {
+    overflow-wrap: anywhere;
+  }
+}
+@media (max-width: 900px) {
+  .settings-index {
+    display: none;
+  }
 }

@@ -108,7 +108,7 @@ def warm_missing_image_thumbnails(
         params.append(limit)
         rows = conn.execute(
             f"""SELECT id, content_hash FROM image WHERE id > ?
-                AND content_hash IS NOT NULL AND content_hash <> ''{scope}
+                AND content_hash IS NOT NULL AND content_hash <> '' AND media_type != 'video'{scope}
                 ORDER BY id LIMIT ?""",
             params,
         ).fetchall()

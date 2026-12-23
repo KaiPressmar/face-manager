@@ -148,12 +148,12 @@ module.exports = async function semanticSearchFlow(browser, errors, newPage, web
       }),
     );
     await page.goto(`${webBase}/#/bilder`);
-    await page.getByRole("button", { name: "Alben", exact: true }).click();
+    await page.getByRole("button", { name: "Albumfilter", exact: true }).click();
     await page
       .getByRole("button", { name: "Album Inhaltssuche Testalbum anzeigen", exact: true })
       .click();
-    await page.getByRole("button", { name: /^Filter und Sortierung/ }).click();
-    await page.getByText("Zeitraum", { exact: true }).click();
+    await page.getByRole("button", { name: /^Filter$/ }).click();
+
     await page.getByLabel("Aufgenommen ab").fill("2000-01-01");
     await page.getByLabel("Aufgenommen bis").fill("2090-12-31");
     await page.getByRole("button", { name: "Zeitraum anwenden" }).click();

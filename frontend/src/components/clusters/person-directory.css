@@ -17,20 +17,32 @@
 }
 
 .person-directory--overview {
-  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.person-directory__layout {
+  min-inline-size: 0;
 }
 
 .person-directory__heading {
+  min-block-size: 44px;
   display: flex;
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
-  gap: var(--toolbar-gap, 8px);
+  gap: 4px 8px;
+  margin-bottom: 8px;
 }
 
-.person-directory__heading .person-directory__review {
-  min-block-size: 44px;
-  max-inline-size: 100%;
+.person-directory__heading .face-action-history {
+  margin: 0;
+}
+
+.person-directory__hits {
+  margin: 0 0 8px;
+  color: var(--theme-text-secondary);
+  font-size: var(--font-control);
+  font-variant-numeric: tabular-nums;
 }
 
 .person-directory__toolbar {
@@ -38,13 +50,13 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--toolbar-gap, 8px);
-  padding-block-end: 8px;
-  border-block-end: 1px solid var(--theme-border);
+  margin-bottom: 12px;
 }
 
-.person-directory__toolbar .person-directory__search {
-  flex: 1 1 min(100%, 12ch);
-  max-inline-size: 24rem;
+.person-directory .person-directory__name-filter[aria-pressed="true"] {
+  background: var(--theme-selected);
+  color: var(--theme-selected-text);
+  border-color: var(--theme-action);
 }
 
 .person-directory > p,
@@ -113,29 +125,9 @@
   justify-self: end;
 }
 
-.person-directory
-  :is(.person-directory__search, .person-directory__paging)
-  :is(.primary-button, .secondary-button) {
+.person-directory .person-directory__paging :is(.primary-button, .secondary-button) {
   min-height: 44px;
   max-inline-size: 100%;
-}
-
-.person-directory__review {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.person-directory__review-short {
-  display: none;
-}
-
-.person-directory__review-count {
-  padding: 2px 6px;
-  border-radius: var(--radius-sm);
-  background: var(--theme-panel);
-  color: var(--theme-selected-text);
-  font-variant-numeric: tabular-nums;
 }
 
 .person-directory__search,
@@ -149,40 +141,6 @@
   gap: 8px;
 }
 
-.person-directory__sort label {
-  font-size: 0.875rem;
-  color: var(--text-muted);
-}
-
-.person-directory__search-field {
-  position: relative;
-}
-
-.person-directory__search input {
-  width: 100%;
-  min-width: 0;
-  min-height: 44px;
-  padding: 7px 10px;
-  border: 1px solid var(--theme-control-border);
-  border-radius: var(--radius-md);
-  background: var(--surface-1);
-  color: var(--text);
-  font: inherit;
-}
-.person-directory__search input::-webkit-search-cancel-button {
-  appearance: none;
-}
-.person-directory__search-field:has(button) input {
-  padding-inline-end: 44px;
-}
-.person-directory__search-field > button {
-  position: absolute;
-  inset: 0 0 0 auto;
-  inline-size: 44px;
-  padding: 0;
-  font-size: 1.25rem;
-}
-
 .person-directory__grid {
   display: grid;
   margin: 0;
@@ -191,25 +149,47 @@
 }
 
 .person-directory__grid:not(.person-directory__grid--photos) {
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 8rem), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--tile-size, 8rem)), 1fr));
   gap: clamp(8px, 1.6vw, 20px);
 }
 
 .person-directory__grid:not(.person-directory__grid--photos) .person-directory__tile {
   padding: 5px;
+  border-radius: var(--radius-lg);
+  text-align: center;
 }
 
 .person-directory__grid:not(.person-directory__grid--photos) .person-directory__preview {
   margin-block-end: 4px;
 }
 
+.person-directory__grid:not(.person-directory__grid--photos) .person-directory__preview,
+.person-directory__profile .person-directory__preview {
+  border-radius: 50%;
+  color: var(--theme-selected-text);
+  background: var(--theme-selected);
+}
+
+.person-directory__grid:not(.person-directory__grid--photos) .person-directory__preview-fallback,
+.person-directory__profile .person-directory__preview-fallback {
+  color: inherit;
+}
+
 .person-directory__grid:not(.person-directory__grid--photos) .person-directory__preview-fallback {
-  font-size: 0.95rem;
+  font-size: clamp(1.2rem, 3vw, 2rem);
 }
 
 .person-directory__grid--photos {
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 9rem), 1fr));
-  gap: clamp(8px, 1.5vw, 18px);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--tile-size, 9rem)), 1fr));
+  gap: 6px;
+}
+
+:is(.person-directory__grid, .review-placeholder__portraits)[data-size="small"] {
+  --tile-size: 6rem;
+}
+
+:is(.person-directory__grid, .review-placeholder__portraits)[data-size="large"] {
+  --tile-size: 12rem;
 }
 
 .person-directory__grid > li {
@@ -308,7 +288,6 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
 }
 
@@ -326,6 +305,21 @@
 
 .person-directory__grid--photos > li {
   position: relative;
+}
+
+.person-directory__tile > .person-directory__video-duration {
+  position: absolute;
+  inset-inline-start: 10px;
+  inset-block-start: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  border-radius: var(--radius-sm);
+  color: #fff;
+  background: #17191f;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.78rem;
 }
 
 /* Heart at the bottom-right of a photo tile; sibling of the tile button, never nested in it. */
@@ -395,19 +389,6 @@
   }
 }
 
-.person-directory__sort {
-  display: grid;
-  min-inline-size: 0;
-  gap: 8px;
-  color: var(--text-muted);
-  font-size: var(--font-control);
-}
-
-.person-directory__sort select {
-  min-block-size: 44px;
-  max-inline-size: 100%;
-}
-
 .person-directory__notice {
   display: flex;
   align-items: center;
@@ -435,7 +416,9 @@
 }
 
 .person-directory__show-photos {
+  margin-inline-start: auto;
   min-block-size: 40px;
+  white-space: pre-wrap;
   display: inline-flex;
   align-items: center;
   text-decoration: none;
@@ -447,7 +430,6 @@
 }
 
 .person-directory__show-photos:focus-visible,
-.person-directory__sort select:focus-visible,
 .person-directory__notice button:focus-visible,
 .person-dismissals :is(summary, button):focus-visible {
   outline: 2px solid var(--theme-focus);
@@ -456,15 +438,7 @@
 
 @media (max-width: 425px) {
   .person-directory__grid--photos {
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 8.5rem), 1fr));
-  }
-}
-@media (max-width: 365px) {
-  .person-directory__review-label {
-    display: none;
-  }
-  .person-directory__review-short {
-    display: inline;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--tile-size, 8.5rem)), 1fr));
   }
 }
 
@@ -538,5 +512,20 @@
 
   .person-directory__profile-meta .person-directory__manage {
     padding-inline: 5px;
+  }
+}
+
+@media (max-width: 470px) {
+  .person-directory__link-verb {
+    display: none;
+  }
+
+  .person-directory__photo-tools {
+    gap: 4px;
+  }
+
+  .person-directory__photo-tools :is(button, a) {
+    padding-inline: 5px;
+    font-size: var(--font-control);
   }
 }

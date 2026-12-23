@@ -1,3 +1,7 @@
+import { downloadFile, pngBase64, type NativeSaveResult } from "../../utils/fileExport";
+import SearchField from "../shared/SearchField";
+import { ModeSwitch } from "../shared/ModeSwitch";
+import ActionPopover from "../shared/ActionPopover";
 import { loadStreetTiles, visiblePrintStreetTiles, type StreetTileData } from "./streetTiles";
 import { loadPrintRaster, loadPrintRelief } from "./MapPrintRaster";
 import {
@@ -128,7 +132,6 @@ export interface AlbumDraft {
 }
 
 type AlbumData = { points?: MapPoint[]; places?: JourneyPlace[] };
-type NativeSaveResult = { status: "saved" | "cancelled" | "error"; message?: string };
 type NativeAlbumSave = {
   save_album_png?: (name: string, data: string) => Promise<NativeSaveResult>;
   save_album_zip?: (name: string, pages: string[]) => Promise<NativeSaveResult>;
@@ -277,31 +280,6 @@ function readAlbumDraft(value: unknown) {
     showPlaceNames: typeof draft.showPlaceNames === "boolean" ? draft.showPlaceNames : undefined,
     showRoute: draft.showRoute !== false,
   };
-}
-
-function pngBase64(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () =>
-      reject(new Error("Das PNG konnte nicht zum Speichern vorbereitet werden."));
-    reader.onload = () => {
-      const data = typeof reader.result === "string" ? reader.result.split(",", 2)[1] : undefined;
-      if (data) resolve(data);
-      else reject(new Error("Das PNG konnte nicht zum Speichern vorbereitet werden."));
-    };
-    reader.readAsDataURL(blob);
-  });
-}
-
-function downloadAlbumFile(blob: Blob, name: string) {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = name;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
 function albumPeriod(opening: MapAlbumOpening) {
@@ -980,7 +958,7 @@ export default function MapAlbumDialog({
         setExportStage("native");
         result = await desktop.save_album_png(filename, data);
       } else {
-        downloadAlbumFile(png, filename);
+        downloadFile(png, filename);
       }
       if (result?.status === "cancelled") return;
       if (result?.status === "error")
@@ -1043,7 +1021,7 @@ export default function MapAlbumDialog({
         setExportStage("packing");
         const archive = await archiveMapAlbumPages(pngFiles);
         if (!active.current) return;
-        downloadAlbumFile(archive, filename);
+        downloadFile(archive, filename);
       }
       if (result?.status === "cancelled") return;
       if (result?.status === "error")
@@ -1274,28 +1252,44 @@ export default function MapAlbumDialog({
             <h2 id="gps-album-title">Fotobuchbild erstellen</h2>
             {opening.scopeTitle && <p className="gps-album-dialog__scope">{opening.scopeTitle}</p>}
           </div>
+          <ActionPopover label="Zum Gestaltungsabschnitt springen" triggerText="Abschnitte">
+            {[
+              ["gps-album-page-group", "Seite und Druckformat"],
+              ["gps-album-area-group", "Ausschnitt"],
+              ["gps-album-output-group", "Gestaltung"],
+              ...(stopToName ? [["gps-album-route-group", "Route und Stopps"]] : []),
+            ].map(([id, title]) => (
+              <button
+                type="button"
+                className="secondary-button"
+                key={id}
+                onClick={() => {
+                  if (compactLayout) switchPane("design");
+                  requestAnimationFrame(() => {
+                    const heading = body.current?.querySelector<HTMLElement>("#" + id);
+                    heading?.focus({ preventScroll: true });
+                    heading?.scrollIntoView({ block: "start" });
+                  });
+                }}
+              >
+                {title}
+              </button>
+            ))}
+          </ActionPopover>
           <button type="button" data-initial-focus onClick={requestClose} disabled={busy}>
             Schließen
           </button>
         </header>
-        <div className="gps-album-dialog__pane-switch" role="group" aria-label="Fotobuchansicht">
-          <button
-            type="button"
-            aria-controls={`${paneId}-preview`}
-            aria-pressed={pane === "preview"}
-            onClick={() => switchPane("preview")}
-          >
-            Vorschau
-          </button>
-          <button
-            type="button"
-            aria-controls={`${paneId}-design`}
-            aria-pressed={pane === "design"}
-            onClick={() => switchPane("design")}
-          >
-            Gestaltung
-          </button>
-        </div>
+        <ModeSwitch
+          label="Fotobuchansicht"
+          className="gps-album-dialog__pane-switch"
+          value={pane}
+          onChange={switchPane}
+          options={[
+            { value: "preview", label: "Vorschau", controls: `${paneId}-preview` },
+            { value: "design", label: "Gestaltung", controls: `${paneId}-design` },
+          ]}
+        />
         <div className="gps-album-dialog__body" ref={body}>
           <section
             ref={previewArea}
@@ -1558,7 +1552,9 @@ export default function MapAlbumDialog({
               className="gps-album-dialog__option-group"
               aria-labelledby="gps-album-page-group"
             >
-              <h3 id="gps-album-page-group">Seite und Druckformat</h3>
+              <h3 id="gps-album-page-group" tabIndex={-1}>
+                Seite und Druckformat
+              </h3>
               <fieldset className="gps-album-dialog__options" disabled={busy}>
                 {!fullBleed && (
                   <label className="gps-album-dialog__title-field">
@@ -1760,7 +1756,9 @@ export default function MapAlbumDialog({
               className="gps-album-dialog__option-group"
               aria-labelledby="gps-album-area-group"
             >
-              <h3 id="gps-album-area-group">Ausschnitt</h3>
+              <h3 id="gps-album-area-group" tabIndex={-1}>
+                Ausschnitt
+              </h3>
               {canChangeArea && (
                 <fieldset
                   className="gps-album-dialog__options gps-album-dialog__options--context"
@@ -1898,7 +1896,9 @@ export default function MapAlbumDialog({
               className="gps-album-dialog__option-group"
               aria-labelledby="gps-album-output-group"
             >
-              <h3 id="gps-album-output-group">Gestaltung</h3>
+              <h3 id="gps-album-output-group" tabIndex={-1}>
+                Gestaltung
+              </h3>
               <fieldset
                 className="gps-album-dialog__options gps-album-dialog__options--context"
                 disabled={busy}
@@ -2409,15 +2409,15 @@ export default function MapAlbumDialog({
                       Änderungen gelten für diese Fotobuchkarte. Die Nummern entsprechen dem
                       Reiseverlauf.
                     </p>
-                    <label>
-                      Stopps suchen
-                      <input
-                        type="search"
-                        value={stopSearch}
-                        onChange={(event) => setStopSearch(event.target.value)}
+                    <div className="gps-album-dialog__search">
+                      <span>Stopps suchen</span>
+                      <SearchField
+                        label="Stopps suchen"
                         placeholder="Ort, Datum oder Nummer"
+                        value={stopSearch}
+                        onChange={setStopSearch}
                       />
-                    </label>
+                    </div>
                     {stopQuery && (
                       <p role="status">
                         {countWithLabel(
@@ -2754,15 +2754,15 @@ function PrintStopPosition({
     <div className="gps-album-dialog__stop-position">
       {!!places?.length && (
         <div>
-          <label>
-            Ort als Position suchen
-            <input
-              type="search"
-              value={placeSearch}
+          <div className="gps-album-dialog__search">
+            <span>Ort als Position suchen</span>
+            <SearchField
+              label="Ort als Position suchen"
               placeholder="Ortsname"
-              onChange={(event) => setPlaceSearch(event.target.value)}
+              value={placeSearch}
+              onChange={setPlaceSearch}
             />
-          </label>
+          </div>
           {suggestions?.length ? (
             <label>
               Ortsvorschlag

@@ -14,11 +14,14 @@ import React, {
 import { useModalFocus } from "../../hooks/useModalFocus";
 import { useUiPreferences } from "../../hooks/useUiPreferences";
 import {
+  fetchImageMotionDetails,
   fetchImageDetail,
-  imageFileUrl,
+  imageDisplayUrl,
   imageThumbnailUrl,
   openImageLocation,
   type FaceImage,
+  type ImageMotionDetails,
+  type MediaType,
 } from "../../utils/api";
 import { photoMediaRequestEpoch, subscribeToPhotoSourceRecovery } from "../../utils/events";
 import { pathBasename } from "../../utils/pathDisplay";
@@ -38,6 +41,7 @@ import type { VisualSearchScope } from "../visual-search/VisualSearchDialog";
 import { VisualSearchNavigationContext } from "../visual-search/VisualSearchNavigation";
 import FavoriteToggle from "../shared/FavoriteToggle";
 import { isFavorite, toggleFavorite } from "../../utils/favorites";
+import GalleryMotion, { formatMediaTime } from "./GalleryMotion";
 import "./FullscreenImageGallery.css";
 
 // React 18.2 warns about the camelCase `fetchPriority` prop; the lowercase attribute is passed to the DOM unchanged.
@@ -54,6 +58,7 @@ interface GalleryFace {
   cluster_id: number | null;
   person_name: string | null;
   review_status: "active" | "unknown_person" | "not_face";
+  video_time_ms?: number | null;
 }
 
 interface GalleryLocation {
@@ -95,6 +100,8 @@ export interface GalleryImage {
   directory?: string;
   image_width?: number | null;
   image_height?: number | null;
+  media_type?: MediaType;
+  duration_ms?: number | null;
   /** Capture date as stored in the library. */
   created_at?: string | null;
   location_count: number;
@@ -122,6 +129,7 @@ interface FullscreenImageGalleryProps {
   onManualFaceSaved?: (detail: FaceImage, faceId: number) => void;
   onOpenPhotoMap?: (id: number) => void;
   visualSearchScope?: VisualSearchScope;
+  preferredPersonName?: string;
   /** Optional external sequence, e.g. all face crops in one group. */
   sequence?: {
     activeIndex: number;
@@ -193,11 +201,18 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
   onManualFaceSaved,
   onOpenPhotoMap,
   visualSearchScope,
+  preferredPersonName,
   sequence,
 }) => {
   const [message, setMessage] = useState("");
   const [showFaces, setShowFaces] = useState(true);
   const [media, setMedia] = useState<GalleryMediaState | null>(null);
+  const [motionFrame, setMotionFrame] = useState<{
+    key: string;
+    timeMs: number;
+    width: number;
+    height: number;
+  }>();
   const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
   const [isDeleting, setIsDeleting] = useState(false);
   const [photoToDelete, setPhotoToDelete] = useState<GalleryImage>();
@@ -257,6 +272,40 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
     assignmentWasOpen.current = Boolean(assignmentDialogOpen);
   }, [assignmentDialogOpen]);
   const image = images[activeIndex];
+  const [legacyMotion, setLegacyMotion] = useState<{ id: number; details: ImageMotionDetails }>();
+  const isVideo = image.media_type === "video";
+  const probeLegacyGif =
+    image.media_type !== "animated_gif" && /\.gif$/i.test(image.filename ?? image.image_path);
+  useEffect(() => {
+    if (!probeLegacyGif) return;
+    const request = new AbortController();
+    void fetchImageMotionDetails(image.id, request.signal)
+      .then((details) => {
+        if (!request.signal.aborted) setLegacyMotion({ id: image.id, details });
+      })
+      .catch(() => undefined);
+    return () => request.abort();
+  }, [image.id, probeLegacyGif]);
+  const legacyDetails = legacyMotion?.id === image.id ? legacyMotion.details : undefined;
+  const isGif = image.media_type === "animated_gif" || (legacyDetails?.frame_count ?? 0) > 1;
+  const motion = isVideo || isGif;
+  const motionKey = `${image.id}:${sequence?.highlightedFaceId ?? ""}`;
+  // Returning to a clip mounts a new player, initially showing only its poster.
+  if (motionFrame && (!motion || motionFrame.key !== motionKey)) setMotionFrame(undefined);
+  const pausedMotionFrame = motionFrame?.key === motionKey ? motionFrame : undefined;
+  const reportMotionFrame = useCallback(
+    (frame: Omit<NonNullable<typeof motionFrame>, "key"> | null) => {
+      setMotionFrame(frame ? { ...frame, key: motionKey } : undefined);
+    },
+    [motionKey],
+  );
+  const initialMotionFace = image.faces.find(
+    (face) =>
+      face.video_time_ms != null &&
+      (sequence?.highlightedFaceId !== undefined
+        ? face.id === sequence.highlightedFaceId
+        : preferredPersonName && face.person_name === preferredPersonName),
+  );
   // Coordinates per photo, looked up once per gallery visit. `null` marks a photo without GPS data.
   const knownLocations = useRef(new Map<number, { latitude: number; longitude: number } | null>());
   const [, setLocationsKnown] = useState(0);
@@ -297,18 +346,20 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
     capturedAt && Number.isFinite(capturedAt.getTime())
       ? capturedAt.toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" })
       : undefined;
-  const originalUrl = imageFileUrl(image.id);
+  const originalUrl = imageDisplayUrl(image.id);
   // A return to a photo starts a new visit even if the intervening photo
   // had not finished loading before the user navigated back.
   if (media && media.url !== originalUrl) setMedia(null);
   const activeMedia = media?.url === originalUrl ? media : null;
   const originalUnavailable = activeMedia?.originalUnavailable ?? false;
-  const originalSrc = imageFileUrl(image.id, activeMedia?.originalRetry);
+  const originalSrc = imageDisplayUrl(image.id, activeMedia?.originalRetry);
   const previewSrc = imageThumbnailUrl(image, activeMedia?.previewRetry);
   const originalRequestEpoch = useMemo(() => photoMediaRequestEpoch(), [originalSrc]);
   const originalSize = originalUnavailable ? undefined : activeMedia?.originalSize;
   const previewSize = activeMedia?.preview === "error" ? undefined : activeMedia?.preview;
-  const activeSize = originalSize ?? (originalUnavailable ? previewSize : undefined);
+  const activeSize = motion
+    ? pausedMotionFrame
+    : (originalSize ?? (originalUnavailable ? previewSize : undefined));
   const matchingGeometry = Boolean(
     imageWidth &&
     imageHeight &&
@@ -318,6 +369,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
   const canUsePreview =
     originalUnavailable && Boolean(previewSize && image.content_hash && matchingGeometry);
   const canMarkFace =
+    !motion &&
     !isDeleting &&
     !sequence?.loading &&
     !activeMedia?.retryingOriginal &&
@@ -446,7 +498,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
       if (!navigator.clipboard || typeof ClipboardItem === "undefined") {
         throw new Error("Die Bild-Zwischenablage wird von diesem Browser nicht unterstützt.");
       }
-      const response = await fetch(imageFileUrl(image.id));
+      const response = await fetch(imageDisplayUrl(image.id));
       if (!response.ok) throw new Error("Das Bild konnte nicht geladen werden.");
       const png = await imageBlobAsPng(await response.blob());
       await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
@@ -540,7 +592,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
           if (
             detail.id === source.imageId &&
             detail.content_hash === source.contentHash &&
-            imageFileUrl(detail.id) === source.mediaUrl
+            imageDisplayUrl(detail.id) === source.mediaUrl
           )
             onManualFaceSaved(detail, face.face_id);
         })
@@ -554,6 +606,13 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
   if (matchingGeometry && imageWidth && imageHeight) {
     for (const face of image.faces) {
       if (sequence?.highlightedFaceId && face.id !== sequence.highlightedFaceId) continue;
+      if (
+        motion &&
+        ((face.video_time_ms == null && !isGif) ||
+          !pausedMotionFrame ||
+          pausedMotionFrame.timeMs !== (face.video_time_ms ?? 0))
+      )
+        continue;
       renderedFaces.push({
         ...face,
         bbox_x: face.bbox_x / imageWidth,
@@ -579,9 +638,25 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
   }
   const faceLanes = assignLabelLanes(renderedFaces, 1, 3, labelOf);
   const assignHighlightedFace = sequence?.onAssignFace;
+  const faceOverlays =
+    (showFaces || Boolean(assignHighlightedFace)) &&
+    personLabelsReady &&
+    !isDeleting &&
+    (motion ? pausedMotionFrame : originalSize || canUsePreview) &&
+    renderedFaces.map((face) => (
+      <FaceOverlay
+        key={face.id}
+        face={face}
+        naturalWidth={1}
+        naturalHeight={1}
+        stackIndex={faceLanes.get(face.id) ?? 0}
+        highlighted={face.id === sequence?.highlightedFaceId}
+        onNavigateToCluster={onNavigateToCluster}
+      />
+    ));
   const highlightReady =
     personLabelsReady &&
-    (originalSize || canUsePreview) &&
+    (originalSize || canUsePreview || pausedMotionFrame) &&
     renderedFaces.some((face) => face.id === sequence?.highlightedFaceId);
   const archiveUnavailable =
     isDeleting || nestedDialogOpen || sequence?.loading || sequence?.archiveBusy || !highlightReady;
@@ -593,14 +668,16 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
 
   const wholePhotoTools = (
     <>
-      <button
-        type="button"
-        disabled={!canMarkFace || nestedDialogOpen}
-        onClick={markFace}
-        title="Ein Gesicht auf diesem Foto markieren"
-      >
-        Gesicht markieren
-      </button>
+      {!motion && (
+        <button
+          type="button"
+          disabled={!canMarkFace || nestedDialogOpen}
+          onClick={markFace}
+          title="Ein Gesicht auf diesem Foto markieren"
+        >
+          Gesicht markieren
+        </button>
+      )}
       <FavoriteToggle
         imageId={image.id}
         loaded={image.is_favorite}
@@ -614,14 +691,16 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
       >
         Zum Album
       </button>
-      <button
-        ref={visualSearchToggle}
-        type="button"
-        disabled={isDeleting || nestedDialogOpen || sequence?.loading}
-        onClick={() => setShowVisualSearch(true)}
-      >
-        Ähnliche Fotos
-      </button>
+      {!isVideo && (
+        <button
+          ref={visualSearchToggle}
+          type="button"
+          disabled={isDeleting || nestedDialogOpen || sequence?.loading}
+          onClick={() => setShowVisualSearch(true)}
+        >
+          Ähnliche Fotos
+        </button>
+      )}
       {onOpenPhotoMap && photoLocation && !detailsOpen && (
         <button
           type="button"
@@ -664,7 +743,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
               nestedDialogOpen ||
               sequence?.loading ||
               target.closest(
-                'input, textarea, select, [contenteditable]:not([contenteditable="false"]), .gallery-details',
+                'input, textarea, select, [contenteditable]:not([contenteditable="false"]), .gallery-details, .gallery-motion',
               ) ||
               target.closest('[aria-modal="true"]') !== event.currentTarget
             )
@@ -677,7 +756,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
           }
           if (
             (event.key !== "ArrowLeft" && event.key !== "ArrowRight") ||
-            target.closest(".gallery-details")
+            target.closest(".gallery-details, .gallery-motion")
           )
             return;
           event.preventDefault();
@@ -699,11 +778,13 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
             <span>
               {sequence
                 ? `${sequence.itemLabel || "Eintrag"} ${navigationIndex + 1} von ${navigationLength}`
-                : hasMorePhotos
-                  ? totalPhotos && totalPhotos > navigationLength
-                    ? `Foto ${(navigationIndex + 1).toLocaleString("de-DE")} von ${totalPhotos.toLocaleString("de-DE")}`
-                    : `Foto ${(navigationIndex + 1).toLocaleString("de-DE")} von mehr als ${navigationLength.toLocaleString("de-DE")}`
-                  : `Foto ${navigationIndex + 1} von ${navigationLength}`}
+                : isVideo
+                  ? `Video · ${(navigationIndex + 1).toLocaleString("de-DE")} von ${(totalPhotos || navigationLength).toLocaleString("de-DE")}`
+                  : hasMorePhotos
+                    ? totalPhotos && totalPhotos > navigationLength
+                      ? `Foto ${(navigationIndex + 1).toLocaleString("de-DE")} von ${totalPhotos.toLocaleString("de-DE")}`
+                      : `Foto ${(navigationIndex + 1).toLocaleString("de-DE")} von mehr als ${navigationLength.toLocaleString("de-DE")}`
+                    : `Foto ${navigationIndex + 1} von ${navigationLength}`}
               {image.location_count > 1 && ` · ${image.location_count} Speicherorte`}
             </span>
             {image.face_analysis_pending && <span>Gesichtsanalyse ausstehend</span>}
@@ -781,7 +862,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
             )}
             {sequence?.highlightedFaceId !== undefined ? (
               <details ref={photoActions} className="gallery-photo-actions">
-                <summary>Weitere Fotoaktionen</summary>
+                <summary>{isVideo ? "Weitere Videoaktionen" : "Weitere Fotoaktionen"}</summary>
                 <div>{wholePhotoTools}</div>
               </details>
             ) : (
@@ -799,7 +880,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
                 setDetailsOpen((open) => !open);
               }}
             >
-              Bilddetails
+              {isVideo ? "Videodetails" : "Bilddetails"}
             </button>
             <button
               type="button"
@@ -818,10 +899,10 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
         <section
           id={detailsId}
           className="gallery-details"
-          aria-label="Bilddetails"
+          aria-label={isVideo ? "Videodetails" : "Bilddetails"}
           hidden={!detailsOpen}
         >
-          {(capturedLabel || (imageWidth && imageHeight) || photoLocation) && (
+          {(capturedLabel || (imageWidth && imageHeight) || photoLocation || image.duration_ms) && (
             <dl className="gallery-facts">
               {capturedLabel && (
                 <div>
@@ -836,6 +917,12 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
                     {imageWidth.toLocaleString("de-DE")} × {imageHeight.toLocaleString("de-DE")}{" "}
                     Pixel
                   </dd>
+                </div>
+              )}
+              {image.duration_ms != null && image.duration_ms > 0 && (
+                <div>
+                  <dt>Dauer</dt>
+                  <dd>{formatMediaTime(image.duration_ms)}</dd>
                 </div>
               )}
               {photoLocation && (
@@ -862,9 +949,11 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
             </dl>
           )}
           <div className="gallery-actions">
-            <button type="button" onClick={copyImage} disabled={!originalSize}>
-              Bild kopieren
-            </button>
+            {!motion && (
+              <button type="button" onClick={copyImage} disabled={!originalSize}>
+                Bild kopieren
+              </button>
+            )}
             {lanApi() && (
               <button
                 type="button"
@@ -1046,85 +1135,106 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
               ‹
             </button>
           )}
-          <div
-            key={image.id}
-            className="gallery-image-frame"
-            style={{
-              width: renderedSize.width,
-              height: renderedSize.height,
-            }}
-          >
-            <img
-              key={originalSrc}
-              ref={originalRef}
-              className="gallery-image"
-              src={originalSrc}
-              hidden={!originalSize}
-              alt={photoLabel}
-              draggable={false}
-              onLoad={(event) => {
-                const element = event.currentTarget;
-                const showOriginal = () => {
-                  if (element !== originalRef.current) return;
-                  if (!element.naturalWidth || !element.naturalHeight) {
-                    originalFailed(element);
-                    return;
-                  }
-                  updateMedia({
-                    originalSize: { width: element.naturalWidth, height: element.naturalHeight },
-                    originalUnavailable: false,
-                    retryingOriginal: false,
-                  });
-                };
-                if (typeof element.decode === "function") {
-                  void element.decode().then(showOriginal, () => originalFailed(element));
-                } else showOriginal();
+          {motion ? (
+            <GalleryMotion
+              key={motionKey}
+              id={image.id}
+              filename={photoLabel}
+              gif={isGif}
+              durationMs={image.duration_ms}
+              initialDetails={legacyDetails}
+              width={imageWidth ?? 0}
+              height={imageHeight ?? 0}
+              poster={previewSrc}
+              suspended={nestedDialogOpen || isDeleting || Boolean(sequence?.loading)}
+              startTimeMs={initialMotionFace?.video_time_ms ?? 0}
+              faces={image.faces
+                .flatMap((face) =>
+                  face.video_time_ms == null || face.review_status === "not_face"
+                    ? []
+                    : [
+                        {
+                          id: face.id,
+                          timeMs: face.video_time_ms,
+                          label: face.person_name ? labelOf(face.person_name) : "Ohne Namen",
+                        },
+                      ],
+                )
+                .sort((left, right) => left.timeMs - right.timeMs || left.id - right.id)}
+              onFrame={reportMotionFrame}
+              onMessage={setMessage}
+              onOpenLocation={() => void revealImage(locationPaths[0] ?? image.image_path)}
+            >
+              {faceOverlays}
+            </GalleryMotion>
+          ) : (
+            <div
+              key={image.id}
+              className="gallery-image-frame"
+              style={{
+                width: renderedSize.width,
+                height: renderedSize.height,
               }}
-              onError={(event) => originalFailed(event.currentTarget)}
-            />
-            {!originalSize && activeMedia?.preview !== "error" && (
+            >
               <img
-                key={previewSrc}
-                ref={previewRef}
-                className="gallery-image gallery-image--preview"
-                src={previewSrc}
-                hidden={!previewSize}
-                alt={`Vorschau von ${photoLabel}`}
+                key={originalSrc}
+                ref={originalRef}
+                className="gallery-image"
+                src={originalSrc}
+                hidden={!originalSize}
+                alt={photoLabel}
                 draggable={false}
-                {...HIGH_FETCH_PRIORITY}
                 onLoad={(event) => {
                   const element = event.currentTarget;
-                  if (element !== previewRef.current) return;
-                  const { naturalWidth, naturalHeight } = element;
-                  updateMedia({
-                    preview:
-                      naturalWidth && naturalHeight
-                        ? { width: naturalWidth, height: naturalHeight }
-                        : "error",
-                  });
+                  const showOriginal = () => {
+                    if (element !== originalRef.current) return;
+                    if (!element.naturalWidth || !element.naturalHeight) {
+                      originalFailed(element);
+                      return;
+                    }
+                    updateMedia({
+                      originalSize: { width: element.naturalWidth, height: element.naturalHeight },
+                      originalUnavailable: false,
+                      retryingOriginal: false,
+                    });
+                  };
+                  if (typeof element.decode === "function") {
+                    void element.decode().then(showOriginal, () => originalFailed(element));
+                  } else showOriginal();
                 }}
-                onError={(event) => {
-                  if (event.currentTarget === previewRef.current) updateMedia({ preview: "error" });
-                }}
+                onError={(event) => originalFailed(event.currentTarget)}
               />
-            )}
-            {(showFaces || Boolean(assignHighlightedFace)) &&
-              personLabelsReady &&
-              !isDeleting &&
-              (originalSize || canUsePreview) &&
-              renderedFaces.map((face) => (
-                <FaceOverlay
-                  key={face.id}
-                  face={face}
-                  naturalWidth={1}
-                  naturalHeight={1}
-                  stackIndex={faceLanes.get(face.id) ?? 0}
-                  highlighted={face.id === sequence?.highlightedFaceId}
-                  onNavigateToCluster={onNavigateToCluster}
+              {!originalSize && activeMedia?.preview !== "error" && (
+                <img
+                  key={previewSrc}
+                  ref={previewRef}
+                  className="gallery-image gallery-image--preview"
+                  src={previewSrc}
+                  hidden={!previewSize}
+                  alt={`Vorschau von ${photoLabel}`}
+                  draggable={false}
+                  {...HIGH_FETCH_PRIORITY}
+                  onLoad={(event) => {
+                    const element = event.currentTarget;
+                    if (element !== previewRef.current) return;
+                    const { naturalWidth, naturalHeight } = element;
+                    updateMedia({
+                      preview:
+                        naturalWidth && naturalHeight
+                          ? { width: naturalWidth, height: naturalHeight }
+                          : "error",
+                    });
+                  }}
+                  onError={(event) => {
+                    if (event.currentTarget === previewRef.current)
+                      updateMedia({ preview: "error" });
+                  }}
                 />
-              ))}
-          </div>
-          {!originalSize && !originalUnavailable && !sequence?.loading && (
+              )}
+              {faceOverlays}
+            </div>
+          )}
+          {!motion && !originalSize && !originalUnavailable && !sequence?.loading && (
             <p
               className={`gallery-original-loading${previewSize ? "" : " gallery-original-loading--center"}`}
               role="status"

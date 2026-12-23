@@ -1,5 +1,4 @@
 const assert = require("node:assert/strict");
-const { openPhotoActions } = require("./map-controls.cjs");
 
 const marker = (page) => page.evaluate(() => window.history.state.faceManagerWorkspace);
 const waitForEntry = (page, id) =>
@@ -54,6 +53,18 @@ module.exports = async function workspaceNavigationFlow(
       0,
       "Fresh installation displayed automatic upgrade notes",
     );
+    const railToggle = page.getByRole("button", { name: "Seitenleiste verkleinern" });
+    const main = page.getByRole("main");
+    const width = await main.evaluate((element) => element.clientWidth);
+    await railToggle.click();
+    assert.ok((await main.evaluate((element) => element.clientWidth)) > width);
+    assert.equal(await picturesNav.getAttribute("aria-current"), "page");
+    assert.equal(await sidebar.getByRole("link").count(), 6);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await sidebar.getByText("Bilder", { exact: true }).waitFor();
+    await sidebar.getByRole("button", { name: "Mehr" }).waitFor();
+    await page.setViewportSize({ width: 1212, height: 799 });
+    await page.getByRole("button", { name: "Seitenleiste erweitern" }).click();
     await page.keyboard.press("Control+f");
     await page
       .getByRole("searchbox", { name: "Fotos suchen" })
@@ -196,10 +207,9 @@ module.exports = async function workspaceNavigationFlow(
     await waitForEntry(page, map.id);
     assert.equal(await dialog.count(), 0, "Forward reopened a dismissed modal");
 
-    await openPhotoActions(page);
     await page
       .locator("#gps-map-results")
-      .getByRole("button", { name: "In Bilder öffnen", exact: true })
+      .getByRole("button", { name: "In „Bilder“ öffnen", exact: true })
       .click();
     await page.waitForFunction(() => history.state?.geoSelection?.bounds);
     const selection = await marker(page);
@@ -323,7 +333,7 @@ module.exports = async function workspaceNavigationFlow(
             hardwareBounds &&
               hardwareBounds.y >= 0 &&
               hardwareBounds.y + hardwareBounds.height <= viewport.height + 1,
-            "The final activity control remains outside the viewport with keyboard focus",
+            `Activity control outside ${viewport.width}px viewport after focus: ${JSON.stringify(hardwareBounds)}`,
           );
         }
         await page.keyboard.press("Escape");
@@ -337,12 +347,68 @@ module.exports = async function workspaceNavigationFlow(
   }
   await libraryIdentityFlow(browser, errors, newPage, webBase, storageBlocked);
   await assignmentReviewTabsFlow(browser, errors, newPage, webBase);
+  await firstPaintFlow(browser, errors, newPage, webBase);
+  await controlShapeFlow(browser, errors, newPage, webBase);
 };
 
-/**
- * „Mögliche Fehler“ keeps the tab bar of „Gesichter prüfen“: every other area is one click away (#315). The
- * secondary cases wait behind „Mehr“, and opening it does not move adjacent content.
- */
+async function firstPaintFlow(browser, errors, newPage, webBase) {
+  const page = await newPage(browser, 1280, 800, errors);
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  try {
+    await page.route("**/api/albums", async (route) => {
+      await gate;
+      await route.fulfill({
+        json: { albums: [{ id: "a".repeat(32), name: "Urlaub", photo_count: 0, journey: null }] },
+      });
+    });
+    await page.goto(`${webBase}/#/alben`);
+    const placeholder = page.locator(".albums-loading .loading-placeholder").first();
+    await placeholder.waitFor();
+    assert.equal(await placeholder.evaluate((n) => getComputedStyle(n).animationDelay), "0.25s");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    assert.equal(await placeholder.evaluate((n) => getComputedStyle(n).animationName), "none");
+    const box = await placeholder.boundingBox();
+    release();
+    const cover = page.locator(".albums-cover span").first();
+    await cover.waitFor();
+    const loaded = await cover.boundingBox();
+    for (const key of ["x", "y", "width", "height"])
+      assert.ok(
+        Math.abs(loaded[key] - box[key]) <= 1,
+        "The first cover moved after the album response",
+      );
+    await page.goto(`${webBase}/#/einstellungen/daten`);
+    const pane = page.locator('[data-workspace-page="settings"] > .page-content');
+    await page.waitForFunction(
+      () =>
+        document.querySelector('[data-workspace-page="settings"] > .page-content')?.scrollTop > 100,
+    );
+    const nav = page.getByRole("navigation", { name: "Hauptnavigation" });
+    await nav.getByRole("link", { name: "Alben", exact: true }).click();
+    await cover.waitFor();
+    const firstFrame = pane.evaluate(
+      (n) =>
+        new Promise((resolve) => {
+          function check() {
+            if (n.closest(".page-pane--active")) resolve(n.scrollTop);
+            else requestAnimationFrame(check);
+          }
+          check();
+        }),
+    );
+    await nav.getByRole("link", { name: "Einstellungen", exact: true }).click();
+    assert.equal(await firstFrame, 0, "The settings overview first painted the previous section");
+    console.log("PASS loading: first album bounds, reduced motion and first-frame settings scroll");
+  } finally {
+    release();
+    await page.close();
+  }
+}
+
+/** One stable local navigation across directory and review queues at every width. */
 async function assignmentReviewTabsFlow(browser, errors, newPage, webBase) {
   for (const [width, height] of [
     [1280, 800],
@@ -358,52 +424,57 @@ async function assignmentReviewTabsFlow(browser, errors, newPage, webBase) {
       assert.equal(await tabs.count(), 1, "More than one tab bar is shown");
       // The review takes the focus once it is loaded; only then is the focus the reviewer's.
       await page.locator("[data-workspace-entry-heading]:focus").waitFor();
-      const current = tabs.getByRole("button", { name: "Mögliche Fehler", exact: true });
-      const heading = page.getByRole("heading", { name: "Mögliche Fehler", exact: true });
-      assert.equal(await current.getAttribute("aria-current"), "page");
-      assert.ok((await heading.boundingBox()).y < (await tabs.boundingBox()).y);
-      assert.equal(await tabs.locator("b").count(), 0);
-
-      await tabs.getByRole("button", { name: "Vorschläge", exact: true }).click();
+      const current = tabs.locator('[aria-current="page"]');
+      const heading = page.getByRole("heading", { name: "Personen", exact: true, level: 1 });
+      assert.match(await current.innerText(), /Mögliche Fehler/);
+      assert.ok((await heading.boundingBox()).y <= (await tabs.boundingBox()).y);
+      const picker = tabs.locator("[data-section-switch]");
+      const compact = width < 700;
+      assert.equal(await picker.isVisible(), compact);
+      if (compact) await picker.click();
+      await tabs.getByRole("button", { name: /^Vorschläge/ }).click();
       await page.waitForURL("**/#/gesichter-pruefen/vorschlaege");
-      await tabs
-        .getByRole("button", { name: /^Vorschläge/ })
-        .and(page.locator('[aria-current="page"]'))
-        .waitFor();
-      const more = tabs.getByRole("button", { name: "Mehr Prüfbereiche" });
-      assert.equal(await current.count(), 0, "Secondary areas show without „Mehr“");
+      await current.filter({ hasText: "Vorschläge" }).waitFor();
+      // Wait for the interactive destination before testing its own keyboard state.
+      await page.locator(".page-pane--active .review-loading").waitFor({ state: "hidden" });
       await tabs.locator('[aria-busy="true"]').first().waitFor({ state: "hidden" });
-      await more.evaluate((button) => button.focus({ preventScroll: true }));
-      const barBefore = await tabs.boundingBox();
-      await page.keyboard.press("Enter");
-      await current.waitFor();
-      const barAfter = await tabs.boundingBox();
-      for (const key of ["x", "y", "width", "height"]) {
-        assert.ok(
-          Math.abs(barBefore[key] - barAfter[key]) <= 1,
-          `Opening More shifted the review bar at ${width} px (${key}: ${barBefore[key]} → ${barAfter[key]})`,
-        );
+      const errorsButton = tabs.getByRole("button", { name: /^Mögliche Fehler/ });
+      if (compact) {
+        await picker.focus();
+        const barBefore = await tabs.boundingBox();
+        await page.keyboard.press("Enter");
+        await errorsButton.waitFor();
+        const barAfter = await tabs.boundingBox();
+        for (const key of ["x", "y", "width", "height"]) {
+          assert.ok(
+            Math.abs(barBefore[key] - barAfter[key]) <= 1,
+            "Opening the switcher moved the navigation",
+          );
+        }
+        await errorsButton.scrollIntoViewIfNeeded();
+        const box = await errorsButton.boundingBox();
+        assert.ok(box.y >= 0 && box.y + box.height <= height + 1);
+        await page.keyboard.press("Escape");
+        await errorsButton.waitFor({ state: "hidden" });
+        assert.ok(await picker.evaluate((n) => n === document.activeElement));
+      } else {
+        await errorsButton.waitFor();
+        await tabs.getByRole("button", { name: /^Alle Personen/ }).waitFor();
       }
-      const menuBox = await current.boundingBox();
-      assert.ok(menuBox && menuBox.y >= 0 && menuBox.y + menuBox.height <= height + 1);
-      assert.equal(await tabs.locator('[aria-current="page"]').count(), 1);
+      assert.equal(await current.count(), 1);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-      await page.keyboard.press("Escape");
-      await current.waitFor({ state: "hidden" });
-      assert.equal(await more.evaluate((element) => element === document.activeElement), true);
       await page.goBack();
       await page.waitForURL("**/#/gesichter-pruefen/zuordnungen");
-      await page
-        .getByRole("navigation", { name: "Prüfbereiche" })
-        .getByRole("button", { name: "Ohne Namen", exact: true })
-        .click();
+      await current.filter({ hasText: "Mögliche Fehler" }).waitFor();
+      if (compact) await picker.click();
+      await tabs.getByRole("button", { name: /^Ohne Namen/ }).click();
       await page.waitForURL("**/#/gesichter-pruefen/ohne-namen");
     } finally {
       await page.close();
     }
   }
   console.log(
-    "PASS review tabs: „Mögliche Fehler“ keeps the tab bar with the current area marked, „Mehr“ works with the keyboard, at 1280, 640 (200 % zoom), 390 and 320 px",
+    "PASS review tabs: „Mögliche Fehler“ keeps the tab bar with the current area marked, direct destinations and compact keyboard navigation, at 1280, 640 (200 % zoom), 390 and 320 px",
   );
 }
 
@@ -528,10 +599,9 @@ async function libraryIdentityFlow(browser, errors, newPage, webBase, storageBlo
     await waitForLibrary(library);
     assert.equal((await marker(page)).generation, first.generation + 3);
 
-    await openPhotoActions(page);
     await page
       .locator("#gps-map-results")
-      .getByRole("button", { name: "In Bilder öffnen", exact: true })
+      .getByRole("button", { name: "In „Bilder“ öffnen", exact: true })
       .click();
     const selection = await marker(page);
     await page.reload();
@@ -587,6 +657,66 @@ async function libraryIdentityFlow(browser, errors, newPage, webBase, storageBlo
     );
   } finally {
     releaseVerification?.();
+    await page.close();
+  }
+}
+
+async function controlShapeFlow(browser, errors, newPage, webBase) {
+  const page = await newPage(browser, 1650, 989, errors);
+  try {
+    for (const [path, controls] of [
+      ["bilder", [".photo-library-search", ".filter-bar__toggle", ".photo-library-select"]],
+      ["gesichter-pruefen/verzeichnis", [".search-field input", ".section-nav [aria-current]"]],
+      ["weltkarte", [".map-search-field input", ".gps-page__filter-button"]],
+      ["alben", [".search-field input", ".section-nav [aria-current]"]],
+      ["einstellungen", [".search-field input"]],
+    ]) {
+      await page.goto(webBase + "/#/" + path);
+      for (const selector of [".topbar-import-button", ...controls]) {
+        const scope =
+          selector === ".topbar-import-button" ? page : page.locator(".page-pane--active");
+        const control = scope.locator(selector + ":visible").first();
+        await control.waitFor();
+        const [radius, expected] = await control.evaluate((element) => {
+          const style = getComputedStyle(element);
+          return [style.borderRadius, style.getPropertyValue("--radius-control").trim()];
+        });
+        assert.ok(expected, "Missing control radius");
+        assert.equal(radius, expected, path + " " + selector);
+      }
+      if (path === "bilder") {
+        await page.keyboard.press("Alt+k");
+        const dialog = page.getByRole("dialog", { name: "Tastenkürzel" });
+        await dialog.waitFor();
+        await page.keyboard.press("Alt+a");
+        assert.equal(await page.locator("#activity-center-popover").isVisible(), false);
+        await page.keyboard.press("Escape");
+        await dialog.waitFor({ state: "hidden" });
+        await page.keyboard.press("Alt+a");
+        await page.locator("#activity-center-popover").waitFor();
+        await page.keyboard.press("Alt+a");
+        await page.locator("#activity-center-popover").waitFor({ state: "hidden" });
+        const rail = page.locator(".workspace-rail-toggle");
+        const label = await rail.getAttribute("aria-label");
+        await page.keyboard.press("Alt+b");
+        assert.notEqual(await rail.getAttribute("aria-label"), label);
+        await page.keyboard.press("Alt+b");
+      }
+      if (path === "bilder" || path === "weltkarte") {
+        const filter = page.locator(
+          '.page-pane--active [aria-keyshortcuts="Control+Shift+F"]:visible',
+        );
+        await page.keyboard.press("Control+Shift+f");
+        assert.equal(await filter.getAttribute("aria-expanded"), "true");
+        await page.keyboard.press("Escape");
+        await page.keyboard.press("Control+f");
+        await page.waitForSelector(".page-pane--active input:focus");
+      }
+    }
+    console.log(
+      "PASS controls: shared corners across photo, person, map, album and settings tools",
+    );
+  } finally {
     await page.close();
   }
 }

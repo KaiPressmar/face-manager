@@ -1031,9 +1031,11 @@ def _move_faces_to_hidden_review_status(
 
 def _recluster_capture_projection(cur) -> tuple[str, str]:
     available_image_fields = {row["name"] for row in cur.execute("PRAGMA table_info(image)").fetchall()}
+    available_face_fields = {row["name"] for row in cur.execute("PRAGMA table_info(face)").fetchall()}
     capture_fields = [
         f"i.{field}" if field in available_image_fields else f"NULL AS {field}" for field in _CAPTURE_FIELD_NAMES
     ]
+    capture_fields.append("f.video_time_ms" if "video_time_ms" in available_face_fields else "NULL AS video_time_ms")
     capture_projection = ", ".join(capture_fields)
     image_join = "LEFT JOIN image i ON i.id = f.image_id" if available_image_fields else ""
     return capture_projection, image_join
@@ -1313,6 +1315,7 @@ def get_image_detail_rows(image_id: int, *, include_archived: bool = False):
                 location.created_at AS created_at,
                 i.content_hash,
                 i.raw_width, i.raw_height, i.exif_orientation,
+                i.media_type, i.duration_ms,
                 EXISTS (SELECT 1 FROM pending_face_analysis pa WHERE pa.image_id = i.id) AS face_analysis_pending,
                 (
                     SELECT COUNT(*)
@@ -1328,6 +1331,7 @@ def get_image_detail_rows(image_id: int, *, include_archived: bool = False):
                 p.name AS person_name,
                 f.review_status,
                 f.is_manual,
+                f.video_time_ms,
                 EXISTS (SELECT 1 FROM image_favorite fav WHERE fav.image_id = i.id) AS is_favorite
             FROM image i
             LEFT JOIN ranked_locations location
@@ -1483,7 +1487,7 @@ def get_image_preview_source(image_id: int):
     conn = get_conn()
     try:
         return conn.execute(
-            """SELECT id AS image_id, content_hash, exif_orientation, raw_width, raw_height
+            """SELECT id AS image_id, content_hash, exif_orientation, raw_width, raw_height, media_type
                FROM image WHERE id = ?""",
             (image_id,),
         ).fetchone()
@@ -1498,7 +1502,7 @@ def get_face_preview_source(face_id: int):
         return conn.execute(
             """
             SELECT f.image_id, i.content_hash, i.exif_orientation, i.raw_width, i.raw_height,
-                   f.bbox_x, f.bbox_y, f.bbox_w, f.bbox_h
+                   f.bbox_x, f.bbox_y, f.bbox_w, f.bbox_h, i.media_type, f.video_time_ms
             FROM face f JOIN image i ON i.id = f.image_id
             WHERE f.id = ?
             """,

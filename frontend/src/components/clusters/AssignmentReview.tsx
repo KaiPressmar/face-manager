@@ -1,3 +1,5 @@
+import { Icon } from "../shared/Icon";
+import ReviewPlaceholder from "./ReviewPlaceholder";
 import {
   useCallback,
   useEffect,
@@ -36,6 +38,7 @@ import FaceActionHistory from "./FaceActionHistory";
 import { listPersons, usePersonLabeler, usePersons } from "../../utils/personNames";
 import PersonAssignment, { type PersonOption } from "./PersonAssignment";
 import PersonCombobox from "./PersonCombobox";
+import { REVIEW_TERMS } from "../shared/reviewTerms";
 import GlossaryHint from "../shared/GlossaryHint";
 import { showActivity } from "../import/activityNavigation";
 import {
@@ -44,8 +47,9 @@ import {
   useAssignmentReviewActivity,
 } from "./AssignmentReviewActivity";
 import PersonManagement from "./PersonManagement";
-import ReviewActionPopover from "./ReviewActionPopover";
-import ReviewPersonSort, { type PersonSort } from "./ReviewPersonSort";
+import ActionPopover from "../shared/ActionPopover";
+import { PersonListTools } from "./PersonGridAppearance";
+import { PERSON_SORTS, type PersonSort } from "./ReviewPersonSort";
 import { assignmentReviewKinds, caseQuestion, caseTitle } from "./assignmentReviewLabels";
 import "./review-workflow.css";
 import "./assignment-review.css";
@@ -470,7 +474,11 @@ function References({
       className="assignment-review__references"
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary>{onCorrect ? "Gesichter im Profil" : "Referenzgesichter"}</summary>
+      <summary>
+        <Icon name="people" />
+        {onCorrect ? "Gesichter im Profil" : "Referenzgesichter"}
+        <Icon name="chevron" size={16} />
+      </summary>
       <p className="assignment-review__scope">
         Bestätigte Referenzgesichter dienen als Vergleich für künftige Prüfungen. Wähle dafür gut
         erkennbare Gesichter, deren Zuordnung du sicher bestätigen kannst.
@@ -926,6 +934,8 @@ export default function AssignmentReview({
     (selected.length === 0 || selected.length === 2) &&
     firstOriginal &&
     secondOriginal &&
+    !/\.(mp4|mov|m4v|webm)$/i.test(firstOriginal.filename) &&
+    !/\.(mp4|mov|m4v|webm)$/i.test(secondOriginal.filename) &&
     firstOriginal.image_id !== secondOriginal.image_id;
   const scopedFace = faces.find((face) => face.face_id === faceId);
   const selectedArchive =
@@ -1351,6 +1361,59 @@ export default function AssignmentReview({
     ? { marked, disabled: correctionDisabled, faceId, onChange: toggleFace }
     : undefined;
 
+  const reviewOptions = (
+    <ActionPopover label="Prüfoptionen" icon="filter">
+      {(tab === "archive" || reviewMode !== "findings") && (
+        <button
+          type="button"
+          className="secondary-button"
+          onClick={() => {
+            setTab("current");
+            if (reviewMode !== "findings") changeReviewMode("findings");
+          }}
+        >
+          Aktuelle Hinweise
+        </button>
+      )}
+      {result && reviewMode === "findings" && tab !== "archive" && (
+        <button type="button" className="secondary-button" onClick={() => setTab("archive")}>
+          Frühere Aussortierung {result.archive.total}
+        </button>
+      )}
+      {tab === "current" && reviewMode !== "profile_comparisons" && (
+        <button
+          type="button"
+          className="secondary-button"
+          disabled={busy}
+          onClick={() => changeReviewMode("profile_comparisons")}
+        >
+          Profilaufnahmen vergleichen
+        </button>
+      )}
+      {globalReview && tab === "current" && !showWeakPairs && (
+        <button
+          type="button"
+          className="secondary-button"
+          disabled={busy}
+          onClick={() => changeReviewMode("weak_pairs")}
+        >
+          Unbenannte Gruppen prüfen
+        </button>
+      )}
+      <button
+        type="button"
+        className="secondary-button"
+        disabled={busy || loading}
+        onClick={() => void load("reset")}
+      >
+        Erneut prüfen
+      </button>
+      {globalReview && (
+        <p className="assignment-review__explanation">{REVIEW_TERMS.possibleErrors.explanation}</p>
+      )}
+    </ActionPopover>
+  );
+
   const history = result?.history_available && (
     <FaceActionHistory
       compact
@@ -1370,13 +1433,12 @@ export default function AssignmentReview({
 
   return (
     <section className="assignment-review" data-case-open={opened ? "" : undefined}>
-      {opened && navigation}
       <header className="assignment-review__heading">
         <span className="assignment-review__title">
           <h1 ref={titleRef} tabIndex={-1} data-workspace-entry-heading>
-            {globalReview ? "Mögliche Fehler" : "Zuordnungen prüfen"}
+            {globalReview ? "Personen" : "Zuordnungen prüfen"}
           </h1>
-          {!opened && <GlossaryHint term={globalReview ? "possibleErrors" : "toReview"} />}
+          {!opened && !globalReview && <GlossaryHint term="toReview" />}
         </span>
         {opened && (
           <button
@@ -1389,7 +1451,7 @@ export default function AssignmentReview({
         )}
         {!historyNearFeedback && history}
       </header>
-      {!opened && navigation}
+      {navigation}
 
       {scopePerson && !opened && (
         <p className="assignment-review__scope">
@@ -1451,21 +1513,18 @@ export default function AssignmentReview({
           </button>
         </div>
       )}
-      {loading && (
-        <p className="assignment-review__scope" role="status">
-          Zuordnungen werden geladen …
-        </p>
-      )}
-      {contextLoading && (
-        <p className="assignment-review__scope" role="status">
-          Foto oder Profil wird geladen …
-        </p>
-      )}
       {!opened && faceId === undefined && (
         <div className="assignment-review__controls">
-          {globalReview && !showWeakPairs && (
-            <div className="review-person-filters__field">
+          {globalReview && !showWeakPairs ? (
+            <PersonListTools<PersonSort>
+              actions={reviewOptions}
+              sort={personSort}
+              options={PERSON_SORTS}
+              disabled={busy}
+              onSort={changePersonSort}
+            >
               <PersonCombobox
+                searchField
                 people={directory}
                 label="Person suchen"
                 value={personSearch}
@@ -1485,59 +1544,24 @@ export default function AssignmentReview({
                   scroller?.scrollTo({ top: 0 });
                 }}
               />
-            </div>
+            </PersonListTools>
+          ) : (
+            reviewOptions
           )}
-          <ReviewActionPopover label="Prüfoptionen">
-            {globalReview && !showWeakPairs && (
-              <ReviewPersonSort value={personSort} disabled={busy} onChange={changePersonSort} />
-            )}
-            {(tab === "archive" || reviewMode !== "findings") && (
-              <button
-                type="button"
-                className="secondary-button"
-                onClick={() => {
-                  setTab("current");
-                  if (reviewMode !== "findings") changeReviewMode("findings");
-                }}
-              >
-                Aktuelle Hinweise
-              </button>
-            )}
-            {result && reviewMode === "findings" && tab !== "archive" && (
-              <button type="button" className="secondary-button" onClick={() => setTab("archive")}>
-                Frühere Aussortierung {result.archive.total}
-              </button>
-            )}
-            {tab === "current" && reviewMode !== "profile_comparisons" && (
-              <button
-                type="button"
-                className="secondary-button"
-                disabled={busy}
-                onClick={() => changeReviewMode("profile_comparisons")}
-              >
-                Profilaufnahmen vergleichen
-              </button>
-            )}
-            {globalReview && tab === "current" && !showWeakPairs && (
-              <button
-                type="button"
-                className="secondary-button"
-                disabled={busy}
-                onClick={() => changeReviewMode("weak_pairs")}
-              >
-                Unbenannte Gruppen prüfen
-              </button>
-            )}
-            <button
-              type="button"
-              className="secondary-button"
-              disabled={busy || loading}
-              onClick={() => void load("reset")}
-            >
-              Erneut prüfen
-            </button>
-          </ReviewActionPopover>
         </div>
+      )}
+      {loading && !result && !opened && (
+        <ReviewPlaceholder>Zuordnungen werden geladen …</ReviewPlaceholder>
+      )}
+      {loading && (result || opened) && (
+        <p className="assignment-review__scope" role="status">
+          Zuordnungen werden geladen …
+        </p>
+      )}
+      {contextLoading && (
+        <p className="assignment-review__scope" role="status">
+          Foto oder Profil wird geladen …
+        </p>
       )}
       {result && (
         <>
@@ -1636,6 +1660,37 @@ export default function AssignmentReview({
                   )}
                 </>
               )}
+              {tab === "current" &&
+                (comparisonLimited || moreCoverage || coverage.current.length > 1) && (
+                  <div className="assignment-review__coverage">
+                    <div className="assignment-review__coverage-status">
+                      <Icon name="people" size={20} />
+                      <p ref={coverageStatusRef} tabIndex={-1}>
+                        {comparisonLimited
+                          ? "Vergleich nur teilweise möglich."
+                          : moreCoverage
+                            ? "Für weitere Gesichter steht noch eine Prüfung aus."
+                            : "Letzter Prüfbereich erreicht."}
+                      </p>
+                    </div>
+                    {comparisonLimited && (
+                      <ActionPopover label="Vergleichsgrenzen" triggerText="Vergleichsgrenzen">
+                        <div className="assignment-review__limits">
+                          <strong>Warum ist der Vergleich begrenzt?</strong>
+                          <p>
+                            Bei sehr vielen Gesichtern oder Profilen berücksichtigt Face Manager nur
+                            einen Teil der Aufnahmen. Weitere fehlerhafte Zuordnungen sind deshalb
+                            möglich.
+                          </p>
+                          <p>
+                            Öffne das Originalfoto oder das Personenprofil, um eine auffällige
+                            Zuordnung selbst zu prüfen.
+                          </p>
+                        </div>
+                      </ActionPopover>
+                    )}
+                  </div>
+                )}
               {cases.length === 0 ? (
                 <p className="assignment-review__empty">
                   {tab === "current" && autoScanned !== undefined && loading
@@ -1724,6 +1779,7 @@ export default function AssignmentReview({
                               <span>{archiveLabel(item.restore_status)}</span>
                             )}
                           </span>
+                          <Icon name="forward" size={18} />
                         </button>
                         {token && (
                           <label className="assignment-review__archive-mark">
@@ -1768,60 +1824,37 @@ export default function AssignmentReview({
                   Weitere Hinweise laden
                 </button>
               )}
-              {tab === "current" &&
-                (comparisonLimited || moreCoverage || coverage.current.length > 1) && (
-                  <div className="assignment-review__coverage">
-                    <p ref={coverageStatusRef} className="assignment-review__scope" tabIndex={-1}>
-                      {comparisonLimited
-                        ? "Vergleich nur teilweise möglich."
-                        : moreCoverage
-                          ? "Für weitere Gesichter steht noch eine Prüfung aus."
-                          : "Letzter Prüfbereich erreicht."}
-                    </p>
-                    {comparisonLimited && (
-                      <details className="assignment-review__references">
-                        <summary>Warum ist der Vergleich begrenzt?</summary>
-                        <p className="assignment-review__scope">
-                          Bei sehr vielen Vergleichsgesichtern oder Profilen berücksichtigt Face
-                          Manager nur einen Teil der Aufnahmen. Wenn dir eine Zuordnung auffällt,
-                          kannst du ihr Originalfoto oder das Personenprofil direkt prüfen.
-                        </p>
-                      </details>
-                    )}
-                    {(moreCoverage || coverage.current.length > 1) && (
-                      <div className="assignment-review__actions">
-                        <span className="assignment-review__scope">
-                          Prüfbereich {coverage.current.length}
-                          {reviewMode === "findings" &&
-                            ` · ${faceCount(result.scanned_count)} geprüft`}
-                        </span>
-                        {coverage.current.length > 1 && (
-                          <button
-                            type="button"
-                            className="secondary-button"
-                            disabled={disabled}
-                            onClick={() => void load("previousCoverage")}
-                          >
-                            Vorheriger Prüfbereich
-                          </button>
-                        )}
-                        {moreCoverage && (
-                          <button
-                            type="button"
-                            className="secondary-button"
-                            disabled={disabled}
-                            onClick={() => {
-                              autoScan.current.steps = 0;
-                              void load("nextCoverage");
-                            }}
-                          >
-                            Nächster Prüfbereich
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
+              {tab === "current" && (moreCoverage || coverage.current.length > 1) && (
+                <div className="assignment-review__actions">
+                  <span className="assignment-review__scope">
+                    Prüfbereich {coverage.current.length}
+                    {reviewMode === "findings" && ` · ${faceCount(result.scanned_count)} geprüft`}
+                  </span>
+                  {coverage.current.length > 1 && (
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={disabled}
+                      onClick={() => void load("previousCoverage")}
+                    >
+                      Vorheriger Prüfbereich
+                    </button>
+                  )}
+                  {moreCoverage && (
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={disabled}
+                      onClick={() => {
+                        autoScan.current.steps = 0;
+                        void load("nextCoverage");
+                      }}
+                    >
+                      Nächster Prüfbereich
+                    </button>
+                  )}
+                </div>
+              )}
               {personId !== undefined && result.person && (
                 <References
                   personId={personId}
@@ -1857,33 +1890,34 @@ export default function AssignmentReview({
                       ` ${caseCount(result.archive.dismissed_count)} ausgeblendet.`}
                   </p>
                   {result.archive.diagnostics && (
-                    <details className="assignment-review__diagnostics assignment-review__references">
-                      <summary>Geprüfte Sicherungen und Grenzen</summary>
-                      {result.archive.diagnostics.scan_limited && (
-                        <p>Nur ein Teil der verfügbaren Sicherungen oder Fotos wurde geprüft.</p>
-                      )}
-                      <p>
-                        {countWithLabel(
-                          result.archive.diagnostics.available_backups,
-                          "Sicherung gefunden",
-                          "Sicherungen gefunden",
+                    <ActionPopover label="Geprüfte Sicherungen und Grenzen">
+                      <div className="assignment-review__limits">
+                        {result.archive.diagnostics.scan_limited && (
+                          <p>Nur ein Teil der verfügbaren Sicherungen oder Fotos wurde geprüft.</p>
                         )}
-                        .
-                        {result.archive.diagnostics.skipped_backups > 0 &&
-                          ` ${countWithLabel(result.archive.diagnostics.skipped_backups, "Sicherung übersprungen", "Sicherungen übersprungen")}.`}
-                      </p>
-                      {!!result.archive.diagnostics.backup_sources.length && (
-                        <ul>
-                          {result.archive.diagnostics.backup_sources.map((source) => (
-                            <li key={`${source.name}:${source.date}`}>
-                              {source.name}
-                              {sourceDate(source.date) && ` · ${sourceDate(source.date)}`} ·{" "}
-                              {backupStates[source.state]}
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </details>
+                        <p>
+                          {countWithLabel(
+                            result.archive.diagnostics.available_backups,
+                            "Sicherung gefunden",
+                            "Sicherungen gefunden",
+                          )}
+                          .
+                          {result.archive.diagnostics.skipped_backups > 0 &&
+                            ` ${countWithLabel(result.archive.diagnostics.skipped_backups, "Sicherung übersprungen", "Sicherungen übersprungen")}.`}
+                        </p>
+                        {!!result.archive.diagnostics.backup_sources.length && (
+                          <ul>
+                            {result.archive.diagnostics.backup_sources.map((source) => (
+                              <li key={`${source.name}:${source.date}`}>
+                                {source.name}
+                                {sourceDate(source.date) && ` · ${sourceDate(source.date)}`} ·{" "}
+                                {backupStates[source.state]}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    </ActionPopover>
                   )}
                   <div className="assignment-review__actions">
                     <button
@@ -2365,7 +2399,7 @@ export default function AssignmentReview({
                     </div>
                   )}
                   {!neutralComparison && (
-                    <ReviewActionPopover label="Gesamtes Personenprofil bearbeiten">
+                    <ActionPopover label="Gesamtes Personenprofil bearbeiten">
                       <p className="assignment-review__scope">
                         Diese Aktionen betreffen alle Gesichter des Profils.
                       </p>
@@ -2396,7 +2430,7 @@ export default function AssignmentReview({
                             Zusammenführung prüfen
                           </button>
                         )}
-                    </ReviewActionPopover>
+                    </ActionPopover>
                   )}
                   {!neutralComparison && (opened || personId === undefined) ? (
                     <References

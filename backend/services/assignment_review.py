@@ -12,7 +12,13 @@ import unicodedata
 import numpy as np
 
 from ..db.schema import get_conn, normalize_person_name_key, person_name_sort_key
-from .capture_evidence import capture_evidence, distinct_capture_indexes, exact_capture_keys, same_capture
+from .capture_evidence import (
+    capture_evidence,
+    coordinate_keys,
+    distinct_capture_indexes,
+    exact_capture_keys,
+    same_capture,
+)
 from .comparable_embeddings import comparable_embedding
 from .face_action_history import record_face_action
 from .face_geometry import face_boxes_overlap
@@ -42,7 +48,7 @@ _ORIGIN = {"manual": "manual", "accepted": "confirmed", "automatic": "automatic"
 
 _TABLES = ("face_assignment_metadata", "face_person_rejection", "assignment_review_dismissal")
 _FACES = """
-    SELECT f.id AS face_id, f.image_id, f.cluster_id, f.review_status, {embedding} AS embedding,
+    SELECT f.id AS face_id, f.image_id, f.video_time_ms, f.cluster_id, f.review_status, {embedding} AS embedding,
            f.bbox_x, f.bbox_y, f.bbox_w, f.bbox_h, f.comparison_quality, p.id AS person_id, p.name AS person_name,
            i.filename, i.directory, i.captured_at, i.captured_at_utc, i.capture_time_source, i.content_hash, i.visual_hash,
            {origin} AS provenance, {trusted} AS is_trusted
@@ -140,12 +146,13 @@ class _Face:
 
     @cached_property
     def photo_keys(self):
-        return exact_capture_keys(self.capture, self.image_id)
+        return coordinate_keys(self.capture, self.image_id)
 
     def public(self):
         fields = ("face_id", "image_id", "cluster_id", "person_id", "person_name", "review_status", "filename")
         return {
             **{key: self.row[key] for key in fields},
+            **({"video_time_ms": self.capture.video_time_ms} if self.capture.video_time_ms is not None else {}),
             "assignment_origin": assignment_origin(self.row["provenance"]),
             "is_trusted": self.trusted,
         }
@@ -164,6 +171,8 @@ class _Face:
             "visual_hash",
         )
         values = [self.row[key] for key in fields] + [self.trusted, self.box]
+        if self.capture.video_time_ms is not None:
+            values.append(self.capture.video_time_ms)
         if uses_embedding:
             blob = self.row["embedding"]
             values.extend(self.row[key] for key in ("captured_at", "captured_at_utc", "directory"))
@@ -268,8 +277,15 @@ def _other_person_in_photo(conn, face, person_id):
         FROM cluster c JOIN face f ON f.cluster_id = c.id JOIN image i ON i.id = f.image_id
         WHERE c.person_id = ? AND f.review_status = 'active'
           AND (f.image_id = ? OR i.content_hash = ? OR i.visual_hash = ?)
+          AND f.video_time_ms IS ?
     """,
-        (person_id, face.image_id, face.row["content_hash"] or None, face.row["visual_hash"] or None),
+        (
+            person_id,
+            face.image_id,
+            face.row["content_hash"] or None,
+            face.row["visual_hash"] or None,
+            face.capture.video_time_ms,
+        ),
     )
     return any(box is not None and _overlap_smaller(face.box, box) < 0.20 for box in map(_box, rows))
 
@@ -360,7 +376,7 @@ def _item(kind, faces, references=(), *, target=None, comparison=(), reason=None
 def _photo_items(conn, query, targets, person_id):
     by_type = defaultdict(set)
     for face in targets:
-        for key, value in face.photo_keys:
+        for key, value in exact_capture_keys(face.capture, face.image_id):
             by_type[key].add(value)
     sql = (
         query

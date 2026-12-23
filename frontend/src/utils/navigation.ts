@@ -1,7 +1,7 @@
 import type { FaceReviewGroupKey } from "./api";
 import type { GeoPhotoSelection } from "./geoPhotoSelection";
 
-export type AppPage = "people" | "map" | "renaming" | "review" | "settings";
+export type AppPage = "albums" | "people" | "map" | "renaming" | "review" | "settings";
 export type ReviewView =
   "directory" | "suggestions" | "open" | "people" | "archive" | "shared" | "assignments";
 export type SettingsSection =
@@ -44,6 +44,7 @@ export interface NavigationEntry {
 }
 
 const PAGE_SEGMENTS: Record<AppPage, string> = {
+  albums: "alben",
   people: "bilder",
   map: "weltkarte",
   renaming: "dateinamen",

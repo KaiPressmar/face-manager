@@ -33,7 +33,7 @@
 }
 .help-invitation button {
   min-height: 44px;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   border: 1px solid var(--border-strong);
   padding: 8px 12px;
   background: var(--surface-2);

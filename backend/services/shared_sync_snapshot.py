@@ -214,7 +214,7 @@ def capture_library(
         """
         SELECT id, content_hash, raw_width, raw_height, exif_orientation
         FROM image
-        WHERE id > ? AND processed_at IS NOT NULL
+        WHERE id > ? AND processed_at IS NOT NULL AND media_type != 'video'
         ORDER BY id
         LIMIT ?
         """,
@@ -254,7 +254,7 @@ def capture_images(
     rows = conn.execute(
         f"""
         SELECT id, content_hash, raw_width, raw_height, exif_orientation
-        FROM image WHERE id IN ({placeholders}) AND processed_at IS NOT NULL
+        FROM image WHERE id IN ({placeholders}) AND processed_at IS NOT NULL AND media_type != 'video'
         """,
         image_ids,
     ).fetchall()

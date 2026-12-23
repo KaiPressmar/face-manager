@@ -1,3 +1,4 @@
+import SearchField from "../shared/SearchField";
 import { useEffect, useMemo, useState } from "react";
 import type { Journey, JourneyStop } from "./mapData";
 import { describeJourneyPlaces, loadJourneyPlaces, type JourneyPlace } from "./journeyPlaces";
@@ -117,9 +118,6 @@ export default function MapJourney({
 
   return (
     <div className="gps-journey">
-      <p className="gps-page__results-hint">
-        Gestrichelte Linien verbinden Aufnahmeorte in zeitlicher Reihenfolge.
-      </p>
       {journey.indexing && (
         <p className="gps-page__results-hint" role="status">
           Aufnahmezeiten werden im Hintergrund geprüft.
@@ -163,15 +161,14 @@ export default function MapJourney({
         </div>
       )}
       {(stopList.length >= 8 || Boolean(search)) && (
-        <label className="gps-page__field">
-          <span>Stoppliste durchsuchen</span>
-          <input
-            type="search"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Ort, Datum oder Stoppnummer"
-          />
-        </label>
+        <SearchField
+          className="map-search-field"
+          label="Stoppliste durchsuchen"
+          clearLabel="Stoppliste durchsuchen – Suche leeren"
+          placeholder="Ort, Datum oder Stoppnummer"
+          value={search}
+          onChange={setSearch}
+        />
       )}
       {words.length > 0 && (
         <p role="status" className="gps-page__results-hint">

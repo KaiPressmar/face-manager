@@ -3,20 +3,11 @@
   font-variant-numeric: tabular-nums;
 }
 
-.review-queue__search-tools,
 .review-queue__extra-tools {
   display: flex;
   align-items: center;
   gap: var(--toolbar-gap, 8px);
   min-inline-size: 0;
-}
-
-.review-queue__search-tools {
-  flex: 0 1 30rem;
-}
-
-.review-queue__search-tools > .review-person-filters__field,
-.review-queue__extra-tools {
   flex: 1 1 auto;
 }
 
@@ -45,7 +36,6 @@
 }
 
 @container review-inbox (max-width: 600px) {
-  .review-queue__search-tools,
   .review-queue__extra-tools {
     flex-basis: 100%;
   }
@@ -61,4 +51,14 @@
   .review-queue__extra-tools > .saved-filters-trigger {
     flex-shrink: 0;
   }
+}
+
+.review-inbox[data-preview-size="small"] {
+  --review-preview: clamp(20px, 3vw, 32px);
+  --review-item-min: 260px;
+}
+
+.review-inbox[data-preview-size="large"] {
+  --review-preview: clamp(34px, 5vw, 64px);
+  --review-item-min: 370px;
 }

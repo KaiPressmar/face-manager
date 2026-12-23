@@ -17,7 +17,7 @@ from PIL import Image, ImageOps
 from ..config import get_data_root
 from ..db.schema import get_conn
 from .filesystem_paths import filesystem_path
-from .preview_cache import decode_verified_preview, orient_image, write_preview_jpeg
+from .preview_cache import decode_verified_preview, get_image_geometry, orient_image, write_preview_jpeg
 from .preview_cache_budget import delete_preview_file, preview_exists
 
 logger = logging.getLogger("face_manager.face_thumbnails")
@@ -68,6 +68,12 @@ def _thumbnail_target(face_id: int, source: str, identity: FileIdentity, bbox: F
 def _registered_thumbnail_target(face_id: int, content_hash: str, bbox: FaceBox) -> Path:
     digest = hashlib.sha256(repr(("registered-v1", content_hash, bbox)).encode()).hexdigest()[:24]
     return _shard(face_id) / f"{face_id}-{digest}.jpg"
+
+
+def face_preview_content_version(content_hash: str, video_time_ms: int | None) -> str:
+    if video_time_ms is None:
+        return content_hash
+    return f"{content_hash}:frame:{video_time_ms}"
 
 
 def get_cached_face_thumbnail(face_id: int, content_hash: str, bbox: FaceBox, *, touch: bool = True) -> Path | None:
@@ -199,10 +205,7 @@ def _decode_oriented(source: str, identity: FileIdentity) -> tuple[Image.Image, 
         if _file_identity(os.fstat(file.fileno())) != identity:
             raise OSError("Source image changed before rendering face thumbnail")
         with Image.open(file) as image:
-            try:
-                orientation = image.getexif().get(274, 1)
-            except Exception:
-                orientation = 1
+            orientation, _, _ = get_image_geometry(image)
             oriented = ImageOps.exif_transpose(image) if orientation in range(2, 9) else image.copy()
         if _file_identity(os.fstat(file.fileno())) != identity:
             raise OSError("Source image changed while reading face thumbnail")
@@ -256,7 +259,9 @@ def get_face_library_signature() -> Tuple[int, int]:
     """
     conn = get_conn()
     try:
-        row = conn.execute("SELECT COUNT(*) AS count, COALESCE(MAX(id), 0) AS max_id FROM face").fetchone()
+        row = conn.execute(
+            "SELECT COUNT(*) AS count, COALESCE(MAX(id), 0) AS max_id FROM face WHERE video_time_ms IS NULL"
+        ).fetchone()
     finally:
         conn.close()
     return (int(row["count"]), int(row["max_id"]))
@@ -354,7 +359,9 @@ def warm_missing_face_thumbnails(
     conn = get_conn()
     try:
         conn.execute("BEGIN")
-        total_faces = int(conn.execute("SELECT COUNT(*) AS count FROM face").fetchone()["count"])
+        total_faces = int(
+            conn.execute("SELECT COUNT(*) AS count FROM face WHERE video_time_ms IS NULL").fetchone()["count"]
+        )
         rows = conn.execute(
             """
             SELECT
@@ -367,7 +374,7 @@ def warm_missing_face_thumbnails(
                 f.bbox_h
             FROM face f
             LEFT JOIN image i ON i.id = f.image_id
-            WHERE f.id > ?
+            WHERE f.id > ? AND f.video_time_ms IS NULL
             ORDER BY f.id ASC
             LIMIT ?
             """,
@@ -379,7 +386,7 @@ def warm_missing_face_thumbnails(
             SELECT image_id, path, content_hash
             FROM image_location
             WHERE image_id IN (
-                SELECT image_id FROM face WHERE id > ? ORDER BY id LIMIT ?
+                SELECT image_id FROM face WHERE id > ? AND video_time_ms IS NULL ORDER BY id LIMIT ?
             )
             ORDER BY image_id, path
             """,

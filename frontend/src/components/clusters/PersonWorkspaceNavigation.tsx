@@ -1,7 +1,8 @@
+import { Icon } from "../shared/Icon";
 import type { MouseEvent } from "react";
 import type { ReviewView } from "../../utils/navigation";
 import { navigationHash } from "../../utils/navigation";
-import ReviewActionPopover from "./ReviewActionPopover";
+import ActionPopover from "../shared/ActionPopover";
 import "./person-workspace-navigation.css";
 
 const sections = [
@@ -10,9 +11,9 @@ const sections = [
 ] as const;
 
 const reviewTools = [
-  ["suggestions", "Passende Gesichter"],
-  ["assignments", "Mögliche Fehler"],
-  ["outliers", "Auffällige Gesichter"],
+  ["suggestions", "Passende Gesichter", "Neue Vorschläge für diese Person vergleichen"],
+  ["assignments", "Mögliche Fehler", "Hinweise auf falsche Zuordnungen ansehen"],
+  ["outliers", "Auffällige Gesichter", "Die unähnlichsten Gesichter zuerst ansehen"],
 ] as const;
 
 export type PersonSection = (typeof sections)[number][0] | (typeof reviewTools)[number][0];
@@ -61,7 +62,7 @@ export default function PersonWorkspaceNavigation({
         href={navigationHash({ page: "review", reviewView: "directory" })}
         onClick={(event) => follow(event, { reviewView: "directory" })}
       >
-        Alle Personen
+        <Icon name="back" size={16} /> Alle Personen
       </a>
       <ul className="person-workspace-navigation__sections">
         {sections.map(([view, label]) => (
@@ -79,21 +80,23 @@ export default function PersonWorkspaceNavigation({
           </li>
         ))}
       </ul>
-      {section !== "directory" && (
-        <ReviewActionPopover key={section} label="Weitere Prüfungen">
-          {reviewTools.map(([view, label]) => (
-            <button
-              key={view}
-              className="secondary-button"
-              type="button"
-              aria-current={view === section ? "page" : undefined}
-              onClick={() => onNavigate(destination(view, personId))}
-            >
+      <ActionPopover key={section} label="Weitere Prüfungen" triggerText={activeTool?.[1]}>
+        {reviewTools.map(([view, label, detail]) => (
+          <button
+            key={view}
+            className="secondary-button person-workspace-navigation__tool"
+            type="button"
+            aria-label={label}
+            aria-current={view === section ? "page" : undefined}
+            onClick={() => onNavigate(destination(view, personId))}
+          >
+            <span>
               {label}
-            </button>
-          ))}
-        </ReviewActionPopover>
-      )}
+              <small>{detail}</small>
+            </span>
+          </button>
+        ))}
+      </ActionPopover>
     </nav>
   );
 }

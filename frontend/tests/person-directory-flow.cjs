@@ -20,7 +20,8 @@ async function assertFits(page, workspace) {
 }
 
 module.exports = async function personDirectoryFlow(browser, errors, newPage, webBase) {
-  const page = await newPage(browser, 1024, 600, errors, { colorScheme: "dark" });
+  await checkSectionFrames(browser, errors, newPage, webBase);
+  const page = await newPage(browser, 1120, 600, errors, { colorScheme: "dark" });
   let assignmentWrites = 0;
   page.on("request", (request) => {
     if (request.method() === "POST" && new URL(request.url()).pathname === "/api/faces/batch") {
@@ -37,6 +38,23 @@ module.exports = async function personDirectoryFlow(browser, errors, newPage, we
         }
       };
     });
+    const identity = await (await page.request.get(webBase + "/api/library-identity")).json();
+    await page.route("**/api/assignment-review/activity", (route) =>
+      route.fulfill({
+        json: { library_id: identity.library_id, phase: "idle", checked_faces: 40 },
+      }),
+    );
+    let scan = { pending: false, complete: true, checked_faces: 40, suggestions: 13 };
+    await page.route("**/api/assignment-review/status", (route) => route.fulfill({ json: scan }));
+    await page.route("**/api/face-review-groups", (route) =>
+      route.fulfill({
+        json: [
+          { group_key: "unknown_person", face_count: 7 },
+          { group_key: "not_face", face_count: 4 },
+          { group_key: "unassigned", face_count: 60 },
+        ],
+      }),
+    );
     // Portraits show their initials until the image has loaded; the image then fades in over them.
     const crop =
       '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="#456"/></svg>';
@@ -98,6 +116,19 @@ module.exports = async function personDirectoryFlow(browser, errors, newPage, we
     const back = action(history, "Zurück");
     const forward = action(history, "Vorwärts");
     const workspace = page.locator('[data-workspace-page="review"] > .page-content');
+    // A group of choices is one Tab stop. Native sliders still own their arrows.
+    const pictureView = action(page, "Ansicht");
+    await pictureView.press("ArrowDown");
+    const pictureOrder = page.getByRole("group", { name: "Sortierung", exact: true });
+    await page.keyboard.press("End");
+    await pictureOrder.getByRole("button").last().and(page.locator(":focus")).waitFor();
+    await page.keyboard.press("Tab");
+    const gridSize = page.getByRole("slider", { name: "Bildgröße im Raster" });
+    await gridSize.and(page.locator(":focus")).waitFor();
+    await page.keyboard.press("ArrowDown");
+    await gridSize.and(page.locator(":focus")).waitFor();
+    await page.keyboard.press("Escape");
+    await pictureView.and(page.locator(":focus")).waitFor();
     await action(nav, "Personen").press("Enter");
     await page.waitForFunction(() => window.history.state?.reviewView === "directory");
     const directoryHash = new URL(page.url()).hash;
@@ -134,15 +165,46 @@ module.exports = async function personDirectoryFlow(browser, errors, newPage, we
       "0",
       "A pending image covered the initials",
     );
-    // The count behind „Gesichter prüfen“ comes with the directory and says what it counts.
-    const reviewButton = workspace.getByRole("button", {
-      name: "Gesichter prüfen, 12 offene Gruppen, davon 3 mit Vorschlag",
-      exact: true,
-    });
-    assert.match(
-      (await reviewButton.innerText()).replace(/\s+/g, " ").trim(),
-      /^Gesichter prüfen\s*12$/,
+    // The tabs are the only entry into the review work.
+    assert.equal(await action(workspace, "Gesichter prüfen").count(), 0);
+    await action(workspace, "Änderungsverlauf").waitFor();
+    const areas = workspace.getByRole("navigation", { name: "Prüfbereiche" });
+    await action(areas, "Alle Personen 3").and(page.locator('[aria-current="page"]')).waitFor();
+    await action(areas, "Ohne Namen 12").waitFor();
+    await action(areas, "Vorschläge 3").waitFor();
+    await action(areas, "Mögliche Fehler 13").waitFor();
+    await action(areas, "Aussortiert 11").waitFor();
+    // Horizontal arrows move focus without changing the route.
+    await action(areas, "Alle Personen 3").press("ArrowRight");
+    await action(areas, "Vorschläge 3").and(page.locator(":focus")).waitFor();
+    await page.keyboard.press("End");
+    await action(areas, "Aussortiert 11").and(page.locator(":focus")).waitFor();
+    await page.keyboard.press("ArrowRight");
+    await action(areas, "Alle Personen 3").and(page.locator(":focus")).waitFor();
+    assert.equal(new URL(page.url()).hash, directoryHash);
+    const publishScan = async (result) => {
+      scan = result;
+      await page.evaluate(() =>
+        window.directoryTestEvents.dispatchEvent(
+          new MessageEvent("assignment-review", { data: "{}" }),
+        ),
+      );
+    };
+    await publishScan({ ...scan, complete: false });
+    await action(areas, "Mögliche Fehler –").waitFor();
+    await publishScan({ ...scan, complete: true, suggestions: 0 });
+    await action(areas, "Mögliche Fehler 0").waitFor();
+    await publishScan({ ...scan, pending: true, complete: false });
+    await action(areas, "Mögliche Fehler –").waitFor();
+    assert.equal(
+      new Set(
+        await areas
+          .getByRole("button")
+          .evaluateAll((buttons) => buttons.map((button) => button.offsetTop)),
+      ).size,
+      1,
     );
+    assert.equal(await areas.locator("[data-section-switch]").count(), 0);
     releaseCrops();
     await annaImage.and(page.locator("[data-loaded]")).waitFor();
     await page.waitForFunction(
@@ -177,11 +239,24 @@ module.exports = async function personDirectoryFlow(browser, errors, newPage, we
     }
     await action(workspace, /^Carla Beispiel\b/).waitFor();
     await portrait.waitFor();
+    // Enlarging the portraits changes neither the search nor the result set.
+    const originalWidth = (await annaImage.boundingBox()).width;
+    await action(workspace, "Ansicht").click();
+    const portraitSize = workspace.getByRole("group", { name: "Porträtgröße" });
+    await action(portraitSize, "Groß").click();
+    await action(workspace, "Ansicht").and(page.locator(":focus")).waitFor();
+    assert.ok((await annaImage.boundingBox()).width > originalWidth);
+    await action(workspace, /^Carla Beispiel\b/).waitFor();
+    assert.equal(await search.inputValue(), "");
     // The sort order is chosen next to the search, asked of the server and remembered for the session.
-    const directoryFilter = workspace.getByRole("button", { name: "Filter", exact: true });
-    await directoryFilter.click();
-    const sortSelect = workspace.getByRole("combobox", { name: "Sortieren nach" });
-    assert.equal(await sortSelect.inputValue(), "name");
+    const directorySort = workspace.getByRole("button", { name: "Sortierung", exact: true });
+    await directorySort.press("ArrowUp");
+    const sortSelect = workspace.getByRole("group", { name: "Sortieren nach" });
+    await action(sortSelect, "Anzahl Gesichter").and(page.locator(":focus")).waitFor();
+    await page.keyboard.press("Home");
+    await action(sortSelect, "Name").and(page.locator(":focus")).waitFor();
+    await page.keyboard.press("ArrowDown");
+    assert.equal(await action(sortSelect, "Name").getAttribute("aria-pressed"), "true");
     assert.ok(
       directorySorts.every((value) => value === null),
       "The default order was sent to the server",
@@ -194,8 +269,10 @@ module.exports = async function personDirectoryFlow(browser, errors, newPage, we
         url.searchParams.get("offset") === "0"
       );
     });
-    await sortSelect.selectOption("faces");
+    await action(sortSelect, "Anzahl Gesichter").and(page.locator(":focus")).waitFor();
+    await page.keyboard.press("Enter");
     await sorted;
+    await directorySort.and(page.locator(":focus")).waitFor();
     assert.equal(
       await page.evaluate(() => sessionStorage.getItem("face-manager:person-directory-sort")),
       "faces",
@@ -203,9 +280,14 @@ module.exports = async function personDirectoryFlow(browser, errors, newPage, we
     await portrait.waitFor();
     await page.reload();
     await portrait.waitFor();
-    await directoryFilter.click();
-    assert.equal(await sortSelect.inputValue(), "faces", "The sort order was not remembered");
-    await sortSelect.selectOption("name");
+    await directorySort.press("Enter");
+    await action(sortSelect, "Anzahl Gesichter").and(page.locator(":focus")).waitFor();
+    assert.equal(
+      await action(sortSelect, "Anzahl Gesichter").getAttribute("aria-pressed"),
+      "true",
+      "The sort order was not remembered",
+    );
+    await action(sortSelect, "Name").click();
     assert.equal(
       await page.evaluate(() => sessionStorage.getItem("face-manager:person-directory-sort")),
       "name",
@@ -214,7 +296,12 @@ module.exports = async function personDirectoryFlow(browser, errors, newPage, we
     await search.fill("Diese Person gibt es nicht");
     await workspace.getByText(/Keine Personen.*gefunden/).waitFor();
     assert.equal(await portrait.count(), 0, "An unmatched search still showed a portrait");
-    await action(workspace, "Suche leeren").click();
+    await search.press("Home");
+    await search.press("ArrowRight");
+    assert.equal(await search.evaluate((field) => field.selectionStart), 1);
+    await search.press("Escape");
+    assert.equal(await search.inputValue(), "");
+    await search.and(page.locator(":focus")).waitFor();
     await portrait.waitFor();
     await search.fill("Anna");
     await portrait.waitFor();
@@ -442,22 +529,45 @@ module.exports = async function personDirectoryFlow(browser, errors, newPage, we
     await search.waitFor();
     await assertFits(page, workspace);
 
+    // Direct review destinations also work in the compact directory.
+    const menu = areas.locator("[data-section-switch]");
+    await menu.press("ArrowUp");
+    await action(areas, /^Aussortiert/)
+      .and(page.locator(":focus"))
+      .waitFor();
+    await page.keyboard.press("ArrowDown");
+    await action(areas, /^Vorschläge/)
+      .and(page.locator(":focus"))
+      .waitFor();
+    await page.keyboard.press("ArrowDown");
+    await action(areas, /^Ohne Namen/)
+      .and(page.locator(":focus"))
+      .waitFor();
+    await page.keyboard.press("Escape");
+    await menu.and(page.locator(":focus")).waitFor();
+    await menu.press("Enter");
+    await action(areas, /^Vorschläge/).press("Enter");
+    await page.waitForURL(`**/${reviewRoute}/vorschlaege`);
+    await action(areas, /^Vorschläge/)
+      .and(page.locator('[aria-current="page"]'))
+      .waitFor();
+    await page.goBack();
+    await page.waitForURL(`**/${directoryHash}`);
+    await menu.waitFor();
+    assert.equal(await menu.getAttribute("aria-expanded"), "false");
+    assert.equal(await areas.count(), 1);
+    await assertFits(page, workspace);
+
     await page.goto(`${webBase}/${reviewRoute}`);
-    await action(workspace, /^Vorschläge\b/).waitFor();
+    await menu.waitFor();
     assert.equal(await search.count(), 0, "A bare legacy review link entered the directory");
     assert.equal(await profileNav.count(), 0, "The global review showed a profile navigation");
-    // Beginners see the main areas; the others wait behind „Mehr“ (#321).
-    const moreReview = workspace.getByRole("button", { name: "Mehr Prüfbereiche" });
-    const errorsArea = action(workspace, /^Mögliche Fehler/);
-    await action(workspace, /^Aussortiert\s/).waitFor();
-    assert.equal(
-      await errorsArea.count(),
-      0,
-      "Secondary review destinations crowd the compact overview",
-    );
-    await moreReview.press("Enter");
+    const errorsArea = action(areas, /^Mögliche Fehler/);
+    assert.equal(await errorsArea.count(), 0);
+    await menu.press("Enter");
+    await action(areas, /^Aussortiert/).waitFor();
     await errorsArea.waitFor();
-    await moreReview.and(page.locator('[aria-expanded="true"]')).waitFor();
+    await menu.and(page.locator('[aria-expanded="true"]')).waitFor();
     await page.keyboard.press("Escape");
     await errorsArea.waitFor({ state: "hidden", timeout: 5000 });
     const clusters = await page.request.get(`${webBase}/api/clusters`);
@@ -484,3 +594,99 @@ module.exports = async function personDirectoryFlow(browser, errors, newPage, we
     await page.close();
   }
 };
+
+/** Record intermediate paints, including lazy modules and delayed API responses. */
+async function checkSectionFrames(browser, errors, newPage, webBase) {
+  const page = await newPage(browser, 1280, 800, errors);
+  try {
+    // Background work may legitimately finish during the measurement. Hold the
+    // published status constant here; the directory flow tests actual updates.
+    const identity = await (await page.request.get(webBase + "/api/library-identity")).json();
+    await page.route("**/api/assignment-review/activity", (route) =>
+      route.fulfill({
+        json: { library_id: identity.library_id, phase: "idle", checked_faces: 40 },
+      }),
+    );
+    await page.route("**/api/assignment-review/status", (route) =>
+      route.fulfill({
+        json: { pending: false, complete: true, checked_faces: 40, suggestions: 9 },
+      }),
+    );
+    await page.route(
+      /\/(?:api\/(?:assignment-review|person-directory|clusters-overview|person-suggestions)|src\/components\/clusters\/(?:AssignmentReview|ClusterPage)\.tsx)/,
+      async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, 220));
+        await route.fallback();
+      },
+    );
+    await page.goto(`${webBase}/${reviewRoute}/verzeichnis`);
+    const nav = page.getByRole("navigation", { name: "Prüfbereiche" });
+    await nav.getByRole("button", { name: /^Ohne Namen [\d.]+$/ }).waitFor();
+    await nav.locator('[aria-busy="true"]').first().waitFor({ state: "hidden" });
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      const root = document.querySelector('[data-workspace-page="review"]');
+      const visible = (selector) =>
+        [...root.querySelectorAll(selector)].find((element) => element.offsetWidth);
+      const rect = (element) => {
+        if (!element) return null;
+        const { x, y, width, height } = element.getBoundingClientRect();
+        return [x, y, width, height].map(Math.round);
+      };
+      window.personFrames = [];
+      const record = () => {
+        const nav = visible(".person-review-navigation");
+        const search = visible('input[type="search"]');
+        const frame = {
+          route: location.hash,
+          heading: rect(visible("h1")),
+          links: nav && Array.from(nav.querySelectorAll("button, a"), rect),
+          counts: nav && Array.from(nav.querySelectorAll("b"), (element) => element.textContent),
+          search: rect(search)?.[1],
+          fallback: Boolean(visible(".review-loading")),
+        };
+        const key = JSON.stringify(frame);
+        if (key !== window.personFrames.at(-1)) window.personFrames.push(key);
+        requestAnimationFrame(record);
+      };
+      record();
+    });
+    for (const [name, ready] of [
+      [/^Ohne Namen/, ".cluster-nav-search__meta"],
+      [/^Vorschläge/, ".review-queue__filters"],
+      [/^Mögliche Fehler/, ".assignment-review__controls"],
+      [/^Aussortiert/, ".cluster-nav-overview--archive"],
+      [/^Alle Personen/, ".person-directory__search"],
+    ]) {
+      await nav.getByRole("button", { name }).click();
+      await page.locator(ready).waitFor();
+      await page
+        .getByText("Zuordnungen werden geladen …", { exact: true })
+        .waitFor({ state: "hidden" });
+      await page.evaluate(
+        () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+      );
+    }
+    const paints = await page.evaluate(() => window.personFrames.map((frame) => JSON.parse(frame)));
+    const initial = paints[0];
+    for (const frame of paints) {
+      assert.deepEqual(frame.heading, initial.heading, "The title shifted between sections");
+      assert.deepEqual(
+        frame.links,
+        initial.links,
+        "Section links moved or disappeared while loading",
+      );
+      assert.deepEqual(
+        frame.counts,
+        initial.counts,
+        "A transition dropped a count at " + frame.route,
+      );
+      if (!frame.fallback) assert.equal(frame.search, initial.search, "Loading moved the search");
+    }
+    console.log(
+      "PASS people layout: stable heading, destinations, totals and search during delayed responses",
+    );
+  } finally {
+    await page.close();
+  }
+}

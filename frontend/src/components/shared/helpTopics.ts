@@ -1,7 +1,15 @@
 import type { AppPage } from "../../utils/navigation";
 
 export type HelpTopic =
-  "photos" | "people" | "map" | "journeys" | "photobook" | "files" | "settings" | "activities";
+  | "photos"
+  | "people"
+  | "map"
+  | "journeys"
+  | "photobook"
+  | "files"
+  | "settings"
+  | "activities"
+  | "albums";
 export type HelpDestination = "import" | "review" | "map" | "activities";
 export type HelpAdvance = "suggestions" | "unnamed" | "journey" | "choose-trip" | "maintenance";
 export interface HelpMapAction {
@@ -43,12 +51,12 @@ export const introduction: readonly HelpStep[] = [
   },
   {
     title: "Bilder finden",
-    text: "Im Suchfeld findest du Fotos nach Dateiname oder Ordner. Mit „Filter“ grenzt du nach Personen, Ordnern oder Aufnahmezeitraum ein.",
+    text: "Im Suchfeld findest du Fotos nach Dateiname oder Ordner. Mit „Filter“ grenzt du nach Personen, Ordnern oder Aufnahmezeitraum ein. „Ansicht“ öffnet Sortierung, Bildgröße und Gesichtsmarkierungen.",
     anchors: ["photo-search", "photo-filters"],
   },
   {
     title: "Gesichtern Namen geben",
-    text: "Öffne Personen, um bekannte Gesichter wiederzufinden. Unter „Gesichter prüfen“ kannst du Vorschläge vergleichen und neuen Gesichtern Namen geben.",
+    text: "Öffne Personen, um bekannte Gesichter wiederzufinden. Wähle „Vorschläge“ zum Vergleichen oder „Ohne Namen“ zum Zuordnen. In kleinen Fenstern öffnet der aktuelle Bereich, etwa „Alle Personen“, die Liste der anderen Bereiche.",
     anchors: ["nav-people"],
     action: openReview,
   },
@@ -65,7 +73,7 @@ export const introduction: readonly HelpStep[] = [
   },
   {
     title: "Einstellungen",
-    text: "Unter „Mehr“ findest du „Einstellungen“. Unter „Darstellung“ wählst du das Farbschema und auf Wunsch den Weihnachtslook. Weiter unten findest du Sicherungen, Updates und die Erkennungseinstellungen „Für Fortgeschrittene“.",
+    text: "Du findest „Einstellungen“ links unter „Verwaltung“, im schmalen Fenster unter „Mehr“. Unter „Darstellung“ wählst du das Farbschema und den Weihnachtslook. Klicke ins Winterdorf, um einen Schneemann zu bauen. Mit „Schnee pausieren“ hältst du die Animationen an. Weiter unten findest du Sicherungen, Updates und die Erkennungseinstellungen „Für Fortgeschrittene“.",
     anchors: ["nav-settings", "nav-more"],
   },
 ];
@@ -77,7 +85,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
     steps: [
       {
         title: "Ordner importieren",
-        text: "Öffne „Bilder hinzufügen“ über das Plus in der Kopfleiste und nutze „Ordner auswählen“. Prüfe die Liste und starte den Import mit „Ordner importieren“ (bei mehreren Ordnern steht dort die Anzahl). In den Aktivitäten kannst du den Fortschritt verfolgen.",
+        text: "Öffne „Bilder hinzufügen“ über das Plus in der Kopfleiste und nutze „Ordner auswählen“. Prüfe die Liste und starte mit „Ordner importieren“. Face Manager unterstützt gängige Bildformate sowie MP4, MOV, M4V und WebM. In den Aktivitäten kannst du den Fortschritt verfolgen.",
         note: "Mit Strg+O öffnest du die Importauswahl. In der Desktop-App kannst du Ordner aus dem Dateimanager ablegen. Einen eingegebenen Pfad kannst du mit „Ordner importieren“ direkt starten oder mit „Zur Liste hinzufügen“ erst sammeln.",
         action: openImport,
         anchors: ["import"],
@@ -90,21 +98,21 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       },
       {
         title: "Aufnahmezeitraum eingrenzen",
-        text: "Öffne „Filter“ und wähle unter „Zeitraum“ ein Start- und Enddatum. Du kannst auch nur eine Grenze setzen, um Fotos ab oder bis zu einem bestimmten Datum zu sehen. Unter „Nur Monat anzeigen (nach Aufnahmedatum)“ wählst du Monat und Jahr und zeigst mit „Nur diesen Monat anzeigen“ nur diesen Monat an. Die „Zeitleiste“ springt dagegen zu einem Monat des Dateidatums, nach dem die Fotoliste sortiert ist; es kann vom Aufnahmedatum abweichen.",
+        text: "Öffne „Filter“. Unter „Zeitraum“ wählst du „Tag“, „Von–bis“ oder „Monat“. Für einen Ausflug gibst du unter „Aufgenommen am“ das Datum ein und wählst „Tag anzeigen“. Für einen Urlaub kannst du auch nur den Anfang oder das Ende setzen. Die „Zeitleiste“ springt zu einem Monat des Dateidatums. Dieses kann vom Aufnahmedatum abweichen.",
         emptyLibraryNote:
           "Sobald deine Bibliothek Fotos enthält, findest du den Zeitraum bei den Filtern.",
         anchors: ["photo-dates", "photo-filters"],
       },
       {
         title: "Fotos suchen",
-        text: "Gib einen Teil des Dateinamens oder des Ordnerpfads in das Suchfeld „Fotos suchen“ ein. Über „Suchen“ wendest du die Eingabe sofort an. Die Suche lässt sich mit Filtern für Personen, Alben und Aufnahmezeiträume kombinieren. Unter „Gespeicherte Filter“ kannst du häufige Suchen benennen und wieder öffnen.",
+        text: "Gib einen Teil des Dateinamens oder des Ordnerpfads in das Suchfeld „Fotos suchen“ ein. Mit der Lupe oder der Eingabetaste suchst du sofort. Die Suche lässt sich mit Filtern für Personen, Alben und Aufnahmezeiträume kombinieren. Bei mehreren Personen müssen alle auf demselben Foto sein. Mit „Ansicht“ änderst du Sortierung, Bildgröße und Gesichtsmarkierungen. Unter „Gespeicherte Filter“ kannst du häufige Suchen benennen und wieder öffnen.",
         emptyLibraryNote:
           "Sobald deine Bibliothek Fotos enthält, findest du das Suchfeld über dem Fotoraster.",
         anchors: ["photo-search"],
       },
       {
         title: "Favoriten markieren",
-        text: "Markiere Lieblingsfotos mit dem Herz am Foto oder in der Galerie mit „Favorit“. Mit „Favoriten“ neben „Alben“ zeigst du nur deine Favoriten an und kannst sie mit Suche und Filtern kombinieren.",
+        text: "Markiere Lieblingsfotos mit dem Herz am Foto oder in der Galerie mit „Favorit“. Mit „Favoriten“ neben „Albumfilter“ zeigst du nur deine Favoriten an und kannst sie mit Suche und Filtern kombinieren.",
         note: "In der Galerie setzt oder entfernst du das Herz mit der Taste F. Auch auf der Karte und im Personenprofil kannst du dich auf Favoriten beschränken.",
         emptyLibraryNote:
           "Sobald deine Bibliothek Fotos enthält, findest du den Favoritenfilter neben den Alben.",
@@ -129,6 +137,11 @@ export const helpTopics: Record<HelpTopic, Topic> = {
         note: "Nach dem Einschalten erfasst Face Manager deine Fotos im Hintergrund. Bereits erfasste Fotos sind sofort durchsuchbar.",
         anchors: ["visual-photo-search", "photo-search"],
       },
+      {
+        title: "Videos und GIFs abspielen",
+        text: "Öffne einen Clip oder ein animiertes GIF in „Bilder“. Pausiere an der gewünschten Stelle und wähle „Einzelbild kopieren“ oder „PNG speichern …“. Öffnest du in der Personenprüfung einen Videotreffer, springt die Galerie zur erkannten Stelle.",
+        anchors: ["photo-search"],
+      },
     ],
   },
   people: {
@@ -137,13 +150,14 @@ export const helpTopics: Record<HelpTopic, Topic> = {
     steps: [
       {
         title: "Gesichter prüfen",
-        text: "Öffne „Personen“, um nach Namen zu suchen. Im Profil siehst du zuerst die Fotos. Unter „Zuordnungen prüfen“ korrigierst du die Gesichter dieser Person. „Weitere Prüfungen“ führt zu passenden Gesichtern, möglichen Fehlern und auffälligen Gesichtern. Für die ganze Bibliothek startest du „Gesichter prüfen“ in der Personenübersicht.",
+        text: "Öffne „Personen“, um nach Namen zu suchen. Im Profil siehst du zuerst die Fotos. Unter „Zuordnungen prüfen“ korrigierst du die Gesichter dieser Person. „Weitere Prüfungen“ führt zu passenden Gesichtern, möglichen Fehlern und auffälligen Gesichtern. Unter dem Titel wechselst du zwischen „Alle Personen“ und den Prüfbereichen. „Vorschläge“ zeigt mögliche Namen, „Ohne Namen“ alle offenen Gruppen. Sortierung und Größe wählst du direkt über „Sortierung“ und „Ansicht“.",
+        note: "„Mögliche Fehler“ zählt offene Hinweise nach abgeschlossener Prüfung. Ein Strich bedeutet, dass die Gesamtzahl noch nicht feststeht. Bei einem eingeschränkten Vergleich erklärt „Vergleichsgrenzen“ den Grund.",
         anchors: ["review-entry", "suggestions", "nav-people"],
         advance: { destination: "suggestions", label: "Vorschläge öffnen und weiter" },
       },
       {
         title: "Namensvorschläge prüfen",
-        text: "Öffne unter „Vorschläge“ einen Treffer und vergleiche die Gesichter mit den vorhandenen Aufnahmen. Unter „Sammelprüfung nach Person“ kannst du mehrere Gruppen derselben Person prüfen. Die Hauptaktion übernimmt nur die ausgewählten Gesichter, deren Ausschnitte bereits sichtbar waren.",
+        text: "Die Zahl bei „Vorschläge“ zählt Gruppen mit Namensvorschlag. Öffne einen Treffer und vergleiche die Gesichter mit den vorhandenen Aufnahmen. Unter „Sammelprüfung nach Person“ kannst du mehrere Gruppen derselben Person prüfen. Die Hauptaktion übernimmt nur die ausgewählten Gesichter, deren Ausschnitte bereits sichtbar waren.",
         note: "Wenn auch noch ungesehene Gesichter übernommen werden sollen, wähle ausdrücklich die gesamte Auswahl und prüfe die Rückfrage. Überspringen lehnt nichts ab. Eine Ablehnung kannst du bei den Vorschlägen dieser Person unter „Abgelehnte Vorschläge“ zurücknehmen. Eine gespeicherte Zuordnung lässt sich mit Strg+Z rückgängig machen.",
         anchors: ["suggestions"],
         advance: { destination: "unnamed", label: "Ohne Namen öffnen und weiter" },
@@ -172,13 +186,13 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       },
       {
         title: "Aufnahmeorte suchen",
-        text: "Über „Kartenfilter“ findest du Orte aus deinen Fotos. Wähle einen Treffer, um den Ort auf der Karte zu sehen, oder grenze die Suche auf ein Aufnahmejahr ein.",
+        text: "Öffne die Suche mit Strg+F oder der Lupe. Unter „Ort“ wählst du den Ort oder ein Aufnahmejahr beim Treffer. Unter „Tag“ findest du den Kalender. Wähle „Reise“, gib etwa „Paris 2025“ ein und drücke Enter oder „Reisen suchen“.",
         anchors: ["map-search", "map-filters"],
       },
       {
         title: "Kartenausschnitt auswählen",
         text: "Mit „Sichtbaren Bereich wählen“ übernimmst du den ganzen sichtbaren Ausschnitt. Wähle „Bereich wählen“ und ziehe ein Rechteck für einen eigenen Ausschnitt.",
-        note: "Für einzelne Bilder öffne „Fotos ansehen“ und dann „Fotos auswählen“. „Ins Album“ und „In Bilder“ nehmen in diesem Modus nur die markierten Fotos.",
+        note: "Alle Treffer kannst du direkt unter „Bilder“ öffnen. Für einzelne Fotos wähle das Häkchen „Fotos auswählen“. Über die drei Punkte öffnest du die Galerie oder fügst die Treffer einem Album hinzu.",
         anchors: ["map-area", "map-position"],
       },
     ],
@@ -189,7 +203,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
     steps: [
       {
         title: "Fotos in zeitlicher Reihenfolge sehen",
-        text: "Wechsle zu „Verlauf“ und grenze den Zeitraum ein. Wenn du bereits Fotos auf der Karte ausgewählt hast, nutze „Verlauf dieser Auswahl“. In schmalen Fenstern findest du diese Aktion unter „Aktionen“.",
+        text: "Wechsle neben „Standorte“ zu „Verlauf“. Der Verlauf ordnet die Aufnahmeorte zeitlich. Er übernimmt den gewählten Ort oder Bereich, sonst den sichtbaren Kartenausschnitt. Zeitraum, Album und Favoriten bleiben erhalten. „Standorte“ bringt dich zurück.",
         anchors: ["map-journey"],
         advance: { destination: "journey", label: "Verlauf öffnen und weiter" },
       },
@@ -201,7 +215,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       },
       {
         title: "Die Reise als Album speichern",
-        text: "Wähle nach „Fertig“ die Schaltfläche „Reisealbum erstellen“ und gib dem Album einen Namen. In schmalen Fenstern findest du die Aktion unter „Aktionen“. Du findest dein Album später über „Alben“ in „Bilder“ oder über den Albumfilter der Karte.",
+        text: "Wähle nach „Fertig“ die Schaltfläche „Reisealbum erstellen“ und gib dem Album einen Namen. In schmalen Fenstern findest du die Aktion unter „Aktionen“. Öffne später „Alben“ in der Navigation, bei wenig Platz unter „Mehr“. Dort kannst du Titel suchen und nur Reisealben anzeigen. In „Bilder“ kannst du über „Albumfilter“ die Suche auf ein Album beschränken.",
         anchors: ["map-save-trip", "map-selection"],
       },
     ],
@@ -212,13 +226,13 @@ export const helpTopics: Record<HelpTopic, Topic> = {
     steps: [
       {
         title: "Fotobuchgestaltung öffnen",
-        text: "Wähle auf der Karte einen Bereich, eine Reise oder ein Album. Über „Fotobuchbild gestalten“ öffnest du die Vorschau. In schmalen Fenstern findest du die Aktion unter „Aktionen“.",
+        text: "Wähle auf der Karte einen Bereich, eine Reise oder ein Album. Über der Karte öffnest du mit „Fotobuchbild gestalten“ die Vorschau. In schmalen Fenstern findest du die Aktion unter „Aktionen“.",
         anchors: ["photobook", "map-selection", "map-area", "map-journey"],
       },
       {
         title: "Gestaltung weiterverwenden",
         text: "Wähle Format und Layout. In einem schmalen Fenster findest du beides unter „Gestaltung“. Mit „Ausschnitt anpassen“ kannst du die Karte in der Vorschau verschieben und vergrößern. Unter „Stopps beschriften“ kannst du Namen und Position von Stopps ändern oder sie ausblenden. Am unteren Rand speicherst du einzelne Seiten als PNG oder mehrere als ZIP.",
-        note: "Bei „Doppelseite“ ist die Falzzone als Vorschauhilfe einstellbar. Die Landschaftskarte nutzt feinere lokale Geländedetails. Unter „Darstellung“ kannst du Straßen, Gebäude und beim Satellitenstil höher aufgelöste Satellitenbilder einbetten. Mit „Entwurf im Album speichern“ kannst du später unter „Bilder → Alben“ mit denselben Einstellungen weiterarbeiten.",
+        note: "Bei „Doppelseite“ ist die Falzzone als Vorschauhilfe einstellbar. Die Landschaftskarte nutzt feinere lokale Geländedetails. Unter „Darstellung“ kannst du Straßen, Gebäude und beim Satellitenstil höher aufgelöste Satellitenbilder einbetten. Mit „Entwurf im Album speichern“ kannst du später unter „Alben → Fotobuchentwürfe“ mit denselben Einstellungen weiterarbeiten.",
         anchors: ["photobook"],
       },
     ],
@@ -246,7 +260,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
     steps: [
       {
         title: "Daten und Wartung öffnen",
-        text: "Unter „Daten und Wartung“ kannst du eine Sicherung erstellen oder wiederherstellen und die Speicherorte deiner Bibliothek prüfen. Dort findest du unter „Modelle“ auch die Einrichtung für Gesichtserkennung, ähnliche Fotos und Inhaltssuche.",
+        text: "„Einstellungen finden“ durchsucht die linke Bereichsliste. In kleinen Fenstern öffnet die Lupe die Suche. Unter „Daten und Wartung“ kannst du eine Sicherung erstellen oder wiederherstellen und die Speicherorte deiner Bibliothek prüfen. Dort findest du unter „Modelle“ auch die Einrichtung für Gesichtserkennung, ähnliche Fotos und Inhaltssuche.",
         note: "„Gesichtsgruppen jetzt neu ordnen“ fragt vorher nach. Bei großen Bibliotheken kann es Minuten bis Stunden dauern. Du kannst währenddessen weiterarbeiten. Ordnest du Gesichter zu, unterbricht das die Neuordnung, und sie startet nicht von selbst neu.",
         anchors: ["maintenance"],
         advance: { destination: "maintenance", label: "Daten und Wartung öffnen und weiter" },
@@ -264,15 +278,32 @@ export const helpTopics: Record<HelpTopic, Topic> = {
     steps: [
       {
         title: "Aktivitäten ansehen",
-        text: "Unter „Aktuell“ findest du laufende Aufgaben wie die Übertragung, Prüfung und Installation eines Modells. Die Modelleinstellungen erreichst du von dort direkt. „Mögliche Fehler ansehen“ führt zu den verfügbaren Prüfhinweisen. Wartet ein Vorschlag auf genau einen laufenden Import, führt „Import ansehen“ zu dessen Fortschritt. Unter „Zuletzt beendet“ stehen die Ergebnisse. Ausgelassene Bildformate stehen im Importergebnis. Unter „Betroffene Pfade ansehen“ siehst du die beim Import erfassten Fehler. Screenreader melden, wenn Hintergrundaufgaben starten oder alle abgeschlossen sind.",
+        text: "Alt+A öffnet die Aktivitäten. Laufende Aufgaben wie die Installation eines Modells stehen oben. Die Modelleinstellungen erreichst du von dort direkt. Öffne die „Warteschlange“, um ausstehende Aufgaben zu sehen. „Mögliche Fehler ansehen“ führt zu den verfügbaren Prüfhinweisen. Wartet ein Vorschlag auf genau einen laufenden Import, führt „Import ansehen“ zu dessen Fortschritt. Unter „Zuletzt beendet“ stehen die Ergebnisse. Ausgelassene Bildformate stehen im Importergebnis. Unter „Betroffene Pfade ansehen“ siehst du die beim Import erfassten Fehler. Screenreader melden, wenn Hintergrundaufgaben starten oder alle abgeschlossen sind.",
         note: "Mit „Verarbeitete Gesichter prüfen“ kannst du manuell zuordnen, während der Import weiterläuft. Nach dem Import öffnet „Neue Gesichter prüfen“ die Gruppen. Hintergrundaufgaben wie das Ordnen von Gesichtsgruppen oder das Vorbereiten von Bildvorschauen kannst du mit „Anhalten“ stoppen; nur Importe brechen mit „Abbrechen“ ab. Ändert eine Zuordnung von dir eine mit „Jetzt neu ordnen“ gestartete Gruppierung, steht dort „Pausiert wegen deiner Änderung – wird automatisch fortgesetzt“. Die automatische Neuordnung im Hintergrund läuft weiter und lässt Gesichter aus, die du gerade geändert hast. Unter „Rechenleistung“ siehst du, ob Face Manager den Prozessor oder die Grafikkarte zur Erkennung verwendet.",
         anchors: ["activities"],
         action: openActivities,
       },
       {
         title: "Navigation und Hilfe",
-        text: "Wähle einen Bereich in der Hauptnavigation, um seine Übersicht zu öffnen. Die Pfeile neben dem Bereichsnamen führen zu früheren Ansichten. Unter „Hilfe“ findest du diese Tipps und die Rundtour jederzeit wieder.",
+        text: "Wähle einen Bereich in der Hauptnavigation, um seine Übersicht zu öffnen. Mit den Pfeilen in der Kopfleiste wechselst du zwischen besuchten Ansichten. Am Computer kannst du mit „Seitenleiste verkleinern“ links mehr Platz für Fotos schaffen. Unter „Hilfe“ findest du diese Tipps und die Rundtour jederzeit wieder.",
         anchors: ["help"],
+      },
+    ],
+  },
+  albums: {
+    title: "Alben und Entwürfe finden",
+    workspace: "albums",
+    steps: [
+      {
+        title: "Album suchen",
+        text: "Kombiniere Teile des Albumtitels, des Reisenamens und das Jahr von Reisebeginn oder Reiseende. In kleinen Fenstern öffnet „Alle Alben“ die Auswahl. Wähle „Reisealben“ für gespeicherte Reisen. Öffne das Titelbild, um die Fotos zu sehen. Der Zurück-Pfeil bringt dich zu deiner Suche zurück.",
+        note: "Wenn du bereits in „Bilder“ suchst, wähle dort „Albumfilter“, um deine Suche einzugrenzen.",
+        anchors: ["album-search"],
+      },
+      {
+        title: "Am Fotobuch weiterarbeiten",
+        text: "Wähle „Fotobuchentwürfe“ und dann „Entwurf öffnen“ beim gewünschten Album. Um einen Entwurf anzulegen, öffne das Album auf der Karte, wähle „Fotobuchbild gestalten“ und danach „Entwurf im Album speichern“.",
+        anchors: ["album-types"],
       },
     ],
   },

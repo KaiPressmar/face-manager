@@ -1,3 +1,5 @@
+import SearchField from "./SearchField";
+import ConfirmActionDialog from "./ConfirmActionDialog";
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { useModalFocus } from "../../hooks/useModalFocus";
@@ -74,6 +76,12 @@ function FilterDialog<T>({
   const [editing, setEditing] = useState<string>();
   const [notice, setNotice] = useState("");
   const [entries, setEntries] = useState<SavedFilter<T>[]>();
+  const [query, setQuery] = useState("");
+  const [removing, setRemoving] = useState<SavedFilter<T>>();
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const matches = entries?.filter((entry) =>
+    entry.name.toLocaleLowerCase("de").includes(query.trim().toLocaleLowerCase("de")),
+  );
   const [failure, setFailure] = useState("");
   const [retry, setRetry] = useState(0);
   const [saving, setSaving] = useState(false);
@@ -113,6 +121,7 @@ function FilterDialog<T>({
       setEntries(updated);
       return true;
     } catch (error) {
+      if (change.action === "delete") throw error;
       if (!request.signal.aborted)
         setFailure(
           error instanceof Error ? error.message : "Der Filter konnte nicht gespeichert werden.",
@@ -136,6 +145,7 @@ function FilterDialog<T>({
         globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
       if (!(await mutate({ action: "create", id, name: trimmed, filter: value }))) return;
     }
+    setQuery("");
     setNotice(editing ? "Filter umbenannt." : "Filter zur Liste hinzugefügt.");
     setEditing(undefined);
     setName("");
@@ -159,6 +169,7 @@ function FilterDialog<T>({
           <h2 id={titleId}>Gespeicherte Filter</h2>
           <button
             type="button"
+            ref={closeButton}
             className="modal-close-button"
             aria-label="Gespeicherte Filter schließen"
             disabled={saving}
@@ -168,9 +179,21 @@ function FilterDialog<T>({
           </button>
         </header>
         {!entries && !failure && <p role="status">Gespeicherte Filter werden geladen …</p>}
-        {Boolean(entries?.length) && (
+        {entries && (entries.length > 5 || query) && (
+          <SearchField
+            label="Gespeicherte Filter suchen"
+            value={query}
+            onChange={setQuery}
+            disabled={saving}
+          />
+        )}
+        {entries && !entries.length && <p>Noch keine Filter gespeichert.</p>}
+        {matches && query.trim() && !matches.length && (
+          <p role="status">Kein passender Filter gefunden.</p>
+        )}
+        {matches && matches.length > 0 && (
           <ul className="saved-filters__list">
-            {entries.map((entry) => (
+            {matches.map((entry) => (
               <li key={entry.id}>
                 <button
                   type="button"
@@ -204,23 +227,35 @@ function FilterDialog<T>({
                   className="secondary-button"
                   aria-label={`„${entry.name}“ löschen`}
                   disabled={saving}
-                  onClick={async () => {
-                    if (!(await mutate({ action: "delete", id: entry.id }))) return;
-                    if (editing === entry.id) {
-                      setEditing(undefined);
-                      setName("");
-                    }
-                    setNotice("Filter gelöscht.");
-                    requestAnimationFrame(() =>
-                      dialog.current?.querySelector<HTMLElement>("button")?.focus(),
-                    );
-                  }}
+                  onClick={() => setRemoving(entry)}
                 >
-                  Löschen
+                  Löschen …
                 </button>
               </li>
             ))}
           </ul>
+        )}
+        {removing && (
+          <ConfirmActionDialog
+            title="Gespeicherten Filter löschen?"
+            confirmLabel="Filter löschen"
+            returnFocusRef={closeButton}
+            onClose={() => setRemoving(undefined)}
+            onConfirm={async () => {
+              if (!(await mutate({ action: "delete", id: removing.id })))
+                throw new Error("Die Bibliothek hat sich geändert. Öffne die Filter erneut.");
+              if (editing === removing.id) {
+                setEditing(undefined);
+                setName("");
+              }
+              setNotice("Filter gelöscht.");
+            }}
+          >
+            <p>
+              „{removing.name}“ aus den gespeicherten Filtern entfernen? Deine Fotos und die
+              aktuelle Ansicht bleiben erhalten.
+            </p>
+          </ConfirmActionDialog>
         )}
         {(editing || canCreate) && (
           <form className="saved-filters__form" onSubmit={submit}>

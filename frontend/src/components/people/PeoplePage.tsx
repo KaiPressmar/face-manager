@@ -17,9 +17,13 @@ import {
   ImagePage,
   type AutoClusterTaskState,
   type ImportQueueState,
+  type MediaFilter,
 } from "../../utils/api";
-import { parseNavigationHash } from "../../utils/navigation";
+import PhotoDateFilter from "./PhotoDateFilter";
+import { navigationHash, parseNavigationHash } from "../../utils/navigation";
 import type { GeoPhotoSelection } from "../../utils/geoPhotoSelection";
+import { Icon } from "../shared/Icon";
+import { OptionGroup } from "../shared/OptionGroup";
 import LibraryFilterBar from "../shared/LibraryFilterBar";
 import ImageGrid, { type FaceOverlayMode, type ImageGridSize } from "./ImageGrid";
 import PhotoTimelineFilter, { monthLabel } from "./PhotoTimelineFilter";
@@ -82,6 +86,7 @@ interface PhotoWorkspace {
   persons: string[];
   statuses: string[];
   photoSearch?: string;
+  mediaType?: MediaFilter;
   sortBy: ImageGroupingMode;
   sortDirection: SortDirection;
   queryKey: string;
@@ -205,129 +210,6 @@ interface PeoplePageProps {
   onManageFolders: () => void;
 }
 
-const MONTH_PICK_YEARS = 41;
-const monthNames = Array.from({ length: 12 }, (_, month) =>
-  new Date(2000, month, 1).toLocaleDateString("de-DE", { month: "long" }),
-);
-
-/** Calendar month as an inclusive range of ISO days. */
-function monthRange(year: number, month: number) {
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return {
-    from: `${year}-${pad(month)}-01`,
-    to: `${year}-${pad(month)}-${pad(new Date(year, month, 0).getDate())}`,
-  };
-}
-
-function PhotoDateFilter({
-  from,
-  to,
-  onApply,
-}: {
-  from?: string;
-  to?: string;
-  onApply: (from?: string, to?: string) => void;
-}) {
-  const details = useRef<HTMLDetailsElement>(null);
-  const [rangeError, setRangeError] = useState(false);
-  const errorId = useId();
-  const now = new Date();
-  const [pickYear, setPickYear] = useState(now.getFullYear());
-  const [pickMonth, setPickMonth] = useState(now.getMonth() + 1);
-  const applyMonth = () => {
-    const range = monthRange(pickYear, pickMonth);
-    onApply(range.from, range.to);
-    details.current?.querySelector("summary")?.focus();
-    if (details.current) details.current.open = false;
-  };
-  return (
-    <details ref={details} className="filter-bar__view library-date-filter">
-      <summary className="filter-bar__control" data-help-anchor="photo-dates">
-        Zeitraum
-      </summary>
-      <form
-        key={`${from ?? ""}/${to ?? ""}`}
-        className="library-date-filter__form"
-        onChange={() => setRangeError(false)}
-        onSubmit={(event) => {
-          event.preventDefault();
-          const data = new FormData(event.currentTarget);
-          const start = String(data.get("from") ?? "");
-          const end = String(data.get("to") ?? "");
-          if (start && end && start > end) {
-            setRangeError(true);
-            return;
-          }
-          onApply(start || undefined, end || undefined);
-          details.current?.querySelector("summary")?.focus();
-          if (details.current) details.current.open = false;
-        }}
-      >
-        <label>
-          Aufgenommen ab{" "}
-          <input
-            type="date"
-            name="from"
-            defaultValue={from}
-            aria-invalid={rangeError || undefined}
-            aria-describedby={rangeError ? errorId : undefined}
-          />
-        </label>
-        <label>
-          Aufgenommen bis{" "}
-          <input
-            type="date"
-            name="to"
-            defaultValue={to}
-            aria-invalid={rangeError || undefined}
-            aria-describedby={rangeError ? errorId : undefined}
-          />
-        </label>
-        <button type="submit" className="secondary-button">
-          Zeitraum anwenden
-        </button>
-        {rangeError && (
-          <p role="alert" id={errorId}>
-            Das Enddatum muss am oder nach dem Startdatum liegen.
-          </p>
-        )}
-        <fieldset className="library-date-filter__month">
-          <legend>Nur Monat anzeigen (nach Aufnahmedatum)</legend>
-          <label>
-            Monat
-            <select
-              value={pickMonth}
-              onChange={(event) => setPickMonth(Number(event.target.value))}
-            >
-              {monthNames.map((name, index) => (
-                <option key={name} value={index + 1}>
-                  {name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Jahr
-            <select value={pickYear} onChange={(event) => setPickYear(Number(event.target.value))}>
-              {Array.from(
-                { length: MONTH_PICK_YEARS },
-                (_, index) => now.getFullYear() - index,
-              ).map((year) => (
-                <option key={year} value={year}>
-                  {year}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button type="button" className="secondary-button" onClick={applyMonth}>
-            Nur diesen Monat anzeigen
-          </button>
-        </fieldset>
-      </form>
-    </details>
-  );
-}
-
 const PeoplePage: React.FC<PeoplePageProps> = ({
   active,
   suspended,
@@ -360,6 +242,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
   const [photoSearchDraft, setPhotoSearchDraft] = useState("");
   const [photoSearch, setPhotoSearch] = useState("");
   const [displayedPhotoSearch, setDisplayedPhotoSearch] = useState("");
+  const [mediaType, setMediaType] = useState<MediaFilter>();
   const photoSearchInput = useRef<HTMLInputElement>(null);
   const searchModesId = useId();
   const searchModesButton = useRef<HTMLButtonElement>(null);
@@ -444,6 +327,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
       folders: selectedFolders,
       persons: selectedPersons,
       faceStatuses,
+      mediaType,
       selection: geoSelection,
       search: photoSearch,
       sortBy: groupingMode,
@@ -453,6 +337,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
       faceStatuses,
       geoSelection,
       groupingMode,
+      mediaType,
       photoSearch,
       selectedFolders,
       selectedPersons,
@@ -470,6 +355,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
       photoSearch: search,
       sortBy,
       sortDirection,
+      mediaType: photoQuery.mediaType,
     });
   }, [photoQuery]);
   // After a jump on the timeline the list starts at `baseOffset`: images[0] is photo #baseOffset of the query.
@@ -602,6 +488,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
         persons: selectedPersons,
         statuses: faceStatuses,
         photoSearch: photoSearchDraft,
+        mediaType,
         sortBy: groupingMode,
         sortDirection,
         queryKey: requestedQueryKey,
@@ -628,6 +515,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
       setFaceStatuses(snapshot?.statuses ?? []);
       setPhotoSearchDraft(snapshot?.photoSearch ?? "");
       setPhotoSearch(snapshot?.photoSearch?.trim() ?? "");
+      setMediaType(snapshot?.mediaType);
       setGroupingMode(snapshot?.sortBy ?? "date");
       setSortDirection(snapshot?.sortDirection ?? "desc");
       setSelectedAlbumImages(null);
@@ -1377,12 +1265,12 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
   };
 
   const hasActiveFilters =
-    Boolean(geoSelection || photoSearchDraft.trim()) ||
+    Boolean(geoSelection || photoSearchDraft.trim() || mediaType) ||
     selectedPersons.length > 0 ||
     selectedFolders.length > 0 ||
     faceStatuses.length > 0;
   const otherFiltersActive =
-    Boolean(photoSearchDraft.trim()) ||
+    Boolean(photoSearchDraft.trim() || mediaType) ||
     selectedPersons.length > 0 ||
     selectedFolders.length > 0 ||
     faceStatuses.length > 0 ||
@@ -1397,6 +1285,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
     Boolean(albumId) &&
     !favoritesOnly &&
     !photoSearchDraft.trim() &&
+    !mediaType &&
     selectedPersons.length === 0 &&
     selectedFolders.length === 0 &&
     faceStatuses.length === 0 &&
@@ -1468,6 +1357,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
         data-help-anchor="folders"
         onClick={onManageFolders}
       >
+        <Icon name="folder" />
         Ordner verwalten
       </button>
     </header>
@@ -1485,6 +1375,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
     setAlbumStatus(undefined);
     setPhotoSearchDraft("");
     setPhotoSearch("");
+    setMediaType(undefined);
     setSelectedPersons([]);
     setSelectedFolders([]);
     setFaceStatuses([]);
@@ -1525,13 +1416,13 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
     .filter(Boolean)
     .join(" · ");
   const photoScopeFilterCount = [
-    displayedPhotoSearch,
     albumId,
     geoSelection?.bounds,
     geoSelection?.import_job_id,
     geoSelection?.image_ids,
     dateRange,
     favoritesOnly,
+    mediaType,
   ].filter(Boolean).length;
   const selectionScope = [
     albumId && (activeAlbum?.name ? `Album „${activeAlbum.name}“` : "Aktuelles Album"),
@@ -1542,6 +1433,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
     geoSelection?.import_job_id && "Ausgewählter Import",
     geoSelection?.image_ids && !geoSelection.visual_search && "Reisestopp",
     favoritesOnly && "Favoriten",
+    mediaType === "photo" ? "Nur Fotos" : mediaType === "video" ? "Nur Videos" : "",
     dateRange,
     selectedFolders.length && countWithLabel(selectedFolders.length, "Ordner", "Ordner"),
     selectedPersons.length && countWithLabel(selectedPersons.length, "Person", "Personen"),
@@ -1556,6 +1448,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
     geoSelection?.bounds ? "Kartenausschnitt" : "",
     geoSelection?.import_job_id ? "Import" : "",
     geoSelection?.image_ids ? "Aktuell angezeigte Fotomenge" : "",
+    mediaType ? "Medientyp" : "",
   ].filter(Boolean);
   const visualSearchScope: VisualSearchScope | undefined =
     searchScopeLabel || omittedSearchFilters.length
@@ -1573,6 +1466,11 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
     if (enabled === favoritesOnly) return;
     checkpoint();
     onChangeGeoSelection({ ...geoSelection, favorites_only: enabled ? true : undefined });
+  };
+  const changeMediaType = (type?: MediaFilter) => {
+    if (type === mediaType) return;
+    checkpoint();
+    setMediaType(type);
   };
   const setDateRange = (from?: string, to?: string) => {
     if (startDate === from && endDate === to) return;
@@ -1606,6 +1504,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
     geoSelection?.import_job_id ||
     albumId ||
     geoSelection?.bounds ||
+    mediaType ||
     startDate ||
     endDate ||
     geoSelection?.image_ids ||
@@ -1660,6 +1559,16 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
             Favoriten <b aria-hidden="true">×</b>
           </button>
         )}
+        {mediaType && (
+          <button
+            type="button"
+            data-remove-filter
+            aria-label="Medienfilter entfernen"
+            onClick={() => changeMediaType()}
+          >
+            {mediaType === "photo" ? "Nur Fotos" : "Nur Videos"} <b aria-hidden="true">×</b>
+          </button>
+        )}
         {(startDate || endDate) && (
           <button
             type="button"
@@ -1703,7 +1612,15 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
   const selectionBlocked = albumPending || staleResults || isLoading || loadError;
   const bulkActionsBlocked = selectionBlocked || selectAllProgress !== null;
   const comparisonPhotos =
-    selectedCount === 2 ? images.filter((image) => selectedAlbumImages?.has(image.id)) : [];
+    selectedCount === 2
+      ? images.filter((image) => image.media_type !== "video" && selectedAlbumImages?.has(image.id))
+      : [];
+  const comparisonHint =
+    selectedCount === 2 && comparisonPhotos.length !== 2
+      ? "Wähle zwei Fotos. Videos werden in der Galerie abgespielt."
+      : selectedCount !== 2
+        ? "Genau 2 Fotos auswählen"
+        : undefined;
   const toggleAlbumPhoto = useCallback(
     (id: number, extend: boolean) => {
       if (bulkActionsBlocked) return;
@@ -1898,17 +1815,6 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
           onClose={() => setShowAlbumLibrary(false)}
           onSelect={(album) => setAlbumFilter(album, true)}
           onCreate={() => setAlbumPickerIds([])}
-          onOpenDraft={
-            onOpenAlbumMap
-              ? (album) => {
-                  setShowAlbumLibrary(false);
-                  onOpenAlbumMap(album.id, true);
-                }
-              : undefined
-          }
-          onDeleted={(id) => {
-            if (albumId === id) setAlbumFilter();
-          }}
         />
       )}
       {albumPickerIds !== null && (
@@ -2049,6 +1955,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
         }
         onOpenFolderFilter={() => setShowFolderFilter(true)}
         resultCount={isLoading || staleResults || loadError ? null : totalImages}
+        updatingPhotos={images.length > 0 && (isLoading || staleResults)}
         totalCount={libraryTotal}
         resultNoun="Bilder"
         resultSingular="Bild"
@@ -2067,6 +1974,14 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
                 setPhotoSearch(photoSearchDraft.trim());
               }}
             >
+              <button
+                type="submit"
+                className="photo-library-search__submit"
+                aria-label="Suchen"
+                title="Suchen"
+              >
+                <Icon name="search" />
+              </button>
               <div className="photo-library-search__field">
                 <input
                   ref={photoSearchInput}
@@ -2075,8 +1990,21 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
                   aria-label="Fotos suchen"
                   autoComplete="off"
                   maxLength={PHOTO_SEARCH_MAX_LENGTH}
-                  placeholder="Fotos suchen"
-                  title="Nach Dateiname oder Ordnerpfad suchen"
+                  placeholder="Dateiname oder Pfad"
+                  title="Nach Dateiname oder Ordnerpfad suchen (Strg+F)"
+                  aria-keyshortcuts="Control+F"
+                  onKeyDown={(event) => {
+                    if (
+                      event.key !== "Escape" ||
+                      !photoSearchDraft ||
+                      event.nativeEvent.isComposing
+                    )
+                      return;
+                    event.stopPropagation();
+                    event.preventDefault();
+                    setPhotoSearchDraft("");
+                    setPhotoSearch("");
+                  }}
                   value={photoSearchDraft}
                   onChange={(event) => setPhotoSearchDraft(event.target.value)}
                 />
@@ -2085,7 +2013,8 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
                     type="button"
                     className="photo-library-search__clear"
                     aria-label="Suche leeren"
-                    title="Suche leeren"
+                    title="Suche leeren (Esc)"
+                    aria-keyshortcuts="Escape"
                     onClick={() => {
                       setPhotoSearchDraft("");
                       setPhotoSearch("");
@@ -2096,15 +2025,6 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
                   </button>
                 )}
               </div>
-              <button
-                type="submit"
-                className="filter-bar__control photo-library-search__submit"
-                aria-label="Suchen"
-                title="Suchen"
-              >
-                <span className="photo-library-search__submit-icon" aria-hidden="true" />
-                <span className="photo-library-search__submit-label">Suchen</span>
-              </button>
             </form>
             <div
               className="photo-library-search__modes"
@@ -2124,11 +2044,14 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
                 type="button"
                 className="filter-bar__control"
                 data-help-anchor="visual-photo-search"
+                aria-label="Sucharten"
+                title="Sucharten"
                 aria-expanded={searchModesOpen}
                 aria-controls={searchModesId}
                 onClick={() => setSearchModesOpen((open) => !open)}
               >
-                Sucharten
+                <Icon name="chevron" />
+                <span>Sucharten</span>
               </button>
               <div
                 ref={searchModesPanel}
@@ -2140,20 +2063,45 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
               >
                 <button
                   type="button"
-                  className="filter-bar__control"
-                  aria-haspopup="dialog"
-                  onClick={() => openPhotoSearchMode("visual")}
+                  aria-label="Dateiname oder Pfad"
+                  onClick={() => {
+                    setSearchModesOpen(false);
+                    photoSearchInput.current?.focus({ preventScroll: true });
+                  }}
                 >
-                  Mit Bild suchen
+                  <Icon name="search" />
+                  <span>
+                    Dateiname oder Pfad<small>Im Suchfeld eingeben</small>
+                  </span>
                 </button>
                 <button
                   type="button"
-                  className="filter-bar__control"
+                  aria-label="Mit Bild suchen"
+                  aria-haspopup="dialog"
+                  onClick={() => openPhotoSearchMode("visual")}
+                >
+                  <Icon name="photos" />
+                  <span>
+                    Mit Bild suchen<small>Ähnliche Aufnahmen finden</small>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  aria-label="Fotos nach Inhalt suchen"
                   aria-haspopup="dialog"
                   onClick={() => openPhotoSearchMode("semantic")}
                 >
-                  Fotos nach Inhalt suchen
+                  <Icon name="grid" />
+                  <span>
+                    Fotos nach Inhalt suchen<small>Ein Motiv beschreiben</small>
+                  </span>
                 </button>
+                <a href={navigationHash({ page: "map" })} onClick={() => setSearchModesOpen(false)}>
+                  <Icon name="map" />
+                  <span>
+                    Auf Karte suchen<small>Zur Karte der Bibliothek wechseln</small>
+                  </span>
+                </a>
               </div>
             </div>
           </div>
@@ -2161,9 +2109,23 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
         faceStatuses={faceStatuses}
         onFaceStatusesChange={setFaceStatuses}
         onResetFilters={hasActiveFilters ? resetFilters : undefined}
+        dateFilter={
+          <>
+            <OptionGroup
+              label="Medientyp"
+              value={mediaType ?? "all"}
+              options={[
+                { value: "all", label: "Alle Medien" },
+                { value: "photo", label: "Fotos" },
+                { value: "video", label: "Videos" },
+              ]}
+              onChange={(value) => changeMediaType(value === "all" ? undefined : value)}
+            />
+            <PhotoDateFilter from={startDate} to={endDate} onApply={setDateRange} />
+          </>
+        }
         photoTools={
           <>
-            <PhotoDateFilter from={startDate} to={endDate} onApply={setDateRange} />
             {timelineAvailable && (
               <PhotoTimelineFilter
                 filterKey={filterQueryKey}
@@ -2182,6 +2144,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
                 ...(favoritesOnly && { favoritesOnly: true }),
               }}
               canSave={
+                !mediaType &&
                 !geoSelection?.bounds &&
                 !geoSelection?.image_ids &&
                 !geoSelection?.import_job_id &&
@@ -2209,6 +2172,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
                 }
                 setPhotoSearchDraft(search);
                 setPhotoSearch(search);
+                setMediaType(undefined);
                 setSelectedFolders(folders);
                 changePersons(persons);
                 setFaceStatuses(statuses);
@@ -2218,46 +2182,57 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
         }
         activeFilters={activeFilterChips}
         photoScopeFilterCount={photoScopeFilterCount}
-        actions={
+        quickFilters={
           <>
             <button
               type="button"
-              className={`filter-bar__control${albumId ? " filter-bar__control--active" : ""}`}
+              className={`filter-bar__control filter-bar__control--album${albumId ? " filter-bar__control--active" : ""}`}
+              aria-haspopup="dialog"
+              aria-label="Albumfilter"
+              title="Suche auf ein Album beschränken"
+              aria-description="Die aktuelle Suche auf ein Album beschränken"
               ref={albumLibraryButton}
               onClick={openAlbumLibrary}
             >
-              Alben
+              <Icon name="album" />
+              <span>Albumfilter</span>
             </button>
             <button
               type="button"
               className={`filter-bar__control filter-bar__control--favorites${favoritesOnly ? " filter-bar__control--active" : ""}`}
               data-help-anchor="photo-favorites"
+              aria-label="Favoriten"
               aria-pressed={favoritesOnly}
               title={favoritesOnly ? "Nur Favoriten werden angezeigt" : "Nur Favoriten anzeigen"}
               onClick={() => setFavoritesFilter(!favoritesOnly)}
             >
               <FavoriteHeartIcon filled={favoritesOnly} />
-              Favoriten
+              <span>Favoriten</span>
             </button>
-            {(images.length > 0 || selectedAlbumImages !== null) && (
-              <button
-                type="button"
-                className="filter-bar__control photo-library-select"
-                ref={albumSelectionButton}
-                aria-label="Fotos auswählen"
-                aria-pressed={selectedAlbumImages !== null}
-                disabled={albumPending || staleResults || isLoading || loadError}
-                onClick={() => {
-                  setAlbumStatus(undefined);
-                  selectionAnchor.current = null;
-                  enterSelectionFromToolbar.current = true;
-                  setSelectedAlbumImages(new Set());
-                }}
-              >
-                <span className="photo-library-select__noun">Fotos </span>auswählen
-              </button>
-            )}
           </>
+        }
+        actions={
+          (isLoading || images.length > 0 || selectedAlbumImages !== null) && (
+            <button
+              type="button"
+              className="filter-bar__control photo-library-select"
+              ref={albumSelectionButton}
+              aria-label="Fotos auswählen"
+              aria-pressed={selectedAlbumImages !== null}
+              disabled={albumPending || staleResults || isLoading || loadError}
+              onClick={() => {
+                setAlbumStatus(undefined);
+                selectionAnchor.current = null;
+                enterSelectionFromToolbar.current = true;
+                setSelectedAlbumImages(new Set());
+              }}
+            >
+              <Icon name="select" />
+              <span>
+                <span className="photo-library-select__noun">Fotos </span>auswählen
+              </span>
+            </button>
+          )
         }
       >
         <label
@@ -2269,7 +2244,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
             className="filter-bar__grid-size-icon filter-bar__grid-size-icon--small"
             aria-hidden="true"
           >
-            ▦
+            <Icon name="grid" />
           </span>
           <input
             type="range"
@@ -2296,23 +2271,20 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
             className="filter-bar__grid-size-icon filter-bar__grid-size-icon--large"
             aria-hidden="true"
           >
-            ▦
+            <Icon name="grid" />
           </span>
           <output>{IMAGE_GRID_SIZE_OPTIONS[imageGridSizeIndex].label}</output>
         </label>
-        <select
-          className="filter-bar__control filter-bar__select"
-          aria-label="Gesichtsmarkierungen"
+        <OptionGroup<FaceOverlayMode>
+          label="Gesichtsmarkierungen"
           value={faceOverlayMode}
-          onChange={(event) =>
-            setPreference("photo_face_overlay_mode", event.target.value as FaceOverlayMode)
-          }
-          title="Welche Gesichter im Bild markiert werden"
-        >
-          <option value="all">Alle Gesichtsrahmen anzeigen</option>
-          <option value="assigned">Nur Rahmen zugeordneter Gesichter</option>
-          <option value="none">Keine Gesichtsrahmen anzeigen</option>
-        </select>
+          options={[
+            { value: "all", label: "Alle Gesichter" },
+            { value: "assigned", label: "Nur zugeordnete Gesichter" },
+            { value: "none", label: "Keine Markierungen" },
+          ]}
+          onChange={(mode) => setPreference("photo_face_overlay_mode", mode)}
+        />
       </LibraryFilterBar>
 
       {selectedAlbumImages && (
@@ -2464,9 +2436,9 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
                 <button
                   type="button"
                   className="secondary-button"
-                  aria-disabled={selectedCount !== 2 || undefined}
-                  aria-describedby={selectedCount !== 2 ? "compare-photos-hint" : undefined}
-                  title={selectedCount !== 2 ? "Genau 2 Fotos auswählen" : undefined}
+                  aria-disabled={Boolean(comparisonHint) || undefined}
+                  aria-describedby={comparisonHint ? "compare-photos-hint" : undefined}
+                  title={comparisonHint}
                   disabled={
                     selectedCount === 2 && (bulkActionsBlocked || comparisonPhotos.length !== 2)
                   }
@@ -2479,9 +2451,9 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
                 >
                   Fotos vergleichen
                 </button>
-                {selectedCount !== 2 && (
+                {comparisonHint && (
                   <span id="compare-photos-hint" className="photo-selection-toolbar__hint">
-                    Genau 2 Fotos auswählen
+                    {comparisonHint}
                   </span>
                 )}
                 {albumId && selectedCount === 1 && (
@@ -2552,11 +2524,6 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
             Erneut laden
           </button>
         </div>
-      )}
-      {isLoading && images.length > 0 && (
-        <p className="image-grid-status" role="status">
-          Bilder werden aktualisiert …
-        </p>
       )}
       {refreshError && !loadError && (
         <div className="image-grid-status" role="alert">

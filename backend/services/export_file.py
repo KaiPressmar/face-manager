@@ -1,6 +1,8 @@
 """Publish a complete export to a destination approved in a native picker."""
 
+import ntpath
 import os
+import re
 import stat
 import tempfile
 from pathlib import Path
@@ -8,6 +10,16 @@ from shutil import copyfileobj
 from typing import BinaryIO
 
 _DESTINATION_CHANGED = "Die Zieldatei wurde inzwischen geändert. Wähle den Speicherort erneut."
+_WINDOWS_DEVICE_NAME = re.compile(r"(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)", re.IGNORECASE)
+
+
+def export_filename(filename: str, extension: str, default_stem: str) -> str:
+    stem = ntpath.splitext(ntpath.basename(filename[-2048:]))[0] if isinstance(filename, str) else ""
+    stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", stem).strip(" .")
+    stem = stem.encode("utf-8", "ignore")[:140].decode("utf-8", "ignore").rstrip(" .")
+    if _WINDOWS_DEVICE_NAME.match(stem):
+        stem = "_" + stem
+    return (stem or default_stem) + extension
 
 
 def destination_identity(path: Path) -> tuple[int, ...] | None:

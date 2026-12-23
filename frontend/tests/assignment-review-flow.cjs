@@ -708,8 +708,16 @@ module.exports = async function assignmentReviewFlow(
     await page.getByText("Im geprüften Teil wurden keine Hinweise gefunden.").waitFor();
     const limitedNotice = page.getByText("Vergleich nur teilweise möglich.");
     await limitedNotice.and(page.locator(":focus")).waitFor();
-    await page.getByText("Warum ist der Vergleich begrenzt?", { exact: true }).press("Enter");
+    const limits = page.getByRole("button", {
+      name: "Vergleichsgrenzen",
+      exact: true,
+    });
+    const beforeLimits = await limitedNotice.boundingBox();
+    await limits.press("Enter");
     await page.getByText(/berücksichtigt Face Manager nur einen Teil/).waitFor();
+    assert.deepEqual(await limitedNotice.boundingBox(), beforeLimits);
+    await page.keyboard.press("Escape");
+    await limits.and(page.locator(":focus")).waitFor();
     assert.ok(scans.includes(1000), "Next scan reused the first face range");
     await page.setViewportSize({ width: 1212, height: 799 });
     assert.ok(await limitedNotice.isVisible(), "Desktop review concealed the limited comparison");

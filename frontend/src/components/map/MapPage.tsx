@@ -1,3 +1,8 @@
+import ActionPopover from "../shared/ActionPopover";
+import { OptionGroup } from "../shared/OptionGroup";
+import { ActionButton } from "../shared/ActionButton";
+import { ModeSwitch } from "../shared/ModeSwitch";
+import { Icon } from "../shared/Icon";
 import LoadingStatus from "../shared/LoadingStatus";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
@@ -15,6 +20,7 @@ import WorldMap, {
   boundsForView,
   countryLabels,
   normalizedView,
+  type MapStyle,
   type MapBounds,
   type MapGrid,
   type MapView,
@@ -143,6 +149,7 @@ interface MapWorkspace {
   journeyOrigin?: JourneyOrigin;
   photoContextId?: number;
   discoverTrips?: number;
+  tripSearch?: string;
 }
 
 type JourneyOrigin = Pick<
@@ -161,6 +168,7 @@ type JourneyOrigin = Pick<
   | "compactPane"
   | "resultScroll"
   | "discoverTrips"
+  | "tripSearch"
 > & {
   previous?: JourneyOrigin;
 };
@@ -257,7 +265,12 @@ const MapPage: React.FC<Props> = ({
   const compactLayout = workspaceWidth ? workspaceWidth < 780 : viewportWidth <= 960;
   const wasCompact = useRef(compactLayout);
   const [compactPane, setCompactPane] = useState<MapPane>("map");
-  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [queryPanel, setQueryPanel] = useState<"filters" | "places">();
+  const filtersOpen = queryPanel === "filters";
+  const placesOpen = queryPanel === "places";
+  const placeInput = useRef<HTMLInputElement>(null);
+  const [tripSearch, setTripSearch] = useState("");
+  const placesButton = useRef<HTMLButtonElement>(null);
   const [selectionOpen, setSelectionOpen] = useState(false);
   const filtersButton = useRef<HTMLButtonElement>(null);
   const selectionButton = useRef<HTMLButtonElement>(null);
@@ -265,8 +278,6 @@ const MapPage: React.FC<Props> = ({
   const filterPanel = useRef<HTMLElement>(null);
   const selectionPanel = useRef<HTMLElement>(null);
   const photoActionsArea = useRef<HTMLDivElement>(null);
-  const photoActionsButton = useRef<HTMLButtonElement>(null);
-  const [photoActionsKey, setPhotoActionsKey] = useState<string>();
   const stopGranularitySelect = useRef<HTMLSelectElement>(null);
   const selectionSummary = useRef<HTMLElement>(null);
   const photobookButton = useRef<HTMLButtonElement>(null);
@@ -394,6 +405,7 @@ const MapPage: React.FC<Props> = ({
       journeyOrigin,
       photoContextId: appliedPhotoRoute.current,
       discoverTrips,
+      tripSearch,
       resultScroll: showResultsPane
         ? (resultsScroller()?.scrollTop ?? 0)
         : savedResultScroll.current,
@@ -425,13 +437,14 @@ const MapPage: React.FC<Props> = ({
       setTrip(saved?.trip);
       setJourneyOrigin(saved?.journeyOrigin);
       setDiscoverTrips(saved?.discoverTrips ?? 0);
+      setTripSearch(saved?.tripSearch ?? "");
       appliedPhotoRoute.current = saved?.photoContextId;
       setPhotoRouteResult((result) => (result?.id === saved?.photoContextId ? result : undefined));
       setSelectMode(false);
       setRouteNotice("");
       setSavedTrip(undefined);
       setCompactPane(saved?.compactPane ?? "map");
-      setFiltersOpen(saved?.filtersOpen ?? Boolean(saved?.dateEntryError));
+      setQueryPanel((saved?.filtersOpen ?? Boolean(saved?.dateEntryError)) ? "filters" : undefined);
       setSelectionOpen(false);
       openedAlbumRoute.current = saved?.albumId || undefined;
       restoreResultScroll.current = saved?.resultScroll ?? 0;
@@ -547,6 +560,12 @@ const MapPage: React.FC<Props> = ({
   const hasExtendedResults = imageResult?.data?.extended ?? false;
   const pointsLoading = showPoints && !pointResult;
   const imagesLoading = showImages && !imageResult;
+  const waitingForScope = Boolean(
+    (waitingForRouteAlbum && !albumsError && !albumRouteCheck?.error) ||
+    (openPhotoId && !photoRoute),
+  );
+  const waitingForPhotos = imagesLoading || waitingForScope;
+  const waitingForStops = isJourney && !journeyStop && canLoad && !journeyState;
   const openedGallery = active ? gallery : null;
   const yearsKey = JSON.stringify([albumId, favoritesOnly]);
   const availableYears = mapYears?.key === yearsKey ? mapYears.years : [];
@@ -1060,13 +1079,17 @@ const MapPage: React.FC<Props> = ({
     ? [journeyStopLabel(journeyStop), regionName, selectedAlbum?.name, favoritesOnly && "Favoriten"]
         .filter(Boolean)
         .join(" · ")
-    : regionName || dateLabel || selectedAlbum || favoritesOnly
+    : compactLayout && (regionName || dateLabel || selectedAlbum || favoritesOnly)
       ? scopeLabels.join(" · ")
       : "";
   const hasFilters = !!(region || queryFrom || queryTo || albumId || favoritesOnly || trip);
-  const activeFilterCount = [region, queryFrom || queryTo, albumId, favoritesOnly].filter(
-    Boolean,
-  ).length;
+  const activeFilterCount = [
+    region,
+    queryFrom || queryTo,
+    albumId,
+    favoritesOnly,
+    !isJourney && trip,
+  ].filter(Boolean).length;
   const areaScopeLabel = region ? "Fester Bereich" : "Sichtbarer Kartenausschnitt";
   const selectionCount = isJourney
     ? journey
@@ -1184,7 +1207,8 @@ const MapPage: React.FC<Props> = ({
   const activeTripPeriod = trip?.day
     ? formatMapDate(trip.day)
     : describeMapDates(activeTripDays[0] ?? "", activeTripDays[activeTripDays.length - 1] ?? "");
-  const startJourney = (scope: "area" | "period", explicit = true, aroundDay?: string) => {
+  const startJourney = (scope: "area" | "period", aroundDay?: string, tripQuery = "") => {
+    setTripSearch(tripQuery);
     checkpoint();
     if (!journeyOrigin || (isJourney && scope === "period"))
       setJourneyOrigin({
@@ -1201,14 +1225,17 @@ const MapPage: React.FC<Props> = ({
         trip,
         compactPane,
         discoverTrips,
+        tripSearch,
         previous: journeyOrigin,
         resultScroll: showResultsPane
           ? (resultsScroller()?.scrollTop ?? 0)
           : savedResultScroll.current,
       });
     if (scope === "area") {
+      // Keep an explicit photo scope exact. Missing positions inferred from nearby
+      // photos can still be included using the checkbox in the stop list.
+      if (hasFilters || view.zoom > INITIAL_VIEW.zoom) setIncludeInferred(false);
       if (!region && view.zoom > INITIAL_VIEW.zoom) selectRegion(viewport);
-      if (explicit) setIncludeInferred(false);
     } else {
       selectRegion(null);
       setTrip(undefined);
@@ -1226,12 +1253,12 @@ const MapPage: React.FC<Props> = ({
     setJourneyStopId(undefined);
     setStopGroup(undefined);
     setSelectMode(false);
-    if (compactLayout && explicit) {
-      setFiltersOpen(false);
+    if (compactLayout && scope === "period") {
+      setQueryPanel(undefined);
       setSelectionOpen(false);
       setCompactPane("results");
     }
-    if (explicit)
+    if (scope === "period")
       requestAnimationFrame(() => {
         if (compactLayout) resultsRef.current?.closest(".page-content")?.scrollTo({ top: 0 });
         (compactLayout ? resultsRef.current : selectionSummary.current)?.focus({
@@ -1239,11 +1266,12 @@ const MapPage: React.FC<Props> = ({
         });
       });
   };
-  const returnToJourneyOrigin = (origin = journeyOrigin) => {
+  const returnToJourneyOrigin = (origin = journeyOrigin, keepModeFocus = false) => {
     if (!origin) return;
     checkpoint();
     setJourneyOrigin(origin.previous);
     setDiscoverTrips(origin.discoverTrips ?? 0);
+    setTripSearch(origin.tripSearch ?? "");
     setView(origin.view);
     setMode(origin.mode);
     setRegion(origin.region);
@@ -1259,17 +1287,21 @@ const MapPage: React.FC<Props> = ({
     framedJourney.current = undefined;
     preserveRestoredView.current = origin.mode === "journey";
     restoreResultScroll.current = origin.resultScroll;
+    if (keepModeFocus) return;
     requestAnimationFrame(() =>
       (compactLayout
         ? origin.compactPane === "map"
           ? mapPaneButton.current
           : resultsPaneButton.current
-        : selectionSummary.current
+        : (selectionSummary.current ?? placeInput.current)
       )?.focus({ preventScroll: true }),
     );
   };
   const changeMode = (next: typeof mode) => {
     if (mode === next) return;
+    setQueryPanel(undefined);
+    setSelectionOpen(false);
+    clearDateDraft();
     if (trip) {
       checkpoint();
       framedJourney.current = undefined;
@@ -1280,12 +1312,12 @@ const MapPage: React.FC<Props> = ({
       return;
     }
     if (next === "journey") {
-      startJourney("area", false);
+      startJourney("area");
     } else {
       let origin = journeyOrigin;
       while (origin?.mode === "journey") origin = origin.previous;
       if (origin) {
-        returnToJourneyOrigin(origin);
+        returnToJourneyOrigin(origin, true);
         return;
       }
       checkpoint();
@@ -1332,8 +1364,7 @@ const MapPage: React.FC<Props> = ({
     if (pane === compactPane) return;
     if (compactPane === "results") savedResultScroll.current = resultsScroller()?.scrollTop ?? 0;
     setSelectionOpen(false);
-    setFiltersOpen(false);
-    setPhotoActionsKey(undefined);
+    setQueryPanel(undefined);
     clearDateDraft();
     if (fromPaneAction) resultsRef.current?.closest(".page-content")?.scrollTo({ top: 0 });
     if (pane === "map") {
@@ -1348,30 +1379,29 @@ const MapPage: React.FC<Props> = ({
   };
   const closeFilters = () => {
     clearDateDraft();
-    setFiltersOpen(false);
-    filtersButton.current?.focus({ preventScroll: true });
+    setQueryPanel(undefined);
+    (placesOpen ? (compactLayout ? placesButton : placeInput) : filtersButton).current?.focus({
+      preventScroll: true,
+    });
   };
   const closeSelection = () => {
     setSelectionOpen(false);
     selectionButton.current?.focus({ preventScroll: true });
   };
-  const photoActionsOpen = photoActionsKey === filterKey;
   useEffect(() => {
-    if (!active || !(filtersOpen || selectionOpen || photoActionsOpen)) return;
+    if (!active || !(queryPanel || selectionOpen)) return;
     const dismissOutside = (event: PointerEvent) => {
       if (!(event.target instanceof Node)) return;
       if (event.target instanceof Element && event.target.closest('[aria-modal="true"]')) return;
-      if (!workspaceControls.current?.contains(event.target) && (filtersOpen || selectionOpen)) {
-        setFiltersOpen(false);
+      if (!workspaceControls.current?.contains(event.target) && (queryPanel || selectionOpen)) {
+        setQueryPanel(undefined);
         setSelectionOpen(false);
         clearDateDraft();
       }
-      if (photoActionsOpen && !photoActionsArea.current?.contains(event.target))
-        setPhotoActionsKey(undefined);
     };
     document.addEventListener("pointerdown", dismissOutside);
     return () => document.removeEventListener("pointerdown", dismissOutside);
-  }, [active, filtersOpen, selectionOpen, photoActionsOpen, clearDateDraft]);
+  }, [active, queryPanel, selectionOpen, clearDateDraft]);
   const selectJourneyStop = (id: string, opener?: HTMLButtonElement) => {
     const stop = journey?.stops.find((item) => item.id === id);
     if (!stop) return;
@@ -1535,9 +1565,10 @@ const MapPage: React.FC<Props> = ({
     albumOpenerRef.current = opener;
     setAlbum(opening);
   };
-  const openGallery = (opener: HTMLElement, index: number | null) => {
+  const openGallery = (opener: HTMLElement, index: number | null, selecting = false) => {
     galleryOpenerRef.current = opener;
     setGallery({
+      selecting,
       selection,
       index,
       items: images,
@@ -1653,8 +1684,9 @@ const MapPage: React.FC<Props> = ({
     </label>
   );
   const photobookAction = (
-    <button
-      type="button"
+    <ActionButton
+      icon="album"
+      variant="quiet"
       ref={photobookButton}
       className="gps-page__photobook"
       data-help-anchor="photobook"
@@ -1663,52 +1695,47 @@ const MapPage: React.FC<Props> = ({
       onClick={(event) => openPhotobook(event.currentTarget)}
     >
       {selectedAlbum?.layout_draft ? "Fotobuchentwurf öffnen" : "Fotobuchbild gestalten"}
-    </button>
+    </ActionButton>
   );
 
   const selectionActions = (
     <div className="gps-page__selection-actions">
-      <div
-        className="gps-results-actions gps-page__scope-actions"
-        role="group"
-        aria-label="Verlauf und Reisen"
-      >
-        {!isJourney && canLoad && (region || view.zoom > INITIAL_VIEW.zoom || imageTotal > 0) && (
-          <button type="button" onClick={() => startJourney("area")}>
-            {regionName ? `Verlauf in ${regionName}` : "Verlauf dieser Auswahl"}
-          </button>
-        )}
-        {routePhoto && photoDay && (!isJourney || region) && (
-          <button
-            type="button"
-            title="Drei Tage vor und nach der Aufnahme, an allen Orten"
-            onClick={() => startJourney("period", true, photoDay)}
-          >
-            Reisen um den Aufnahmetag
-          </button>
-        )}
-        {!routePhoto && region && canLoad && (
-          <button type="button" onClick={() => startJourney("period")}>
-            {queryFrom || queryTo ? "Reisen im Zeitraum (alle Orte)" : "Reisen an allen Orten"}
-          </button>
-        )}
-        {journeyOrigin && (
-          <button type="button" onClick={() => returnToJourneyOrigin()}>
-            {journeyOrigin.mode === "journey"
-              ? journeyOrigin.regionName
+      {isJourney && (region || journeyOrigin?.mode === "journey") && (
+        <div
+          className="gps-results-actions gps-page__scope-actions"
+          role="group"
+          aria-label="Reisen"
+        >
+          {region && routePhoto && photoDay && (
+            <button
+              type="button"
+              title="Drei Tage vor und nach der Aufnahme, an allen Orten"
+              onClick={() => startJourney("period", photoDay)}
+            >
+              Reisen um den Aufnahmetag
+            </button>
+          )}
+          {region && !routePhoto && canLoad && (
+            <button type="button" onClick={() => startJourney("period")}>
+              {queryFrom || queryTo ? "Reisen im Zeitraum (alle Orte)" : "Reisen an allen Orten"}
+            </button>
+          )}
+          {journeyOrigin?.mode === "journey" && (
+            <button type="button" onClick={() => returnToJourneyOrigin()}>
+              {journeyOrigin.regionName
                 ? `Zurück zum Verlauf in ${journeyOrigin.regionName}`
-                : "Zurück zum vorherigen Verlauf"
-              : journeyOrigin.regionName
-                ? `Zurück zu ${journeyOrigin.regionName}`
-                : routePhoto
-                  ? "Zurück zur Karte am Aufnahmeort"
-                  : "Zurück zu den Fotostandorten"}
-          </button>
-        )}
-      </div>
-      {photobookAction}
+                : "Zurück zum vorherigen Verlauf"}
+            </button>
+          )}
+        </div>
+      )}
+      {(compactLayout || journeyStop) && photobookAction}
     </div>
   );
+
+  // The menu item unmounts when opened. Return focus to the persistent trigger.
+  const photoMenuTrigger = (fallback: HTMLElement) =>
+    photoActionsArea.current?.querySelector<HTMLButtonElement>("button[aria-expanded]") ?? fallback;
 
   const photoActions = images.length > 0 && (
     <div
@@ -1716,57 +1743,61 @@ const MapPage: React.FC<Props> = ({
       role="group"
       aria-label="Aktionen für Fototreffer"
       ref={photoActionsArea}
-      onKeyDown={(event) => {
-        if (event.key !== "Escape" || !photoActionsOpen) return;
-        event.preventDefault();
-        event.stopPropagation();
-        setPhotoActionsKey(undefined);
-        photoActionsButton.current?.focus({ preventScroll: true });
-      }}
     >
+      {onOpenImages && (
+        <ActionButton
+          variant="primary"
+          aria-describedby="gps-result-count"
+          title="Alle angezeigten Treffer in „Bilder“ öffnen"
+          onClick={() => openInImages(selection)}
+        >
+          In „Bilder“ öffnen
+        </ActionButton>
+      )}
       <button
         type="button"
-        className="primary-button"
-        onClick={(event) => openGallery(event.currentTarget, null)}
+        title="Fotos auswählen"
+        aria-label="Fotos auswählen"
+        className="gps-page__mark-photos"
+        onClick={(event) => openGallery(event.currentTarget, null, true)}
       >
-        Fotos ansehen
+        <Icon name="select" />
       </button>
-      <button
-        type="button"
-        ref={photoActionsButton}
-        aria-expanded={photoActionsOpen}
-        aria-controls="gps-map-photo-actions"
-        onClick={() => setPhotoActionsKey(photoActionsOpen ? undefined : filterKey)}
-      >
-        Weitere Fotoaktionen
-      </button>
-      <div className="gps-page__result-menu" id="gps-map-photo-actions" hidden={!photoActionsOpen}>
-        {onOpenImages && (
-          <button type="button" onClick={() => openInImages(selection)}>
-            In Bilder öffnen
-          </button>
-        )}
-        <button type="button" onClick={(event) => openAlbumPicker(event.currentTarget, selection)}>
+      <ActionPopover key={filterKey} label="Weitere Fotoaktionen" triggerText="…">
+        <ActionButton
+          icon="grid"
+          onClick={(event) => openGallery(photoMenuTrigger(event.currentTarget), null)}
+        >
+          Galerie öffnen
+        </ActionButton>
+        <ActionButton
+          icon="album"
+          aria-describedby="gps-result-count"
+          onClick={(event) => openAlbumPicker(photoMenuTrigger(event.currentTarget), selection)}
+        >
           Zum Album hinzufügen
-        </button>
+        </ActionButton>
         {!isJourney && region && (
-          <button
-            type="button"
+          <ActionButton
+            icon="map"
             onClick={() => {
               const frame = viewForBounds(region);
               setView(normalizedView({ ...frame, zoom: Math.min(frame.zoom, 12000) }));
-              if (compactLayout) switchCompactPane("map", true);
+              if (compactLayout) {
+                switchCompactPane("map", true);
+                requestAnimationFrame(() => mapPaneButton.current?.focus({ preventScroll: true }));
+              }
             }}
           >
             Fotoorte auf Karte zeigen
-          </button>
+          </ActionButton>
         )}
         {stopDay && (queryFrom !== stopDay || queryTo !== stopDay) && (
-          <button type="button" onClick={() => showStopDay(stopDay)}>
-            {shortDate.format(new Date(stopDay))} zeigen
-          </button>
+          <ActionButton icon="history" onClick={() => showStopDay(stopDay)}>
+            {`${shortDate.format(new Date(stopDay))} zeigen`}
+          </ActionButton>
         )}
-      </div>
+      </ActionPopover>
     </div>
   );
 
@@ -1850,12 +1881,11 @@ const MapPage: React.FC<Props> = ({
   );
   const journeyActions = isJourney && (
     <>
-      {inferredAction}
       {journeySelection && (
-        <div className="gps-results-actions">
+        <div className="gps-results-actions gps-page__journey-actions">
           {onOpenImages && (
             <button type="button" onClick={() => openInImages(journeySelection)}>
-              Verlauf in Bilder öffnen
+              <Icon name="photos" size={16} /> Verlauf in Bilder öffnen
             </button>
           )}
           {!trip && journey && (
@@ -1864,7 +1894,7 @@ const MapPage: React.FC<Props> = ({
               data-help-anchor="map-save-trip"
               onClick={(event) => openAlbumPicker(event.currentTarget, journeySelection, true)}
             >
-              Reisealbum erstellen
+              <Icon name="album" size={16} /> Reisealbum erstellen
             </button>
           )}
         </div>
@@ -1876,6 +1906,7 @@ const MapPage: React.FC<Props> = ({
     <MapTrips
       key={discoverTrips}
       initiallyOpen={discoverTrips > 0}
+      initialSearch={tripSearch}
       helpOpenRequest={
         active && helpAction?.type === "choose-trip" ? helpAction.sequence : undefined
       }
@@ -1896,9 +1927,12 @@ const MapPage: React.FC<Props> = ({
   );
 
   const focusFilterScope = () => {
-    (selectionOpen ? selectionPanel.current : selectionSummary.current)?.focus({
-      preventScroll: true,
-    });
+    requestAnimationFrame(() =>
+      (selectionOpen
+        ? selectionPanel.current
+        : (selectionSummary.current ?? filtersButton.current)
+      )?.focus({ preventScroll: true }),
+    );
   };
 
   const filterChips = hasFilters && (
@@ -1977,6 +2011,66 @@ const MapPage: React.FC<Props> = ({
     </div>
   );
 
+  const locationTotals = !isJourney && (
+    <>
+      <span>
+        {collection
+          ? countWithLabel(collection.located_total, "Foto mit Standort", "Fotos mit Standort")
+          : "… Fotos mit Standort"}
+      </span>
+      <span>
+        {collection
+          ? countWithLabel(
+              Math.max(
+                0,
+                collection.library_total - collection.located_total - collection.pending_total,
+              ),
+              "Foto ohne Standort",
+              "Fotos ohne Standort",
+            )
+          : "… Fotos ohne Standort"}
+      </span>
+      {!!collection?.pending_total && (
+        <span className="gps-page__pending">
+          {formatCount(collection.pending_total)} werden noch geprüft
+        </span>
+      )}
+    </>
+  );
+
+  const journeyArea = trip
+    ? trip.title || "Ausgewählte Reise"
+    : region
+      ? regionName || "Gewählter Bereich"
+      : !isJourney && view.zoom > INITIAL_VIEW.zoom
+        ? "Sichtbarer Kartenausschnitt"
+        : "Alle Regionen";
+  const journeyScope = [journeyArea, dateLabel, selectedAlbum?.name, favoritesOnly && "Favoriten"]
+    .filter(Boolean)
+    .join(" · ");
+  const journeyExplanation = `Aufnahmeorte nach Aufnahmezeit verbinden. ${journeyScope}`;
+  const showLocationTotalsAbove =
+    !compactLayout && !isJourney && !hasFilters && !waitingForRouteAlbum;
+  const albumLoadStatus =
+    waitingForRouteAlbum &&
+    (albumsError || albumRouteCheck?.error ? (
+      <p className="gps-page__error" role="alert">
+        {albumsError || albumRouteCheck?.error}{" "}
+        <button
+          type="button"
+          onClick={() => {
+            setCheckedAlbumRoute(undefined);
+            reloadAlbums();
+          }}
+        >
+          Erneut versuchen
+        </button>
+      </p>
+    ) : (
+      <p className="gps-page__route-note" role="status">
+        Album wird geladen …
+      </p>
+    ));
   const selectionControls = (
     <section
       className="gps-page__selection gps-page__current-selection"
@@ -1985,31 +2079,50 @@ const MapPage: React.FC<Props> = ({
       tabIndex={-1}
     >
       <div className="gps-page__selection-information">
-        <div className="gps-page__selection-scope">
-          <span>
-            {journeyStop
-              ? "Gesamter Verlauf"
-              : region
-                ? "Fester Bereichsfilter"
-                : isJourney
-                  ? trip
-                    ? "Verlauf der Reise"
-                    : "Verlauf in allen Regionen"
-                  : "Sichtbarer Kartenausschnitt"}
-          </span>
-          <span className="gps-page__selection-count" role="status">
-            {selectionCount}
-          </span>
-          {compactLayout && (
-            <span className="gps-page__scope-context">
-              {[regionName, dateLabel, selectedAlbum?.name, favoritesOnly && "Favoriten"]
-                .filter(Boolean)
-                .join(" · ")}
-            </span>
-          )}
-        </div>
-        {!compactLayout && filterChips}
+        {albumLoadStatus ||
+          (showLocationTotalsAbove ? (
+            <div className="gps-page__collection" role="group" aria-label="Standortzahlen">
+              {locationTotals}
+            </div>
+          ) : (
+            <>
+              <div className="gps-page__selection-scope">
+                <span>
+                  {journeyStop
+                    ? "Gesamter Verlauf"
+                    : region
+                      ? compactLayout
+                        ? regionName || "Gewählter Bereich"
+                        : "Fester Bereichsfilter"
+                      : isJourney
+                        ? trip
+                          ? "Verlauf der Reise"
+                          : "Verlauf in allen Regionen"
+                        : "Sichtbarer Kartenausschnitt"}
+                </span>
+                {(compactLayout || isJourney) && (
+                  <span className="gps-page__selection-count" role="status">
+                    {selectionCount}
+                  </span>
+                )}
+                {compactLayout && (
+                  <span className="gps-page__scope-context" title={journeyScope}>
+                    {[
+                      journeyStop && regionName,
+                      dateLabel,
+                      selectedAlbum?.name,
+                      favoritesOnly && "Favoriten",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </span>
+                )}
+              </div>
+              {!compactLayout && filterChips}
+            </>
+          ))}
       </div>
+      {!compactLayout && !journeyStop && photobookAction}
     </section>
   );
 
@@ -2030,7 +2143,7 @@ const MapPage: React.FC<Props> = ({
             });
         }}
       >
-        {selectMode ? "Auswahl beenden" : "Bereich wählen"}
+        <Icon name="select" size={16} /> {selectMode ? "Auswahl beenden" : "Bereich wählen"}
       </button>
       <button
         type="button"
@@ -2070,6 +2183,94 @@ const MapPage: React.FC<Props> = ({
     </div>
   );
 
+  const renderMapTools = (zoom: React.ReactNode, pan: React.ReactNode) => (
+    <div className="gps-page__map-tools">
+      <div className="gps-page__navigation" role="group" aria-label="Kartensteuerung">
+        <div className="gps-map__controls">{zoom}</div>
+        <div data-help-anchor="map-position">
+          <ActionPopover label="Karte positionieren" icon="map" keepMounted closeOnAction={false}>
+            <div className="gps-map-options">
+              {viewportControl}
+              <label>
+                Land auf Karte finden
+                <select
+                  aria-label="Land auf Karte finden"
+                  value=""
+                  onChange={(event) => {
+                    const country = countries.find((item) => item.code === event.target.value);
+                    if (country) setView(normalizedView(country.focus));
+                  }}
+                >
+                  <option value="">Land auswählen</option>
+                  {countryOptions}
+                </select>
+              </label>
+
+              <div role="group" aria-label="Karte verschieben" className="gps-page__directions">
+                {pan}
+              </div>
+            </div>
+          </ActionPopover>
+        </div>
+        <div className="gps-page__layers" data-online={onlineDetails || undefined}>
+          <ActionPopover
+            label="Kartendarstellung"
+            icon="settings"
+            keepMounted
+            closeOnAction={false}
+          >
+            <OptionGroup<MapStyle>
+              label="Kartenstil"
+              value={mapStyle}
+              options={[
+                { value: "standard", label: "Standard" },
+                { value: "landscape", label: "Landschaft" },
+                { value: "satellite", label: "Satellit" },
+              ]}
+              onChange={(style) => setPreference("map_style", style)}
+            />
+            <div className="gps-map-options">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={showNames}
+                  onChange={(event) => {
+                    setPreference("map_country_names", event.target.checked);
+                  }}
+                />
+                Ländernamen anzeigen
+              </label>
+              <div className="gps-page__online-details">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={onlineDetails}
+                    aria-describedby="gps-online-details-note"
+                    onChange={(event) => setOnlineDetails(event.target.checked)}
+                  />
+                  Kartendetails online
+                </label>
+                <span id="gps-online-details-note">
+                  Fragt beim Zoomen den sichtbaren Bereich bei Kartenanbietern ab.
+                </span>
+              </div>
+            </div>
+          </ActionPopover>
+        </div>
+      </div>
+      {mapActions}
+      {!compactLayout && (
+        <button
+          type="button"
+          className="gps-page__skip"
+          onClick={() => resultsRef.current?.focus()}
+        >
+          {isJourney && !journeyStop ? "Zur Stoppliste springen" : "Zur Fotoliste springen"}
+        </button>
+      )}
+    </div>
+  );
+
   return (
     <div
       ref={workspaceRef}
@@ -2079,326 +2280,381 @@ const MapPage: React.FC<Props> = ({
       data-small={viewportWidth <= 620 || undefined}
       data-laptop={(!compactLayout && workspaceWidth < 920) || undefined}
     >
-      <header className="gps-page__header">
-        <h1>Fotokarte</h1>
-        <div className="gps-map-options__modes" role="group" aria-label="Kartenmodus">
-          <button
-            type="button"
-            data-help-anchor="map-locations"
-            aria-pressed={!isJourney}
-            onClick={() => changeMode("locations")}
-          >
-            Standorte
-          </button>
-          <button
-            type="button"
-            data-help-anchor="map-journey"
-            aria-pressed={isJourney}
-            onClick={() => changeMode("journey")}
-          >
-            Verlauf
-          </button>
-        </div>
-        {onReturnToPhoto && (openPhotoId || (openAlbumId && selectedAlbum?.id === openAlbumId)) && (
-          <button
-            type="button"
-            className="secondary-button gps-page__return"
-            onClick={onReturnToPhoto}
-          >
-            {returnToPhotoLabel ?? "Zu den Bildern"}
-          </button>
-        )}
-      </header>
-
-      <div
-        className="gps-page__workspace-controls"
-        ref={workspaceControls}
-        onKeyDown={(event) => {
-          if (event.key !== "Escape" || event.defaultPrevented || !(filtersOpen || selectionOpen))
-            return;
-          event.preventDefault();
-          event.stopPropagation();
-          if (filtersOpen) closeFilters();
-          else closeSelection();
-        }}
-      >
-        {compactLayout && (
-          <div
-            className="gps-map-options__modes gps-page__pane-switch"
-            role="group"
-            aria-label="Kartenansicht"
-          >
+      <div className="gps-page__top">
+        <header className="gps-page__header">
+          <h1>Fotokarte</h1>
+          <ModeSwitch
+            label="Kartenmodus"
+            className="gps-map-options__modes"
+            value={isJourney ? "journey" : "locations"}
+            options={[
+              {
+                value: "locations",
+                label: "Standorte",
+                anchor: "map-locations",
+                description: "Fotos nach Aufnahmeort auf der Karte anzeigen.",
+              },
+              {
+                value: "journey",
+                label: "Verlauf",
+                anchor: "map-journey",
+                description: journeyExplanation,
+              },
+            ]}
+            onChange={changeMode}
+          />
+          {onReturnToPhoto && (openPhotoId || openAlbumId) && (
             <button
               type="button"
-              ref={mapPaneButton}
-              aria-controls="gps-map-panel"
-              aria-pressed={compactPane === "map"}
-              onClick={() => switchCompactPane("map")}
+              className="secondary-button gps-page__return"
+              onClick={onReturnToPhoto}
             >
-              Karte
+              {returnToPhotoLabel ?? "Zu den Bildern"}
             </button>
-            <button
-              type="button"
-              ref={resultsPaneButton}
-              aria-controls="gps-map-results"
-              aria-pressed={compactPane === "results"}
-              onClick={() => switchCompactPane("results")}
-            >
-              {isJourney ? "Stopps" : "Fotos"}
-            </button>
-          </div>
-        )}
-        <button
-          type="button"
-          ref={filtersButton}
-          className="gps-page__filter-button"
-          data-help-anchor="map-filters"
-          aria-expanded={filtersOpen}
-          aria-controls="gps-map-filters"
-          aria-describedby={activeFilterCount ? "gps-map-active-filters" : undefined}
-          onClick={() => {
-            if (filtersOpen) closeFilters();
-            else {
-              setFiltersOpen(true);
-              requestAnimationFrame(() => filterPanel.current?.focus({ preventScroll: true }));
-            }
-            setSelectionOpen(false);
+          )}
+        </header>
+        <div
+          className="gps-page__workspace-controls"
+          ref={workspaceControls}
+          onKeyDown={(event) => {
+            if (event.key !== "Escape" || event.defaultPrevented || !(queryPanel || selectionOpen))
+              return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (queryPanel) closeFilters();
+            else closeSelection();
           }}
         >
-          Kartenfilter
-          {activeFilterCount > 0 && <span aria-hidden="true"> ({activeFilterCount})</span>}
-        </button>
-        {(compactLayout || journeyStop) && (
-          <button
-            type="button"
-            ref={selectionButton}
-            className="gps-page__filter-button"
-            data-help-anchor="map-selection"
-            aria-expanded={selectionOpen}
-            aria-controls="gps-map-selection"
-            onClick={() => {
-              if (selectionOpen) closeSelection();
-              else {
-                setSelectionOpen(true);
-                requestAnimationFrame(() => selectionPanel.current?.focus({ preventScroll: true }));
-              }
-              setFiltersOpen(false);
-              clearDateDraft();
-            }}
-          >
-            Aktionen
-          </button>
-        )}
-        {activeFilterCount > 0 && (
-          <span id="gps-map-active-filters" hidden>
-            {countWithLabel(activeFilterCount, "Filter aktiv", "Filter aktiv")}
-          </span>
-        )}
-        <section
-          className="gps-page__workspace-popover gps-page__query-controls"
-          id="gps-map-filters"
-          ref={filterPanel}
-          aria-label="Kartenfilter"
-          tabIndex={-1}
-          hidden={!filtersOpen}
-        >
-          <div className="gps-page__toolbar">
-            {isJourney && (
-              <label className="gps-page__field gps-page__field--region">
-                <span>Verlaufsbereich</span>
-                <select
-                  aria-label="Verlaufsbereich"
-                  value={regionChoice}
-                  onChange={(event) => {
-                    const item = REGIONS.find((entry) => entry.label === event.target.value);
-                    if (!item) return;
-                    setView(item.view);
-                    selectRegion(
-                      item.view === INITIAL_VIEW ? null : boundsForView(item.view),
-                      item.label,
-                    );
-                  }}
-                >
-                  <option value="custom" disabled>
-                    Eigener Ausschnitt
-                  </option>
-                  {REGIONS.map((item) => (
-                    <option key={item.label}>{item.label}</option>
-                  ))}
-                </select>
-              </label>
-            )}
-            <label className="gps-page__field gps-page__field--period">
-              <span>Zeitraum</span>
-              <select
-                data-help-anchor="map-period"
-                aria-label="Zeitraum"
-                value={dateDraft ? "custom" : datePreset}
-                onChange={(event) => {
-                  if (event.target.value === "custom") setDateDraft(shownDates);
-                  else setPreset(event.target.value);
-                }}
-              >
-                <option value="all">Alle Zeiten</option>
-                <option value="last-30-days">Letzte 30 Tage</option>
-                <option value="this-year">Dieses Jahr</option>
-                <option value="last-year">Letztes Jahr</option>
-                {(availableYears.length > 0 || datePreset.startsWith("year-")) && (
-                  <optgroup label="Aufnahmejahre">
-                    {datePreset.startsWith("year-") &&
-                      !availableYears.includes(datePreset.slice(5)) && (
-                        <option value={datePreset}>{datePreset.slice(5)}</option>
-                      )}
-                    {availableYears.map((item) => (
-                      <option key={item} value={`year-${item}`}>
-                        {item}
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-                <option value="custom">Eigener Zeitraum</option>
-              </select>
-            </label>
-            {(datePreset === "custom" || dateDraft) &&
-              (
-                [
-                  ["from", "Von"],
-                  ["to", "Bis"],
-                ] as const
-              ).map(([field, label]) => {
-                const invalid = dateError?.field === field || dateError?.field === "both";
-                return (
-                  <label key={field} className="gps-page__field">
-                    <span>{label}</span>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      autoComplete="off"
-                      maxLength={10}
-                      placeholder="TT.MM.JJJJ"
-                      value={shownDates[field]}
-                      aria-invalid={invalid}
-                      aria-describedby={`gps-date-help${invalid ? " gps-date-error" : ""}`}
-                      onChange={(event) => editDate(field, event.target.value)}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter" && dateDraft) commitDates(dateDraft);
-                      }}
-                    />
-                  </label>
-                );
-              })}
-            {(albums.length > 0 || albumId) && (
-              <label className="gps-page__field">
-                <span>Album</span>
-                <select
-                  aria-label="Album"
-                  value={albumId}
-                  onChange={(event) => chooseAlbum(event.target.value)}
-                >
-                  <option value="">Alle Fotos</option>
-                  {albums.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            <div className="gps-page__field gps-page__field--favorites">
-              <span aria-hidden="true">Fotos</span>
-              <button
-                type="button"
-                className="gps-page__favorites-toggle"
-                data-help-anchor="map-favorites"
-                aria-pressed={favoritesOnly}
-                onClick={toggleFavoritesOnly}
-              >
-                <FavoriteHeartIcon filled={favoritesOnly} />
-                Favoriten
-              </button>
-            </div>
-            {(datePreset === "custom" || dateDraft) && (
-              <div className="gps-page__date-actions">
-                <p id="gps-date-help" className="gps-page__date-help">
-                  TT.MM.JJJJ, z. B. 05.07.2025. Beide Tage zählen.
-                </p>
-                {dateDraft && (
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    onClick={() => {
-                      if (parseMapDate(dateDraft.from) === "" && parseMapDate(dateDraft.to) === "")
-                        filterPanel.current
-                          ?.querySelector<HTMLSelectElement>('[data-help-anchor="map-period"]')
-                          ?.focus();
-                      commitDates(dateDraft);
-                    }}
-                  >
-                    Zeitraum anwenden
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-          {dateError && (
-            <p id="gps-date-error" role="alert">
-              {dateError.text}
-              {dateDraft && " Bis zur Korrektur gilt der letzte gültige Zeitraum."}
-            </p>
+          {compactLayout && (
+            <ModeSwitch
+              label="Kartenansicht"
+              className="gps-map-options__modes gps-page__pane-switch"
+              value={compactPane}
+              options={[
+                { value: "map", label: "Karte", controls: "gps-map-panel", ref: mapPaneButton },
+                {
+                  value: "results",
+                  label: isJourney ? "Stopps" : "Fotos",
+                  controls: "gps-map-results",
+                  ref: resultsPaneButton,
+                },
+              ]}
+              onChange={switchCompactPane}
+            />
           )}
-          <div className="gps-page__discovery">
-            <div className="gps-page__place-search">
-              <MapObservedPlaces
-                key={placeLibraryEpoch}
-                active={active && filtersOpen}
-                revision={libraryRevision}
-                from={fromDate}
-                to={toDate}
-                albumId={albumId}
-                favoritesOnly={favoritesOnly}
-                onSelect={(place, period) => {
-                  checkpoint();
-                  selectRegion(place.bounds, place.name);
-                  setTrip(undefined);
-                  setView(viewForBounds(place.bounds));
-                  if (period) applyDateRange(period.from, period.to);
-                  closeFilters();
-                  if (compactLayout && isJourney && compactPane !== "map")
-                    switchCompactPane("map", true);
-                }}
-                onSetHome={
-                  isJourney
-                    ? (place) => {
-                        setHome(place);
-                        closeFilters();
-                      }
-                    : undefined
-                }
-              />
-            </div>
+          {compactLayout && (
             <button
               type="button"
-              className="gps-page__filter-button gps-page__filter-done"
-              onClick={closeFilters}
+              className="gps-page__places-button"
+              ref={placesButton}
+              data-help-anchor="map-search"
+              aria-expanded={placesOpen}
+              aria-controls="gps-map-places"
+              aria-label="Fotoorte suchen"
+              title="Fotoorte suchen (Strg+F)"
+              aria-keyshortcuts="Control+F"
+              onClick={() => {
+                if (placesOpen) closeFilters();
+                else {
+                  setSelectionOpen(false);
+                  clearDateDraft();
+                  setQueryPanel("places");
+                }
+              }}
             >
-              {dateDraft ? "Entwurf verwerfen" : "Fertig"}
+              <Icon name="search" size={16} />
+              <span>Fotoorte suchen</span>
             </button>
-          </div>
-        </section>
+          )}
+          <MapObservedPlaces
+            key={placeLibraryEpoch}
+            active={active && placesOpen}
+            compact={compactLayout}
+            searchField={placeInput}
+            scope={[
+              region && "Alle Orte",
+              dateLabel,
+              selectedAlbum?.name,
+              favoritesOnly && "Favoriten",
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+            onOpen={() => {
+              if (placesOpen) return;
+              setSelectionOpen(false);
+              clearDateDraft();
+              setQueryPanel("places");
+            }}
+            onClose={closeFilters}
+            onDay={(day) => {
+              checkpoint();
+              applyDateRange(day, day);
+              closeFilters();
+            }}
+            onTrips={(term) => {
+              setQueryPanel(undefined);
+              startJourney("period", undefined, term);
+            }}
+            revision={libraryRevision}
+            from={fromDate}
+            to={toDate}
+            albumId={albumId}
+            favoritesOnly={favoritesOnly}
+            onSelect={(place, period) => {
+              checkpoint();
+              selectRegion(place.bounds, place.name);
+              setTrip(undefined);
+              setView(viewForBounds(place.bounds));
+              if (period) applyDateRange(period.from, period.to);
+              closeFilters();
+              if (compactLayout && isJourney && compactPane !== "map")
+                switchCompactPane("map", true);
+            }}
+            onSetHome={
+              isJourney
+                ? (place) => {
+                    setHome(place);
+                    closeFilters();
+                  }
+                : undefined
+            }
+          />
+          <button
+            type="button"
+            ref={filtersButton}
+            className="gps-page__filter-button"
+            data-help-anchor="map-filters"
+            title="Kartenfilter (Strg+Umschalt+F)"
+            aria-keyshortcuts="Control+Shift+F"
+            aria-expanded={filtersOpen}
+            aria-controls="gps-map-filters"
+            aria-describedby={activeFilterCount ? "gps-map-active-filters" : undefined}
+            onClick={() => {
+              if (filtersOpen) closeFilters();
+              else {
+                setQueryPanel("filters");
+                requestAnimationFrame(() => filterPanel.current?.focus({ preventScroll: true }));
+              }
+              setSelectionOpen(false);
+            }}
+          >
+            <Icon name="filter" size={16} />
+            <span className="gps-page__tool-label">Kartenfilter</span>
+            {activeFilterCount > 0 && <span aria-hidden="true"> ({activeFilterCount})</span>}
+          </button>
+          {(compactLayout || journeyStop) && (
+            <button
+              type="button"
+              ref={selectionButton}
+              className="gps-page__filter-button"
+              data-help-anchor="map-selection"
+              aria-label="Aktionen"
+              title="Aktionen"
+              aria-expanded={selectionOpen}
+              aria-controls="gps-map-selection"
+              onClick={() => {
+                if (selectionOpen) closeSelection();
+                else {
+                  setSelectionOpen(true);
+                  requestAnimationFrame(() =>
+                    selectionPanel.current?.focus({ preventScroll: true }),
+                  );
+                }
+                setQueryPanel(undefined);
+                clearDateDraft();
+              }}
+            >
+              <Icon name="more" size={16} />
+              <span className="gps-page__tool-label">Aktionen</span>
+            </button>
+          )}
+          {activeFilterCount > 0 && (
+            <span id="gps-map-active-filters" hidden>
+              {countWithLabel(activeFilterCount, "Filter aktiv", "Filter aktiv")}
+            </span>
+          )}
+          <section
+            className="gps-page__workspace-popover gps-page__query-controls"
+            id="gps-map-filters"
+            ref={filterPanel}
+            aria-label="Kartenfilter"
+            tabIndex={-1}
+            hidden={!filtersOpen}
+          >
+            <div className="gps-page__query-header">
+              <strong>Kartenfilter</strong>
+              <ActionButton
+                variant="quiet"
+                className="gps-page__filter-done"
+                onClick={closeFilters}
+              >
+                {dateDraft ? "Entwurf verwerfen" : "Fertig"}
+              </ActionButton>
+            </div>
+            <div className="gps-page__toolbar">
+              {isJourney && (
+                <label className="gps-page__field gps-page__field--region">
+                  <span>Verlaufsbereich</span>
+                  <select
+                    aria-label="Verlaufsbereich"
+                    value={regionChoice}
+                    onChange={(event) => {
+                      const item = REGIONS.find((entry) => entry.label === event.target.value);
+                      if (!item) return;
+                      setView(item.view);
+                      selectRegion(
+                        item.view === INITIAL_VIEW ? null : boundsForView(item.view),
+                        item.label,
+                      );
+                    }}
+                  >
+                    <option value="custom" disabled>
+                      Eigener Ausschnitt
+                    </option>
+                    {REGIONS.map((item) => (
+                      <option key={item.label}>{item.label}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <label className="gps-page__field gps-page__field--period">
+                <span>Zeitraum</span>
+                <select
+                  data-help-anchor="map-period"
+                  aria-label="Zeitraum"
+                  value={dateDraft ? "custom" : datePreset}
+                  onChange={(event) => {
+                    if (event.target.value === "custom") setDateDraft(shownDates);
+                    else setPreset(event.target.value);
+                  }}
+                >
+                  <option value="all">Alle Zeiten</option>
+                  <option value="last-30-days">Letzte 30 Tage</option>
+                  <option value="this-year">Dieses Jahr</option>
+                  <option value="last-year">Letztes Jahr</option>
+                  {(availableYears.length > 0 || datePreset.startsWith("year-")) && (
+                    <optgroup label="Aufnahmejahre">
+                      {datePreset.startsWith("year-") &&
+                        !availableYears.includes(datePreset.slice(5)) && (
+                          <option value={datePreset}>{datePreset.slice(5)}</option>
+                        )}
+                      {availableYears.map((item) => (
+                        <option key={item} value={`year-${item}`}>
+                          {item}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  <option value="custom">Eigener Zeitraum</option>
+                </select>
+              </label>
+              {(datePreset === "custom" || dateDraft) &&
+                (
+                  [
+                    ["from", "Von"],
+                    ["to", "Bis"],
+                  ] as const
+                ).map(([field, label]) => {
+                  const invalid = dateError?.field === field || dateError?.field === "both";
+                  return (
+                    <label key={field} className="gps-page__field">
+                      <span>{label}</span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="off"
+                        maxLength={10}
+                        placeholder="TT.MM.JJJJ"
+                        value={shownDates[field]}
+                        aria-invalid={invalid}
+                        aria-describedby={`gps-date-help${invalid ? " gps-date-error" : ""}`}
+                        onChange={(event) => editDate(field, event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" && dateDraft) commitDates(dateDraft);
+                        }}
+                      />
+                    </label>
+                  );
+                })}
+              {(datePreset === "custom" || dateDraft) && (
+                <div className="gps-page__date-actions">
+                  <p id="gps-date-help" className="gps-page__date-help">
+                    TT.MM.JJJJ, z. B. 05.07.2025. Beide Tage zählen.
+                  </p>
+                  {dateDraft && (
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      onClick={() => {
+                        if (
+                          parseMapDate(dateDraft.from) === "" &&
+                          parseMapDate(dateDraft.to) === ""
+                        )
+                          filterPanel.current
+                            ?.querySelector<HTMLSelectElement>('[data-help-anchor="map-period"]')
+                            ?.focus();
+                        commitDates(dateDraft);
+                      }}
+                    >
+                      Zeitraum anwenden
+                    </button>
+                  )}
+                </div>
+              )}
+              <div className="gps-page__sources" role="group" aria-label="Fotoauswahl">
+                {(albums.length > 0 || albumId) && (
+                  <label className="gps-page__field">
+                    <span>Album</span>
+                    <select
+                      aria-label="Album"
+                      value={albumId}
+                      onChange={(event) => chooseAlbum(event.target.value)}
+                    >
+                      <option value="">Alle Fotos</option>
+                      {albums.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                <div className="gps-page__field gps-page__field--favorites">
+                  <span aria-hidden="true">Fotos</span>
+                  <button
+                    type="button"
+                    className="gps-page__favorites-toggle"
+                    data-help-anchor="map-favorites"
+                    aria-pressed={favoritesOnly}
+                    onClick={toggleFavoritesOnly}
+                  >
+                    <FavoriteHeartIcon filled={favoritesOnly} />
+                    Favoriten
+                  </button>
+                </div>
+              </div>
+            </div>
+            {dateError && !placesOpen && (
+              <p id="gps-date-error" role="alert">
+                {dateError.text}
+                {dateDraft && " Bis zur Korrektur gilt der letzte gültige Zeitraum."}
+              </p>
+            )}
+          </section>
 
-        <section
-          className="gps-page__workspace-popover gps-page__selection-popover"
-          id="gps-map-selection"
-          aria-label="Aktionen für den Kartenbereich"
-          ref={selectionPanel}
-          tabIndex={-1}
-          hidden={!selectionOpen || (!compactLayout && !journeyStop)}
-        >
-          {compactLayout && filterChips}
-          {selectionActions}
-        </section>
+          <section
+            className="gps-page__workspace-popover gps-page__selection-popover"
+            id="gps-map-selection"
+            aria-label="Aktionen für den Kartenbereich"
+            ref={selectionPanel}
+            tabIndex={-1}
+            hidden={!selectionOpen || (!compactLayout && !journeyStop)}
+          >
+            {compactLayout && filterChips}
+            {(compactLayout || journeyStop) && selectionActions}
+          </section>
+        </div>
       </div>
-
       {dateError && !filtersOpen && (
         <div className="gps-page__error">
           <p id="gps-date-error" role="alert">
@@ -2410,7 +2666,7 @@ const MapPage: React.FC<Props> = ({
               type="button"
               onClick={() => {
                 setSelectionOpen(false);
-                setFiltersOpen(true);
+                setQueryPanel("filters");
                 requestAnimationFrame(() =>
                   filterPanel.current
                     ?.querySelector<HTMLInputElement>("input[aria-invalid='true']")
@@ -2456,26 +2712,8 @@ const MapPage: React.FC<Props> = ({
           )}
         </div>
       )}
-      {waitingForRouteAlbum &&
-        (albumsError || albumRouteCheck?.error ? (
-          <p className="gps-page__error" role="alert">
-            {albumsError || albumRouteCheck?.error}{" "}
-            <button
-              type="button"
-              onClick={() => {
-                setCheckedAlbumRoute(undefined);
-                reloadAlbums();
-              }}
-            >
-              Erneut versuchen
-            </button>
-          </p>
-        ) : (
-          <p className="gps-page__route-note" role="status">
-            Album wird geladen …
-          </p>
-        ))}
-      {(!compactLayout || !showResultsPane || isJourney) && selectionControls}
+      {(!compactLayout || !showResultsPane || isJourney || waitingForRouteAlbum) &&
+        selectionControls}
       {savedTrip && (
         <div className="gps-page__album-success">
           <p ref={savedTripRef} tabIndex={-1} role="status">
@@ -2537,8 +2775,7 @@ const MapPage: React.FC<Props> = ({
             selection={region}
             style={mapStyle}
             showCountryNames={showNames}
-            compactControls={compactLayout}
-            workspaceControls
+            workspaceControls={renderMapTools}
             onlineDetails={onlineDetails && active && (!compactLayout || compactPane === "map")}
             onEnableOnlineDetails={() => setOnlineDetails(true)}
             journeyStops={journey?.stops}
@@ -2551,23 +2788,17 @@ const MapPage: React.FC<Props> = ({
             onMarkerClick={handleMarkerClick}
             selectionMode={selectMode}
           />
-          {mapActions}
-          {!compactLayout && (
-            <button
-              type="button"
-              className="gps-page__skip"
-              onClick={() => resultsRef.current?.focus()}
-            >
-              {isJourney && !journeyStop ? "Zu den Stopps" : "Zu den Fotos"}
-            </button>
-          )}
           <div className="gps-page__map-foot">
             <span>
               {selectMode
                 ? "Bereich mit Maus oder einem Finger aufziehen"
                 : isJourney
-                  ? "Stopp oder Gruppe auf der Karte wählen"
-                  : "Ort auf der Karte wählen, um Fotos zu sehen"}
+                  ? "Gestrichelte Linien verbinden Aufnahmeorte in zeitlicher Reihenfolge."
+                  : region
+                    ? "„Verlauf“ verbindet die Aufnahmeorte im gewählten Bereich nach Aufnahmezeit."
+                    : view.zoom > INITIAL_VIEW.zoom
+                      ? "„Verlauf“ übernimmt den sichtbaren Kartenausschnitt."
+                      : "Ort auf der Karte wählen, um Fotos zu sehen"}
             </span>
             <span className="gps-page__touch-hint">Mit zwei Fingern zoomen</span>
             {!isJourney && region && pointsLoading && (
@@ -2593,103 +2824,30 @@ const MapPage: React.FC<Props> = ({
               </a>
             )}
           </div>
-          <div className="gps-page__map-settings">
-            <details className="gps-map-discovery">
-              <summary data-help-anchor="map-position">Karte positionieren</summary>
-              <div className="gps-map-discovery__content gps-map-options">
-                {viewportControl}
-                <label>
-                  Land auf Karte finden
-                  <select
-                    aria-label="Land auf Karte finden"
-                    value=""
-                    onChange={(event) => {
-                      const country = countries.find((item) => item.code === event.target.value);
-                      if (country) setView(normalizedView(country.focus));
-                    }}
-                  >
-                    <option value="">Land auswählen</option>
-                    {countryOptions}
-                  </select>
-                </label>
-              </div>
-            </details>
-            <details className="gps-map-discovery">
-              <summary>
-                Kartendarstellung{onlineDetails && <small> · Online-Details aktiv</small>}
-              </summary>
-              <div className="gps-map-discovery__content gps-map-options">
-                <label>
-                  Kartenstil
-                  <select
-                    aria-label="Kartenstil"
-                    value={mapStyle}
-                    onChange={(event) => {
-                      const style =
-                        event.target.value === "landscape" || event.target.value === "satellite"
-                          ? event.target.value
-                          : "standard";
-                      setPreference("map_style", style);
-                    }}
-                  >
-                    <option value="standard">Standard</option>
-                    <option value="landscape">Landschaft</option>
-                    <option value="satellite">Satellit</option>
-                  </select>
-                </label>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={showNames}
-                    onChange={(event) => {
-                      setPreference("map_country_names", event.target.checked);
-                    }}
-                  />
-                  Ländernamen anzeigen
-                </label>
-                <div className="gps-page__online-details">
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={onlineDetails}
-                      aria-describedby="gps-online-details-note"
-                      onChange={(event) => setOnlineDetails(event.target.checked)}
-                    />
-                    Kartendetails online
-                  </label>
-                  <span id="gps-online-details-note">
-                    Fragt beim Zoomen den sichtbaren Bereich bei Kartenanbietern ab.
-                  </span>
-                </div>
-              </div>
-            </details>
-          </div>
         </section>
         <section
           ref={resultsRef}
           id="gps-map-results"
           tabIndex={-1}
           className="gps-page__results"
+          data-stop-list={(isJourney && !journeyStop) || undefined}
           aria-label={
             isJourney ? "Standortverlauf und Fotos" : "Fotos im gewählten Kartenausschnitt"
           }
-          aria-busy={imagesLoading}
+          aria-busy={waitingForPhotos || waitingForStops}
           hidden={!showResultsPane}
         >
           {isJourney && !journeyStop && (
             <>
               {tripSummary}
               {tripDiscovery}
-              {!journeyStop && <h2>Chronologische Stopps</h2>}
+              <h2>Chronologische Stopps</h2>
               {selectedAlbum?.journey && (
                 <p className="gps-page__results-hint">
                   Reisealbum
                   {selectedAlbum.journey.arrival_included && " · Anreise enthalten"}
                   {selectedAlbum.journey.departure_included && " · Rückreise enthalten"}
                 </p>
-              )}
-              {canLoad && !journeyState && (
-                <LoadingStatus>Standortverlauf wird geladen …</LoadingStatus>
               )}
               {journeyState?.error && (
                 <p className="gps-page__error" role="alert">
@@ -2706,7 +2864,21 @@ const MapPage: React.FC<Props> = ({
                 </p>
               )}
               {stopGranularity}
-              {journeyActions}
+              {compactLayout && journeyActions}
+              {waitingForStops && (
+                <div className="gps-page__stops">
+                  <LoadingStatus>Standortverlauf wird geladen …</LoadingStatus>
+                  <div className="gps-page__pending-stops" aria-hidden="true">
+                    {[0, 1, 2].map((row) => (
+                      <div key={row}>
+                        <span className="loading-placeholder" />
+                        <span className="loading-placeholder" />
+                        <span className="loading-placeholder" />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </>
           )}
           {(!isJourney || journeyStop) && (
@@ -2719,14 +2891,18 @@ const MapPage: React.FC<Props> = ({
                   >
                     {journeyStop
                       ? `Fotos von Stopp ${journeyStop.number}`
-                      : region
-                        ? "Fotos im gewählten Bereich"
-                        : "Fotos im Kartenausschnitt"}
+                      : !compactLayout
+                        ? region
+                          ? "Auswahl"
+                          : "Kartenausschnitt"
+                        : region
+                          ? "Fotos im gewählten Bereich"
+                          : "Fotos im Kartenausschnitt"}
                   </h2>
                 </div>
-                <span role={isJourney ? "status" : undefined}>
-                  {imagesLoading
-                    ? "Fotos werden geladen …"
+                <span id="gps-result-count" role={isJourney ? "status" : undefined}>
+                  {waitingForPhotos
+                    ? "Lädt …"
                     : imageResult?.data
                       ? countWithLabel(imageTotal, "Foto", "Fotos")
                       : "–"}
@@ -2747,7 +2923,7 @@ const MapPage: React.FC<Props> = ({
                       });
                     }}
                   >
-                    Zur Stoppliste
+                    <Icon name="back" size={16} /> Zur Stoppliste
                   </button>
                   <button
                     type="button"
@@ -2762,13 +2938,20 @@ const MapPage: React.FC<Props> = ({
                       if (compactLayout) switchCompactPane("map", true);
                     }}
                   >
-                    Stopp auf Karte zeigen
+                    <Icon name="map" size={16} /> Stopp auf Karte zeigen
                   </button>
                   {stopGranularity}
                 </div>
               )}
-              {photoActions}
-              {!isJourney && !compactLayout && selectionActions}
+              {waitingForPhotos ? (
+                <div className="gps-page__pending-actions" aria-hidden="true">
+                  {onOpenImages && <span className="loading-placeholder" />}
+                  <span className="loading-placeholder" />
+                  <span className="loading-placeholder" />
+                </div>
+              ) : (
+                photoActions
+              )}
               {journeyStop && inferredAction}
               {imageResult?.error && (
                 <div className="gps-page__error" role="alert">
@@ -2823,7 +3006,11 @@ const MapPage: React.FC<Props> = ({
                         onClick={() => {
                           reset();
                           setView(INITIAL_VIEW);
-                          selectionSummary.current?.focus({ preventScroll: true });
+                          requestAnimationFrame(() =>
+                            (compactLayout ? resultsRef.current : filtersButton.current)?.focus({
+                              preventScroll: true,
+                            }),
+                          );
                         }}
                       >
                         Alle Standorte anzeigen
@@ -2832,10 +3019,10 @@ const MapPage: React.FC<Props> = ({
                   )}
                 </div>
               )}
-              {imagesLoading && (
+              {waitingForPhotos && (
                 <div className="gps-page__skeletons" aria-hidden="true">
                   {Array.from({ length: 6 }, (_, index) => (
-                    <div key={index} />
+                    <div key={index} className="loading-placeholder" />
                   ))}
                 </div>
               )}
@@ -2883,9 +3070,8 @@ const MapPage: React.FC<Props> = ({
               )}
             </>
           )}
-          {isJourney && !compactLayout && !journeyStop && selectionActions}
           {isJourney && journey && (
-            <div hidden={Boolean(journeyStop)}>
+            <div className="gps-page__stops" hidden={Boolean(journeyStop)}>
               <MapJourney
                 key={journeyFrameKey}
                 journey={journey}
@@ -2897,43 +3083,19 @@ const MapPage: React.FC<Props> = ({
                 onClearDates={fromDate || toDate ? () => setPreset("all") : undefined}
                 showLegDistances={Boolean(trip)}
               />
+              {!journeyStop && inferredAction}
+            </div>
+          )}
+          {isJourney && !compactLayout && !journeyStop && (
+            <div className="gps-page__travel-tools">
+              {journeyActions}
+              {selectionActions}
             </div>
           )}
         </section>
       </div>
       <aside className="gps-page__collection" aria-label="Standortübersicht">
-        {!isJourney && (
-          <>
-            <span>
-              {collection
-                ? countWithLabel(
-                    collection.located_total,
-                    "Foto mit Standort",
-                    "Fotos mit Standort",
-                  )
-                : "… Fotos mit Standort"}
-            </span>
-            <span>
-              {collection
-                ? countWithLabel(
-                    Math.max(
-                      0,
-                      collection.library_total -
-                        collection.located_total -
-                        collection.pending_total,
-                    ),
-                    "Foto ohne Standort",
-                    "Fotos ohne Standort",
-                  )
-                : "… Fotos ohne Standort"}
-            </span>
-            {!!collection?.pending_total && (
-              <span className="gps-page__pending">
-                {formatCount(collection.pending_total)} werden noch geprüft
-              </span>
-            )}
-          </>
-        )}
+        {!showLocationTotalsAbove && locationTotals}
         <span className="gps-page__privacy">
           Kartenübersicht und Fotobuch-Export funktionieren offline.
         </span>

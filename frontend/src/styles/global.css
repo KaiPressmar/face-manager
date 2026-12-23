@@ -123,6 +123,7 @@ button:disabled {
 }
 
 .page-content {
+  scrollbar-gutter: stable;
   padding: clamp(14px, 2vw, 24px) var(--workspace-inline);
   overflow-y: auto;
   height: 100%;
@@ -452,7 +453,7 @@ button:disabled {
   height: 34px;
   padding: 0 11px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   background: var(--surface-2);
   color: var(--text);
   font-size: 12px;
@@ -545,7 +546,7 @@ button:disabled {
 .person-filter__chip {
   background: var(--surface-2);
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: var(--radius-control);
   color: var(--text-muted);
   font-size: 10px;
   padding: 6px 10px;
@@ -677,7 +678,7 @@ button:disabled {
 .review-suggestion-panel__items article > div button {
   background: var(--theme-selected);
   border: 1px solid var(--theme-control-border);
-  border-radius: 5px;
+  border-radius: var(--radius-control);
   color: var(--accent);
   font-size: 8px;
   padding: 5px 6px;
@@ -822,7 +823,7 @@ button:disabled {
 .review-inbox-bulk button {
   background: var(--accent);
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   color: var(--on-accent);
   font-size: 9px;
   font-weight: 800;
@@ -959,7 +960,7 @@ button:disabled {
 .review-inbox-card__actions button {
   background: transparent;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   color: var(--text-muted);
   font-size: 8px;
   padding: 6px 7px;
@@ -1204,7 +1205,7 @@ button:disabled {
 .cluster-nav-search__input {
   width: 100%;
   border: 1px solid var(--wash-4);
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   background: var(--wash-2);
   color: var(--text-strong);
   padding: 10px 12px;
@@ -1722,7 +1723,7 @@ button:disabled {
 .cluster-action-button {
   min-height: 30px;
   padding: 6px 8px;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   font-size: 11px;
   font-weight: 800;
   white-space: nowrap;
@@ -2040,7 +2041,7 @@ button:disabled {
   background: transparent;
   color: var(--text-muted);
   padding: 10px 12px;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   cursor: pointer;
   font-weight: 700;
 }
@@ -2316,18 +2317,6 @@ button:disabled {
   height: 120px;
   border-radius: 10px;
   border: 1px solid var(--wash-3);
-  background: linear-gradient(90deg, var(--wash-1), var(--wash-4), var(--wash-1)), var(--wash-1);
-  background-size: 220% 100%;
-  animation: cluster-placeholder-shimmer 1.35s ease-in-out infinite;
-}
-
-@keyframes cluster-placeholder-shimmer {
-  from {
-    background-position: 120% 0;
-  }
-  to {
-    background-position: -120% 0;
-  }
 }
 
 .modal-backdrop {
@@ -2377,7 +2366,7 @@ button:disabled {
 .secondary-button,
 .primary-button {
   border: 1px solid var(--theme-control-border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   padding: 10px 14px;
   background: var(--theme-panel);
   color: var(--theme-text);
@@ -2696,7 +2685,7 @@ button:disabled {
   gap: 12px;
   padding: 14px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   background: var(--surface-2);
   cursor: pointer;
 }
@@ -2920,15 +2909,18 @@ button:disabled {
 .settings-page {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  width: min(100%, 70rem);
+  gap: clamp(12px, 1.5vw, 24px);
 }
 
-.settings-page__header {
-  padding: 8px 2px;
+.settings-page .settings-page__header {
+  padding: 0 0 12px;
+  border-block-end: 1px solid var(--theme-border);
 }
 
 .settings-page__title {
-  margin: 0 0 6px;
+  margin: 0;
+  letter-spacing: -0.04em;
   font-size: var(--font-title);
   line-height: 1.05;
 }
@@ -3019,7 +3011,7 @@ button:disabled {
   width: 100%;
   padding: 9px 11px;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-muted);
   font-size: 13px;
@@ -3377,7 +3369,7 @@ button:disabled {
   width: 100px;
   padding: 10px 12px;
   border: 1px solid var(--surface-raise);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: var(--wash-1);
   color: var(--text-strong);
 }
@@ -3387,11 +3379,11 @@ button:disabled {
   min-width: 0;
   padding: 10px 12px;
   border: 1px solid var(--theme-control-border);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: var(--surface-1);
   color: var(--text-strong);
   color-scheme: inherit;
-  appearance: none;
+  appearance: auto;
 }
 
 .app-select:focus {
@@ -3506,7 +3498,7 @@ button:disabled {
   gap: 6px;
   padding: 12px 14px;
   border: 1px solid var(--wash-4);
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   background: var(--wash-1);
   color: var(--text-strong);
   text-align: left;
@@ -3855,7 +3847,7 @@ button:disabled {
   min-width: 88px;
   padding: 10px 12px;
   border: 1px solid var(--surface-raise);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: var(--wash-1);
   color: var(--text-strong);
 }
@@ -3939,7 +3931,7 @@ button:disabled {
 .rename-row__file-actions button {
   padding: 5px 8px;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   background: var(--surface-2);
   color: var(--text-muted);
   cursor: pointer;
@@ -3973,13 +3965,13 @@ button:disabled {
   gap: 8px;
 }
 
-.rename-row__meta-skeleton .shimmer-block:first-child {
+.rename-row__meta-skeleton .loading-placeholder:first-child {
   height: 14px;
   width: 42%;
   border-radius: 7px;
 }
 
-.rename-row__meta-skeleton .shimmer-block:last-child {
+.rename-row__meta-skeleton .loading-placeholder:last-child {
   height: 14px;
   width: 56%;
   border-radius: 7px;
@@ -3989,27 +3981,6 @@ button:disabled {
   height: 13px;
   width: 34%;
   border-radius: 7px;
-}
-
-.shimmer-block {
-  position: relative;
-  overflow: hidden;
-  background: var(--wash-3);
-}
-
-.shimmer-block::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  transform: translateX(-100%);
-  background: linear-gradient(90deg, transparent, var(--wash-6), transparent);
-  animation: rename-shimmer 1.6s ease-in-out infinite;
-}
-
-@keyframes rename-shimmer {
-  100% {
-    transform: translateX(100%);
-  }
 }
 
 @keyframes rename-spin {
@@ -4176,7 +4147,7 @@ button:disabled {
 .app-select,
 .rename-pagination__jump input,
 .rename-pagination__field select {
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   border: 1px solid var(--border);
   background: var(--surface-2);
   color: var(--text);

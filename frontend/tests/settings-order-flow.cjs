@@ -34,7 +34,14 @@ async function settingsOrder(browser, errors, newPage, webBase) {
 
     const taskSearch = page.getByRole("searchbox", { name: "Einstellungen finden" });
     const findSetting = page.getByRole("button", { name: "Einstellungen finden", exact: true });
-    await findSetting.click();
+    const finder = page.getByRole("navigation", { name: "Daten und Wartung" });
+    await finder.getByRole("list", { name: "Bibliothek verwalten" }).waitFor();
+    await finder.getByRole("list", { name: "Suche und Diagnose" }).waitFor();
+    await page.keyboard.press("Control+f");
+    await taskSearch.and(page.locator(":focus")).waitFor();
+    await taskSearch.fill("Fehlerprotokoll");
+    await taskSearch.press("Enter");
+    await page.locator("#settings-diagnostics:focus").waitFor();
     await taskSearch.fill("Backup");
     await taskSearch.press("Enter");
     await page
@@ -103,6 +110,17 @@ async function settingsOrder(browser, errors, newPage, webBase) {
       await switcher.inputValue(),
       "daten",
       "A fresh load of #/einstellungen/daten highlights another section",
+    );
+    const maintenance = page.getByRole("navigation", { name: "Daten und Wartung" });
+    const library = maintenance.getByRole("list", { name: "Bibliothek verwalten" });
+    const analysis = maintenance.getByRole("list", { name: "Suche und Diagnose" });
+    assert.ok((await library.boundingBox()).y < (await analysis.boundingBox()).y);
+    await analysis.getByRole("button", { name: "Inhaltssuche" }).click();
+    await page.locator("#settings-inhaltssuche:focus").waitFor();
+    assert.match(page.url(), /#\/einstellungen\/inhaltssuche$/);
+    assert.ok(
+      (await page.locator("#settings-inhaltssuche").boundingBox()).y >=
+        (await switcher.boundingBox()).y + (await switcher.boundingBox()).height,
     );
     const switcherBefore = await switcher.boundingBox();
     await findSetting.click();

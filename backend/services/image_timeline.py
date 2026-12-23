@@ -34,6 +34,7 @@ def list_timeline_buckets(
     selection: GeoPhotoSelection | None = None,
     import_job_id: str | None = None,
     search: str | None = None,
+    media_type: str | None = None,
 ):
     """Count the matching photos per file-date month, in the order of ``list_images_page``.
 
@@ -59,6 +60,7 @@ def list_timeline_buckets(
             selection=selection,
             import_job_id=import_job_id,
             search=search,
+            media_type=media_type,
         )
         cte, params = _matching_images_cte(**filters, include_locations=True)
         direction = "ASC" if sort_direction == "asc" else "DESC"
@@ -108,6 +110,7 @@ def list_timeline_buckets(
             sort_direction,
             all_photos,
             search,
+            media_type,
         ),
         load,
         ttl_seconds=QUERY_CACHE_TTL_SECONDS,

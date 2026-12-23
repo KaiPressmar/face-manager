@@ -6,6 +6,7 @@ import { pathBasename } from "../../utils/pathDisplay";
 import LoadingStatus from "../shared/LoadingStatus";
 import { showActivity } from "./activityNavigation";
 import type { BackgroundTaskView } from "./activityTaskView";
+import { ActivityProgress } from "./ActivityProgress";
 import TaskActionIcon from "./TaskActionIcon";
 
 const issueLabels: Record<ImportIssueKind, string> = {
@@ -96,7 +97,7 @@ const ActivityTaskRow: FC<{
     >
       <div className="activity-task__topline">
         <strong>{task.title}</strong>
-        <span>{task.status}</span>
+        {task.status !== "In Arbeit" && <span>{task.status}</span>}
       </div>
       {task.summary &&
         (task.animateUnknownProgress &&
@@ -107,66 +108,14 @@ const ActivityTaskRow: FC<{
           <p>{task.summary}</p>
         ))}
       {task.progressDetail && <p>{task.progressDetail}</p>}
+      {!history &&
+        task.progress != null &&
+        (task.controlState !== "queued" || task.progress > 0) && (
+          <ActivityProgress value={task.progress} label={task.title} />
+        )}
       {task.unsupportedFormatSummary && (
         <p data-import-format-summary>{task.unsupportedFormatSummary}</p>
       )}
-      {task.importResults &&
-        (task.importResults.photos > 0 || task.importResults.ready || pendingFaceAnalysis > 0) && (
-          <div className="activity-task__results">
-            {task.importResults.photos > 0 && (
-              <div>
-                <span>
-                  {countWithLabel(task.importResults.photos, "Foto verfügbar", "Fotos verfügbar")}
-                </span>
-                <a
-                  href={navigationHash({ page: "people", importJobId: task.sourceId })}
-                  onClick={onOpenDetails}
-                >
-                  Fotos ansehen
-                </a>
-              </div>
-            )}
-            {pendingFaceAnalysis > 0 && (
-              <div>
-                <span>
-                  Gesichtsanalyse ausstehend: {countWithLabel(pendingFaceAnalysis, "Foto", "Fotos")}
-                </span>
-              </div>
-            )}
-            {(canReviewProcessedFaces ||
-              !pendingFaceAnalysis ||
-              (task.importResults.ready && task.importResults.faces > 0)) && (
-              <div>
-                <span>
-                  {!task.importResults.ready
-                    ? "Gesichter werden verarbeitet"
-                    : task.importResults.faces > 0
-                      ? countWithLabel(
-                          task.importResults.faces,
-                          "Gesicht zu prüfen",
-                          "Gesichter zu prüfen",
-                        )
-                      : "Keine Prüfung nötig"}
-                </span>
-                {(canReviewProcessedFaces ||
-                  (task.importResults.ready && task.importResults.faces > 0)) && (
-                  <a
-                    href={navigationHash({
-                      page: "review",
-                      reviewView: "open",
-                      importJobId: task.sourceId,
-                    })}
-                    onClick={onOpenDetails}
-                  >
-                    {canReviewProcessedFaces
-                      ? "Verarbeitete Gesichter prüfen"
-                      : "Neue Gesichter prüfen"}
-                  </a>
-                )}
-              </div>
-            )}
-          </div>
-        )}
       {task.earlierResult && <p>{task.earlierResult}</p>}
       {task.error && <p className="import-job__error">{task.error}</p>}
       {!!task.issues?.length && (
@@ -188,25 +137,13 @@ const ActivityTaskRow: FC<{
           )}
         </details>
       )}
-      {!history && task.progress != null && (
-        <div
-          className="activity-task__progress"
-          role="progressbar"
-          aria-label={`Fortschritt: ${Math.round(task.progress)} Prozent`}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.round(task.progress)}
-        >
-          <div style={{ width: `${task.progress}%` }} />
-        </div>
-      )}
-      {(history || (duration && task.controlState === "running")) && (
-        <div className="activity-task__meta">
-          <span>{history ? finishedLabel(task.finishedAt) : `Fertig in ca. ${duration}`}</span>
-          {history && duration && <span>Dauer: {duration}</span>}
-        </div>
-      )}
       <div className="activity-task__actions">
+        {(history || (duration && task.controlState === "running")) && (
+          <div className="activity-task__meta">
+            <span>{history ? finishedLabel(task.finishedAt) : `Noch ca. ${duration}`}</span>
+            {history && duration && <span>Dauer: {duration}</span>}
+          </div>
+        )}
         {task.details && (
           <a href={task.details.href} onClick={onOpenDetails}>
             {task.details.label}
@@ -280,6 +217,86 @@ const ActivityTaskRow: FC<{
           </button>
         )}
       </div>
+      {canReviewProcessedFaces && !pendingFaceAnalysis ? (
+        <div className="activity-task__quick-results">
+          <a
+            href={navigationHash({ page: "people", importJobId: task.sourceId })}
+            onClick={onOpenDetails}
+          >
+            Fotos ansehen
+          </a>
+          <a
+            href={navigationHash({
+              page: "review",
+              reviewView: "open",
+              importJobId: task.sourceId,
+            })}
+            onClick={onOpenDetails}
+          >
+            Verarbeitete Gesichter prüfen
+          </a>
+        </div>
+      ) : (
+        task.importResults &&
+        (task.importResults.photos > 0 || task.importResults.ready || pendingFaceAnalysis > 0) && (
+          <div className="activity-task__results">
+            {task.importResults.photos > 0 && (
+              <div>
+                <span>
+                  {countWithLabel(task.importResults.photos, "Foto verfügbar", "Fotos verfügbar")}
+                </span>
+                <a
+                  href={navigationHash({ page: "people", importJobId: task.sourceId })}
+                  onClick={onOpenDetails}
+                >
+                  Fotos ansehen
+                </a>
+              </div>
+            )}
+            {pendingFaceAnalysis > 0 && (
+              <div>
+                <span>
+                  Gesichtsanalyse ausstehend: {countWithLabel(pendingFaceAnalysis, "Foto", "Fotos")}
+                </span>
+              </div>
+            )}
+            {(canReviewProcessedFaces ||
+              !pendingFaceAnalysis ||
+              (task.importResults.ready && task.importResults.faces > 0)) && (
+              <div>
+                <span>
+                  {!task.importResults.ready
+                    ? task.controlState === "running"
+                      ? "Gesichter werden verarbeitet"
+                      : "Gesichtsanalyse ausstehend"
+                    : task.importResults.faces > 0
+                      ? countWithLabel(
+                          task.importResults.faces,
+                          "Gesicht zu prüfen",
+                          "Gesichter zu prüfen",
+                        )
+                      : "Keine Prüfung nötig"}
+                </span>
+                {(canReviewProcessedFaces ||
+                  (task.importResults.ready && task.importResults.faces > 0)) && (
+                  <a
+                    href={navigationHash({
+                      page: "review",
+                      reviewView: "open",
+                      importJobId: task.sourceId,
+                    })}
+                    onClick={onOpenDetails}
+                  >
+                    {canReviewProcessedFaces
+                      ? "Verarbeitete Gesichter prüfen"
+                      : "Neue Gesichter prüfen"}
+                  </a>
+                )}
+              </div>
+            )}
+          </div>
+        )
+      )}
     </article>
   );
 };

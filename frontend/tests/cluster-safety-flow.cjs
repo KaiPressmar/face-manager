@@ -1240,13 +1240,13 @@ async function startTabWaitsForProPerson(browser, errors, newPage, webBase) {
       },
     ],
   };
-  for (const { delay, items, expected, opensMore } of [
+  for (const { delay, items, expected, opensSwitcher } of [
     { delay: 1_200, items: [entry], expected: "Vorschläge" },
     { delay: 8_000, items: [entry], expected: "Ohne Namen" },
-    // The reviewer opens „Mehr“ before the start tab is decided: the area and the menu stay as they are.
-    { delay: 4_500, items: [entry], expected: "Vorschläge", opensMore: true },
+    // The reviewer opens the compact switcher before the start tab is decided: the area and the menu stay as they are.
+    { delay: 4_500, items: [entry], expected: "Vorschläge", opensSwitcher: true },
   ]) {
-    const page = await newPage(browser, 1280, 800, errors);
+    const page = await newPage(browser, opensSwitcher ? 390 : 1280, 800, errors);
     let answered = false;
     try {
       await page.route("**/api/clusters-overview", (route) =>
@@ -1283,9 +1283,9 @@ async function startTabWaitsForProPerson(browser, errors, newPage, webBase) {
         .locator(".review-status-line")
         .filter({ hasText: "Prüfbereiche werden geladen …" })
         .waitFor();
-      if (opensMore) {
+      if (opensSwitcher) {
         const tabs = page.getByRole("navigation", { name: "Prüfbereiche" });
-        const more = tabs.getByRole("button", { name: "Mehr Prüfbereiche" });
+        const more = tabs.locator("[data-section-switch]");
         await more.press("Enter");
         await more.and(page.locator('[aria-expanded="true"]')).waitFor();
         await page
@@ -1299,7 +1299,7 @@ async function startTabWaitsForProPerson(browser, errors, newPage, webBase) {
         assert.equal(
           await more.getAttribute("aria-expanded"),
           "true",
-          "A late start tab closed the open „Mehr“ menu",
+          "A late start tab closed the open review switcher",
         );
         await tabs
           .getByRole("button", { name: /^Vorschläge\b/ })

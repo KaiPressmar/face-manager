@@ -560,7 +560,7 @@ def _load_named(conn, can_continue):
     join = "LEFT JOIN face_assignment_metadata m ON m.face_id = f.id" if with_metadata else ""
     cursor = conn.execute(
         f"""
-        SELECT f.id, f.image_id, f.cluster_id, c.person_id, {comparable_embedding()} AS embedding,
+        SELECT f.id, f.image_id, f.video_time_ms, f.cluster_id, c.person_id, {comparable_embedding()} AS embedding,
                i.content_hash, i.visual_hash, i.directory, i.captured_at, i.captured_at_utc,
                i.capture_time_source, f.bbox_x, f.bbox_y, f.bbox_w, f.bbox_h, f.embedding_space,
                {trust} AS trusted_person_id, {_rejects_label(conn)} AS rejects_label
@@ -657,7 +657,7 @@ def _score_unnamed(conn, refs, can_continue, log=None, select=None, face_ids=Non
     only = "AND f.id IN (SELECT value FROM json_each(?))" if face_ids is not None else ""
     cursor = conn.execute(
         f"""
-        SELECT f.id, f.image_id, f.cluster_id, {comparable_embedding()} AS embedding,
+        SELECT f.id, f.image_id, f.video_time_ms, f.cluster_id, {comparable_embedding()} AS embedding,
                i.content_hash, i.visual_hash, f.bbox_x, f.bbox_y, f.bbox_w, f.bbox_h
         FROM face f JOIN image i ON i.id = f.image_id LEFT JOIN cluster c ON c.id = f.cluster_id
         WHERE f.review_status = ? AND c.person_id IS NULL {only}
@@ -1678,7 +1678,7 @@ def accept_person_batch(
             _check_continuation(cur, snapshot, person_id, face_ids, generation)
             rows = cur.execute(
                 """
-                SELECT f.id, f.image_id, f.cluster_id, i.content_hash, i.visual_hash,
+                SELECT f.id, f.image_id, f.video_time_ms, f.cluster_id, i.content_hash, i.visual_hash,
                        f.bbox_x, f.bbox_y, f.bbox_w, f.bbox_h
                 FROM face f JOIN image i ON i.id = f.image_id
                 WHERE f.id IN (SELECT value FROM json_each(?)) ORDER BY f.id

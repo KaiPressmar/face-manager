@@ -4,11 +4,12 @@ async function albumLibraryFlow(browser, errors, newPage, webBase) {
   const page = await newPage(browser, 1280, 900, errors);
   const cards = page.locator("[data-image-id]");
   const filters = page.getByRole("region", { name: "Suche und Filter" });
-  const library = page.getByRole("dialog", { name: "Fotoalben" });
+  const library = page.getByRole("dialog", { name: "Alben verwalten" });
+  const albumFilter = page.getByRole("dialog", { name: "Fotoalben" });
   const picker = page.getByRole("dialog", { name: "Zum Album hinzufügen" });
   const createDialog = page.getByRole("dialog", { name: "Album erstellen" });
   const gallery = page.getByRole("dialog", { name: "Bildansicht" });
-  const albumButton = page.getByRole("button", { name: "Alben", exact: true });
+  const albumButton = page.getByRole("button", { name: "Albumfilter", exact: true });
   const selectButton = page.getByRole("button", { name: "Fotos auswählen", exact: true });
   const photoIds = () =>
     cards.evaluateAll((items) => items.map((item) => Number(item.dataset.imageId)));
@@ -41,7 +42,7 @@ async function albumLibraryFlow(browser, errors, newPage, webBase) {
       `${webBase}/api/images?limit=3&all_photos=true&sort_by=date&sort_direction=desc`,
     );
     assert.ok(totalResponse.ok());
-    const { total, items: firstPhotos } = await totalResponse.json();
+    const { items: firstPhotos } = await totalResponse.json();
     // Hold the first thumbnail before the gallery can cache it. The comparison
     // should distinguish waiting for that thumbnail from actually displaying it.
     const fallbackId = firstPhotos[0].id;
@@ -347,6 +348,20 @@ async function albumLibraryFlow(browser, errors, newPage, webBase) {
 
     await page.setViewportSize({ width: 320, height: 315 });
     await albumButton.click();
+    const search = albumFilter.getByRole("searchbox", { name: "Album suchen" });
+    await search.fill("wege Sommer");
+    await albumFilter.getByRole("button", { name: "Album Sommerwege anzeigen" }).waitFor();
+    assert.equal(await albumFilter.getByRole("button", { name: /bearbeiten/ }).count(), 0);
+    await search.fill("kein solches Album");
+    await albumFilter.getByText("Kein passendes Album gefunden.").waitFor();
+    await page.keyboard.press("Escape");
+    await search.and(page.locator(":focus")).waitFor();
+    assert.equal(await search.inputValue(), "", "Escape should clear the current filter first");
+    await page.keyboard.press("Escape");
+    await albumFilter.waitFor({ state: "hidden" });
+    await page.getByRole("button", { name: /^Mehr/ }).first().click();
+    await page.getByRole("link", { name: "Alben", exact: true }).click();
+    await page.getByRole("button", { name: "Alben verwalten" }).click();
     await edit("Sommerwege");
     const renameField = library.getByRole("textbox", { name: "Albumname" });
     await renameField.fill("Ungespeicherter Name");
@@ -377,13 +392,12 @@ async function albumLibraryFlow(browser, errors, newPage, webBase) {
     await edit("Sommerstreifzug");
     await library.getByRole("button", { name: "Album löschen …", exact: true }).click();
     await library.getByRole("button", { name: "Album endgültig löschen" }).click();
-    await library.waitFor({ state: "hidden" });
-    await filters.getByText(`${total.toLocaleString("de-DE")} Bilder`, { exact: true }).waitFor();
-
-    await page.setViewportSize({ width: 320, height: 720 });
-    await albumButton.click();
     await library
-      .getByRole("button", { name: "Album Nur ein Foto anzeigen", exact: true })
+      .getByRole("button", { name: "Album Sommerstreifzug bearbeiten" })
+      .waitFor({ state: "hidden" });
+    await page.setViewportSize({ width: 320, height: 720 });
+    await library
+      .getByRole("button", { name: "Album Nur ein Foto bearbeiten", exact: true })
       .waitFor();
     assert.equal(await library.evaluate((item) => item.scrollWidth - item.clientWidth), 0);
     assert.equal(
@@ -398,10 +412,33 @@ async function albumLibraryFlow(browser, errors, newPage, webBase) {
     await createName.press("Enter");
     await createDialog.waitFor({ state: "hidden" });
     await library.waitFor({ state: "hidden" });
+    await page.getByRole("button", { name: "Albumfilter entfernen" }).waitFor();
+    await page.getByRole("button", { name: /^Mehr/ }).first().click();
+    await page.getByRole("link", { name: "Alben", exact: true }).click();
+    const albumSearch = page.getByRole("searchbox", { name: "Album suchen" });
+    await albumSearch.fill("Nur ein Foto");
+    const cover = page.getByRole("button", { name: "Album Nur ein Foto anzeigen" });
+    await cover.waitFor();
+    const switcher = page
+      .getByRole("navigation", { name: "Sammlungen" })
+      .locator("[data-section-switch]");
+    await switcher.press("ArrowDown");
+    await page.getByRole("button", { name: "Reisealben" }).and(page.locator(":focus")).waitFor();
+    await page.keyboard.press("End");
     await page
-      .getByRole("status")
-      .filter({ hasText: "Album „Leeres Testalbum“ erstellt." })
+      .getByRole("button", { name: "Fotobuchentwürfe" })
+      .and(page.locator(":focus"))
       .waitFor();
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("Enter");
+    await page.getByText("Kein passendes Album gefunden.").waitFor();
+    await switcher.click();
+    await page.getByRole("button", { name: "Alle Alben", exact: true }).click();
+    await cover.click();
+    await page.getByRole("heading", { name: "Bilder", exact: true }).waitFor();
+    await page.goBack();
+    await cover.waitFor();
+    assert.equal(await albumSearch.inputValue(), "Nur ein Foto");
     console.log(
       "PASS albums: selection, fullscreen addition, cover, edits, nested creation and focus at 320px",
     );

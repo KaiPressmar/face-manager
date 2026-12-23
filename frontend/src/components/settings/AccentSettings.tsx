@@ -1,9 +1,11 @@
+import { ActionButton } from "../shared/ActionButton";
 import { useEffect, useState, type CSSProperties } from "react";
 import { useTheme } from "../../theme/ThemeContext";
 import { ACCENT_PRESETS, readAccent } from "../../utils/accentColor";
 import { accentVariables } from "../../utils/theme";
 import "./accent-settings.css";
 
+const standardAccent = "#006761";
 const standard = { label: "Standard", value: null };
 const options = [standard, ...ACCENT_PRESETS];
 
@@ -11,7 +13,7 @@ export default function AccentSettings() {
   const { accent, setAccent } = useTheme();
   const custom = accent !== null && !ACCENT_PRESETS.some(({ value }) => value === accent);
   const [editing, setEditing] = useState(custom);
-  const [draft, setDraft] = useState(accent ?? "#7c5cff");
+  const [draft, setDraft] = useState(accent ?? standardAccent);
   const validDraft = readAccent(draft);
   const showCustom = editing || custom;
   const previewAccent = showCustom && validDraft ? validDraft : accent;
@@ -19,7 +21,7 @@ export default function AccentSettings() {
 
   useEffect(() => {
     setEditing(false);
-    setDraft(accent ?? "#7c5cff");
+    setDraft(accent ?? standardAccent);
   }, [accent]);
 
   return (
@@ -40,7 +42,7 @@ export default function AccentSettings() {
               />
               <span
                 className="settings-accent__swatch"
-                style={{ backgroundColor: value ?? "#7c5cff" }}
+                style={{ backgroundColor: value ?? standardAccent }}
                 aria-hidden="true"
               />
               <span>{label}</span>
@@ -62,7 +64,7 @@ export default function AccentSettings() {
               Farbwähler{" "}
               <input
                 type="color"
-                value={validDraft ?? accent ?? "#7c5cff"}
+                value={validDraft ?? accent ?? standardAccent}
                 onChange={(event) => {
                   setDraft(event.currentTarget.value);
                 }}
@@ -81,14 +83,12 @@ export default function AccentSettings() {
                 onChange={(event) => setDraft(event.currentTarget.value)}
               />
             </label>
-            <button
-              className="secondary-button"
-              type="button"
+            <ActionButton
               disabled={!validDraft || validDraft === accent}
               onClick={() => validDraft && setAccent(validDraft)}
             >
               Farbe übernehmen
-            </button>
+            </ActionButton>
             {!validDraft && (
               <p className="settings-feedback settings-feedback--error" role="status">
                 Gib die Farbe im Format #RRGGBB an.

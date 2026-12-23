@@ -389,7 +389,7 @@ interface Props {
   selectionMode: boolean;
   onCancelSelection: () => void;
   compactControls?: boolean;
-  workspaceControls?: boolean;
+  workspaceControls?: (zoom: React.ReactNode, pan: React.ReactNode) => React.ReactNode;
   onlineDetails?: boolean;
   onEnableOnlineDetails?: () => void;
   style?: MapStyle;
@@ -461,7 +461,7 @@ const WorldMap: React.FC<Props> = ({
   selectionMode,
   onCancelSelection,
   compactControls = false,
-  workspaceControls = false,
+  workspaceControls,
   onlineDetails = false,
   onEnableOnlineDetails,
   style = "standard",
@@ -926,8 +926,8 @@ const WorldMap: React.FC<Props> = ({
       </button>
     </>
   );
-  const mapControls = (
-    <div className="gps-map__controls" role="group" aria-label="Kartensteuerung">
+  const zoomControls = (
+    <>
       <button
         type="button"
         aria-label="Vergrößern"
@@ -954,6 +954,13 @@ const WorldMap: React.FC<Props> = ({
       >
         ⌖
       </button>
+    </>
+  );
+  const mapControls = workspaceControls ? (
+    workspaceControls(zoomControls, panControls)
+  ) : (
+    <div className="gps-map__controls" role="group" aria-label="Kartensteuerung">
+      {zoomControls}
       {compactControls ? (
         <details className="gps-map__pan-controls">
           <summary>Verschieben</summary>

@@ -72,6 +72,8 @@ import {
 import { semanticModelTask } from "./semanticModelTask";
 import { useOperationActivities } from "./operationActivity";
 import type { BackgroundTaskView, TaskTone } from "./activityTaskView";
+import { Icon } from "../shared/Icon";
+import { ActivityDisclosure } from "./ActivityDisclosure";
 import ActivityTaskRow, { formatFriendlyDuration } from "./ActivityTaskRow";
 import TaskActionIcon from "./TaskActionIcon";
 import { importSkippedImages } from "./importSkippedImages";
@@ -303,13 +305,13 @@ function importProgress(job: ImportJob): number | null {
 }
 
 function importSummary(job: ImportJob): string {
-  if (job.status === "queued") return "Der Ordner wartet auf einen freien Platz.";
+  if (job.status === "queued") return "";
   if (job.status === "waiting_for_source")
     return "Der Import wird fortgesetzt, sobald der Ordner wieder erreichbar ist.";
   if (job.status === "paused") return "Der gespeicherte Stand bleibt erhalten.";
   if (job.status === "cancelling") return "Wird sicher beendet";
   if (job.status === "completed") {
-    if (job.total_images === 0) return "Keine JPG-, JPEG- oder PNG-Dateien gefunden.";
+    if (job.total_images === 0) return "Keine Dateien in unterstützten Bildformaten gefunden.";
     if (job.added_images != null && job.known_images != null) {
       return [
         job.added_images > 0 && countWithLabel(job.added_images, "neues Foto", "neue Fotos"),
@@ -334,7 +336,9 @@ function importSummary(job: ImportJob): string {
         ? `${job.processed_images} von ${job.total_images} Bilddateien geprüft`
         : "Gesichter in den Bildern werden erkannt";
     case "finalizing":
-      return "Ergebnisse werden für die Ansichten vorbereitet";
+      return job.photos_available && !job.review_ready
+        ? "Gesichter werden verarbeitet"
+        : "Ergebnisse werden für die Ansichten vorbereitet";
     default:
       return "Die Bilderkennung wird vorbereitet";
   }
@@ -571,7 +575,7 @@ function autoClusterTask(task: ClusterTask): BackgroundTaskView {
       task.status === "failed"
         ? "Nicht abgeschlossen"
         : resumes
-          ? "Pausiert"
+          ? "Wartet"
           : interrupted
             ? "Unterbrochen"
             : task.status === "cancelled"
@@ -589,7 +593,7 @@ function autoClusterTask(task: ClusterTask): BackgroundTaskView {
       task.status === "failed"
         ? "Die bisherigen Zuordnungen bleiben erhalten"
         : resumes
-          ? "Pausiert wegen deiner Änderung – wird automatisch fortgesetzt"
+          ? "Nach deiner Änderung geht es automatisch weiter."
           : interrupted
             ? interruptedSummary
             : task.status === "cancelled"
@@ -599,7 +603,7 @@ function autoClusterTask(task: ClusterTask): BackgroundTaskView {
                 : task.status === "queued"
                   ? "Beginnt, sobald andere wichtige Aufgaben fertig sind"
                   : task.status === "paused"
-                    ? "Pausiert und kann jederzeit fortgesetzt werden"
+                    ? "Du kannst die Aufgabe jederzeit fortsetzen."
                     : task.status === "cancelling"
                       ? "Wird an einer sicheren Stelle beendet"
                       : autoClusterProgressSummary(task),
@@ -634,7 +638,13 @@ function thumbnailTask(task: ThumbnailWarmupTask): BackgroundTaskView {
     sourceId: "thumbnail-warmup",
     kind: "previews",
     controlState:
-      failed || cancelled || completed ? "terminal" : task.user_paused ? "paused" : "running",
+      failed || cancelled || completed
+        ? "terminal"
+        : task.user_paused
+          ? "paused"
+          : task.status === "paused"
+            ? "queued"
+            : "running",
     title: "Bildvorschauen vorbereiten",
     status: failed
       ? "Nicht abgeschlossen"
@@ -643,7 +653,9 @@ function thumbnailTask(task: ThumbnailWarmupTask): BackgroundTaskView {
         : completed
           ? "Abgeschlossen"
           : task.status === "paused"
-            ? "Pausiert"
+            ? task.user_paused
+              ? "Pausiert"
+              : "Wartet"
             : "In Arbeit",
     summary: failed
       ? "Vorschauen werden bei Bedarf weiterhin direkt erstellt"
@@ -653,8 +665,8 @@ function thumbnailTask(task: ThumbnailWarmupTask): BackgroundTaskView {
           ? "Alle Gesichtsansichten können schneller angezeigt werden"
           : task.status === "paused"
             ? task.user_paused
-              ? "Pausiert und kann jederzeit fortgesetzt werden"
-              : "Pausiert, weil andere Aufgaben Vorrang haben. Es geht danach automatisch weiter"
+              ? "Du kannst die Aufgabe jederzeit fortsetzen."
+              : "Nach den übrigen Aufgaben geht es automatisch weiter."
             : task.total_faces > 0
               ? `${task.cycle_scanned_faces} von ${task.total_faces} Vorschauen geprüft`
               : "Bildvorschauen werden vorbereitet",
@@ -833,7 +845,8 @@ const BackgroundTasksStatus: React.FC<{
   const [focusTask, setFocusTask] = useState<string>();
   const focusedRow = useRef<{ id: string; element: HTMLElement }>();
   const previousTaskOrder = useRef<readonly string[]>([]);
-  const [expandedHistory, setExpandedHistory] = useState(false);
+  const [expandedQueue, setExpandedQueue] = useState(false);
+  const [expandedHistory, setExpandedHistory] = useState<boolean>();
   const focusPanelOnOpen = useRef(false);
   useEffect(() => {
     if (!open) {
@@ -1184,12 +1197,34 @@ const BackgroundTasksStatus: React.FC<{
     previousTaskOrder.current = listedTasks.map(({ id }) => id);
   });
 
+  // Automatic waits need no decision. Manual pauses, missing sources and errors stay visible.
+  const queuedTasks = listedTasks.filter(
+    (task) =>
+      task.tone === "waiting" &&
+      !task.error &&
+      (task.controlState === "queued" || task.controlState === "restarting"),
+  );
+  const currentTasks = listedTasks.filter((task) => !queuedTasks.includes(task));
+  const historyWarnings = history.filter(
+    (task) => task.tone === "failed" || task.tone === "attention" || task.error || task.retryFolder,
+  );
+  const recentTasks = history.filter((task) => !historyWarnings.includes(task));
+  const activeId = focusTask ?? (previousOrder ? focusedRow.current?.id : undefined);
+  const revealQueue = queuedTasks.some((task) => task.id === activeId);
+  const revealHistory = recentTasks.some((task) => task.id === activeId);
+  useLayoutEffect(() => {
+    if (revealQueue) setExpandedQueue(true);
+    if (revealHistory) setExpandedHistory(true);
+  }, [revealQueue, revealHistory]);
   const currentIndexes = open ? photoIndexes.filter((index) => !index.stale) : [];
   const runningIndexes = currentIndexes.filter((index) => index.state === "running").length;
   const waitingIndexes = currentIndexes.filter((index) => index.state === "waiting").length;
   const pausedIndexes = currentIndexes.filter((index) => index.state === "paused").length;
   const staleIndexStatus = open && photoIndexes.some(({ stale }) => stale);
   const indexTaskCount = runningIndexes + waitingIndexes + pausedIndexes;
+  const showQueue = expandedQueue || revealQueue;
+  const showHistory =
+    revealHistory || (expandedHistory ?? (!listedTasks.length && !indexTaskCount));
   const displayedTaskCount = activeTasks.length + indexTaskCount;
   const totalEta =
     indexTaskCount || activeTasks.some((task) => task.kind === "library")
@@ -1220,7 +1255,6 @@ const BackgroundTasksStatus: React.FC<{
   ]
     .filter(Boolean)
     .join(" · ");
-  const parallelImports = queue?.running_count ?? queue?.active_job_ids?.length ?? 0;
   const hasReadyImport = queue?.jobs.some((job) => job.review_ready === true);
   useEffect(() => {
     if (!open || !hasReadyImport) return;
@@ -1468,7 +1502,8 @@ const BackgroundTasksStatus: React.FC<{
   useEffect(() => {
     if (open) setUnseenFinished(0);
     else {
-      setExpandedHistory(false);
+      setExpandedQueue(false);
+      setExpandedHistory(undefined);
       focusedRow.current = undefined;
     }
   }, [history.length, open]);
@@ -1505,9 +1540,7 @@ const BackgroundTasksStatus: React.FC<{
       : "Speicher nicht erreichbar"
     : displayedTaskCount > 0
       ? `${displayedTaskCount} ${displayedTaskCount === 1 ? "Aufgabe" : "Aufgaben"}`
-      : unseenFinished > 0
-        ? `${unseenFinished} abgeschlossen`
-        : "Aktivitäten";
+      : "Aktivitäten";
   const compactEta =
     displayedTaskCount > 0
       ? !runningCount && !waitingCount
@@ -1534,6 +1567,38 @@ const BackgroundTasksStatus: React.FC<{
     onOpenChange(false);
   };
 
+  const renderCurrentTask = (task: BackgroundTaskView) => (
+    <ActivityTaskRow
+      key={task.id}
+      task={task}
+      busy={busyTaskId === task.id}
+      onPause={task.kind === "library" ? undefined : () => void controlTask(task, "pause")}
+      onResume={task.kind === "library" ? undefined : () => void controlTask(task, "resume")}
+      onCancel={task.kind === "library" ? undefined : () => void controlTask(task, "cancel")}
+      onOpenDetails={openTaskDetails}
+    />
+  );
+  const renderHistoryTask = (task: BackgroundTaskView) => (
+    <ActivityTaskRow
+      key={task.id}
+      task={task}
+      history
+      busy={busyTaskId === task.id}
+      onRetry={
+        task.retryFolder &&
+        !retriedImports.has(task.id) &&
+        !queue?.jobs.some(
+          (job) =>
+            job.folder_path === task.retryFolder && !TERMINAL_IMPORT_STATUSES.has(job.status),
+        )
+          ? () => void retryImport(task)
+          : undefined
+      }
+      onDelete={() => setHistoryConfirmation(task)}
+      onOpenDetails={openTaskDetails}
+    />
+  );
+
   return (
     <div ref={rootRef} className={`activity-center${open ? " activity-center--open" : ""}`}>
       <button
@@ -1543,6 +1608,8 @@ const BackgroundTasksStatus: React.FC<{
         className={`activity-center__trigger${runningCount > 0 ? " activity-center__trigger--busy" : ""}${showSourceWarning ? " activity-center__trigger--source-offline" : ""}`}
         aria-expanded={open}
         aria-controls="activity-center-popover"
+        aria-keyshortcuts="Alt+A"
+        aria-description={unseenFinished ? `${unseenFinished} neu abgeschlossen` : undefined}
         aria-label={
           displayedTaskCount || showSourceWarning ? `Aktivitäten (${compactLabel})` : "Aktivitäten"
         }
@@ -1551,13 +1618,15 @@ const BackgroundTasksStatus: React.FC<{
           onOpenChange(!open);
         }}
         title={
-          compactLabel === "Aktivitäten"
-            ? "Aktivitäten öffnen"
-            : `Aktivitäten öffnen · ${compactLabel}`
+          unseenFinished > 0
+            ? `Aktivitäten öffnen (Alt+A) · ${unseenFinished} neu abgeschlossen`
+            : compactLabel === "Aktivitäten"
+              ? "Aktivitäten öffnen (Alt+A)"
+              : `Aktivitäten öffnen (Alt+A) · ${compactLabel}`
         }
       >
         <span className="activity-center__trigger-icon" aria-hidden="true">
-          {showSourceWarning ? "!" : "≡"}
+          {showSourceWarning ? "!" : <Icon name="activity" />}
         </span>
         <span className="activity-center__indicator" aria-hidden="true" />
         <span className="activity-center__trigger-copy">
@@ -1590,10 +1659,10 @@ const BackgroundTasksStatus: React.FC<{
         >
           <header className="activity-center__header">
             <div>
-              <h2>Aktivitäten</h2>
-              {activeTasks.length > 0 && totalEta !== null && (
-                <p>Noch ca. {formatFriendlyDuration(totalEta)}</p>
-              )}
+              <h2>
+                <Icon name="activity" />
+                Aktivitäten
+              </h2>
               <p className="activity-center__summary">
                 {activityOverview ||
                   (!connectionError
@@ -1603,6 +1672,11 @@ const BackgroundTasksStatus: React.FC<{
                     : "")}
               </p>
             </div>
+            {activeTasks.length > 1 && totalEta !== null && (
+              <span className="activity-center__eta">
+                Noch ca. {formatFriendlyDuration(totalEta)}
+              </span>
+            )}
             <button
               ref={closeRef}
               type="button"
@@ -1613,7 +1687,7 @@ const BackgroundTasksStatus: React.FC<{
                 triggerRef.current?.focus();
               }}
             >
-              Schließen
+              <Icon name="close" />
             </button>
           </header>
 
@@ -1631,6 +1705,29 @@ const BackgroundTasksStatus: React.FC<{
             <p className="activity-center__connection" role="status">
               {actionNotice}
             </p>
+          )}
+
+          {currentTasks.length > 0 && (
+            <div className="activity-center__tasks activity-center__current">
+              {currentTasks.map(renderCurrentTask)}
+            </div>
+          )}
+          {queuedTasks.length > 0 && (
+            <>
+              <ActivityDisclosure
+                label="Warteschlange"
+                count={queuedTasks.length}
+                expanded={showQueue}
+                controls="activity-queue"
+                onToggle={() => setExpandedQueue(!showQueue)}
+              />
+              <div id="activity-queue" className="activity-center__tasks" hidden={!showQueue}>
+                {showQueue && queuedTasks.map(renderCurrentTask)}
+              </div>
+            </>
+          )}
+          {historyWarnings.length > 0 && (
+            <div className="activity-center__history">{historyWarnings.map(renderHistoryTask)}</div>
           )}
 
           {showSourceWarning && (
@@ -1660,7 +1757,7 @@ const BackgroundTasksStatus: React.FC<{
                     }));
                   }}
                 >
-                  ×
+                  <Icon name="close" />
                 </button>
               </header>
               <ul>
@@ -1715,36 +1812,6 @@ const BackgroundTasksStatus: React.FC<{
                 <ActivityTaskRow key={task.id} task={task} onOpenDetails={openTaskDetails} />
               ))}
             </section>
-          )}
-
-          {listedTasks.length > 0 && (
-            <div className="activity-center__section">
-              <h3 className="activity-center__section-title">Aktuell</h3>
-              <div className="activity-center__tasks">
-                {listedTasks.map((task) => (
-                  <ActivityTaskRow
-                    key={task.id}
-                    task={task}
-                    busy={busyTaskId === task.id}
-                    onPause={
-                      task.kind === "library" ? undefined : () => void controlTask(task, "pause")
-                    }
-                    onResume={
-                      task.kind === "library" ? undefined : () => void controlTask(task, "resume")
-                    }
-                    onCancel={
-                      task.kind === "library" ? undefined : () => void controlTask(task, "cancel")
-                    }
-                    onOpenDetails={openTaskDetails}
-                  />
-                ))}
-              </div>
-              {parallelImports > 1 && (
-                <p className="activity-center__parallel-note">
-                  {parallelImports} Bilderordner werden gleichzeitig verarbeitet.
-                </p>
-              )}
-            </div>
           )}
 
           <PhotoIndexActivity indexes={photoIndexes} />
@@ -1823,63 +1890,40 @@ const BackgroundTasksStatus: React.FC<{
             </div>
           )}
 
-          <div className="activity-center__section activity-center__section--history">
-            <div className="activity-center__section-title">
-              <span>Zuletzt beendet</span>
-              <div>
-                <span>{history.length}</span>
-                {history.length > 0 && (
-                  <button
-                    type="button"
-                    className="task-icon-button task-icon-button--danger"
-                    disabled={busyTaskId !== null}
-                    onClick={() => setHistoryConfirmation("all")}
-                    aria-label="Gesamte Aktivitäten-Historie löschen"
-                    title="Gesamte Historie löschen"
-                  >
-                    <TaskActionIcon name="delete" />
-                  </button>
+          {history.length > 0 && (
+            <div className="activity-center__section--history">
+              <div className="activity-center__history-heading">
+                {recentTasks.length > 0 ? (
+                  <ActivityDisclosure
+                    label="Zuletzt beendet"
+                    count={recentTasks.length}
+                    expanded={showHistory}
+                    controls="activity-history"
+                    onToggle={() => setExpandedHistory(!showHistory)}
+                  />
+                ) : (
+                  <span>Historie</span>
+                )}
+                {(showHistory || !recentTasks.length) && (
+                  <div className="activity-center__section-title">
+                    <button
+                      type="button"
+                      className="task-icon-button task-icon-button--danger"
+                      disabled={busyTaskId !== null}
+                      onClick={() => setHistoryConfirmation("all")}
+                      aria-label="Gesamte Aktivitäten-Historie löschen"
+                      title="Gesamte Historie löschen"
+                    >
+                      <TaskActionIcon name="delete" />
+                    </button>
+                  </div>
                 )}
               </div>
-            </div>
-            {history.length > 0 ? (
-              <div className="activity-center__history">
-                {(expandedHistory ? history : history.slice(0, 3)).map((task) => (
-                  <ActivityTaskRow
-                    key={task.id}
-                    task={task}
-                    history
-                    busy={busyTaskId === task.id}
-                    onRetry={
-                      task.retryFolder &&
-                      !retriedImports.has(task.id) &&
-                      !queue?.jobs.some(
-                        (job) =>
-                          job.folder_path === task.retryFolder &&
-                          !TERMINAL_IMPORT_STATUSES.has(job.status),
-                      )
-                        ? () => void retryImport(task)
-                        : undefined
-                    }
-                    onDelete={() => setHistoryConfirmation(task)}
-                    onOpenDetails={openTaskDetails}
-                  />
-                ))}
+              <div id="activity-history" className="activity-center__history" hidden={!showHistory}>
+                {showHistory && recentTasks.map(renderHistoryTask)}
               </div>
-            ) : queue ? (
-              <p className="activity-center__empty">Keine abgeschlossenen Aufgaben.</p>
-            ) : null}
-            {history.length > 3 && (
-              <button
-                type="button"
-                className="secondary-button"
-                aria-expanded={expandedHistory}
-                onClick={() => setExpandedHistory((current) => !current)}
-              >
-                {expandedHistory ? "Weniger anzeigen" : "Weitere Abschlüsse anzeigen"}
-              </button>
-            )}
-          </div>
+            </div>
+          )}
           {hiddenPaths.size > 0 && (
             <div className="activity-center__section activity-task__actions">
               <button

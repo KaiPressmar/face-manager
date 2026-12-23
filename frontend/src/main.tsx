@@ -13,6 +13,7 @@ import { installWorkspaceZoom } from "./utils/workspaceZoom";
 import "./styles/theme.css";
 import "./styles/global.css";
 import "./styles/neon.css";
+import "./styles/controls.css";
 import "./styles/hologram.css";
 import "./styles/responsive.css";
 import "./styles/workflow.css";

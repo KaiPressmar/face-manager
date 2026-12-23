@@ -241,10 +241,12 @@ function imageMediaUrl(
   endpoint: "file" | "thumbnail",
   retryToken?: number,
   version?: string | null,
+  browser = false,
 ) {
   const url = `${API_BASE}/images/${imageId}/${endpoint}`;
-  if (!version && !libraryMediaRevision && retryToken === undefined) return url;
+  if (!version && !libraryMediaRevision && retryToken === undefined && !browser) return url;
   const query = new URLSearchParams();
+  if (browser) query.set("browser", "true");
   if (version) query.set("v", version);
   if (libraryMediaRevision) query.set("library", String(libraryMediaRevision));
   if (retryToken !== undefined) query.set("retry", String(retryToken));
@@ -253,6 +255,34 @@ function imageMediaUrl(
 
 export function imageFileUrl(imageId: number, retryToken?: number) {
   return imageMediaUrl(imageId, "file", retryToken);
+}
+
+export function imageDisplayUrl(imageId: number, retryToken?: number) {
+  return imageMediaUrl(imageId, "file", retryToken, undefined, true);
+}
+
+export function imageFrameUrl(imageId: number, timeMs: number, step?: -1 | 1) {
+  const query = new URLSearchParams({ time_ms: String(Math.max(0, Math.round(timeMs))) });
+  if (step) query.set("step", String(step));
+  if (libraryMediaRevision) query.set("library", String(libraryMediaRevision));
+  return `${API_BASE}/images/${imageId}/frame?${query}`;
+}
+
+export interface ImageMotionDetails {
+  media_type: MediaType;
+  duration_ms?: number | null;
+  fps?: number | null;
+  frame_count?: number | null;
+  loop_count?: number | null;
+  frame_times_ms?: number[];
+}
+
+export function fetchImageMotionDetails(imageId: number, signal: AbortSignal) {
+  return requestJson<ImageMotionDetails>(
+    `${API_BASE}/images/${imageId}/media`,
+    { signal },
+    "Die Wiedergabedaten konnten nicht geladen werden.",
+  );
 }
 
 /** A photo from a payload that names its thumbnail version. */
@@ -444,6 +474,9 @@ export interface ThresholdAutoTuneResult {
   cohesion_aware: boolean;
 }
 
+export type MediaType = "photo" | "video" | "animated_gif";
+export type MediaFilter = "photo" | "video";
+
 export interface FaceImage {
   id: number;
   image_path: string;
@@ -455,6 +488,8 @@ export interface FaceImage {
   thumbnail_version?: string | null;
   image_width?: number | null;
   image_height?: number | null;
+  media_type?: MediaType;
+  duration_ms?: number | null;
   face_analysis_pending?: boolean;
   /** Personal favorite marker; read through utils/favorites for the live state. */
   is_favorite?: boolean;
@@ -473,6 +508,7 @@ export interface FaceImage {
     cluster_id: number | null;
     person_name: string | null;
     review_status: FaceReviewStatus;
+    video_time_ms?: number | null;
     is_manual?: true;
   }[];
 }
@@ -587,6 +623,7 @@ export interface FetchImagesParams {
   search?: string;
   /** Archived review statuses to include, e.g. "unknown_person"/"not_face". */
   faceStatuses?: string[];
+  mediaType?: MediaFilter;
   selection?: GeoPhotoSelection;
   sortBy?: "date" | "folder";
   sortDirection?: "desc" | "asc";
@@ -1209,6 +1246,7 @@ export async function fetchImageTimeline({
   persons = [],
   search,
   faceStatuses = [],
+  mediaType,
   selection,
   sortBy = "date",
   sortDirection = "desc",
@@ -1221,6 +1259,7 @@ export async function fetchImageTimeline({
   persons.forEach((person) => params.append("persons", person));
   if (search) params.set("search", search);
   faceStatuses.forEach((status) => params.append("face_statuses", status));
+  if (mediaType) params.set("media_type", mediaType);
   params.set("sort_by", sortBy);
   params.set("sort_direction", sortDirection);
   params.set("all_photos", "true");
@@ -1237,6 +1276,7 @@ export async function fetchImages({
   persons = [],
   search,
   faceStatuses = [],
+  mediaType,
   selection,
   sortBy = "date",
   sortDirection = "desc",
@@ -1250,6 +1290,7 @@ export async function fetchImages({
   persons.forEach((person) => params.append("persons", person));
   if (search) params.set("search", search);
   faceStatuses.forEach((status) => params.append("face_statuses", status));
+  if (mediaType) params.set("media_type", mediaType);
   params.set("sort_by", sortBy);
   params.set("sort_direction", sortDirection);
   params.set("limit", String(limit));

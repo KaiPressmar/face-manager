@@ -48,7 +48,7 @@
   min-height: 36px;
   padding: 3px 7px;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text);
   cursor: pointer;
@@ -71,21 +71,6 @@
   display: none;
 }
 
-[data-holiday-look] .app-shell .workspace-header {
-  background: color-mix(in srgb, var(--theme-panel), #19493c 12%);
-  box-shadow:
-    inset 0 2px #19493c,
-    inset 0 3px #d6aa59;
-}
-
-[data-holiday-look] .app-shell .workspace-header > .topbar {
-  background: transparent;
-}
-
-[data-holiday-look] .app-shell .sidebar {
-  background: color-mix(in srgb, var(--theme-sidebar), #19493c 10%);
-}
-
 .topbar-theme {
   position: relative;
 }
@@ -98,7 +83,7 @@
   min-height: 36px;
   padding-inline: 0;
   border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--surface-2);
   color: var(--text);
   font: inherit;
@@ -151,7 +136,7 @@
   min-height: var(--control-min-height);
   padding: 5px 8px;
   border: 1px solid transparent;
-  border-radius: var(--control-radius);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--theme-text);
   font: inherit;

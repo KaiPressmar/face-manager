@@ -69,9 +69,9 @@ export function accentRoles(color: string, scheme: ColorScheme) {
   const toward = light ? "#000000" : "#ffffff";
   // Include all neutral theme surfaces and the solid immersive dark background.
   const surfaces = light
-    ? ["#f8f7f3", "#f0eee8", "#fffefa", "#eeece6"]
-    : ["#191a20", "#14151b", "#22232b", "#2c2d37", "#262730", "#000000", "#111318", "#273137"];
-  const selected = blend(light ? "#fffefa" : "#22232b", color, light ? 0.13 : 0.21);
+    ? ["#ffffff", "#f3f6f6", "#f9fbfb", "#e9efef"]
+    : ["#151719", "#1b1e21", "#202427", "#2b3034", "#262b2f", "#000000", "#111318", "#273137"];
+  const selected = blend(light ? "#f9fbfb" : "#202427", color, light ? 0.13 : 0.21);
   const restingSurfaces = [...surfaces, selected];
   const action = increaseContrast(color, toward, restingSurfaces, 4.5);
   const stronger = blend(action, toward, 0.16);

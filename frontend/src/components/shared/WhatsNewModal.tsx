@@ -1,3 +1,4 @@
+import { ActionButton } from "../shared/ActionButton";
 import React, { useRef } from "react";
 import { useModalFocus } from "../../hooks/useModalFocus";
 import type { ReleaseNotes } from "../../utils/api";
@@ -142,9 +143,9 @@ const WhatsNewModal: React.FC<Props> = ({
 
         <footer className="whats-new-modal__footer">
           {isHistory ? (
-            <button type="button" className="primary-button" onClick={onClose} autoFocus>
+            <ActionButton variant="primary" onClick={onClose} autoFocus>
               Schließen
-            </button>
+            </ActionButton>
           ) : (
             <>
               <p>
@@ -160,9 +161,9 @@ const WhatsNewModal: React.FC<Props> = ({
                   "Diese Hinweise kannst du später über die Versionsnummer erneut öffnen."
                 )}
               </p>
-              <button type="button" className="primary-button" onClick={onClose} autoFocus>
+              <ActionButton variant="primary" onClick={onClose} autoFocus>
                 Weiter zu Face Manager
-              </button>
+              </ActionButton>
             </>
           )}
         </footer>

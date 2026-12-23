@@ -155,7 +155,8 @@ class FaceThumbnailTest(unittest.TestCase):
                     bbox_x REAL NOT NULL,
                     bbox_y REAL NOT NULL,
                     bbox_w REAL NOT NULL,
-                    bbox_h REAL NOT NULL
+                    bbox_h REAL NOT NULL,
+                    video_time_ms INTEGER
                 )
                 """
             )
@@ -217,8 +218,8 @@ class FaceThumbnailTest(unittest.TestCase):
                     CREATE TABLE image (id INTEGER PRIMARY KEY, content_hash TEXT);
                     CREATE TABLE image_location (image_id INTEGER, path TEXT, content_hash TEXT);
                     CREATE TABLE face (id INTEGER PRIMARY KEY, image_id INTEGER,
-                        bbox_x REAL, bbox_y REAL, bbox_w REAL, bbox_h REAL);
-                    INSERT INTO face VALUES (1, 10, 1, 2, 30, 40), (2, 10, 5, 6, 30, 40);
+                        bbox_x REAL, bbox_y REAL, bbox_w REAL, bbox_h REAL, video_time_ms INTEGER);
+                    INSERT INTO face VALUES (1, 10, 1, 2, 30, 40, NULL), (2, 10, 5, 6, 30, 40, NULL);
                     """
                 )
                 conn.execute("INSERT INTO image VALUES (10, ?)", (content_hash,))
@@ -256,7 +257,7 @@ class FaceThumbnailTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             db_path = Path(temp_dir) / "faces.sqlite"
             conn = sqlite3.connect(db_path)
-            conn.execute("CREATE TABLE face (id INTEGER PRIMARY KEY, image_id INTEGER)")
+            conn.execute("CREATE TABLE face (id INTEGER PRIMARY KEY, image_id INTEGER, video_time_ms INTEGER)")
             conn.execute("INSERT INTO face(id, image_id) VALUES (3, 1)")
             conn.execute("INSERT INTO face(id, image_id) VALUES (9, 1)")
             conn.commit()

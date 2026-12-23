@@ -1,4 +1,7 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import DialogFrame from "../shared/DialogFrame";
+import { Icon } from "../shared/Icon";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { fetchImageTimeline, type ImageTimeline } from "../../utils/api";
 import { countWithLabel } from "../../utils/germanFormatting";
 import type { PhotoListQuery } from "./useSelectAllPhotos";
@@ -35,7 +38,7 @@ export default function PhotoTimelineFilter({
   filterKey,
   onJump,
 }: PhotoTimelineFilterProps) {
-  const details = useRef<HTMLDetailsElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   const request = useRef<AbortController>();
   const queryRef = useRef(query);
   queryRef.current = query;
@@ -72,9 +75,9 @@ export default function PhotoTimelineFilter({
   useEffect(() => {
     request.current?.abort();
     setState({ status: "idle" });
-    if (details.current?.open) void load();
+    if (open) void load();
     return () => request.current?.abort();
-  }, [filterKey]);
+  }, [filterKey, open]);
 
   const years = useMemo(() => {
     const groups = new Map<string, NonNullable<ImageTimeline["buckets"]>>();
@@ -107,80 +110,106 @@ export default function PhotoTimelineFilter({
     if (shownGeneration && fresh.generation !== shownGeneration)
       setState({ status: "idle", timeline: fresh });
     onJump(bucket.offset, month);
-    details.current?.querySelector("summary")?.focus({ preventScroll: true });
-    if (details.current) details.current.open = false;
+    setOpen(false);
   };
 
   return (
-    <details
-      ref={details}
-      className="filter-bar__view library-timeline"
-      onToggle={(event) => {
-        const isOpen = (event.currentTarget as HTMLDetailsElement).open;
-        setOpen(isOpen);
-        if (isOpen) void load();
-      }}
-    >
-      <summary className="filter-bar__control" data-help-anchor="photo-timeline">
+    <>
+      <button
+        ref={trigger}
+        className="filter-bar__control"
+        data-help-anchor="photo-timeline"
+        type="button"
+        aria-haspopup="dialog"
+        onClick={() => setOpen(true)}
+      >
+        <Icon name="history" />
         Zeitleiste
-      </summary>
-      {open && (
-        <div className="library-timeline__panel" role="group" aria-labelledby={headingId}>
-          <p id={headingId} className="library-timeline__hint">
-            Springt zu einem Monat des <strong>Dateidatums</strong>, nach dem diese Liste sortiert
-            ist. Das Aufnahmedatum der Kamera kann abweichen.
-          </p>
-          {state.status === "loading" && !state.timeline && (
-            <p role="status">Zeitleiste wird geladen …</p>
-          )}
-          {state.status === "error" && (
-            <p role="alert">
-              {state.message}{" "}
-              <button type="button" onClick={() => void load()}>
-                Erneut versuchen
-              </button>
-            </p>
-          )}
-          {state.message && state.status !== "error" && <p role="status">{state.message}</p>}
-          {state.timeline && state.timeline.buckets.length === 0 && (
-            <p>Keine Fotos in dieser Auswahl.</p>
-          )}
-          <div className="library-timeline__years" aria-busy={state.status === "loading"}>
-            {years.groups.map(([year, buckets]) => (
-              <div key={year} className="library-timeline__year" role="group" aria-label={year}>
-                <strong>{year}</strong>
-                <div>
-                  {buckets.map((bucket) => (
-                    <button
-                      key={bucket.month}
-                      type="button"
-                      className="secondary-button"
-                      disabled={state.status === "loading"}
-                      aria-label={`${monthLabel(bucket.month!)}, ${countWithLabel(bucket.count, "Foto", "Fotos")}, ab hier anzeigen`}
-                      onClick={() => void jump(bucket.month)}
-                    >
-                      {shortMonth(bucket.month!)}{" "}
-                      <small>{bucket.count.toLocaleString("de-DE")}</small>
+      </button>
+      {open &&
+        createPortal(
+          <div
+            className="modal-backdrop"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget) setOpen(false);
+            }}
+          >
+            <DialogFrame
+              title="Zeitleiste"
+              className="library-timeline"
+              onClose={() => setOpen(false)}
+              returnFocusRef={trigger}
+              describedBy={headingId}
+            >
+              <div className="library-timeline__panel" role="group" aria-labelledby={headingId}>
+                <p id={headingId} className="library-timeline__hint">
+                  Springt zu einem Monat des <strong>Dateidatums</strong>, nach dem diese Liste
+                  sortiert ist. Das Aufnahmedatum der Kamera kann abweichen.
+                </p>
+                {state.status === "loading" && !state.timeline && (
+                  <p role="status">Zeitleiste wird geladen …</p>
+                )}
+                {state.status === "error" && (
+                  <p role="alert">
+                    {state.message}{" "}
+                    <button type="button" onClick={() => void load()}>
+                      Erneut versuchen
                     </button>
+                  </p>
+                )}
+                {state.message && state.status !== "error" && <p role="status">{state.message}</p>}
+                {state.timeline && state.timeline.buckets.length === 0 && (
+                  <p>Keine Fotos in dieser Auswahl.</p>
+                )}
+                <div className="library-timeline__years" aria-busy={state.status === "loading"}>
+                  {years.groups.map(([year, buckets]) => (
+                    <div
+                      key={year}
+                      className="library-timeline__year"
+                      role="group"
+                      aria-label={year}
+                    >
+                      <strong>{year}</strong>
+                      <div>
+                        {buckets.map((bucket) => (
+                          <button
+                            key={bucket.month}
+                            type="button"
+                            className="secondary-button"
+                            disabled={state.status === "loading"}
+                            aria-label={`${monthLabel(bucket.month!)}, ${countWithLabel(bucket.count, "Foto", "Fotos")}, ab hier anzeigen`}
+                            onClick={() => void jump(bucket.month)}
+                          >
+                            {shortMonth(bucket.month!)}{" "}
+                            <small>{bucket.count.toLocaleString("de-DE")}</small>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   ))}
+                  {years.undated && (
+                    <div className="library-timeline__year">
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        disabled={state.status === "loading"}
+                        onClick={() => void jump(years.undated!.month)}
+                      >
+                        Ohne Dateidatum <small>{years.undated.count.toLocaleString("de-DE")}</small>
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
-            ))}
-            {years.undated && (
-              <div className="library-timeline__year">
-                <button
-                  type="button"
-                  className="secondary-button"
-                  disabled={state.status === "loading"}
-                  onClick={() => void jump(years.undated!.month)}
-                >
-                  Ohne Dateidatum <small>{years.undated.count.toLocaleString("de-DE")}</small>
+              <footer>
+                <button type="button" className="secondary-button" onClick={() => setOpen(false)}>
+                  Schließen
                 </button>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-    </details>
+              </footer>
+            </DialogFrame>
+          </div>,
+          document.body,
+        )}
+    </>
   );
 }

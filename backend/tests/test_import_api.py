@@ -89,7 +89,7 @@ class ImportApiTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             chosen, nearby = root / "Urlaub ", root / "Urlaub"
-            for folder, filename in ((chosen, "gewaehlt.heic"), (nearby, "nachbar.webp")):
+            for folder, filename in ((chosen, "gewaehlt.dng"), (nearby, "nachbar.jxl")):
                 folder.mkdir()
                 (folder / filename).touch()
             with patch.object(schema, "DB_PATH", str(root / "library.sqlite")):
@@ -115,7 +115,7 @@ class ImportApiTest(unittest.TestCase):
                             sleep(0.02)
                             jobs = queue.snapshot()["jobs"]
                         by_path = {job["folder_path"]: job for job in jobs}
-                        for folder, format_name in ((chosen, "heic"), (nearby, "webp")):
+                        for folder, format_name in ((chosen, "dng"), (nearby, "jxl")):
                             job = by_path[str(folder)]
                             self.assertEqual(job["status"], "completed", job)
                             self.assertEqual(job["unsupported_format_scan"]["counts"], {format_name: 1})

@@ -12,7 +12,7 @@ const {
 } = load("src/utils/navigation.ts");
 
 test("all library pages survive reload via hash routes", () => {
-  for (const page of ["people", "map", "renaming", "review", "settings"]) {
+  for (const page of ["people", "map", "albums", "renaming", "review", "settings"]) {
     assert.deepEqual(parseNavigationHash(navigationHash({ page })), { page });
   }
   assert.equal(navigationHash({ page: "map" }), "#/weltkarte");

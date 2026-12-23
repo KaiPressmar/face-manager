@@ -67,6 +67,12 @@ export function useModalFocus(
       if (!dialog) return;
       if (activeModal() !== dialog) return;
       if (event.key === "Escape") {
+        if (event.defaultPrevented || event.isComposing) return;
+        // A filled search or open menu inside the topmost dialog handles its own Escape.
+        const layer =
+          event.target instanceof Element ? event.target.closest("[data-escape-layer]") : null;
+        if (layer && dialog.contains(layer)) return;
+        if (CSS.supports("selector(select:open)") && dialog.querySelector("select:open")) return;
         if (deferEscapeRef.current?.(event.target)) return;
         event.preventDefault();
         event.stopPropagation();

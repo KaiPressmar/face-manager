@@ -12,7 +12,7 @@ import time
 from collections import Counter, deque
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from contextlib import AbstractContextManager, closing, contextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import islice
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Iterable, Iterator, Literal, Optional, Set, Tuple, TypedDict
@@ -29,6 +29,7 @@ from .face_image_quality import face_comparison_quality
 from .face_thumbnails import delete_face_thumbnail, write_face_thumbnails
 from .folder_exclusions import FolderExclusions, without_excluded_expectations
 from .image_thumbnails import write_image_thumbnail
+from .photo_formats import SUPPORTED_PHOTO_SUFFIXES
 from .photo_work import PhotoWork
 from .location_aliases import rebase_paths
 from .search_keys import location_search_keys
@@ -51,6 +52,8 @@ from .source_availability import (
 from .source_reconciliation import SourceUnavailable, root_contains, root_identity
 from .photo_source_probe import probe_photo_source_isolated
 from .task_control import ImportPaused
+from .video_decode import VIDEO_SUFFIXES
+from .video_import import open_import_video, sample_video_faces, write_video_face_thumbnails
 from .geo import CaptureMetadata, extract_image_metadata, record_image_metadata
 from .filesystem_paths import (
     filesystem_path as _filesystem_path,
@@ -291,6 +294,8 @@ class HashedImage:
     metadata: CaptureMetadata | tuple[float | None, float | None, str | None]
     geometry: tuple[int, int, int] | None = None
     visual_hash: str | None = None
+    media_type: Literal["photo", "video", "animated_gif"] = "photo"
+    duration_ms: int | None = None
 
     def verify_current(self) -> None:
         source = _filesystem_path(self.normalized_path)
@@ -329,13 +334,26 @@ class ImagePreparer:
         normalized_path = os.path.normpath(str(path))
         filesystem_path = _filesystem_path(normalized_path)
         digest = hashlib.sha256()
+        media_type = "video" if path.suffix.casefold() in VIDEO_SUFFIXES else "photo"
         with open(filesystem_path, "rb") as source:
             stat_result = os.fstat(source.fileno())
             identity = _file_identity(stat_result)
             while chunk := source.read(HASH_CHUNK_SIZE):
                 digest.update(chunk)
             source.seek(0)
-            metadata = extract_image_metadata(source, include_timing=True)
+            if media_type == "video":
+                metadata = CaptureMetadata(None, None, None, None, "missing")
+            else:
+                metadata = extract_image_metadata(source, include_timing=True)
+                if path.suffix.casefold() == ".gif":
+                    source.seek(0)
+                    try:
+                        with Image.open(source, formats=("GIF",)) as animation:
+                            if animation.is_animated:
+                                media_type = "animated_gif"
+                    except (OSError, ValueError, Image.DecompressionBombError):
+                        # Pixel decoding applies the ordinary unreadable-file policy.
+                        pass
             if _file_identity(os.fstat(source.fileno())) != identity:
                 raise SourceChangedError("Die Datei wurde während des Imports geändert.")
         result = HashedImage(
@@ -347,6 +365,7 @@ class ImagePreparer:
             stat_result.st_mtime_ns,
             identity,
             metadata,
+            media_type=media_type,
         )
         result.verify_current()
         return result
@@ -361,7 +380,23 @@ class ImagePreparer:
         Returns:
             RGB image represented as a NumPy array.
         """
-        # A native decoder crash ends a helper process instead of the app.
+        if expected is not None and expected.media_type == "video":
+            with (
+                _source_access(),
+                open_import_video(expected.normalized_path, expected.content_hash, expected.identity) as (
+                    video,
+                    _,
+                ),
+            ):
+                frame = video.frame_at(0)
+                height, width = frame.pixels.shape[:2]
+                expected.geometry = (1, width, height)
+                expected.duration_ms = video.metadata.duration_ms
+                expected.visual_hash = ""
+            expected.verify_current()
+            return frame.pixels
+
+        # A native still-image decoder crash ends a helper process instead of the app.
         with _source_access():
             pixels, geometry, visual_hash = decode_workers.decode(
                 _filesystem_path(path),
@@ -522,7 +557,7 @@ class ImportResources:
                 with closing(get_conn()) as conn:
                     rows = conn.execute(
                         f"""
-                        SELECT f.embedding, f.cluster_id, f.image_id, f.bbox_x, f.bbox_y, f.bbox_w, f.bbox_h,
+                        SELECT f.embedding, f.cluster_id, f.image_id, f.video_time_ms, f.bbox_x, f.bbox_y, f.bbox_w, f.bbox_h,
                                i.content_hash, i.visual_hash, i.directory, i.captured_at, i.captured_at_utc,
                                i.capture_time_source
                         FROM face f JOIN cluster c ON c.id = f.cluster_id JOIN image i ON i.id = f.image_id
@@ -591,7 +626,7 @@ class ImportProcessor:
         resources: Optional shared model and clustering resource container.
     """
 
-    IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png"}
+    IMAGE_SUFFIXES = SUPPORTED_PHOTO_SUFFIXES | VIDEO_SUFFIXES
 
     def __init__(
         self,
@@ -972,6 +1007,7 @@ class ImportProcessor:
                         shared = (
                             not pending_analysis_only
                             and not defer_this_photo
+                            and hashed.media_type != "video"
                             and (
                                 expiry is not None
                                 or (
@@ -1263,6 +1299,8 @@ class ImportProcessor:
         model = None
         for path, future in candidates:
             self._raise_if_cancelled(cancel_event)
+            if path.suffix.casefold() in VIDEO_SUFFIXES:
+                continue
             if not self.shared_analysis.available_for(_stored_filesystem_path(str(path))):
                 continue
             hashed = self._computed_hash(future)
@@ -1497,12 +1535,22 @@ class ImportProcessor:
         expected_pending: tuple[int, str] | None = None,
     ) -> bool:
         """Persist inference results. Return false when a parallel import already processed the photo."""
-        if shared_faces is None:
+        video_source = pending_source if pending_source is not None and pending_source.media_type == "video" else None
+        if video_source is not None:
+            with (
+                _source_access(),
+                open_import_video(video_source.normalized_path, video_source.content_hash, video_source.identity) as (
+                    video,
+                    _,
+                ),
+            ):
+                faces = sample_video_faces(video, model, lambda: self._raise_if_cancelled(cancel_event))
+        elif shared_faces is None:
             geometry = pending_source.geometry if pending_source is not None else None
             faces = detect_upright_faces(model, image_np, geometry)
         else:
             faces = shared_faces
-        if image_np is not None:
+        if image_np is not None and video_source is None:
             faces = [{**face, "comparison_quality": face_comparison_quality(image_np, face["bbox"])} for face in faces]
         # Shared results are accepted only for the local pipeline signature,
         # which includes the weights. They belong to the local model's space.
@@ -1522,6 +1570,7 @@ class ImportProcessor:
                 on_index_ready()
                 on_index_ready = None
 
+        face_times: dict[int, int] = {}
         with self._index_write_slot(cancel_event, prepare=prepare_index):
             assert prepared_clusterer is not None
             committed = self._commit_faces(
@@ -1536,6 +1585,7 @@ class ImportProcessor:
                 embedding_space=embedding_space,
                 inflight=inflight,
                 expected_pending=expected_pending,
+                face_times=face_times,
             )
 
         invalidate_image_query_cache()
@@ -1550,8 +1600,16 @@ class ImportProcessor:
                 with Image.fromarray(image_np) as raw:
                     orientation = pending_source.geometry[0]
                     write_image_thumbnail(committed_image_id, pending_source.content_hash, raw, orientation)
-                    if thumbnail_faces:
+                    if thumbnail_faces and video_source is None:
                         write_face_thumbnails(pending_source.content_hash, thumbnail_faces, raw, orientation)
+                if face_times:
+                    write_video_face_thumbnails(
+                        pending_source.normalized_path,
+                        pending_source.content_hash,
+                        pending_source.identity,
+                        thumbnail_faces,
+                        face_times,
+                    )
             except Exception:
                 logger.warning("Could not prepare previews for image %s", committed_image_id, exc_info=True)
             finally:
@@ -1639,6 +1697,7 @@ class ImportProcessor:
         embedding_space: str | None = None,
         inflight: InflightMarker | None = None,
         expected_pending: tuple[int, str] | None = None,
+        face_times: dict[int, int] | None = None,
     ) -> tuple[int, list[int], list[tuple[int, tuple[int, int, int, int]]]] | None:
         """Persist prepared faces, or only attach the path for a raced duplicate."""
         index_dirty = False
@@ -1726,7 +1785,10 @@ class ImportProcessor:
             placement_faces: list[int] = []
             thumbnail_faces = []
             for face in faces:
-                if any(face_boxes_overlap(box, face["bbox"], minimum_iou=0.55) for box in manual_boxes):
+                timestamp = face.get("video_time_ms")
+                if timestamp is None and any(
+                    face_boxes_overlap(box, face["bbox"], minimum_iou=0.55) for box in manual_boxes
+                ):
                     continue
                 embedding = face["embedding"]
                 index_dirty = True
@@ -1735,7 +1797,7 @@ class ImportProcessor:
                     distance_threshold=distance_threshold,
                     # Confirmed person matches are surfaced as suggestions.
                     allow_person_matches=False,
-                    capture_ids=(capture,),
+                    capture_ids=(replace(capture, video_time_ms=timestamp) if timestamp is not None else capture,),
                     photo_ids=(image_id,),
                     boxes=(face["bbox"],),
                 )
@@ -1750,9 +1812,9 @@ class ImportProcessor:
                     """
                     INSERT INTO face(
                         image_id, bbox_x, bbox_y, bbox_w, bbox_h,
-                        cluster_id, review_status, embedding, embedding_space, comparison_quality
+                        cluster_id, review_status, embedding, embedding_space, comparison_quality, video_time_ms
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         image_id,
@@ -1765,9 +1827,12 @@ class ImportProcessor:
                         embedding.astype("float32").tobytes(),
                         embedding_space,
                         face.get("comparison_quality"),
+                        timestamp,
                     ),
                 )
                 thumbnail_faces.append((int(cursor.lastrowid), tuple(map(int, face["bbox"]))))
+                if face_times is not None and timestamp is not None:
+                    face_times[int(cursor.lastrowid)] = timestamp
                 if cluster_id in temporary_clusters:
                     placement_faces.append(thumbnail_faces[-1][0])
             if placement_faces:
@@ -1897,15 +1962,17 @@ class ImportProcessor:
         cursor.execute(
             """
             INSERT INTO image(
-                path, directory, filename, content_hash, processed_at
+                path, directory, filename, content_hash, processed_at, media_type, duration_ms
             )
-            VALUES (?, ?, ?, ?, NULL)
+            VALUES (?, ?, ?, ?, NULL, ?, ?)
             """,
             (
                 hashed.normalized_path,
                 directory,
                 filename,
                 hashed.content_hash,
+                hashed.media_type,
+                hashed.duration_ms,
             ),
         )
         image_id = cursor.lastrowid

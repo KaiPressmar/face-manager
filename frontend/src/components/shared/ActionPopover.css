@@ -1,0 +1,56 @@
+.review-action-popover {
+  position: relative;
+}
+
+.review-action-popover > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.review-action-popover > button[aria-expanded="true"],
+.review-action-popover__panel .secondary-button[aria-current="page"],
+.review-action-popover__panel .secondary-button[aria-pressed="true"] {
+  background: var(--theme-selected);
+  color: var(--theme-selected-text);
+}
+
+.review-action-popover__panel {
+  position: absolute;
+  z-index: 20;
+  inset: auto 0 calc(100% + 6px) auto;
+  display: grid;
+  gap: 5px;
+  min-inline-size: 13rem;
+  padding: 6px;
+  border: 1px solid var(--theme-border);
+  border-radius: var(--radius-lg);
+  background: var(--theme-overlay);
+  box-shadow: var(--shadow-card);
+}
+
+.review-action-popover__panel button {
+  inline-size: 100%;
+  justify-content: flex-start;
+  text-align: start;
+}
+
+.review-action-popover__panel[hidden] {
+  display: none;
+}
+
+.review-action-popover__panel
+  > button.secondary-button:not([aria-pressed="true"], [aria-current="page"]) {
+  border-color: transparent;
+  padding: 7px 10px;
+  min-block-size: var(--control-height);
+  background: transparent;
+  font-weight: 500;
+}
+.review-action-popover__panel > button.secondary-button:enabled:hover {
+  background: var(--theme-group);
+}
+.review-action-popover__panel :is(button, input, select):focus-visible {
+  outline: 2px solid var(--theme-focus);
+  outline-offset: -2px;
+}

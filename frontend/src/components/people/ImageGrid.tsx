@@ -8,7 +8,6 @@ import React, {
   useState,
   type RefObject,
 } from "react";
-import Masonry from "react-masonry-css";
 import FaceOverlay, { type NavigateToFaceGroup } from "./FaceOverlay";
 import { assignLabelLanes, collapsedUnnamedFaces } from "../../utils/faceLabels";
 import { usePersonLabeler, usePersonStoreReady } from "../../utils/personNames";
@@ -27,6 +26,8 @@ import { workspaceLayoutScale } from "../../utils/workspaceZoom";
 import { useFavorite } from "../../utils/favorites";
 import { favoriteResultMessage, updateFavoritesChunked } from "../shared/favoriteChunks";
 import FavoriteToggle from "../shared/FavoriteToggle";
+import { Icon } from "../shared/Icon";
+import { formatMediaTime } from "./GalleryMotion";
 import {
   CARD_GAP,
   galleryDimensions,
@@ -213,12 +214,13 @@ const ImageCard = React.memo(function ImageCard({
   const aspectRatio = size ? `${size.w} / ${size.h}` : "1/1";
   const pendingAnalysisId = useId();
   const showPendingAnalysis = img.face_analysis_pending && !selecting;
+  const isVideo = img.media_type === "video";
 
   return (
     <div
       ref={cardRef}
       data-image-id={img.id}
-      className={`image-gallery-card${selected ? " image-gallery-card--selected" : ""}`}
+      className={`image-gallery-card${isVideo ? " image-gallery-card--video" : ""}${selected ? " image-gallery-card--selected" : ""}`}
       style={{ aspectRatio }}
     >
       {preview === "error" ? (
@@ -247,7 +249,9 @@ const ImageCard = React.memo(function ImageCard({
         aria-label={
           selecting
             ? `${img.filename || "Bild"} auswählen`
-            : `${img.filename || "Bild"} in Galerie öffnen`
+            : isVideo
+              ? `${img.filename || "Video"} abspielen`
+              : `${img.filename || "Bild"} in Galerie öffnen`
         }
         aria-describedby={showPendingAnalysis ? pendingAnalysisId : undefined}
         aria-pressed={selecting ? selected : undefined}
@@ -341,8 +345,14 @@ const ImageCard = React.memo(function ImageCard({
           Gesichtsanalyse ausstehend
         </span>
       )}
+      {isVideo && !selecting && (
+        <span className="image-gallery-card__duration" aria-hidden="true">
+          <Icon name="play" size={14} />
+          {img.duration_ms ? formatMediaTime(img.duration_ms) : "Video"}
+        </span>
+      )}
 
-      {preview !== "error" && !selecting && !showPendingAnalysis && (
+      {preview !== "error" && !selecting && !showPendingAnalysis && !isVideo && (
         <span className="image-open-cue" aria-hidden="true">
           <span className="image-open-cue__icon">↗</span>
           <span>Vollbild öffnen</span>
@@ -350,6 +360,7 @@ const ImageCard = React.memo(function ImageCard({
       )}
 
       {!selecting &&
+        !isVideo &&
         faceOverlayMode !== "none" &&
         personLabelsReady &&
         sourceSize &&
@@ -869,25 +880,20 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   );
 
   if (isLoading) {
-    const dummyHeights = ["350px", "200px", "400px", "250px", "300px", "220px"];
-
     return (
-      <Masonry
-        breakpointCols={breakpointCols}
-        className="masonry-grid"
-        columnClassName="masonry-column"
+      <div
+        ref={gridRef}
+        className="image-grid-placeholder"
+        aria-hidden="true"
+        style={{
+          gridTemplateColumns: `repeat(${viewport.columns}, minmax(0, 1fr))`,
+          gap: CARD_GAP,
+        }}
       >
-        {Array.from({ length: 12 }).map((_, index) => (
-          <div
-            key={index}
-            className="skeleton-card"
-            style={{
-              height: dummyHeights[index % dummyHeights.length],
-              marginBottom: "16px",
-            }}
-          />
+        {Array.from({ length: viewport.columns * 3 }, (_, index) => (
+          <div key={index} className="loading-placeholder" />
         ))}
-      </Masonry>
+      </div>
     );
   }
 

@@ -1,3 +1,5 @@
+import SearchField from "./SearchField";
+import { filterAlbums } from "../../utils/albumSearch";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import DialogFrame from "./DialogFrame";
 import { imageThumbnailUrl } from "../../utils/api";
@@ -240,21 +242,26 @@ export default function AlbumPickerDialog({
   );
 }
 
-interface AlbumLibraryProps {
+type AlbumLibraryProps = {
   albums: readonly PhotoAlbum[];
   loading: boolean;
   error: string;
   reload: () => void;
-  activeAlbumId?: string;
   suspended?: boolean;
   onClose: () => void;
-  onSelect: (album?: PhotoAlbum) => void;
-  onOpenDraft?: (album: PhotoAlbum) => void;
   onCreate: () => void;
-  onDeleted: (id: string) => void;
-}
+} & (
+  | { manage: true; onDeleted: (id: string) => void; activeAlbumId?: never; onSelect?: never }
+  | {
+      manage?: false;
+      activeAlbumId?: string;
+      onSelect: (album?: PhotoAlbum) => void;
+      onDeleted?: never;
+    }
+);
 
 export function AlbumLibraryDialog({
+  manage,
   albums,
   loading,
   error,
@@ -263,10 +270,11 @@ export function AlbumLibraryDialog({
   suspended,
   onClose,
   onSelect,
-  onOpenDraft,
   onCreate,
   onDeleted,
 }: AlbumLibraryProps) {
+  const [query, setQuery] = useState("");
+  const matches = filterAlbums(albums, query);
   const [editing, setEditing] = useState<string>();
   const [name, setName] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -295,17 +303,35 @@ export function AlbumLibraryDialog({
   };
 
   return (
-    <AlbumDialog title="Fotoalben" onClose={onClose} pending={pending} suspended={suspended}>
+    <AlbumDialog
+      title={manage ? "Alben verwalten" : "Fotoalben"}
+      focusClose={!albums.length}
+      onClose={onClose}
+      pending={pending}
+      suspended={suspended}
+    >
       <div className="photo-album-library">
         <div className="photo-album-library__toolbar">
+          {albums.length > 0 && (
+            <SearchField
+              label="Album suchen"
+              placeholder="Album, Reise oder Reisejahr"
+              value={query}
+              onChange={setQuery}
+              initialFocus
+              disabled={pending || Boolean(editing)}
+            />
+          )}
           {activeAlbumId && (
             <button type="button" disabled={pending} onClick={() => onSelect()}>
-              Alle Fotos anzeigen
+              Albumfilter entfernen
             </button>
           )}
-          <button type="button" className="neon-button" disabled={pending} onClick={onCreate}>
-            Neues Album
-          </button>
+          {(manage || (!loading && !error && !albums.length)) && (
+            <button type="button" className="neon-button" disabled={pending} onClick={onCreate}>
+              Neues Album
+            </button>
+          )}
         </div>
         {loading && albums.length === 0 && <p role="status">Alben werden geladen …</p>}
         {error && (
@@ -319,8 +345,9 @@ export function AlbumLibraryDialog({
         {!loading && !error && !albums.length && (
           <p>Noch keine Alben. Wähle Fotos aus oder eröffne ein leeres Album.</p>
         )}
+        {query.trim() && !matches.length && <p role="status">Kein passendes Album gefunden.</p>}
         <ul aria-label="Deine Alben">
-          {albums.map((album) => (
+          {matches.map((album) => (
             <li key={album.id}>
               <div className="photo-album-library__item">
                 {album.cover_image_id && (
@@ -345,42 +372,38 @@ export function AlbumLibraryDialog({
                       .join(" · ")}
                   </small>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onSelect(album)}
-                  disabled={pending}
-                  aria-label={`Album ${album.name} anzeigen`}
-                >
-                  Anzeigen
-                </button>
-                <button
-                  type="button"
-                  disabled={pending}
-                  aria-expanded={editing === album.id}
-                  aria-label={`Album ${album.name} bearbeiten`}
-                  onClick={() => {
-                    setEditing(editing === album.id ? undefined : album.id);
-                    setName(album.name);
-                    setConfirmDelete(false);
-                    setSaveError("");
-                  }}
-                >
-                  Bearbeiten
-                </button>
-              </div>
-              {album.layout_draft && onOpenDraft && (
-                <div className="photo-album-library__draft">
+                {!manage ? (
                   <button
                     type="button"
-                    onClick={() => onOpenDraft(album)}
+                    aria-pressed={activeAlbumId === album.id}
+                    onClick={() => onSelect(album)}
                     disabled={pending}
-                    aria-label={`Fotobuchentwurf öffnen · ${album.name}`}
+                    aria-label={`Album ${album.name} anzeigen`}
                   >
-                    Fotobuchentwurf öffnen
+                    {activeAlbumId === album.id ? "Ausgewählt" : "Anzeigen"}
                   </button>
-                </div>
-              )}
-              {editing === album.id && (
+                ) : (
+                  <button
+                    type="button"
+                    disabled={pending}
+                    aria-expanded={editing === album.id}
+                    aria-label={
+                      editing === album.id
+                        ? "Bearbeitung abbrechen"
+                        : `Album ${album.name} bearbeiten`
+                    }
+                    onClick={() => {
+                      setEditing(editing === album.id ? undefined : album.id);
+                      setName(album.name);
+                      setConfirmDelete(false);
+                      setSaveError("");
+                    }}
+                  >
+                    {editing === album.id ? "Abbrechen" : "Bearbeiten"}
+                  </button>
+                )}
+              </div>
+              {manage && editing === album.id && (
                 <div className="photo-album-library__editing">
                   {confirmDelete ? (
                     <>

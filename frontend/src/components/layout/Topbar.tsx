@@ -1,3 +1,4 @@
+import { Icon } from "../shared/Icon";
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { AppPage } from "../../App";
 import { fetchRuntimeInfo, type ImportQueueState, type SharedLibraryState } from "../../utils/api";
@@ -484,7 +485,7 @@ const Topbar: React.FC<{
             title="Bilder aus einem oder mehreren Ordnern hinzufügen (Strg+O)"
           >
             <span className="topbar-import-button__icon" aria-hidden="true">
-              ＋
+              <Icon name="plus" />
             </span>
             <span className="topbar-import-button__label" aria-hidden="true">
               <span className="topbar-import-button__full-label">Bilder hinzufügen</span>
@@ -546,11 +547,11 @@ const Topbar: React.FC<{
             type="button"
             aria-haspopup="dialog"
             aria-label="Hilfe"
-            title="Hilfe öffnen"
+            title="Hilfe öffnen · Tastenkürzel mit Alt+K"
             onClick={onShowHelp}
           >
             <span className="topbar-help-icon" aria-hidden="true">
-              ?
+              <Icon name="help" />
             </span>
             <span className="topbar-help-label">Hilfe</span>
           </button>

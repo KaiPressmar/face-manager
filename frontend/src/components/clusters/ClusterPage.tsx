@@ -1,3 +1,4 @@
+import { archivedFaces } from "./useReviewTotals";
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { createPortal } from "react-dom";
@@ -113,7 +114,7 @@ import {
 import LibraryBusyNotice from "../shared/LibraryBusyNotice";
 import ConfirmActionDialog from "../shared/ConfirmActionDialog";
 import DialogFrame from "../shared/DialogFrame";
-import ReviewActionPopover from "./ReviewActionPopover";
+import ActionPopover from "../shared/ActionPopover";
 import ReviewInbox from "./ReviewInbox";
 import PersonAssignment, { type PersonOption } from "./PersonAssignment";
 import PersonAssignmentDialog from "./PersonAssignmentDialog";
@@ -375,7 +376,6 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
   const [matchesCompact, setMatchesCompact] = useState(
     () => window.matchMedia(INITIAL_COMPACT_REVIEW_QUERY).matches,
   );
-  const [narrowReviewNav, setNarrowReviewNav] = useState(() => window.innerWidth <= 600);
   const [wideEvidence, setWideEvidence] = useState(false);
   const [wideOverview, setWideOverview] = useState(false);
   const compact = matchesCompact && Boolean(onNavigateReview);
@@ -1226,10 +1226,6 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
   );
   const suggestionCount =
     (batchHasItems ? batch.state.total : personSuggestionList.total) + reviewSuggestions.length;
-  const archivedFaceCount = reviewGroups
-    .filter((group) => group.group_key !== "unassigned")
-    .reduce((sum, group) => sum + group.face_count, 0);
-
   const updateLoadingClusterIds = React.useCallback((clusterIds: number[], isLoading: boolean) => {
     if (clusterIds.length === 0) {
       return;
@@ -2179,7 +2175,8 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
     return () => personManagementRequest.current?.abort();
   }, [active, selectedClusterId]);
 
-  useEffect(() => {
+  // Apply the destination before a retained workspace can paint its previous tab.
+  useLayoutEffect(() => {
     const restored = restoredReview.current;
     restoredReview.current = undefined;
     if (!navigationTarget) {
@@ -3852,7 +3849,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
         >
           Person zuweisen
         </button>
-        <ReviewActionPopover label="Aussortieren…">
+        <ActionPopover label="Aussortieren…">
           {SORT_OUT_REASONS.map((action) => (
             <button
               key={action}
@@ -3864,7 +3861,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
               {SORT_OUT_LABELS[action]}
             </button>
           ))}
-        </ReviewActionPopover>
+        </ActionPopover>
       </div>
     </section>
   );
@@ -3922,7 +3919,6 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
     const shortWindow = window.matchMedia("(max-height: 660px)");
     const update = () => {
       if (!page.clientWidth) return;
-      setNarrowReviewNav(page.clientWidth <= 600);
       setMatchesCompact(page.clientWidth < REVIEW_SPLIT_WIDTH || shortWindow.matches);
       setWideEvidence(page.clientWidth >= WIDE_EVIDENCE_WIDTH && !shortWindow.matches);
     };
@@ -4205,12 +4201,6 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
       Ganze Gruppe auswählen ({countWithLabel(actionSectionFaceIds.length, "Gesicht", "Gesichter")})
     </button>
   );
-  const reviewHeading = {
-    suggestions: "Vorschläge prüfen",
-    open: "Gesichter ohne Namen",
-    archive: "Aussortierte Gesichter",
-    people: "Alle Zuordnungen",
-  }[workspaceView];
   return (
     <div
       ref={reviewPageRef}
@@ -4239,9 +4229,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
                 ? correctionHeading
                 : suggestionPersonId !== undefined
                   ? suggestionHeading
-                  : sharedReviewActive
-                    ? "Freigabeabgleich"
-                    : reviewHeading}
+                  : "Personen"}
           </h1>
         </header>
         {!sharedReviewActive && !proposalDetail && (
@@ -4326,19 +4314,21 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
         )}
       </div>
 
-      {!partialImportShown &&
+      {active &&
+        !partialImportShown &&
         !profileCorrection &&
         suggestionPersonId === undefined &&
         !proposalDetail && (
           <ReviewNavigation
             current={sharedReviewActive ? "shared" : workspaceView}
             counts={{
-              suggestions: loadingSuggestionCount ? null : suggestionCount,
+              // Same unit as the directory, even in batch mode. Archive proposals
+              // and people with batches have their own totals in the content.
+              suggestions: loadingSuggestionCount ? null : personSuggestionList.total,
               open: listReady ? allOpenClusters.length : null,
-              archive: listReady ? archivedFaceCount : null,
+              archive: listReady ? archivedFaces(reviewGroups) : null,
             }}
             sharedLibraryConfigured={sharedLibrary.configured}
-            narrow={narrowReviewNav}
             onSelect={selectReviewArea}
           />
         )}
@@ -4807,7 +4797,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
 
                           {workspaceView === "open" &&
                             (hasFaceSelection || canSortOutEntireGroup) && (
-                              <ReviewActionPopover key={actionSection?.key} label="Aussortieren…">
+                              <ActionPopover key={actionSection?.key} label="Aussortieren…">
                                 <p className="cluster-secondary-actions__scope">
                                   {hasFaceSelection ? "Auswahl" : "Ganze Gruppe"} ·{" "}
                                   {countWithLabel(
@@ -4833,7 +4823,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
                                     {SORT_OUT_LABELS[action]}
                                   </button>
                                 ))}
-                              </ReviewActionPopover>
+                              </ActionPopover>
                             )}
                           <button
                             type="button"
@@ -4870,7 +4860,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
                           )}
                           {secondaryActions.length > 0 &&
                             (selectedTarget.type === "cluster" || hasFaceSelection) && (
-                              <ReviewActionPopover
+                              <ActionPopover
                                 label={
                                   workspaceView === "open"
                                     ? "Weitere Gruppenaktionen"
@@ -4906,7 +4896,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
                                       Gesichter der geöffneten Gruppe.
                                     </p>
                                   )}
-                              </ReviewActionPopover>
+                              </ActionPopover>
                             )}
                           {selectingFaces && !hasFaceSelection && (
                             <div className="cluster-detail-toolbar__selection">

@@ -6,7 +6,8 @@ insightface>=0.7,<2
 numpy>=1.26,<3
 # FastAPI's native telemetry still passes positional logger arguments.
 opentelemetry-api<1.46
-pillow>=10,<13
+# AVIF wheels and consistent TIFF size/orientation before and after decoding.
+pillow>=12.3,<13
 psutil>=5.9,<8
 tokenizers==0.22.2
 uvicorn[standard]>=0.49.0,<1

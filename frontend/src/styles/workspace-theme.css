@@ -1,6 +1,5 @@
 /* Workspace chrome and shared control treatments. */
 .app-shell {
-  --control-radius: var(--radius-md);
   --control-min-height: 2.375rem;
   background: var(--theme-canvas);
   color: var(--theme-text);
@@ -8,8 +7,11 @@
 
 .app-shell :is(.workspace-header, .workspace-header > .topbar) {
   border-color: var(--theme-border);
-  background: var(--theme-panel);
+  background: var(--theme-canvas);
   box-shadow: none;
+}
+.app-shell .workspace-header > .topbar {
+  background: transparent;
 }
 
 .app-shell .sidebar {
@@ -29,7 +31,8 @@
 .app-shell .sidebar__section-label {
   color: var(--theme-text-secondary);
   font-weight: 650;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.01em;
+  font-size: var(--font-meta);
   text-transform: none;
 }
 
@@ -50,18 +53,19 @@
 }
 
 .app-shell .sidebar__nav .neon-card {
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   color: var(--theme-text);
   text-decoration: none;
 }
 
 .app-shell .sidebar__nav .neon-card > span:first-child {
-  font-family: "Segoe UI Symbol", "DejaVu Sans", sans-serif;
-  font-variant-emoji: text;
+  display: grid;
+  place-items: center;
+  line-height: 0;
 }
 
 .app-shell .sidebar__nav .neon-card::before {
-  background: var(--theme-action);
+  display: none;
 }
 .app-shell .sidebar__nav .neon-card:hover {
   background: var(--theme-group);
@@ -95,7 +99,7 @@
 .app-shell :is(.activity-center__trigger, .theme-toggle, .topbar-theme__trigger) {
   min-height: 2.5rem;
   border-color: transparent;
-  border-radius: var(--control-radius);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--theme-text);
   box-shadow: none;
@@ -120,13 +124,14 @@
   height: auto;
   min-height: 2.5rem;
   padding: 0.5em 0.8em;
-  font-size: 0.875rem;
+  font-size: var(--font-control);
+  font-weight: var(--control-weight);
   line-height: 1.3;
 }
 
 .app-shell :is(.collection-start .neon-button, .photo-selection-toolbar .neon-button) {
   border: 1px solid var(--theme-action);
-  border-radius: var(--control-radius);
+  border-radius: var(--radius-control);
   background: var(--theme-action);
   color: var(--theme-on-action);
   box-shadow: none;
@@ -143,7 +148,7 @@
 
 .app-shell .topbar-import-button {
   border-color: transparent;
-  border-radius: var(--control-radius);
+  border-radius: var(--radius-control);
   background: var(--theme-selected);
   color: var(--theme-selected-text);
   box-shadow: none;
@@ -196,7 +201,7 @@
 
 .app-shell--photos :is(.people-page-heading, .collection-next) .secondary-button {
   border-color: transparent;
-  border-radius: var(--control-radius);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--theme-text);
   font-size: 0.875rem;
@@ -271,7 +276,7 @@
   ) {
   min-height: var(--control-min-height);
   border-color: transparent;
-  border-radius: var(--control-radius);
+  border-radius: var(--radius-control);
   background: var(--theme-group);
   color: var(--theme-text);
   font-size: 0.875rem;
@@ -462,10 +467,11 @@
     grid-template-columns: minmax(0, 1fr);
   }
   .app-shell--photos .people-page-heading {
-    margin-bottom: 0.85rem;
+    margin-bottom: 4px;
   }
   .app-shell--photos .people-page-heading .secondary-button {
     max-width: 60%;
+    font-size: var(--font-control);
     overflow-wrap: anywhere;
   }
   .app-shell--photos .filter-bar--photos {
@@ -516,7 +522,7 @@
   background: transparent;
   box-shadow: none;
   color: var(--theme-text);
-  border-radius: var(--control-radius);
+  border-radius: var(--radius-control);
 }
 
 .app-shell [role="dialog"] .modal-close-button:hover:not(:disabled) {
@@ -534,7 +540,7 @@
     .face-action-history__dialog
   )[aria-modal="true"] {
   border-color: var(--theme-border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-xl);
   background: var(--theme-panel);
   box-shadow: var(--shadow-dialog);
 }
@@ -574,4 +580,164 @@
     ) {
     min-height: 44px;
   }
+}
+
+/* A rail is a desktop density choice. Compact windows always keep named destinations. */
+.workspace-rail-toggle {
+  display: inline-grid;
+  place-items: center;
+  inline-size: var(--control-height);
+  min-block-size: var(--control-height);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-control);
+  color: var(--theme-text-secondary);
+  cursor: pointer;
+}
+.workspace-rail-toggle:hover {
+  background: var(--theme-group);
+}
+.app-shell .sidebar__header {
+  position: relative;
+}
+.app-shell .sidebar__nav .neon-card strong {
+  font-weight: 550;
+}
+.app-shell .sidebar__nav .neon-card--active strong {
+  font-weight: 700;
+}
+.app-shell .sidebar__nav .neon-card--active svg {
+  stroke-width: 2.3;
+}
+.sidebar__rail-info,
+:root[data-workspace-compact] .workspace-rail-toggle {
+  display: none;
+}
+:root:not([data-workspace-compact]) {
+  .app-shell:not([data-rail]) .workspace-location__label {
+    display: none;
+  }
+  .workflow-sidebar {
+    overflow-y: auto;
+    padding: 14px 12px;
+    gap: 10px;
+  }
+  .sidebar__header {
+    padding-inline: 6px;
+  }
+  .sidebar__management {
+    border-top: 1px solid var(--theme-border);
+    margin-inline: 0;
+    padding: 14px 8px 0;
+  }
+  .app-shell[data-rail] {
+    .workflow-sidebar {
+      width: 72px;
+      padding-inline: 10px;
+    }
+    .sidebar__title,
+    .sidebar__version,
+    .sidebar__section-label,
+    .sidebar__nav strong {
+      display: none;
+    }
+    .sidebar__header {
+      flex-direction: column;
+      gap: 0;
+      padding: 0;
+      margin: 4px 0 12px;
+    }
+    .sidebar__rail-info {
+      display: block;
+      position: absolute;
+      inset: 0 auto auto;
+      width: 36px;
+      height: 36px;
+      border: none;
+      background: transparent;
+      cursor: pointer;
+      border-radius: var(--radius-lg);
+    }
+    .sidebar__update-button {
+      padding: 4px 0;
+      font-size: var(--font-meta);
+    }
+    .sidebar__nav .neon-card {
+      display: flex;
+      justify-content: center;
+      padding: 0;
+      min-height: 46px;
+    }
+    .sidebar__nav .workflow-sidebar__more {
+      display: none;
+    }
+    .sidebar__nav .sidebar__management {
+      display: block;
+      font-size: 0;
+      line-height: 0;
+      padding: 0;
+      margin: 10px 0;
+    }
+  }
+}
+.app-shell :is(.topbar-import-button__icon, .topbar-help-icon) svg {
+  vertical-align: middle;
+}
+.app-shell .workspace-history button {
+  border-radius: var(--radius-control);
+}
+.app-shell .page-content {
+  padding-block-start: clamp(12px, 1.35vw, 22px);
+}
+.app-shell :is(.settings-nav__link, .settings-navigation__search) {
+  border-radius: var(--radius-control);
+}
+.app-shell .settings-navigation__search {
+  background: var(--theme-group);
+  border-color: transparent;
+}
+.app-shell .settings-navigation__search:hover {
+  border-color: var(--theme-control-border);
+}
+.app-shell .settings-nav__link[aria-current="location"] {
+  box-shadow: none;
+  background: var(--theme-selected);
+  color: var(--theme-selected-text);
+  font-weight: 700;
+}
+.app-shell .gps-page__header {
+  margin-bottom: 8px;
+}
+.app-shell .gps-page__filter-button svg {
+  vertical-align: middle;
+}
+.app-shell .gps-page__filter-button[aria-expanded="true"] {
+  background: var(--theme-selected);
+  color: var(--theme-selected-text);
+  border-color: var(--theme-action);
+}
+.app-shell .rename-toolbar:has(.rename-toolbar__apply:enabled) {
+  background: var(--theme-panel);
+  border-radius: var(--radius-lg);
+  padding-inline: 12px;
+}
+
+/* Shared by independently lazy-loaded directory, profile and review pages. */
+:is(.review-page, .person-directory, .person-management) .secondary-button,
+.review-page .cluster-action-button:not(.cluster-action-button--primary) {
+  border-color: transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--theme-text-secondary);
+  box-shadow: none;
+  font-size: var(--font-control);
+  font-weight: 650;
+}
+
+:is(.review-page, .person-directory, .person-management) .secondary-button:hover:not(:disabled),
+.review-page .cluster-action-button:not(.cluster-action-button--primary):hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--theme-group);
+  color: var(--theme-text);
+  transform: none;
 }

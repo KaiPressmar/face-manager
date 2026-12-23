@@ -14,6 +14,7 @@ class CaptureEvidence:
     visual_hash: str | None
     directory: str | None
     instant: datetime | None
+    video_time_ms: int | None = None
 
 
 def exact_capture_keys(capture, image_id=None):
@@ -27,6 +28,14 @@ def exact_capture_keys(capture, image_id=None):
     else:
         fields = (("image", image_id), ("capture", capture))
     return tuple((kind, value) for kind, value in fields if value is not None)
+
+
+def coordinate_keys(capture: CaptureEvidence, image_id=None):
+    """Keep simultaneous faces comparable while distinct frames share capture evidence."""
+    keys = exact_capture_keys(capture, image_id)
+    if capture.video_time_ms is None:
+        return keys
+    return tuple((kind, (value, capture.video_time_ms)) for kind, value in keys)
 
 
 def capture_evidence(row) -> CaptureEvidence:
@@ -57,6 +66,7 @@ def capture_evidence(row) -> CaptureEvidence:
         value("visual_hash") or None,
         value("directory") or None,
         instant,
+        value("video_time_ms"),
     )
 
 

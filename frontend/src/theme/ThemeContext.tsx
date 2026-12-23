@@ -21,6 +21,10 @@ interface ThemeContextValue {
   /** Persist a new preference (applies immediately, saves to the DB). */
   setMode: (mode: ThemeMode) => void;
   holidayLook: boolean;
+  snowPaused: boolean;
+  setSnowPaused: (paused: boolean) => void;
+  snowmanStage: number;
+  buildSnowman: () => void;
   setHolidayLook: (enabled: boolean) => void;
   saveFailed: boolean;
   retrySave: () => void;
@@ -28,10 +32,32 @@ interface ThemeContextValue {
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
+const PAUSE_KEY = "fm-snow-paused";
 const HOLIDAY_LOOK_KEY = "fm-holiday-look";
 
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [holidayLook, setHolidayLook] = useState(() => {
+  const [snowmanStage, setSnowmanStage] = useState(0);
+  const [snowPaused, pauseSnow] = useState(() => {
+    try {
+      return localStorage.getItem(PAUSE_KEY) === "on";
+    } catch {
+      return false;
+    }
+  });
+  const setSnowPaused = (paused: boolean) => {
+    pauseSnow(paused);
+    try {
+      if (paused) localStorage.setItem(PAUSE_KEY, "on");
+      else localStorage.removeItem(PAUSE_KEY);
+    } catch {
+      /* Keep the preference for this window. */
+    }
+  };
+  const setHolidayLook = (enabled: boolean) => {
+    setEnabled(enabled);
+    setSnowmanStage(0);
+  };
+  const [holidayLook, setEnabled] = useState(() => {
     try {
       return localStorage.getItem(HOLIDAY_LOOK_KEY) === "on";
     } catch {
@@ -233,6 +259,10 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setMode,
         setAccent,
         holidayLook,
+        snowPaused,
+        setSnowPaused,
+        snowmanStage,
+        buildSnowman: () => setSnowmanStage((stage) => (stage + 1) % 4),
         setHolidayLook,
         saveFailed,
         retrySave,

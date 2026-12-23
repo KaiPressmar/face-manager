@@ -86,7 +86,7 @@
   gap: 10px;
   min-height: 44px;
   padding: 6px 10px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: var(--theme-group);
 }
 

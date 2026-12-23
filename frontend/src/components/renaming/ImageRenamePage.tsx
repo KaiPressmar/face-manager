@@ -1,3 +1,4 @@
+import { ActionButton } from "../shared/ActionButton";
 import React, {
   Fragment,
   useCallback,
@@ -32,7 +33,7 @@ import { subscribeToTopic } from "../../utils/events";
 import { useModalFocus } from "../../hooks/useModalFocus";
 import { useWorkspaceNavigation } from "../../hooks/useWorkspaceNavigation";
 import { countWithLabel } from "../../utils/germanFormatting";
-import ReviewActionPopover from "../clusters/ReviewActionPopover";
+import ActionPopover from "../shared/ActionPopover";
 import "./ImageRenamePage.css";
 
 const NAME_FORM_LABELS: Record<FilenamePersonNameForm, string> = {
@@ -979,14 +980,14 @@ const ImageRenamePage: React.FC<{
     <div className="rename-list rename-list--loading" aria-hidden="true">
       {Array.from({ length: SKELETON_ROW_COUNT }).map((_, index) => (
         <div className="rename-row rename-row--skeleton" key={index}>
-          <div className="rename-row__checkbox-skeleton shimmer-block" />
+          <div className="rename-row__checkbox-skeleton loading-placeholder" />
           <div className="rename-row__content">
-            <div className="rename-row__path-skeleton shimmer-block" />
+            <div className="rename-row__path-skeleton loading-placeholder" />
             <div className="rename-row__meta-skeleton">
-              <div className="shimmer-block" />
-              <div className="shimmer-block" />
+              <div className="loading-placeholder" />
+              <div className="loading-placeholder" />
             </div>
-            <div className="rename-row__people-skeleton shimmer-block" />
+            <div className="rename-row__people-skeleton loading-placeholder" />
           </div>
         </div>
       ))}
@@ -1106,15 +1107,16 @@ const ImageRenamePage: React.FC<{
             Namensform: <strong>{NAME_FORM_LABELS[nameForm]}</strong>
           </p>
         </div>
-        <button
+        <ActionButton
+          icon="settings"
+          variant="quiet"
           className="rename-settings-link"
           data-help-anchor="rename-schema"
           type="button"
           onClick={onOpenFilenameSettings}
         >
           Benennungsschema ändern
-          <span aria-hidden="true">→</span>
-        </button>
+        </ActionButton>
       </div>
 
       <a
@@ -1212,12 +1214,7 @@ const ImageRenamePage: React.FC<{
           {selectionLabel}
         </span>
         <div className="rename-toolbar__controls">
-          <ReviewActionPopover
-            label="Auswahl"
-            triggerText={
-              selectedCount > 0 ? `Auswahl (${number.format(selectedCount)})` : undefined
-            }
-          >
+          <ActionPopover label="Auswahl">
             <button
               type="button"
               className="secondary-button"
@@ -1246,7 +1243,7 @@ const ImageRenamePage: React.FC<{
                 Auswahl aufheben
               </button>
             )}
-          </ReviewActionPopover>
+          </ActionPopover>
           <button
             type="button"
             className="neon-button rename-toolbar__apply"
@@ -1380,7 +1377,7 @@ const ImageRenamePage: React.FC<{
                       </span>
                     </label>
                     <div className="rename-row__file-actions">
-                      <ReviewActionPopover
+                      <ActionPopover
                         label={`Dateiaktionen für ${item.current_filename}`}
                         triggerText="…"
                       >
@@ -1398,7 +1395,7 @@ const ImageRenamePage: React.FC<{
                         >
                           Speicherort öffnen
                         </button>
-                      </ReviewActionPopover>
+                      </ActionPopover>
                     </div>
                   </div>
                 );

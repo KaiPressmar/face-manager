@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /* Capture README screenshots. Run through scripts/readme-screenshots.sh, which seeds the example library
  * (scripts/readme-screenshot-fixture.py), starts the API and Vite, and converts the PNGs to WebP. */
+const { setMapStyle, openMapDisplay } = require("../frontend/tests/map-controls.cjs");
 const fs = require("node:fs");
 const path = require("node:path");
 const { chromium, devices } = require("playwright");
@@ -281,7 +282,7 @@ async function clickTile(page, name) {
 
 async function openPortraitAlbum(page) {
   await open(page, "#/bilder");
-  await page.getByRole("button", { name: "Alben", exact: true }).click();
+  await page.getByRole("button", { name: "Albumfilter", exact: true }).click();
   await page.getByRole("button", { name: "Album Porträts und Gruppen anzeigen" }).click();
   await page.getByRole("button", { name: "Fotos auswählen" }).click();
 }
@@ -367,6 +368,24 @@ const scenes = {
     await page.locator(".person-directory__tile").filter({ hasText: "Grace" }).first().waitFor();
     await capture(page, "people-directory");
   },
+  async "people-tools"(browser) {
+    for (const [name, viewport] of [
+      ["people-order", DESKTOP],
+      ["people-sections-compact", COMPACT],
+    ]) {
+      const page = await newPage(browser, viewport);
+      await open(page, "#/gesichter-pruefen/verzeichnis");
+      await page.locator(".person-directory__tile").first().waitFor();
+      if (viewport === COMPACT) {
+        await page.locator("[data-section-switch]").click();
+        await page.getByRole("button", { name: /^Ohne Namen/ }).waitFor();
+      } else {
+        await page.getByRole("button", { name: "Sortierung", exact: true }).click();
+        await page.getByRole("button", { name: "Anzahl Gesichter", exact: true }).waitFor();
+      }
+      await capture(page, name);
+    }
+  },
   async "people-profile"(browser) {
     for (const [name, viewport] of [
       ["people-profile", DESKTOP],
@@ -399,11 +418,7 @@ const scenes = {
       await open(page, "#/gesichter-pruefen/vorschlaege");
       // Z–A lists Grace before Eileen, so both persons are in view.
       await page.getByRole("button", { name: "Sortierung", exact: true }).click();
-      await page
-        .locator("select", { has: page.locator('option[value="desc"]') })
-        .first()
-        .selectOption("desc");
-      await page.keyboard.press("Escape");
+      await page.getByRole("button", { name: "Personen Z–A", exact: true }).click();
       await page.getByText("Grace", { exact: true }).first().waitFor();
       await capture(page, name);
     }
@@ -482,6 +497,15 @@ const scenes = {
       await capture(page, name);
     }
   },
+  async "people-findings"(browser) {
+    const page = await newPage(browser, DESKTOP);
+    await open(page, "#/gesichter-pruefen/zuordnungen");
+    await page
+      .locator(".assignment-review")
+      .getByRole("button", { name: "Prüfoptionen" })
+      .waitFor();
+    await capture(page, "people-findings");
+  },
   async "people-assignment-review"(browser) {
     const item = await assignmentCase(
       `person_id=${EILEEN}`,
@@ -552,7 +576,7 @@ const scenes = {
   async "photo-map"(browser) {
     const page = await newPage(browser, { width: 1440, height: 940 });
     await open(page, `#/weltkarte/album/${fixture.album_id}`);
-    await page.getByRole("button", { name: "Fotos ansehen" }).first().waitFor();
+    await page.getByRole("button", { name: "In „Bilder“ öffnen" }).first().waitFor();
     await capture(page, "photo-map");
   },
   async "photo-map-from-gallery"(browser) {
@@ -560,20 +584,19 @@ const scenes = {
     await openPhoto(page, "Turret", "Turret-Arch.jpg");
     await page.getByRole("button", { name: "Auf Karte zeigen" }).first().click();
     await page.getByRole("button", { name: "Zurück zum Foto" }).waitFor();
-    await page.getByRole("button", { name: "Fotos ansehen" }).first().waitFor();
+    await page.getByRole("button", { name: "In „Bilder“ öffnen" }).first().waitFor();
     await capture(page, "photo-map-from-gallery");
   },
   async "photo-map-place-years"(browser) {
     const page = await newPage(browser, { width: 1192, height: 947 });
     await open(page, "#/weltkarte");
-    await page.getByRole("button", { name: "Kartenfilter", exact: true }).click();
-    await page.getByLabel("Ort suchen").click();
-    await page.getByPlaceholder("Ortsname eingeben").fill("Moab");
+    await page.getByRole("searchbox", { name: "Fotoorte suchen", exact: true }).click();
+    await page.getByRole("searchbox", { name: "Fotoorte suchen" }).fill("Moab");
     const year = page.getByRole("button", { name: /im Jahr 2025 anzeigen/ }).first();
     await year.waitFor();
     await capture(page, "photo-map-place-years");
     await year.click();
-    await page.getByRole("button", { name: "Fotos ansehen" }).first().waitFor();
+    await page.getByRole("button", { name: "In „Bilder“ öffnen" }).first().waitFor();
     await capture(page, "photo-map-place-selection");
   },
   async "photo-map-repeat-stops"(browser) {
@@ -656,10 +679,19 @@ const scenes = {
         .getByRole("button", { name: /^Favoriten/ })
         .first()
         .click();
-      await page
-        .getByText(/von \d+ Bilder/)
-        .first()
-        .waitFor();
+      await page.getByRole("button", { name: "Favoritenfilter entfernen", exact: true }).waitFor();
+      await page.locator(".image-gallery-card").first().waitFor();
+      await capture(page, name);
+    }
+  },
+  async albums(browser) {
+    for (const [name, viewport] of [
+      ["albums", DESKTOP],
+      ["albums-compact", COMPACT],
+    ]) {
+      const page = await newPage(browser, viewport);
+      await open(page, "#/alben");
+      await page.getByRole("list", { name: "Deine Alben" }).waitFor();
       await capture(page, name);
     }
   },
@@ -674,6 +706,68 @@ const scenes = {
       await page.keyboard.press("Enter");
       await capture(page, name);
     }
+  },
+  async "model-setup"(browser) {
+    // Simulate an empty library in this browser context without clearing the seeded collection.
+    for (const [name, viewport] of [
+      ["model-setup", DESKTOP],
+      ["model-setup-compact", COMPACT],
+    ]) {
+      const page = await newPage(browser, viewport);
+      await page.route("**/api/images?**", (route) =>
+        route.fulfill({
+          json: {
+            items: [],
+            total: 0,
+            offset: 0,
+            limit: 40,
+            has_more: false,
+            available_persons: [],
+          },
+        }),
+      );
+      await page.route("**/api/setup/face-model", (route) =>
+        route.fulfill({ json: { installed: false, operation: null } }),
+      );
+      await open(page, "#/bilder");
+      const dialog = page.getByRole("dialog", { name: "Modelle einrichten" });
+      await dialog.getByRole("button", { name: "Später einrichten" }).waitFor();
+      await capture(page, name);
+    }
+  },
+  async "photo-filters"(browser) {
+    for (const [name, viewport] of [
+      ["photo-search-modes", DESKTOP],
+      ["photo-filters", DESKTOP],
+      ["photo-filters-compact", COMPACT],
+    ]) {
+      const page = await newPage(browser, viewport);
+      await open(page, "#/bilder");
+      await page.locator(".image-gallery-card").first().waitFor();
+      if (name === "photo-search-modes") {
+        await page.getByRole("button", { name: "Sucharten", exact: true }).click();
+      } else {
+        await page.getByRole("button", { name: "Filter", exact: true }).click();
+        await page.getByRole("button", { name: "Tag", exact: true }).click();
+        await page.getByLabel("Aufgenommen am", { exact: true }).fill("2025-09-10");
+      }
+      await capture(page, name);
+    }
+  },
+  async "photo-view"(browser) {
+    const page = await newPage(browser, DESKTOP);
+    await open(page, "#/bilder");
+    await page.getByRole("button", { name: "Ansicht", exact: true }).click();
+    await page.getByRole("slider", { name: "Bildgröße im Raster" }).waitFor();
+    await capture(page, "photo-view");
+  },
+  async "settings-tasks"(browser) {
+    const page = await newPage(browser, DESKTOP);
+    await open(page, "#/einstellungen/daten");
+    await page.getByText("Bibliothek verwalten", { exact: true }).first().waitFor();
+    await capture(page, "settings-tasks");
+    await page.getByRole("searchbox", { name: "Einstellungen finden" }).fill("Modell");
+    await capture(page, "settings-find");
   },
   async settings(browser) {
     const page = await newPage(browser, DESKTOP);
@@ -792,8 +886,7 @@ const scenes = {
       ["album-erstellen-kompakt", { width: 390, height: 650 }],
     ]) {
       const page = await newPage(browser, viewport);
-      await open(page, "#/bilder");
-      await page.getByRole("button", { name: "Alben", exact: true }).click();
+      await open(page, "#/alben");
       await page.getByRole("button", { name: "Neues Album" }).click();
       await page.getByLabel("Albumname").fill("Meine Favoriten");
       await capture(page, name);
@@ -840,19 +933,20 @@ const scenes = {
   async satellite(browser) {
     const page = await newPage(browser, { width: 1460, height: 1040 });
     await open(page, "#/weltkarte");
-    await page.locator("summary", { hasText: "Kartendarstellung" }).click();
-    await page.getByLabel("Kartenstil").selectOption("satellite");
+    await setMapStyle(page, "satellite");
     const countryNames = page.getByLabel("Ländernamen anzeigen");
     try {
       await countryNames.check();
+      await page.keyboard.press("Escape");
       await page.getByText("NASA Earth Observatory").first().waitFor();
       await page.evaluate(() => document.activeElement?.blur());
       await page.mouse.move(100, 1000);
       await page.waitForTimeout(1500);
       await capture(page, "satellite");
     } finally {
+      await openMapDisplay(page);
       await countryNames.uncheck();
-      await page.getByLabel("Kartenstil").selectOption("standard");
+      await setMapStyle(page, "standard");
       await page.waitForTimeout(500);
     }
   },
@@ -1007,6 +1101,20 @@ const scenes = {
       await putChecks(false);
     }
   },
+  async "winter-village"(browser) {
+    const page = await newPage(browser, DESKTOP);
+    await open(page, "#/einstellungen/darstellung");
+    const panel = page.locator(".holiday-settings");
+    await panel.getByRole("button", { name: "Weihnachtslook aktivieren" }).click();
+    for (let i = 0; i < 3; i++) await panel.locator(".winter-scene").click();
+    await page
+      .locator(".winter-finale")
+      .evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
+    await capture(page, "winter-village");
+    await page.setViewportSize({ width: 320, height: 680 });
+    await capture(page, "winter-village-compact", { element: panel });
+    await panel.getByRole("button", { name: "Weihnachtslook ausschalten" }).click();
+  },
   async "appearance-accent"(browser) {
     const page = await newPage(browser, DESKTOP);
     await open(page, "#/einstellungen/darstellung");
@@ -1059,7 +1167,7 @@ const scenes = {
     const download = page.waitForEvent("download");
     await dialog.getByRole("button", { name: "Alle Seiten als ZIP speichern" }).click();
     await download;
-    await dialog.getByText(/ZIP erstellt\./).waitFor({ timeout: 120000 });
+    await dialog.getByText(/ZIP-Download wurde gestartet\./).waitFor({ timeout: 120000 });
     await capture(page, "photobook-zip");
   },
   async "photobook-stop-overrides"(browser) {
