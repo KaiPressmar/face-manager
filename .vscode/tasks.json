@@ -59,8 +59,36 @@
     },
     {
       "label": "Full Stack: Dev servers",
-      "dependsOrder": "parallel",
-      "dependsOn": ["Backend: Dev server", "Frontend: Dev server"],
+      "type": "process",
+      "command": "${workspaceFolder}/backend/.venv/bin/python",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "args": ["scripts/dev-stack.py"],
+      "runOptions": {
+        "instanceLimit": 2
+      },
+      "isBackground": true,
+      "problemMatcher": {
+        "owner": "face-manager",
+        "pattern": {
+          "regexp": "$^"
+        },
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": "Will watch for changes",
+          "endsPattern": "Full Stack ready"
+        }
+      }
+    },
+    {
+      "label": "Full Stack: Stop dev servers",
+      "type": "process",
+      "command": "${workspaceFolder}/backend/.venv/bin/python",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "args": ["scripts/dev-stack.py", "--stop-only"],
       "problemMatcher": []
     },
     {
