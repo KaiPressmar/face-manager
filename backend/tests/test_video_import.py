@@ -14,6 +14,7 @@ from PIL import Image
 from backend.db import schema
 from backend.models.clustering import _photo_keys
 from backend.services.capture_evidence import capture_evidence, distinct_capture_indexes
+from backend.services.decode_workers import DecodeWorkerCrashed
 from backend.services.embedding_refresh import EmbeddingRefresh
 from backend.services.face_model_setup import FaceModelUnavailable
 from backend.services.face_thumbnails import face_preview_content_version, get_cached_face_thumbnail
@@ -28,6 +29,37 @@ EMBEDDING = np.eye(1, 512, dtype=np.float32)[0]
 
 
 class VideoImportTest(unittest.TestCase):
+    def test_import_continues_after_a_video_decoder_worker_ends(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            source.mkdir()
+            failed = source / "01-clip.mp4"
+            failed.write_bytes(b"fixture for an interrupted video decode")
+            with Image.new("RGB", (16, 16), "red") as photo:
+                photo.save(source / "02-photo.jpg")
+
+            resources = Mock()
+            resources.get_model.return_value.detect_and_embed.return_value = []
+            updates = []
+            with (
+                patch.object(schema, "DB_PATH", str(root / "library.sqlite")),
+                patch.dict(os.environ, {"FACE_MANAGER_DATA_DIR": str(root)}),
+                patch("backend.services.pipeline.open_import_video", side_effect=DecodeWorkerCrashed(str(failed))),
+            ):
+                schema.init_db(scan_sources=False)
+                ImportProcessor(resources).process(str(source), updates.append, threading.Event())
+                with closing(schema.get_conn()) as conn:
+                    self.assertEqual(
+                        [row["filename"] for row in conn.execute("SELECT filename FROM image")],
+                        ["02-photo.jpg"],
+                    )
+                    self.assertEqual(conn.execute("SELECT COUNT(*) FROM import_inflight").fetchone()[0], 0)
+            self.assertIn(
+                {"path": str(failed), "kind": "analysis_interrupted"},
+                [update["issue"] for update in updates if "issue" in update],
+            )
+
     def test_only_animated_gifs_receive_the_animation_marker(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

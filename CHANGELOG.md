@@ -77,6 +77,7 @@ Requests, nicht in diese Versionshinweise.
 ### Behoben
 
 - Unter „Dateinamen“ ersetzt Face Manager auch ältere Zusätze mit einzelnen Vornamen, Spitznamen oder abgekürzten Namen, damit sie beim Umbenennen nicht doppelt erscheinen.
+- Bricht das Einlesen eines Videos wiederholt ab, zeigt Face Manager den Clip unter „Betroffene Pfade ansehen“ und fährt mit dem Import fort.
 - Nach einem Bibliothekswechsel bleiben alte Prüfungsergebnisse ausgeblendet, bis die neue Bibliothek geladen ist.
 - Der Hinweis „Bibliothek ist kurz beschäftigt – wird wiederholt …“ verschwindet auch dann, wenn die Verbindung beim erneuten Versuch abbricht.
 - Die Namensvorschau bleibt bedienbar, wenn einzelne Angaben zu anderen betroffenen Personen fehlen.
