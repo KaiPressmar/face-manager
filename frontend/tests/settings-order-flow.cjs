@@ -133,6 +133,9 @@ async function settingsOrder(browser, errors, newPage, webBase) {
       .waitFor();
     assert.deepEqual(await switcher.boundingBox(), switcherBefore);
     await page.keyboard.press("Escape");
+    assert.equal(await taskSearch.inputValue(), "", "Escape clears the search before closing");
+    await taskSearch.and(page.locator(":focus")).waitFor();
+    await page.keyboard.press("Escape");
     await findDialog.waitFor({ state: "hidden" });
     await findSetting.and(page.locator(":focus")).waitFor();
     await findSetting.press("Enter");

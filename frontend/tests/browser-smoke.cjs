@@ -1244,6 +1244,9 @@ async function existingFlow(browser, errors) {
     await folderSearch.fill("Berlin");
     await assertFocusInDialog(page, folderDialog);
     await page.keyboard.press("Escape");
+    assert.equal(await folderSearch.inputValue(), "", "Escape clears the folder search first");
+    await folderSearch.and(page.locator(":focus")).waitFor();
+    await page.keyboard.press("Escape");
     await folderDialog.waitFor({ state: "hidden" });
     assert.ok(
       await folderTrigger.evaluate((element) => element === document.activeElement),
