@@ -83,7 +83,14 @@ this checkout's `backend/.venv` with **Python: Select Interpreter**. The debugge
 uses the same interpreter as the editor. Accept the prompt to use the
 workspace TypeScript version so IntelliSense and the build use the same SDK.
 
-Start the backend with `./scripts/dev-backend.sh` and the frontend with
+Run **Full Stack: Dev servers** or `backend/.venv/bin/python scripts/dev-stack.py`
+to restart both servers. **Full Stack: Debug** performs the same cleanup before
+launching the debugger. Use **Full Stack: Stop dev servers** or add `--stop-only`
+to stop both. Cleanup matches the current user's Uvicorn reloader and Vite in
+this checkout on the configured ports. Other services must be stopped separately.
+Run `./scripts/check-dev-stack.sh` to test restarts on isolated ports.
+
+For separate terminals, start the backend with `./scripts/dev-backend.sh` and the frontend with
 `npm --prefix frontend run dev`. The backend watcher intentionally reloads only
 runtime Python sources; tests, the virtual environment, generated data, and
 frontend changes do not restart it. Vite handles frontend source changes with

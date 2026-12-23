@@ -43,6 +43,7 @@
   "compounds": [
     {
       "name": "Full Stack: Debug",
+      "preLaunchTask": "Full Stack: Stop dev servers",
       "configurations": ["Backend: FastAPI", "Frontend: Chrome"],
       "stopAll": true
     }
