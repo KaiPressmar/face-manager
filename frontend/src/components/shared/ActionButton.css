@@ -1,0 +1,38 @@
+button.action-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-block-size: var(--control-height);
+  min-inline-size: 0;
+  padding: 8px 14px;
+  font-size: var(--font-control);
+  font-weight: var(--control-weight);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  border-radius: var(--radius-control);
+}
+.action-button svg {
+  flex: none;
+}
+.action-button.action-button--quiet {
+  background: transparent;
+}
+.action-button.action-button--danger:not(:disabled) {
+  background: var(--theme-danger);
+  border-color: var(--theme-danger);
+  color: var(--theme-on-danger);
+}
+.action-button.action-button--danger:hover:not(:disabled) {
+  background: var(--theme-danger-surface);
+  color: var(--theme-danger);
+}
+.action-button:focus-visible {
+  outline: 2px solid var(--theme-focus);
+  outline-offset: 2px;
+}
+@media (pointer: coarse), (max-width: 700px) {
+  button.action-button {
+    min-block-size: 44px;
+  }
+}

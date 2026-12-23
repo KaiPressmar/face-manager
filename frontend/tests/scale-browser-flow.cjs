@@ -272,7 +272,16 @@ async function runViewport(browser, width, height) {
   };
 
   const active = (selector) => page.locator(`${ACTIVE}${selector}`);
-  const tab = (name) => active(".person-review-navigation").getByRole("button", { name });
+  const selectArea = async (name) => {
+    const navigation = active(".person-review-navigation");
+    await navigation.waitFor();
+    const compact = navigation.locator("[data-section-switch]");
+    if (await compact.isVisible()) {
+      if (await compact.filter({ hasText: name }).isVisible()) return;
+      await compact.click();
+    }
+    await navigation.getByRole("button", { name }).click();
+  };
   const waitPresent = (locator) => locator.first().waitFor({ state: "visible" });
   const expectNoUnavailable = async (view, label) => {
     const text = await page.evaluate(
@@ -445,7 +454,7 @@ async function runViewport(browser, width, height) {
     await record("scroll-drain", "schnell-scrollen", drain, BUDGETS.scrollDrainMs, " ms");
   }
   await step("vorschlaege-pro-person", async () => {
-    await tab(/^Vorschläge/).click();
+    await selectArea(/^Vorschläge/);
     await page.getByRole("button", { name: "Sammelprüfung nach Person", exact: true }).click();
     await waitPresent(active(".person-batch-face__toggle"));
   });
@@ -454,7 +463,7 @@ async function runViewport(browser, width, height) {
     await waitPresent(active(".review-queue-row__control"));
   });
   await step("personenverzeichnis", async () => {
-    await tab(/^Personenverzeichnis/).click();
+    await selectArea(/^Alle Personen/);
     await waitPresent(active(".person-directory__tile"));
   });
   await step("person-profil", async () => {
@@ -488,7 +497,7 @@ async function runViewport(browser, width, height) {
   });
   await step("aussortiert", async () => {
     await page.goto(`${webBase}/#/gesichter-pruefen`);
-    await tab(/^Aussortiert/).click();
+    await selectArea(/^Aussortiert/);
     await active("")
       .getByText(/Unbekannte Personen|Fehlerkennungen/)
       .first()
@@ -598,7 +607,7 @@ async function runViewport(browser, width, height) {
   // ---- per-person batch suggestion ----
   let chipName;
   await step("batch-pro-person-bereit", async () => {
-    await tab(/^Vorschläge/).click();
+    await selectArea(/^Vorschläge/);
     await page.getByRole("button", { name: "Sammelprüfung nach Person", exact: true }).click();
     // Pro Person is recomputed in the background after every change; "wird berechnet" can last minutes.
     await page

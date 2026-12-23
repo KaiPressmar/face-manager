@@ -15,7 +15,7 @@ import { navigationHash } from "../../utils/navigation";
 import { refreshPersons, usePersonStore } from "../../utils/personNames";
 import FullscreenImageGallery from "../people/FullscreenImageGallery";
 import PersonAssignmentDialog from "./PersonAssignmentDialog";
-import ReviewActionPopover from "./ReviewActionPopover";
+import ActionPopover from "../shared/ActionPopover";
 import "./partial-import-review.css";
 
 type ImportAction = "assign_person" | "mark_unknown_person" | "mark_not_face";
@@ -321,7 +321,7 @@ export default function PartialImportReview({
             >
               Person zuweisen
             </button>
-            <ReviewActionPopover label="Aussortieren…">
+            <ActionPopover label="Aussortieren…">
               <button
                 type="button"
                 className="secondary-button"
@@ -338,7 +338,7 @@ export default function PartialImportReview({
               >
                 Als Fehlerkennung aussortieren
               </button>
-            </ReviewActionPopover>
+            </ActionPopover>
             <button
               type="button"
               className="secondary-button"

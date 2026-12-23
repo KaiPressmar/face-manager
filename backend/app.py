@@ -47,6 +47,7 @@ from .api.import_sources import create_import_sources_router, normalized_source_
 from .api.image_path_cleanup import create_image_path_cleanup_router
 from .api.map import router as map_router
 from .api.media_revision_header import install_media_revision_header
+from .api.motion_media import create_motion_media_router
 from .api.semantic_search import create_semantic_search_router
 from .api.face_model_setup import create_face_model_setup_router
 from .api.suggestions import (
@@ -108,7 +109,12 @@ from .services.face_box_suggestions import (
     FaceBoxSuggestionUnavailable,
     suggest_face_boxes,
 )
-from .services.face_thumbnails import ensure_face_thumbnail, get_cached_face_thumbnail, write_oriented_face_thumbnail
+from .services.face_thumbnails import (
+    ensure_face_thumbnail,
+    face_preview_content_version,
+    get_cached_face_thumbnail,
+    write_oriented_face_thumbnail,
+)
 from .services.image_thumbnails import (
     ensure_image_thumbnail,
     get_cached_image_thumbnail,
@@ -151,6 +157,8 @@ from .services.filename_format import (
 from .services.filesystem_paths import filesystem_path
 from .services.photo_data_backfill import PhotoDataBackfill
 from .services.embedding_refresh import EmbeddingRefresh
+from .services.photo_delivery import OriginalPhotoResponse, browser_photo_response
+from .services.motion_media import write_motion_thumbnail
 from .services.photo_identity import RegisteredPhotoChanged, file_identity
 from .services.photo_source_monitor import PhotoSourceMonitor
 from .services.source_availability import (
@@ -1799,7 +1807,7 @@ def _request_metric(path: str, method: str) -> str:
     if method == "POST" and path in _INTERACTIVE_SEARCH_POSTS:
         return "photo-search"
     if method in {"GET", "HEAD"} and (
-        "thumbnail" in path or "preview" in path or path.endswith(("/content", "/file", "/original"))
+        "thumbnail" in path or "preview" in path or path.endswith(("/content", "/file", "/original", "/frame"))
     ):
         return "preview"
     return (
@@ -3818,81 +3826,6 @@ async def _run_source_work(operation, *, discard=None):
         ) from exc
 
 
-def _original_photo_range(value: str, size: int) -> tuple[int, int] | None:
-    # A single range covers progressive image reads and resumed downloads.
-    # For multiple ranges, the HTTP server can send the complete resource.
-    if "," in value:
-        return None
-    match = re.fullmatch(r"bytes\s*=\s*([0-9]*)\s*-\s*([0-9]*)", value.strip())
-    if match is None or not any(match.groups()):
-        raise HTTPException(status_code=400, detail="Der angeforderte Dateibereich ist ungültig.")
-    first, last = match.groups()
-    try:
-        start = int(first) if first else max(0, size - int(last))
-        stop = min(size, int(last) + 1) if first and last else size
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail="Der angeforderte Dateibereich ist ungültig.") from exc
-    if start >= size:
-        raise HTTPException(
-            status_code=416,
-            detail="Der angeforderte Dateibereich liegt außerhalb des Fotos.",
-            headers={"Content-Range": f"bytes */{size}"},
-        )
-    if stop <= start:
-        raise HTTPException(status_code=400, detail="Der angeforderte Dateibereich ist ungültig.")
-    return start, stop
-
-
-class _OriginalPhotoResponse(StreamingResponse):
-    def __init__(self, path, source, info, request):
-        self._source = source
-        self._identity = file_identity(info)
-        headers = dict(FileResponse(path, stat_result=info).headers)
-        headers["cache-control"] = "private, no-store"
-        headers["accept-ranges"] = "bytes"
-        start, stop = 0, info.st_size
-        status_code = 200
-        if request is not None and (range_header := request.headers.get("range")):
-            if_range = request.headers.get("if-range")
-            if if_range is None or if_range in (headers["etag"], headers["last-modified"]):
-                requested = _original_photo_range(range_header, info.st_size)
-                if requested is not None:
-                    start, stop = requested
-                    status_code = 206
-                    headers["content-range"] = f"bytes {start}-{stop - 1}/{info.st_size}"
-                    headers["content-length"] = str(stop - start)
-        super().__init__(
-            self._chunks(start, stop),
-            status_code=status_code,
-            headers=headers,
-        )
-
-    def _chunks(self, start: int, stop: int):
-        if start:
-            self._source.seek(start)
-        while start < stop:
-            chunk = self._source.read(min(256 * 1024, stop - start))
-            if not chunk or not self._unchanged():
-                raise OSError("Die Originaldatei wurde während der Übertragung geändert.")
-            start += len(chunk)
-            yield chunk
-
-    def _unchanged(self) -> bool:
-        return file_identity(os.fstat(self._source.fileno())) == self._identity
-
-    async def __call__(self, scope, receive, send):
-        try:
-            if await run_in_threadpool(self._unchanged):
-                await super().__call__(scope, receive, send)
-            else:
-                await JSONResponse(
-                    {"detail": "Die Originaldatei wurde während der Prüfung geändert."},
-                    status_code=409,
-                )(scope, receive, send)
-        finally:
-            self._source.close()
-
-
 def _close_open_photo(available):
     if available is not None:
         available[1].close()
@@ -3921,7 +3854,7 @@ def _photo_source_unavailable() -> HTTPException:
     )
 
 
-def _open_photo_for_download(image_id: int):
+def _open_verified_photo(image_id: int):
     unavailable = False
 
     def note_failure(path: str, error: OSError) -> None:
@@ -3934,12 +3867,26 @@ def _open_photo_for_download(image_id: int):
     return available
 
 
+def _open_photo_for_delivery(image_id: int, browser: bool):
+    available = _open_verified_photo(image_id)
+    if available is None:
+        return None
+    try:
+        converted = browser_photo_response(*available) if browser else None
+        return (*available, converted)
+    except BaseException:
+        _close_open_photo(available)
+        raise
+
+
 @app.get("/api/images/{image_id}/file")
-async def get_image(image_id: int, request: Request = None):
-    """Stream the same open file that was verified against the library."""
+async def get_image(image_id: int, request: Request = None, browser: bool = False):
+    """Serve the verified original or a compatible still for browser display."""
     generation = library.get_generation()
     try:
-        available = await _run_source_work(partial(_open_photo_for_download, image_id), discard=_close_open_photo)
+        available = await _run_source_work(
+            partial(_open_photo_for_delivery, image_id, browser), discard=_close_open_photo
+        )
     except RegisteredPhotoChanged as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if available is None:
@@ -3947,9 +3894,12 @@ async def get_image(image_id: int, request: Request = None):
         raise HTTPException(status_code=404, detail="Das Originalfoto ist nicht erreichbar.")
     try:
         library.get_generation(generation)
-        path, _, info = available
+        path, source, info, converted = available
         photo_source_monitor.observe_verified_photo(generation, VerifiedSourcePhoto(path, file_identity(info)))
-        return _OriginalPhotoResponse(*available, request)
+        if converted is not None:
+            _close_open_photo(available)
+            return converted
+        return OriginalPhotoResponse(path, source, info, request)
     except BaseException:
         _close_open_photo(available)
         raise
@@ -3971,9 +3921,9 @@ def _thumbnail_response(thumbnail_path: str | Path, request: Request, cache_cont
     return Response(body, media_type="image/jpeg", headers=headers)
 
 
-def _cached_registered_preview(preview_id: int, content_hash: str, bbox):
+def _cached_registered_preview(preview_id: int, content_hash: str, bbox, video_time_ms=None):
     if bbox is not None:
-        return get_cached_face_thumbnail(preview_id, content_hash, bbox)
+        return get_cached_face_thumbnail(preview_id, face_preview_content_version(content_hash, video_time_ms), bbox)
     return get_cached_image_thumbnail(preview_id, content_hash)
 
 
@@ -3982,16 +3932,19 @@ def _preview_source(preview_id: int, face: bool):
     if row is None:
         return None
     bbox = tuple(int(_safe_float(row[key])) for key in ("bbox_x", "bbox_y", "bbox_w", "bbox_h")) if face else None
-    return int(row["image_id"]), row["content_hash"], bbox, _stored_image_geometry(row) is None
+    video_time_ms = None
+    if "media_type" in row.keys() and row["media_type"] == "video":
+        video_time_ms = row["video_time_ms"] if face else 0
+    return int(row["image_id"]), row["content_hash"], bbox, _stored_image_geometry(row) is None, video_time_ms
 
 
 def _registered_preview(preview_id: int, face: bool):
     source = _preview_source(preview_id, face)
     if source is None:
         raise HTTPException(status_code=404, detail="Das Bild wurde nicht gefunden.")
-    image_id, content_hash, bbox, needs_geometry = source
-    cached = _cached_registered_preview(preview_id, content_hash, bbox) if content_hash else None
-    return image_id, content_hash, bbox, cached, needs_geometry
+    image_id, content_hash, bbox, needs_geometry, video_time_ms = source
+    cached = _cached_registered_preview(preview_id, content_hash, bbox, video_time_ms) if content_hash else None
+    return image_id, content_hash, bbox, cached, needs_geometry, video_time_ms
 
 
 def _load_registered_preview(image_id: int, content_hash: str, generation: int):
@@ -4047,7 +4000,7 @@ def _check_preview_publication(
     batch.check_active()
     library.get_generation(generation)
     current = _preview_source(request.preview_id, request.box is not None)
-    if current is None or current[:3] != (image_id, content_hash, request.box):
+    if current is None or current[:3] != (image_id, content_hash, request.box) or current[4] != request.video_time_ms:
         raise HTTPException(status_code=409, detail="Das Bild wurde geändert. Bitte lade es erneut.")
     library.get_generation(generation)
     batch.check_active()
@@ -4069,9 +4022,18 @@ def _render_registered_previews(batch: PreviewBatch, image_id: int, content_hash
 
             try:
                 library.get_generation(generation)
-                path = _cached_registered_preview(request.preview_id, content_hash, request.box)
+                path = _cached_registered_preview(request.preview_id, content_hash, request.box, request.video_time_ms)
                 if path is not None:
                     guard()
+                    batch.finish(request, path)
+                    continue
+                if request.video_time_ms is not None:
+                    available = _open_verified_photo(image_id)
+                    if available is None:
+                        raise HTTPException(404, "Das Originalvideo ist nicht erreichbar.")
+                    path = write_motion_thumbnail(available, request, content_hash, guard)
+                    if not validated:
+                        guard()
                     batch.finish(request, path)
                     continue
                 if source_error is not None:
@@ -4128,7 +4090,7 @@ async def _serve_thumbnail(preview_id: int, request: Request, *, face: bool = Fa
     generation = library.get_generation()
     # Read the media token before the face row: see services/media_revision.py.
     token = await media_token() if face else None
-    image_id, content_hash, bbox, thumbnail, needs_geometry = await run_in_threadpool(
+    image_id, content_hash, bbox, thumbnail, needs_geometry, video_time_ms = await run_in_threadpool(
         _registered_preview,
         preview_id,
         face,
@@ -4148,7 +4110,7 @@ async def _serve_thumbnail(preview_id: int, request: Request, *, face: bool = Fa
         else:
             library.get_generation(generation)
             return response
-    derivative = PreviewRequest(preview_id, bbox, needs_geometry)
+    derivative = PreviewRequest(preview_id, bbox, needs_geometry, video_time_ms)
     if content_hash:
 
         async def render(batch: PreviewBatch) -> None:
@@ -4315,6 +4277,9 @@ def _group_image_rows(
             }
             if "face_analysis_pending" in r.keys() and r["face_analysis_pending"]:
                 images[image_id]["face_analysis_pending"] = True
+            if "media_type" in r.keys() and r["media_type"] != "photo":
+                images[image_id]["media_type"] = r["media_type"]
+                images[image_id]["duration_ms"] = r["duration_ms"]
 
         # A photo without visible faces still belongs to the library.
         if r["face_id"] is None:
@@ -4341,6 +4306,8 @@ def _group_image_rows(
         }
         if "is_manual" in r.keys() and r["is_manual"]:
             face["is_manual"] = True
+        if "video_time_ms" in r.keys() and r["video_time_ms"] is not None:
+            face["video_time_ms"] = r["video_time_ms"]
         images[image_id]["faces"].append(face)
 
     locations_by_image = list_image_locations(list(images.keys()))
@@ -4456,6 +4423,8 @@ async def api_manual_face_preview(image_id: int):
     source = await run_in_threadpool(get_image_preview_source, image_id)
     if source is None:
         raise HTTPException(status_code=404, detail="Das Bild wurde nicht gefunden.")
+    if "media_type" in source.keys() and source["media_type"] == "video":
+        raise HTTPException(422, "Öffne eine erkannte Stelle des Videos, um ein Gesicht zu prüfen.")
     content_hash = source["content_hash"]
     paths = await _face_preview_paths(image_id, include_source_hash=True)
 
@@ -4575,6 +4544,8 @@ async def api_create_manual_face(image_id: int, data: dict = Body(...)):
     source = await run_in_threadpool(get_image_preview_source, image_id)
     if source is None:
         raise HTTPException(status_code=404, detail="Das Bild wurde nicht gefunden.")
+    if "media_type" in source.keys() and source["media_type"] == "video":
+        raise HTTPException(422, "Öffne eine erkannte Stelle des Videos, um ein Gesicht zu prüfen.")
     content_hash = source["content_hash"]
     if "expected_content_hash" in data and content_hash != data["expected_content_hash"]:
         raise HTTPException(status_code=409, detail="Das Bild wurde geändert. Bitte lade es erneut.")
@@ -4696,6 +4667,7 @@ app.include_router(
     )
 )
 app.include_router(create_images_router(get_display_platform, _group_image_rows))
+app.include_router(create_motion_media_router(_open_verified_photo, _run_source_work))
 app.include_router(create_image_renames_router(get_display_platform, notify_clusters_changed, safe_cluster_mutation))
 
 

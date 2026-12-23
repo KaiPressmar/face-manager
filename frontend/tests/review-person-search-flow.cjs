@@ -68,6 +68,15 @@ module.exports = async function reviewPersonSearchFlow(browser, errors, newPage,
     latest_batch: null,
   };
   try {
+    await page.route("**/api/person-directory?**", (route) =>
+      route.fulfill({
+        json: {
+          items: [],
+          total: people.length,
+          review_counts: { open_groups: 45, suggestions: people.length },
+        },
+      }),
+    );
     await page.route("**/api/persons", (route) => route.fulfill({ json: people }));
     await page.route(/\/api\/person-suggestions(\?.*)?$/, (route) =>
       route.fulfill({
@@ -125,12 +134,18 @@ module.exports = async function reviewPersonSearchFlow(browser, errors, newPage,
     await page.goto(`${webBase}/${reviewRoot}/vorschlaege`);
     const inbox = page.locator(".review-inbox");
     const suggestionSearch = inbox.getByLabel("Person suchen", { exact: true });
-    const suggestionSort = inbox.getByRole("combobox", { name: "Sortierung", exact: true });
+    const suggestionSort = inbox.getByRole("group", { name: "Sortieren nach", exact: true });
     const sortToggle = inbox.getByRole("button", { name: /^Sortierung/ });
     const rows = inbox.getByRole("article", { name: /^Personenvorschlag/ });
     await rows.first().waitFor();
     assert.equal(await rows.count(), 18);
     assert.equal(await rows.filter({ hasText: latePerson.name }).count(), 0);
+    const preview = rows.first().locator(".review-queue-row__photos img").first();
+    const before = (await preview.boundingBox()).width;
+    await inbox.getByRole("button", { name: "Ansicht", exact: true }).click();
+    await inbox.getByRole("button", { name: "Groß", exact: true }).click();
+    assert.ok((await preview.boundingBox()).width > before);
+    const searchBox = await suggestionSearch.boundingBox();
     await suggestionSearch.fill("sudwind");
     await rows.filter({ hasText: latePerson.name }).waitFor();
     assert.equal(
@@ -143,21 +158,18 @@ module.exports = async function reviewPersonSearchFlow(browser, errors, newPage,
     assert.equal(await rows.count(), 1);
     await suggestionSearch.fill("");
     await sortToggle.click();
-    await suggestionSort.selectOption("asc");
-    await page.keyboard.press("Escape");
+    await suggestionSort.getByRole("button", { name: "Personen A–Z", exact: true }).click();
     await rows.first().filter({ hasText: anna.name }).waitFor();
     await sortToggle.click();
-    await suggestionSort.selectOption("desc");
-    await page.keyboard.press("Escape");
+    await suggestionSort.getByRole("button", { name: "Personen Z–A", exact: true }).click();
     await rows.first().filter({ hasText: latePerson.name }).waitFor();
     await sortToggle.click();
-    await suggestionSort.selectOption("default");
-    await page.keyboard.press("Escape");
+    await suggestionSort.getByRole("button", { name: "Standard", exact: true }).click();
     await rows.first().filter({ hasText: people[0].name }).waitFor();
 
     await page.goto(`${webBase}/${globalFindings}`);
     const assignmentReview = page.locator(".assignment-review");
-    const findingSort = assignmentReview.getByLabel("Sortierung", { exact: true });
+    const findingSort = assignmentReview.getByRole("button", { name: "Sortierung", exact: true });
     const findingSearch = assignmentReview.getByRole("combobox", {
       name: "Person suchen",
       exact: true,
@@ -165,13 +177,28 @@ module.exports = async function reviewPersonSearchFlow(browser, errors, newPage,
     const caseRows = assignmentReview.locator("[data-case-id]");
     await caseRows.filter({ hasText: ben.name }).waitFor();
     assert.equal(await caseRows.count(), 2);
+    assert.deepEqual(
+      await findingSearch.boundingBox(),
+      searchBox,
+      "The search field moved between sections",
+    );
+    const areas = assignmentReview.getByRole("navigation", { name: "Prüfbereiche" });
+    await areas.locator("[data-section-switch]").click();
+    for (const name of [
+      `Alle Personen ${people.length}`,
+      `Vorschläge ${people.length}`,
+      "Ohne Namen 45",
+    ]) {
+      await areas.getByRole("button", { name, exact: true }).waitFor();
+    }
+    await page.keyboard.press("Escape");
     await assignmentReview
       .getByRole("button", { name: "Weitere Hinweise laden", exact: true })
       .click();
     await caseRows.filter({ hasText: latePerson.name }).waitFor();
     assert.ok(findingReads.some(({ personId, offset }) => personId === 0 && offset === 2));
-    await assignmentReview.getByRole("button", { name: "Prüfoptionen", exact: true }).click();
-    await findingSort.selectOption("desc");
+    await findingSort.click();
+    await assignmentReview.getByRole("button", { name: "Personen Z–A", exact: true }).click();
     await caseRows.first().filter({ hasText: latePerson.name }).waitFor();
     assert.equal(await caseRows.count(), 2, "Sorting kept cases from the previous page");
     assert.deepEqual(findingReads.at(-1), {
@@ -180,7 +207,8 @@ module.exports = async function reviewPersonSearchFlow(browser, errors, newPage,
       offset: 0,
       includeArchive: null,
     });
-    await findingSort.selectOption("asc");
+    await findingSort.click();
+    await assignmentReview.getByRole("button", { name: "Personen A–Z", exact: true }).click();
     await caseRows.first().filter({ hasText: anna.name }).waitFor();
     assert.deepEqual(findingReads.at(-1), {
       personId: 0,
@@ -223,8 +251,8 @@ module.exports = async function reviewPersonSearchFlow(browser, errors, newPage,
     await page.goBack();
     await page.waitForURL(globalUrl);
     await caseRows.first().filter({ hasText: anna.name }).waitFor();
-    await assignmentReview.getByRole("button", { name: "Prüfoptionen", exact: true }).click();
-    assert.equal(await findingSort.inputValue(), "asc");
+    await findingSort.click();
+    await assignmentReview.getByRole("button", { name: "Personen A–Z", pressed: true }).waitFor();
     assert.deepEqual(findingReads.at(-1), {
       personId: 0,
       sort: "asc",

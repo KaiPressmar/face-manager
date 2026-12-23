@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 
 module.exports = async function photoSearchFlow(browser, errors, newPage, webBase) {
+  await stablePhotoLayout(browser, errors, newPage, webBase);
   const page = await newPage(browser, 1240, 780, errors);
   let releaseSlowResponse;
   const slowResponse = new Promise((resolve) => {
@@ -39,7 +40,28 @@ module.exports = async function photoSearchFlow(browser, errors, newPage, webBas
     const search = page.getByRole("searchbox", { name: "Fotos suchen" });
     await page.locator(".image-gallery-card__open:enabled").first().waitFor();
     assert.equal(await photo.count(), 0, "Late photo was already loaded before searching");
+    const gap = await page
+      .locator(".image-window__card")
+      .evaluateAll(
+        ([first, second]) =>
+          second.getBoundingClientRect().left - first.getBoundingClientRect().right,
+      );
+    assert.ok(
+      gap > 0 && gap <= 8,
+      `Desktop photos should stay close without overlapping (${gap}px)`,
+    );
 
+    const favorites = page.getByRole("button", { name: "Favoriten", exact: true });
+    const albumFilter = page.getByRole("button", { name: "Albumfilter", exact: true });
+    const view = page.getByRole("button", { name: "Ansicht", exact: true });
+    assert.ok((await albumFilter.boundingBox()).x < (await favorites.boundingBox()).x);
+    assert.ok((await favorites.boundingBox()).x < (await view.boundingBox()).x);
+    await view.click();
+    const sorting = page.getByRole("group", { name: "Sortierung", exact: true });
+    const latest = sorting.getByRole("button", { name: "Neueste zuerst" });
+    assert.equal(await latest.getAttribute("aria-pressed"), "true");
+    assert.equal(await sorting.getByRole("button").count(), 4);
+    await latest.press("Escape");
     await search.fill(target.filename.toUpperCase());
     await page
       .getByRole("search", { name: "Fotobibliothek" })
@@ -88,11 +110,11 @@ module.exports = async function photoSearchFlow(browser, errors, newPage, webBas
     await grid.and(page.locator('[aria-busy="true"]')).waitFor();
     await photo.and(page.locator(":disabled")).waitFor();
     assert.equal(
-      await page.locator(".skeleton-card").count(),
+      await page.locator(".image-grid-placeholder").count(),
       0,
       "A new search replaced the photos with skeletons",
     );
-    await page.getByText("Treffer werden ermittelt …", { exact: true }).waitFor();
+    await page.getByText("Bilder werden aktualisiert …", { exact: true }).waitFor();
     await page.waitForFunction(
       () => Number(getComputedStyle(document.querySelector(".image-grid-viewport")).opacity) < 0.6,
     );
@@ -101,12 +123,23 @@ module.exports = async function photoSearchFlow(browser, errors, newPage, webBas
     releaseSlowResponse();
 
     // Person filter chips: visible border, one tab stop, arrow-key roving.
-    const toggle = page.getByRole("button", { name: "Filter und Sortierung", exact: true });
+    const toggle = page.getByRole("button", { name: "Filter", exact: true });
     const chips = page.locator(
       '[data-workspace-page="people"] .person-filter__chip:not(.person-filter__chip--more):not(.filter-bar__categories *)',
     );
-    if (!(await chips.first().isVisible())) await toggle.click();
+    await toggle.press("Enter");
+    await page.keyboard.press("Tab");
+    const panel = page.getByRole("group", { name: "Filteroptionen" });
+    await panel
+      .getByRole("button", { name: "Schließen", exact: true })
+      .and(page.locator(":focus"))
+      .waitFor();
+    await page.keyboard.press("Escape");
+    await toggle.and(page.locator(":focus")).waitFor();
+    await toggle.click();
     await chips.first().waitFor();
+    await panel.getByRole("button", { name: "Als unbekannt aussortiert", exact: true }).waitFor();
+    await panel.getByLabel("Aufgenommen ab").waitFor();
     assert.ok((await chips.count()) >= 2, "Fixture offers at least two person filter chips");
     const stops = await chips.evaluateAll(
       (nodes) => nodes.filter((node) => node.tabIndex === 0).length,
@@ -116,9 +149,9 @@ module.exports = async function photoSearchFlow(browser, errors, newPage, webBas
       .locator('xpath=self::*[not(contains(@class,"person-filter__chip--active"))]')
       .first();
     assert.notEqual(
-      await unselected.evaluate((node) => getComputedStyle(node).borderTopColor),
+      await unselected.evaluate((node) => getComputedStyle(node, "::before").borderTopColor),
       "rgba(0, 0, 0, 0)",
-      "Unselected chips have a visible border",
+      "Unselected people have a visible check box",
     );
     const firstChip = chips.nth(0);
     await firstChip.evaluate((node) => node.focus());
@@ -164,6 +197,35 @@ module.exports = async function photoSearchFlow(browser, errors, newPage, webBas
         resultBox.y + resultBox.height <= browseBox.y + browseBox.height,
       "The unfiltered result count fits on the same row as the browse actions",
     );
+    const modes = page.getByRole("button", { name: "Sucharten", exact: true });
+    await modes.click();
+    await page.getByRole("link", { name: /Auf Karte suchen/ }).waitFor();
+    await page.getByRole("button", { name: "Dateiname oder Pfad", exact: true }).click();
+    await search.and(page.locator(":focus")).waitFor();
+    await toggle.click();
+    for (const [mode, field, value, from, to] of [
+      ["Tag", "Aufgenommen am", "2024-02-29", "2024-02-29", "2024-02-29"],
+      ["Monat", "Aufnahmemonat", "2024-02", "2024-02-01", "2024-02-29"],
+    ]) {
+      await panel.getByRole("button", { name: mode, exact: true }).click();
+      await panel.getByLabel(field, { exact: true }).fill(value);
+      const request = page.waitForRequest((request) => {
+        const url = new URL(request.url());
+        return (
+          url.pathname === "/api/images" &&
+          url.searchParams.get("from_date") === from &&
+          url.searchParams.get("to_date") === to
+        );
+      });
+      await panel.getByRole("button", { name: mode + " anzeigen", exact: true }).click();
+      await request;
+      await panel
+        .getByRole("button", { name: mode + " anzeigen", exact: true })
+        .and(page.locator(":focus"))
+        .waitFor();
+    }
+    await page.keyboard.press("Escape");
+    await toggle.and(page.locator(":focus")).waitFor();
     console.log(
       "PASS photo search: full library, history, latest input, literal symbols, empty results and compact keyboard focus",
     );
@@ -173,3 +235,50 @@ module.exports = async function photoSearchFlow(browser, errors, newPage, webBas
     await page.close();
   }
 };
+
+async function stablePhotoLayout(browser, errors, newPage, webBase) {
+  const page = await newPage(browser, 640, 360, errors);
+  let release;
+  let gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  try {
+    await page.route(
+      (url) => url.pathname === "/api/images" && Number(url.searchParams.get("offset")) === 0,
+      async (route) => {
+        await gate;
+        await route.continue();
+      },
+    );
+    await page.goto(`${webBase}/#/bilder`);
+    const placeholder = page.locator(".image-grid-placeholder .loading-placeholder").first();
+    await placeholder.waitFor();
+    const initial = await placeholder.boundingBox();
+    release();
+    const card = page.locator(".image-window__card").first();
+    await page.locator(".image-gallery-card__open:enabled").first().waitFor();
+    const ready = await card.boundingBox();
+    assert.ok(Math.abs(ready.y - initial.y) < 1, "First row moved after initial load");
+    assert.ok(Math.abs(ready.width - initial.width) < 1, "Placeholder columns do not match photos");
+    await page.goto(`${webBase}/#/einstellungen`);
+    await page.getByRole("heading", { name: "Einstellungen", exact: true }).first().waitFor();
+    gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    await page.goto(`${webBase}/#/bilder`);
+    await page.locator('.image-grid-viewport[aria-busy="true"]').waitFor();
+    assert.equal(await placeholder.count(), 0);
+    const updating = await card.boundingBox();
+    assert.ok(updating.y < 230, "Photo grid must remain visible during refresh");
+    assert.ok(Math.abs(ready.y - updating.y) < 1, "First row moved during refresh");
+    release();
+    await page.locator('.image-grid-viewport[aria-busy="false"]').waitFor();
+    assert.ok(
+      Math.abs(ready.y - (await card.boundingBox()).y) < 1,
+      "First row moved after refresh",
+    );
+  } finally {
+    release();
+    await page.close();
+  }
+}

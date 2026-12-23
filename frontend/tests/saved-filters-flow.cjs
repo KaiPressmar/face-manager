@@ -4,7 +4,7 @@ module.exports = async function savedFiltersFlow(browser, errors, newPage, webBa
   const page = await newPage(browser, 1240, 780, errors);
   const trigger = page.getByRole("button", { name: "Gespeicherte Filter", exact: true });
   const dialog = page.getByRole("dialog", { name: "Gespeicherte Filter", exact: true });
-  const photoFilters = page.getByRole("button", { name: "Filter und Sortierung", exact: true });
+  const photoFilters = page.getByRole("button", { name: "Filter", exact: true });
   const openPhotoFilters = async () => {
     if ((await photoFilters.getAttribute("aria-expanded")) === "false") await photoFilters.click();
   };
@@ -30,7 +30,7 @@ module.exports = async function savedFiltersFlow(browser, errors, newPage, webBa
     await page.goto(`${webBase}/#/bilder`);
     await photoSearch.fill("Berlin");
     await openPhotoFilters();
-    await page.locator(".library-date-filter summary").click();
+
     await page.getByLabel("Aufgenommen ab").fill("2024-01-01");
     await page.getByRole("button", { name: "Zeitraum anwenden", exact: true }).click();
     await save("Berlin-Testfilter");
@@ -81,6 +81,11 @@ module.exports = async function savedFiltersFlow(browser, errors, newPage, webBa
       const saved = page.waitForResponse(savingFilter);
       const remove = dialog.getByRole("button", { name: `„${name}“ löschen`, exact: true });
       await remove.click();
+      const confirmation = page.getByRole("dialog", { name: "Gespeicherten Filter löschen?" });
+      await confirmation.getByRole("button", { name: "Abbrechen" }).click();
+      await remove.and(page.locator(":focus")).waitFor();
+      await remove.click();
+      await confirmation.getByRole("button", { name: "Filter löschen" }).click();
       assert.ok((await saved).ok());
       await remove.waitFor({ state: "detached" });
       await page.keyboard.press("Escape");

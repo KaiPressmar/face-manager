@@ -1,3 +1,4 @@
+import { Icon } from "../shared/Icon";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   faceCropUrl,
@@ -245,7 +246,7 @@ export default function FaceActionHistory({
             aria-label="Änderungsverlauf"
             onClick={() => setOpen(true)}
           >
-            Verlauf
+            <Icon name="history" /> Verlauf
           </button>
         )}
       </div>

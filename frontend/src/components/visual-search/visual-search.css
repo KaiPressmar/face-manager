@@ -116,7 +116,7 @@
 .visual-search-dialog :is(.primary-button, .neon-button) {
   padding-inline: 12px;
   border: 1px solid var(--theme-action);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   background: var(--theme-action);
   color: var(--theme-on-action);
   font-weight: 700;
@@ -133,7 +133,7 @@
 .visual-search-dialog .secondary-button {
   padding-inline: 12px;
   border: 1px solid transparent;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--theme-text);
   font-weight: 600;
@@ -145,7 +145,7 @@
 
 .visual-search-dialog select {
   border: 1px solid var(--theme-control-border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   background: var(--theme-panel);
   color: var(--theme-text);
 }
@@ -240,7 +240,7 @@
   height: 100%;
   padding: 5px;
   border: 1px solid transparent;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--theme-text);
   text-align: left;
@@ -264,7 +264,7 @@
 .visual-search-dialog__settings > summary {
   min-height: 38px;
   padding: 8px 6px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   cursor: pointer;
   font-weight: 650;
 }
@@ -308,7 +308,8 @@
   margin: 0;
 }
 
-.semantic-search-form label {
+.semantic-search-form label,
+.semantic-search-form__description {
   display: grid;
   gap: 5px;
   min-inline-size: 0;
@@ -316,14 +317,14 @@
   font-size: var(--font-control);
 }
 
-.semantic-search-form :is(input, select) {
+.semantic-search-form select {
   max-inline-size: 100%;
   min-block-size: 40px;
   padding-inline: 8px;
   color: var(--theme-text);
   background: var(--theme-panel);
   border: 1px solid var(--theme-control-border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
 }
 
 .semantic-search-form p {
@@ -335,7 +336,7 @@
   .semantic-search-form:has(select) {
     grid-template-columns: minmax(0, 1fr);
   }
-  .semantic-search-form button {
+  .semantic-search-form > button {
     justify-self: start;
   }
   .visual-search-dialog__scope {

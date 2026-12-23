@@ -1,3 +1,5 @@
+import ReviewPlaceholder from "./ReviewPlaceholder";
+import SearchField from "../shared/SearchField";
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { ClusterSummary, FaceReviewGroupSummary, faceCropUrl } from "../../utils/api";
@@ -23,7 +25,7 @@ import {
   planGroupSelection,
   selectGroupsLabel,
 } from "./groupSelectionLimits";
-import ReviewActionPopover from "./ReviewActionPopover";
+import ActionPopover from "../shared/ActionPopover";
 import "./cluster-list.css";
 
 const UNKNOWN_PERSON_LABEL = "Noch zu prüfen";
@@ -419,23 +421,6 @@ const ClusterList: React.FC<ClusterListProps> = ({
     });
   }, [openSectionKey, personEntryNames]);
 
-  if (isLoading) {
-    return (
-      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-        {Array.from({ length: 6 }).map((_, idx) => (
-          <div
-            key={idx}
-            className="skeleton-card"
-            style={{
-              height: "64px",
-              width: "100%",
-            }}
-          />
-        ))}
-      </div>
-    );
-  }
-
   const renderClusterCard = (cluster: ClusterSummary) => {
     const isSelected = selected === cluster.cluster_id;
     // Groups without an own name are titled by their size; the internal number is only a tooltip.
@@ -548,30 +533,8 @@ const ClusterList: React.FC<ClusterListProps> = ({
     </div>
   );
 
-  if (!ready)
-    return isLoading ? (
-      <p className="review-load-status" role="status">
-        Gesichtsgruppen werden geladen …
-      </p>
-    ) : null;
-
   const openFilters = (onOpenSort || onOpenSize) && (
     <div className="cluster-open-filters">
-      {onOpenSort && (
-        <label>
-          <span>Reihenfolge</span>
-          <select
-            value={openSort}
-            onChange={(event) => onOpenSort(event.currentTarget.value as OpenGroupSort)}
-          >
-            {OPEN_GROUP_SORTS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
       {onOpenSize && (
         <label>
           <span>Größe</span>
@@ -581,6 +544,21 @@ const ClusterList: React.FC<ClusterListProps> = ({
             onChange={(event) => onOpenSize(event.currentTarget.value as OpenGroupSize)}
           >
             {OPEN_GROUP_SIZES.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {onOpenSort && (
+        <label>
+          <span>Reihenfolge</span>
+          <select
+            value={openSort}
+            onChange={(event) => onOpenSort(event.currentTarget.value as OpenGroupSort)}
+          >
+            {OPEN_GROUP_SORTS.map((option) => (
               <option key={option.value} value={option.value}>
                 {option.label}
               </option>
@@ -651,39 +629,34 @@ const ClusterList: React.FC<ClusterListProps> = ({
     </div>
   );
 
-  return (
-    <div className="cluster-nav-shell">
-      {archiveCategories}
-      <section className="cluster-nav-search">
-        <div
-          className={`cluster-nav-search__row${hasFilterAction ? " cluster-nav-search__row--with-action" : ""}`}
-        >
-          <label className="cluster-nav-search__field">
-            <input
-              aria-label={mode === "people" ? "Person suchen" : "Gesichtsgruppe suchen"}
-              value={searchTerm}
-              onChange={(event) => onSearch(event.target.value)}
-              placeholder={mode === "people" ? "Person suchen" : "Gruppe suchen"}
-              className="cluster-nav-search__input"
-              type="search"
-            />
-          </label>
-          {filterAction ? (
-            <ReviewActionPopover
-              label={filterCount ? `Filter (${filterCount})` : "Filter"}
-              keepMounted
-            >
-              <div className="cluster-queue-filters">
-                {mode === "open" && importFilter}
-                {mode === "open" && openFilters}
-                {searchAction}
-              </div>
-            </ReviewActionPopover>
-          ) : (
-            searchAction
-          )}
-        </div>
+  const search = (
+    <section className="cluster-nav-search">
+      <div
+        className={`cluster-nav-search__row${hasFilterAction ? " cluster-nav-search__row--with-action" : ""}`}
+      >
+        <SearchField
+          pageSearch
+          className="cluster-nav-search__field"
+          inputClassName="cluster-nav-search__input"
+          label={mode === "people" ? "Person suchen" : "Gesichtsgruppe suchen"}
+          value={searchTerm}
+          onChange={onSearch}
+          placeholder={mode === "people" ? "Person suchen" : "Gruppe suchen"}
+        />
+        {filterAction ? (
+          <ActionPopover label={filterCount ? `Filter (${filterCount})` : "Filter"} keepMounted>
+            <div className="cluster-queue-filters">
+              {mode === "open" && importFilter}
+              {mode === "open" && openFilters}
+              {searchAction}
+            </div>
+          </ActionPopover>
+        ) : (
+          searchAction
+        )}
+      </div>
 
+      {ready && (
         <div className="cluster-nav-search__meta">
           {mode === "open" && (
             <span>
@@ -692,6 +665,20 @@ const ClusterList: React.FC<ClusterListProps> = ({
                 openTotal > safeClusters.length &&
                 ` von ${formatCount(openTotal)}`}{" "}
             </span>
+          )}
+
+          {mode === "open" && openSize !== "all" && onOpenSize && (
+            <button
+              type="button"
+              className="cluster-size-filter"
+              aria-label="Größenfilter aufheben"
+              onClick={() => onOpenSize("all")}
+            >
+              {OPEN_GROUP_SIZES.find((option) => option.value === openSize)?.label} ×
+            </button>
+          )}
+          {mode === "open" && openSort !== "default" && (
+            <span>{OPEN_GROUP_SORTS.find((option) => option.value === openSort)?.label}</span>
           )}
 
           {mode === "open" && onToggleGroupMode && (groupSelecting || safeClusters.length > 0) && (
@@ -708,7 +695,21 @@ const ClusterList: React.FC<ClusterListProps> = ({
             <span>{countWithLabel(personEntries.length, "Person", "Personen")}</span>
           )}
         </div>
-      </section>
+      )}
+    </section>
+  );
+  if (!ready)
+    return (
+      <div className="cluster-nav-shell">
+        {search}
+        {isLoading && <ReviewPlaceholder>Gesichtsgruppen werden geladen …</ReviewPlaceholder>}
+      </div>
+    );
+
+  return (
+    <div className="cluster-nav-shell">
+      {search}
+      {archiveCategories}
 
       {mode === "people" && (
         <section className="cluster-nav-section cluster-nav-section--detail">

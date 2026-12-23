@@ -13,7 +13,7 @@ module.exports = async function favoritesFlow(browser, errors, newPage, webBase)
   const gallery = page.getByRole("dialog", { name: "Bildansicht" });
   const filterButton = page.getByRole("button", { name: "Favoriten", exact: true });
   const chip = page.getByRole("button", { name: "Favoritenfilter entfernen", exact: true });
-  const photoFilters = page.getByRole("button", { name: "Filter und Sortierung", exact: true });
+  const photoFilters = page.getByRole("button", { name: "Filter", exact: true });
   const searchbox = page.getByRole("searchbox", { name: "Fotos suchen" });
   // Single hearts use PUT/DELETE /api/images/<id>/favorite, bulk changes POST /api/favorites.
   const isFavoritesWrite = (response) => {
@@ -206,6 +206,7 @@ module.exports = async function favoritesFlow(browser, errors, newPage, webBase)
     await dialog
       .getByRole("button", { name: "„Favoriten-Testfilter“ löschen", exact: true })
       .click();
+    await page.getByRole("button", { name: "Filter löschen", exact: true }).click();
     assert.ok((await saved).ok());
     // The dialog ignores Escape while the deletion is still being applied.
     await dialog.getByText("Filter gelöscht.", { exact: true }).waitFor();

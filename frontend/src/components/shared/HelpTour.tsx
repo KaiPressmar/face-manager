@@ -12,9 +12,10 @@ import { useHelpSpotlight } from "./useHelpSpotlight";
 import "./HelpTour.css";
 
 const topics = Object.entries(helpTopics);
+const noAnchor: string[] = [];
 const helpAnchor = ["help"];
 
-type View = "menu" | "introduction" | "topic";
+type View = "shortcuts" | "menu" | "introduction" | "topic";
 
 interface HelpTourProps {
   onClose: () => void;
@@ -23,6 +24,7 @@ interface HelpTourProps {
   onReturnToTopics: () => void;
   onShowWorkspace: (page: AppPage) => void;
   currentTopic: HelpTopic;
+  startShortcuts: boolean;
   startIntroduction: boolean;
   choosingTrip: boolean;
   emptyPhotoLibrary: boolean;
@@ -41,6 +43,7 @@ export default function HelpTour({
   onReturnToTopics,
   onShowWorkspace,
   currentTopic,
+  startShortcuts,
   startIntroduction,
   choosingTrip,
   emptyPhotoLibrary,
@@ -51,7 +54,9 @@ export default function HelpTour({
   onIntroductionCompleted,
   onIntroductionSkipped,
 }: HelpTourProps) {
-  const [view, setView] = useState<View>(startIntroduction ? "introduction" : "menu");
+  const [view, setView] = useState<View>(
+    startShortcuts ? "shortcuts" : startIntroduction ? "introduction" : "menu",
+  );
   const [topic, setTopic] = useState(currentTopic);
   const [index, setIndex] = useState(startIntroduction ? introductionStep : 0);
   const layer = useRef<HTMLDivElement>(null);
@@ -61,20 +66,28 @@ export default function HelpTour({
   const stepHeading = useRef<HTMLHeadingElement>(null);
   const id = useId();
   const steps = view === "introduction" ? introduction : helpTopics[topic].steps;
-  const step = view === "menu" ? undefined : steps[index];
+  const step = view === "menu" || view === "shortcuts" ? undefined : steps[index];
   const action = step?.action;
   const advance = step?.advance;
   const note = step?.note ?? (emptyPhotoLibrary ? step?.emptyLibraryNote : undefined);
   const title =
-    view === "menu"
-      ? "Hilfe"
-      : view === "introduction"
-        ? "Erste Schritte"
-        : helpTopics[topic].title;
+    view === "shortcuts"
+      ? "Tastenkürzel"
+      : view === "menu"
+        ? "Hilfe"
+        : view === "introduction"
+          ? "Erste Schritte"
+          : helpTopics[topic].title;
   const isLastStep = index === steps.length - 1;
 
   useModalFocus(dialog, onClose, true, !choosingTrip);
-  useHelpSpotlight(layer, dialog, spotlight, step?.anchors ?? helpAnchor, !choosingTrip);
+  useHelpSpotlight(
+    layer,
+    dialog,
+    spotlight,
+    view === "shortcuts" ? noAnchor : (step?.anchors ?? helpAnchor),
+    !choosingTrip,
+  );
   useLayoutEffect(() => {
     if (dialog.current) dialog.current.scrollTop = 0;
     (stepHeading.current ?? heading.current)?.focus({ preventScroll: true });
@@ -135,7 +148,37 @@ export default function HelpTour({
             ×
           </button>
         </header>
-        {step ? (
+        {view === "shortcuts" ? (
+          <div className="help-tour__content">
+            <dl className="help-tour__keys">
+              {[
+                ["Bereich durchsuchen", "Strg+F"],
+                ["Filter öffnen", "Strg+Umschalt+F"],
+                ["Bilder hinzufügen", "Strg+O"],
+                ["Aktivitäten", "Alt+A"],
+                ["Seitenleiste umschalten", "Alt+B"],
+                ["Zurück und vorwärts", "Alt+← / →"],
+                ["Ansichtsgröße zurücksetzen", "Strg+0"],
+                ["Zuordnung zurücknehmen", "Strg+Z"],
+                ["Unterseiten durchgehen", "← / →"],
+                ["Menüeintrag wählen", "↑ / ↓"],
+                ["Erster und letzter Eintrag", "Pos1 / Ende"],
+                ["Suche leeren oder schließen", "Esc"],
+                ["Tastenkürzel anzeigen", "Alt+K"],
+              ].map(([label, keys]) => (
+                <div key={keys}>
+                  <dt>{label}</dt>
+                  <dd>
+                    <kbd>{keys}</kbd>
+                  </dd>
+                </div>
+              ))}
+            </dl>
+            <button type="button" onClick={() => show("menu")}>
+              Alle Themen
+            </button>
+          </div>
+        ) : step ? (
           <>
             <div className="help-tour__content">
               <p className="help-tour__progress" id={`${id}-progress`}>
@@ -214,6 +257,14 @@ export default function HelpTour({
               onClick={() => show("topic")}
             >
               Tipps anzeigen
+            </button>
+            <button
+              type="button"
+              className="help-tour__keys-button"
+              aria-keyshortcuts="Alt+K"
+              onClick={() => show("shortcuts")}
+            >
+              Tastenkürzel <kbd>Alt+K</kbd>
             </button>
             <div className="help-tour__introduction">
               <button

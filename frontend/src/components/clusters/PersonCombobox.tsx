@@ -1,3 +1,5 @@
+import { Icon } from "../shared/Icon";
+import "../shared/SearchField.css";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   isExactPersonMatch,
@@ -46,6 +48,7 @@ interface Props {
   initialFocus?: boolean;
   closeOnBlur?: boolean;
   maxOptions?: number;
+  searchField?: boolean;
   onChange: (value: string) => void;
   onSelect: (person: PersonOption) => void;
   onConfirm?: () => void;
@@ -61,6 +64,7 @@ export default function PersonCombobox({
   initialFocus,
   closeOnBlur = true,
   maxOptions,
+  searchField,
   onChange,
   onSelect,
   onConfirm,
@@ -106,14 +110,15 @@ export default function PersonCombobox({
 
   return (
     <div
-      className="cluster-person-combobox"
+      className={searchField ? "cluster-person-combobox search-field" : "cluster-person-combobox"}
       onBlur={(event) => {
         if (closeOnBlur && !event.currentTarget.contains(event.relatedTarget)) closeOptions();
       }}
     >
+      {searchField && <Icon name="search" size={18} />}
       <input
         ref={inputRef}
-        type="text"
+        type={searchField ? "search" : "text"}
         role="combobox"
         className="cluster-person-combobox__input"
         aria-label={label}
@@ -172,6 +177,21 @@ export default function PersonCombobox({
           }
         }}
       />
+      {searchField && value && (
+        <button
+          type="button"
+          className="search-field__clear"
+          aria-label="Suche leeren"
+          disabled={disabled}
+          onClick={() => {
+            onChange("");
+            setActivePersonId(null);
+            inputRef.current?.focus({ preventScroll: true });
+          }}
+        >
+          <span aria-hidden="true">×</span>
+        </button>
+      )}
       {expanded && (
         <ul
           id={listId}

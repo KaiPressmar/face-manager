@@ -1,0 +1,71 @@
+.person-list-tools {
+  display: flex;
+  flex: 1 1 36rem;
+  max-inline-size: 42rem;
+  min-block-size: 44px;
+  min-inline-size: 0;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--toolbar-gap);
+}
+
+.person-list-tools > :first-child {
+  flex: 1 1 12rem;
+  max-inline-size: 24rem;
+  min-inline-size: 0;
+}
+
+.person-list-tools__display {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--toolbar-gap);
+}
+
+.person-list-tools__order {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.person-list-tools__display .review-action-popover > button {
+  min-block-size: var(--control-height);
+  padding: 6px 10px;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--theme-text-secondary);
+  font-size: var(--font-control);
+  font-weight: 650;
+}
+
+.person-list-tools__display .review-action-popover > button[aria-expanded="true"] {
+  color: var(--theme-selected-text);
+  background: var(--theme-selected);
+}
+
+.person-list-tools__display .review-action-popover > button:hover {
+  color: var(--theme-text);
+  background: var(--theme-group);
+}
+
+@media (pointer: coarse), (max-width: 700px) {
+  .person-list-tools__display .review-action-popover > button {
+    min-block-size: 44px;
+  }
+}
+
+@media (max-width: 700px) {
+  .person-list-tools > :first-child {
+    flex-basis: 8rem;
+  }
+  .person-list-tools__display .review-action-popover > button {
+    justify-content: center;
+    width: 44px;
+    background: var(--theme-group);
+    color: var(--theme-text);
+  }
+  .person-list-tools__display .review-action-popover > button > span {
+    display: none;
+  }
+}

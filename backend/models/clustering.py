@@ -5,7 +5,7 @@ from typing import Any, Tuple
 import numpy as np
 import hnswlib
 
-from ..services.capture_evidence import CaptureEvidence, exact_capture_keys, same_capture
+from ..services.capture_evidence import CaptureEvidence, coordinate_keys, exact_capture_keys, same_capture
 from ..services.face_geometry import face_boxes_overlap
 
 
@@ -58,7 +58,7 @@ def _photo_keys(photo, capture, box):
     # A near-burst can show a different scene. Only exact pixels or bytes
     # (both include the raw geometry) share the same coordinate space.
     if isinstance(capture, CaptureEvidence) and box is not None and (photo is not None or face_boxes_overlap(box, box)):
-        return exact_capture_keys(capture, photo)
+        return coordinate_keys(capture, photo)
     return (("image", photo),) if photo is not None else ()
 
 

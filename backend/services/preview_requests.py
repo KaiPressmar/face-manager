@@ -15,6 +15,7 @@ class PreviewRequest:
     preview_id: int
     box: tuple[int, int, int, int] | None
     needs_geometry: bool = field(compare=False)
+    video_time_ms: int | None = None
 
 
 class PreviewQueueFull(Exception):

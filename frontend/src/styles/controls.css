@@ -1,0 +1,105 @@
+/* One field surface for native controls. Keep the platform picker on touch
+   screens, older desktop webviews and systems using forced colours. */
+select,
+textarea,
+input:where([type="date"], [type="month"], [type="number"], [type="text"], :not([type])) {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  border: 1px solid var(--theme-control-border);
+  background-color: var(--theme-panel);
+  color: var(--theme-text);
+  border-radius: var(--radius-control);
+  font: inherit;
+  font-size: var(--font-control);
+  padding: 7px 10px;
+}
+select,
+input:where([type="date"], [type="month"]) {
+  min-block-size: var(--control-height);
+}
+input:where([type="radio"], [type="checkbox"]) {
+  accent-color: var(--theme-action);
+}
+select:not(:disabled),
+summary {
+  cursor: pointer;
+}
+select:not(:disabled):hover {
+  border-color: var(--theme-text-secondary);
+}
+select option,
+select optgroup {
+  color: var(--theme-text);
+  background: var(--theme-overlay);
+}
+:is(select, textarea, summary, input):focus-visible {
+  outline: 2px solid var(--theme-focus);
+  outline-offset: 2px;
+}
+:where([role="dialog"], [aria-modal="true"], .review-action-popover__panel) {
+  scrollbar-width: thin;
+  scrollbar-color: var(--theme-control-border) transparent;
+  overscroll-behavior: contain;
+}
+:where([role="dialog"]) :where(h2, h3) {
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+@media (pointer: fine) and (forced-colors: none) {
+  @supports (appearance: base-select) and selector(::picker(select)) {
+    body select:not([multiple], [size]),
+    select::picker(select) {
+      appearance: base-select;
+    }
+    body select:not([multiple], [size]) {
+      align-items: center;
+      gap: 8px;
+    }
+    select::picker(select) {
+      padding: 5px;
+      border: 1px solid var(--theme-border);
+      border-radius: var(--radius-lg);
+      background: var(--theme-overlay);
+      box-shadow: var(--shadow-dialog);
+      max-block-size: min(50dvh, 22rem);
+      max-inline-size: calc(100vw - 16px);
+      scrollbar-width: thin;
+      overscroll-behavior: contain;
+    }
+    select::picker-icon {
+      content: "";
+      inline-size: 7px;
+      block-size: 7px;
+      margin-inline: 4px;
+      border: solid currentColor;
+      border-width: 0 1.5px 1.5px 0;
+      rotate: 45deg;
+      translate: 0 -2px;
+      flex: none;
+    }
+    select:open::picker-icon {
+      rotate: 225deg;
+      translate: 0 2px;
+    }
+    select:not([multiple], [size]) option {
+      padding: 7px 10px;
+      min-block-size: var(--control-height);
+      border-radius: var(--radius-control);
+      gap: 10px;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      font-size: var(--font-control);
+    }
+    select:not([multiple], [size]) option:is(:hover, :focus-visible):enabled {
+      background: var(--theme-group);
+    }
+    select:not([multiple], [size]) option:checked {
+      background: var(--theme-selected);
+      color: var(--theme-selected-text);
+      font-weight: 600;
+    }
+    select option:disabled {
+      color: var(--theme-text-secondary);
+    }
+  }
+}

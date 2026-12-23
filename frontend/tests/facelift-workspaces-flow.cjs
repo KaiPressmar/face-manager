@@ -17,7 +17,7 @@ async function checkPhotoFilter(page, webBase) {
   await page.goto(`${webBase}/#/bilder`);
   const gridCards = page.locator("[data-image-id]");
   await gridCards.first().waitFor();
-  await page.getByRole("button", { name: "Filter und Sortierung", exact: true }).click();
+  await page.getByRole("button", { name: "Filter", exact: true }).click();
   const person = page
     .getByRole("group", { name: "Nach Personen filtern" })
     .getByRole("button", { name: /Beispiel/ })
@@ -220,9 +220,13 @@ async function checkPeopleHistory(page, webBase) {
   assert.equal((await archived.json()).history_action.action, "mark_unknown_person");
 
   await page.goto(`${webBase}/#/bilder`);
-  await page.getByRole("button", { name: "Filter und Sortierung", exact: true }).click();
-  await page.getByText("Aussortierte Gesichter", { exact: true }).click();
+  await page.getByRole("button", { name: "Filter", exact: true }).click();
+
   await page.getByRole("button", { name: "Als unbekannt aussortiert", exact: true }).click();
+  await page
+    .getByRole("group", { name: "Filteroptionen" })
+    .getByRole("button", { name: "Schließen", exact: true })
+    .click();
   const badge = page
     .locator(`[data-face-id="${faceId}"]`)
     .getByRole("button", { name: "Als unbekannt aussortiert im Archiv öffnen" });

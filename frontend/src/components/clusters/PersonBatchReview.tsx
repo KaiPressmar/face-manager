@@ -28,7 +28,7 @@ import {
 } from "./SuggestionActivity";
 import LoadingStatus from "../shared/LoadingStatus";
 import DialogFrame from "../shared/DialogFrame";
-import ReviewActionPopover from "./ReviewActionPopover";
+import ActionPopover from "../shared/ActionPopover";
 import type { BatchPerson, PersonBatchController } from "./usePersonBatchSuggestions";
 import { useViewedFacePreviews } from "./useViewedFacePreviews";
 import "./person-batch-review.css";
@@ -616,7 +616,7 @@ const PersonBatchCard: React.FC<{
           Überspringen
         </button>
         {(unseenSelected > 0 || excludedFaces.length > 0 || unavailableCount > 0) && (
-          <ReviewActionPopover label="Weitere Vorschlagsaktionen" triggerText="…">
+          <ActionPopover label="Weitere Vorschlagsaktionen" triggerText="…">
             {unseenSelected > 0 && (
               <button
                 type="button"
@@ -666,7 +666,7 @@ const PersonBatchCard: React.FC<{
                 Fehlende Vorschauen erneut laden
               </button>
             )}
-          </ReviewActionPopover>
+          </ActionPopover>
         )}
         <p role="status" id={reasonId}>
           {saving ? (

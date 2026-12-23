@@ -1,8 +1,14 @@
 # UI-Richtlinien für Face Manager
 
+Der [Styleguide mit Seitenvorlagen und Komponenten](design-system.md) ergänzt diese Kurzprüfung. Vor jeder neuen Unterseite den [Seitenplan und die Entscheidungshilfe für Suche, Filter und Menüs](information-architecture.md) verwenden. Die [Referenzanalyse](design-research.md) erklärt die Entscheidungen anhand von Immich, Google Fotos und Apple Fotos.
+
 Diese Regeln gelten für neue und überarbeitete Oberflächen. Auf jeder Seite soll erkennbar sein: **Wo bin ich? Welche Fotos oder Gesichter sehe ich? Was ändert die nächste Aktion?** Die App behält ihre eigene Gestaltung. Der [UI-Plan](plans/photo-review-workspace.md) enthält Entwürfe, Reihenfolge und Messziele; diese Richtlinie enthält die dauerhaften Regeln.
 
 ## Navigation und Werkzeuge
+
+- Gleichrangige Unterseiten behalten Titel, Position und Reihenfolge ihrer Navigation. Eine kompakte gemeinsame Fläche fasst die Ziele zusammen. Nur das aktive Ziel trägt die Auswahlfarbe. Bei knapper Breite entfallen erst die Symbole, dann öffnet das aktive Ziel die anderen Ziele. Für Profile und Einzeldetails einen eindeutigen Rückweg anbieten.
+- Bei wenigen Auswahlwerten zeigt das erste Menü bereits die anklickbaren Werte. Keine aufklappbare Liste in einem Popover, das allein diese Liste enthält. Der Haken kennzeichnet den aktuellen Wert.
+- Bei der Abnahme zwischen benachbarten Ansichten wechseln. Prüfen, ob die Leiste an ihrem Platz bleibt, Zähler dieselbe Einheit behalten und die Suche nur den sichtbaren Bereich betrifft.
 
 | Rolle                      | Regel                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

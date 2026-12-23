@@ -19,6 +19,18 @@
   line-height: 1;
 }
 
+.face-action-history__tools .face-action-history__open {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+@media (max-width: 550px) {
+  .face-action-history__open svg {
+    display: none;
+  }
+}
+
 .face-action-history__replay + .face-action-history__open {
   margin-inline-start: 4px;
 }

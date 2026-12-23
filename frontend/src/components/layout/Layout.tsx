@@ -1,3 +1,5 @@
+import { WinterLights } from "./WinterScene";
+import { Icon } from "../shared/Icon";
 import React from "react";
 import type { AppPage } from "../../App";
 import type { SharedLibraryState } from "../../utils/api";
@@ -48,8 +50,13 @@ const Layout: React.FC<{
   preferenceNotice,
   children,
 }) => {
+  const [rail, setRail] = React.useState(false);
+  const toggleLabel = rail ? "Seitenleiste erweitern" : "Seitenleiste verkleinern";
   return (
-    <div className={`app-shell ${page === "people" ? "app-shell--photos" : "app-shell--task"}`}>
+    <div
+      data-rail={rail || undefined}
+      className={`app-shell ${page === "people" ? "app-shell--photos" : "app-shell--task"}`}
+    >
       <a
         className="workspace-skip-link"
         href="#app-workspace"
@@ -70,6 +77,18 @@ const Layout: React.FC<{
       <div className="app-main">
         <div className="workspace-header">
           <div className="workspace-location">
+            <button
+              type="button"
+              className="workspace-rail-toggle"
+              aria-label={toggleLabel}
+              title={toggleLabel + " (Alt+B)"}
+              aria-keyshortcuts="Alt+B"
+              aria-controls="workspace-sidebar"
+              aria-expanded={!rail}
+              onClick={() => setRail(!rail)}
+            >
+              <Icon name="panel" size={20} />
+            </button>
             <nav className="workspace-history" aria-label="Ansichtsverlauf">
               <button
                 type="button"
@@ -81,7 +100,7 @@ const Layout: React.FC<{
                 }
                 aria-keyshortcuts="Alt+ArrowLeft"
               >
-                <span aria-hidden="true">←</span>
+                <Icon name="back" />
               </button>
               <button
                 type="button"
@@ -95,11 +114,12 @@ const Layout: React.FC<{
                 }
                 aria-keyshortcuts="Alt+ArrowRight"
               >
-                <span aria-hidden="true">→</span>
+                <Icon name="forward" />
               </button>
             </nav>
             <span className="workspace-location__label">{labels[page]}</span>
           </div>
+          <WinterLights />
           <Topbar
             page={page}
             route={`${navigation.id}:${window.location.hash}`}

@@ -21,7 +21,7 @@
 
 :is(.assignment-review, .assignment-review__dialog) .secondary-button {
   border-color: transparent;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-muted);
   box-shadow: none;
@@ -45,6 +45,24 @@
 
 .assignment-review__heading {
   justify-content: space-between;
+}
+
+.assignment-review:has(> .person-review-navigation) {
+  row-gap: 8px;
+}
+
+.assignment-review > .person-review-navigation {
+  margin-bottom: 0;
+}
+
+.assignment-review__heading:has(+ .person-review-navigation) {
+  min-block-size: 44px;
+}
+
+.assignment-review__heading:has(+ .person-review-navigation) h1 {
+  font-size: var(--font-title);
+  line-height: 1.15;
+  letter-spacing: -0.025em;
 }
 
 .assignment-review__title {
@@ -75,9 +93,15 @@
   color: var(--text-muted);
 }
 
-.assignment-review__controls .review-person-filters__field {
-  flex: 1 1 14rem;
-  max-inline-size: 24rem;
+.assignment-review__explanation {
+  padding: 8px 10px;
+  color: var(--theme-text-secondary);
+  font-size: var(--font-control);
+  border-top: 1px solid var(--theme-border);
+}
+
+.assignment-review__controls .cluster-person-combobox {
+  min-inline-size: 0;
 }
 
 .assignment-review__cases,
@@ -196,6 +220,12 @@
   text-align: start;
 }
 
+.assignment-review__case-open > svg {
+  color: var(--theme-text-secondary);
+  margin-inline-start: auto;
+  flex: none;
+}
+
 .assignment-review__case-open:hover {
   background: var(--theme-group);
 }
@@ -206,7 +236,7 @@
   outline-offset: -2px;
 }
 
-.assignment-review__case-open > span:last-child {
+.assignment-review__case-open > span:last-of-type {
   min-inline-size: 0;
   display: grid;
   gap: 4px;
@@ -297,7 +327,6 @@
   white-space: nowrap;
 }
 
-.assignment-review__coverage,
 .assignment-review__evidence,
 .assignment-review__feedback {
   display: grid;
@@ -306,12 +335,51 @@
   min-inline-size: 0;
 }
 
-.assignment-review__coverage .assignment-review__references[open] {
-  gap: 4px;
+.assignment-review__coverage {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 6px 12px;
+  border-radius: var(--radius-control);
+  background: var(--theme-group);
+  font-size: var(--font-control);
 }
 
-.assignment-review__coverage summary {
-  color: var(--text);
+.assignment-review__coverage-status {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-weight: 600;
+}
+
+.assignment-review__coverage-status svg {
+  color: var(--theme-action);
+  flex: none;
+}
+
+.assignment-review__coverage .review-action-popover > button {
+  min-block-size: var(--control-height);
+  color: var(--theme-selected-text);
+}
+
+.assignment-review__coverage .review-action-popover__panel {
+  inline-size: min(22rem, calc(var(--workspace-effective-width, 100vw) - 16px));
+  min-inline-size: 0;
+}
+
+.assignment-review__limits {
+  display: grid;
+  gap: 10px;
+  padding: 8px;
+  overflow-wrap: anywhere;
+  font-size: var(--font-control);
+  line-height: 1.5;
+}
+.assignment-review__limits ul {
+  margin: 0;
+  padding-inline-start: 1.15rem;
 }
 
 .assignment-review__feedback .face-action-history {
@@ -387,16 +455,26 @@
 }
 
 .assignment-review__references > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
   min-block-size: 44px;
-  align-content: center;
+  border-radius: var(--radius-control);
+  background: var(--theme-group);
+  list-style: none;
   cursor: pointer;
+  font-weight: 600;
+  font-size: var(--font-control);
 }
-
-.assignment-review__diagnostics {
-  padding-inline: 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  overflow-wrap: anywhere;
+.assignment-review__references > summary::-webkit-details-marker {
+  display: none;
+}
+.assignment-review__references > summary svg:last-child {
+  margin-inline-start: auto;
+}
+.assignment-review__references[open] > summary svg:last-child {
+  rotate: 180deg;
 }
 
 .assignment-review__dialog {

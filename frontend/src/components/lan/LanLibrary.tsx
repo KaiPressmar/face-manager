@@ -1,3 +1,4 @@
+import { Icon } from "../shared/Icon";
 import LoadingStatus from "../shared/LoadingStatus";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import WorldMap, {
@@ -603,12 +604,15 @@ export default function LanLibrary({
     <>
       <nav className="lan-navigation" aria-label="Bibliotheksbereiche">
         <a href={pictures} aria-current={route.area === "photos" ? "page" : undefined}>
+          <Icon name="photos" />
           Bilder
         </a>
         <a href={people} aria-current={route.area === "people" ? "page" : undefined}>
+          <Icon name="people" />
           Personen
         </a>
         <a href={map} aria-current={route.area === "map" ? "page" : undefined}>
+          <Icon name="map" />
           Weltkarte
         </a>
       </nav>

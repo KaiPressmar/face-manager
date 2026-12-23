@@ -1,3 +1,4 @@
+import SearchField from "../shared/SearchField";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { findNearbyPlace, loadJourneyPlaces, type JourneyPlace } from "./journeyPlaces";
 import {
@@ -67,10 +68,12 @@ export default function MapTrips({
   onChange,
   onSave,
   initiallyOpen,
+  initialSearch,
   helpOpenRequest,
   focusHelpSelection,
 }: Props & {
   initiallyOpen?: boolean;
+  initialSearch?: string;
   helpOpenRequest?: number;
   focusHelpSelection?: boolean;
 }) {
@@ -81,7 +84,7 @@ export default function MapTrips({
   const nextFocusTripId = useRef<string>();
   const focusedHelpRequest = useRef<number>();
   const [places, setPlaces] = useState<JourneyPlace[]>([]);
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(initialSearch ?? "");
   const [year, setYear] = useState("");
   const [oldestFirst, setOldestFirst] = useState(false);
   const [visibleLimit, setVisibleLimit] = useState(TRIP_PAGE_SIZE);
@@ -187,9 +190,7 @@ export default function MapTrips({
             </button>
           </div>
         ) : (
-          <p>
-            Lege unter „Kartenfilter“ und „Ort suchen“ einen Heimatort für An- und Rückreise fest.
-          </p>
+          <p>Lege über „Fotoorte suchen“ einen Heimatort für An- und Rückreise fest.</p>
         )}
         {selection ? (
           <>
@@ -270,18 +271,17 @@ export default function MapTrips({
                 aria-label="Reisevorschläge eingrenzen und sortieren"
               >
                 {(candidates.length > 1 || search) && (
-                  <label>
-                    Reisen suchen
-                    <input
-                      type="search"
-                      value={search}
-                      onChange={(event) => {
-                        setSearch(event.target.value);
-                        setVisibleLimit(TRIP_PAGE_SIZE);
-                      }}
-                      placeholder="Ort oder Datum"
-                    />
-                  </label>
+                  <SearchField
+                    className="map-search-field"
+                    label="Reisen suchen"
+                    clearLabel="Reisen suchen – Suche leeren"
+                    placeholder="Ort oder Datum"
+                    value={search}
+                    onChange={(value) => {
+                      setSearch(value);
+                      setVisibleLimit(TRIP_PAGE_SIZE);
+                    }}
+                  />
                 )}
                 {(availableYears.length > 1 || year) && (
                   <label>

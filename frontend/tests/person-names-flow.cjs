@@ -55,7 +55,7 @@ async function filterChips(browser, errors, newPage, webBase) {
     );
     page.on("request", (request) => requests.push(request.url()));
     await page.goto(`${webBase}/#/bilder`);
-    await page.getByRole("button", { name: "Filter und Sortierung", exact: true }).click();
+    await page.getByRole("button", { name: "Filter", exact: true }).click();
     const chip = page.getByRole("button", { name: "Anna B., Anna Beispiel", exact: true });
     await chip.waitFor();
     assert.equal(await chip.textContent(), "Anna B.");
@@ -180,9 +180,12 @@ async function managePerson(browser, errors, newPage, webBase) {
     await workspace.getByText("Anna Müller", { exact: true }).waitFor();
     await workspace.getByRole("button", { name: "Person verwalten", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Person verwalten", exact: true });
-    await dialog.getByText(/nicht sicher erkannt/).waitFor();
-    await dialog.getByText("mit Zweitnamen, angezeigt wird der erste", { exact: true }).waitFor();
-    await dialog.getByText("wird statt des Vornamens angezeigt", { exact: true }).waitFor();
+    await dialog
+      .getByRole("note")
+      .filter({ hasText: "Prüfe Vor- und Nachnamen. Die Namen wurden automatisch aufgeteilt." })
+      .waitFor();
+    await dialog.getByText("Mit Zweitnamen", { exact: true }).waitFor();
+    await dialog.getByText("Wird statt des Vornamens gezeigt.", { exact: true }).waitFor();
     assert.equal(await dialog.getByRole("textbox", { name: /^Vorname/ }).inputValue(), "Anna");
     assert.equal(await dialog.getByRole("textbox", { name: /^Nachname/ }).inputValue(), "Müller");
     await dialog.getByText("Vollständiger Name:", { exact: false }).waitFor();

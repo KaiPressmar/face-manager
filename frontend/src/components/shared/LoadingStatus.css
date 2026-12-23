@@ -17,7 +17,7 @@
 }
 
 .loading-status__indicator[data-animate] {
-  visibility: visible;
+  visibility: inherit;
   animation: loading-status-turn 1s linear infinite;
 }
 

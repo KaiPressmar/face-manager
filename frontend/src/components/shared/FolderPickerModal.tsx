@@ -358,9 +358,9 @@ const FolderPickerModal: React.FC<FolderPickerModalProps> = ({
               <h3>Was passiert mit deinen Bildern?</h3>
               <ul>
                 <li>
-                  Face Manager importiert JPG-, JPEG- und PNG-Dateien aus den gewählten Ordnern und
-                  ihren Unterordnern. Übersprungene Bildformate wie HEIC und WebP findest du unter
-                  „Aktivitäten“.
+                  Face Manager importiert JPEG, PNG, WebP, AVIF, GIF, TIFF und BMP sowie MP4, MOV,
+                  M4V und WebM aus den gewählten Ordnern und ihren Unterordnern. Übersprungene
+                  Formate findest du unter „Aktivitäten“.
                 </li>
                 <li>
                   Die Dateien bleiben an ihren Speicherorten. Identische Dateien erscheinen als ein

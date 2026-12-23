@@ -51,8 +51,7 @@ async function checkLocations(page) {
     url.searchParams.set("limit", "8");
     return route.continue({ url: url.href });
   });
-  await setMapFilters(page);
-  await page.getByText("Orte aus meinen Fotos", { exact: true }).click();
+  await page.getByRole("searchbox", { name: "Fotoorte suchen", exact: true }).click();
   const placeSearch = page.getByRole("searchbox", { name: "Fotoorte suchen" });
   await placeSearch.fill("Marseille");
   const years = page.getByRole("group", { name: "Aufnahmejahre in Marseille" });
@@ -124,7 +123,7 @@ async function checkLocations(page) {
   );
   await results.getByText("31 Fotos", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Filterbereich zeigen", exact: true }).click();
-  await results.getByRole("button", { name: "Verlauf in Marseille", exact: true }).click();
+  await page.getByRole("button", { name: "Verlauf", exact: true }).click();
   await page.getByText(/Stopps · 31 Fotos/).waitFor();
   await results.getByRole("button", { name: "Reisealbum erstellen", exact: true }).waitFor();
   await page

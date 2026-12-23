@@ -93,12 +93,12 @@ class ImportDiscoveryTest(unittest.TestCase):
             restored.mkdir()
             nested = restored / "nested"
             nested.mkdir()
-            restored_webp = nested / "skip.WEBP"
+            restored_raw = nested / "skip.DNG"
             restored_photo = restored / "returned.jpg"
             retry_photo = root / "retry.jpg"
             other_photo = root / "already.jpg"
             external_photo = root.parent / "external.jpg"
-            for photo in [restored_photo, retry_photo, other_photo, external_photo, restored_webp, root / "old.heic"]:
+            for photo in [restored_photo, retry_photo, other_photo, external_photo, restored_raw, root / "old.cr3"]:
                 photo.touch()
             issues = [
                 {"path": str(path), "kind": kind}
@@ -121,16 +121,16 @@ class ImportDiscoveryTest(unittest.TestCase):
             )
 
             self.assertEqual(found, [restored_photo, retry_photo])
-            self.assertEqual(skipped_paths, [restored_webp])
+            self.assertEqual(skipped_paths, [restored_raw])
             self.assertEqual([event["issue"] for event in updates if "issue" in event], [issues[-1]])
 
     def test_interrupted_scan_reports_partial_format_counts(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
-            (root / "already-listed.webp").touch()
+            (root / "already-listed.dng").touch()
             more = root / "not-listed"
             more.mkdir()
-            (more / "phone.heic").touch()
+            (more / "camera.cr3").touch()
             cancel_event = threading.Event()
             result = {}
 
@@ -147,7 +147,7 @@ class ImportDiscoveryTest(unittest.TestCase):
             self.assertEqual(
                 result["unsupported_format_scan"],
                 {
-                    "counts": {"webp": 1},
+                    "counts": {"dng": 1},
                     "scope": "folder",
                     "complete": False,
                 },
@@ -1659,6 +1659,59 @@ class ParallelImportIntegrationTest(unittest.TestCase):
             self.assertEqual(resumed_count, 2)
             self.assertEqual(resumed_model.detect_and_embed.call_count, 0)
 
+    def test_common_photo_formats_are_analyzed_and_have_thumbnails(self):
+        formats = {
+            "photo.AVIF": "AVIF",
+            "photo.bmp": "BMP",
+            "photo.gif": "GIF",
+            "photo.jfif": "JPEG",
+            "photo.tif": "TIFF",
+            "photo.tiff": "TIFF",
+            "photo.WebP": "WEBP",
+        }
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            photos = root / "photos"
+            photos.mkdir()
+            exif = Image.Exif()
+            exif[274] = 6
+            for index, (filename, image_format) in enumerate(formats.items()):
+                with Image.new("RGB", (40, 24), color=(index * 30, 70, 120)) as image:
+                    if image_format == "GIF":
+                        with Image.new("RGB", image.size, "yellow") as second_frame:
+                            image.save(photos / filename, image_format, save_all=True, append_images=[second_frame])
+                    elif filename == "photo.tif":
+                        image.save(photos / filename, image_format, exif=exif)
+                    else:
+                        image.save(photos / filename, image_format)
+            resources = Mock()
+            model = resources.get_model.return_value
+            model.detect_and_embed.return_value = []
+            progress = {}
+            with (
+                patch.object(schema, "DB_PATH", str(root / "library.sqlite")),
+                patch.dict(os.environ, {"FACE_MANAGER_DATA_DIR": str(root)}),
+            ):
+                schema.init_db(scan_sources=False)
+                ImportProcessor(resources).process(str(photos), progress.update, threading.Event())
+                with closing(schema.get_conn()) as conn:
+                    imported = conn.execute(
+                        "SELECT id, filename, content_hash, raw_width, raw_height FROM image WHERE processed_at IS NOT NULL"
+                    ).fetchall()
+                self.assertEqual({row["filename"] for row in imported}, formats.keys())
+                self.assertEqual(progress["added_images"], len(formats))
+                for image in imported:
+                    with self.subTest(filename=image["filename"]):
+                        dimensions = (24, 40) if image["filename"] == "photo.tif" else (40, 24)
+                        self.assertEqual((image["raw_width"], image["raw_height"]), dimensions)
+                        thumbnail = get_cached_image_thumbnail(image["id"], image["content_hash"])
+                        self.assertIsNotNone(thumbnail)
+                        with Image.open(thumbnail) as preview:
+                            self.assertEqual(preview.size, dimensions)
+                            if image["filename"] == "photo.gif":
+                                np.testing.assert_allclose(preview.getpixel((0, 0)), (60, 70, 120), atol=3)
+            self.assertEqual(model.detect_and_embed.call_count, len(formats))
+
     def test_repeat_import_skips_unchanged_hashing_and_inference(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
@@ -1666,13 +1719,13 @@ class ParallelImportIntegrationTest(unittest.TestCase):
             photo_dir.mkdir()
             for index in range(3):
                 Image.new("RGB", (32, 32), color=(index * 100, 0, 0)).save(photo_dir / f"photo-{index}.jpg")
-            webp = photo_dir / "unsupported.WebP"
-            webp.touch()
-            (photo_dir / "phone.HEIC").touch()
+            raw = photo_dir / "unsupported.DNG"
+            raw.touch()
+            (photo_dir / "camera.CR3").touch()
             (photo_dir / "notes.txt").touch()
             staging = photo_dir / ".fm"
             staging.mkdir()
-            (staging / "private.heic").touch()
+            (staging / "private.cr3").touch()
 
             model = Mock(compute_mode="gpu")
             model.detect_and_embed.return_value = []
@@ -1705,14 +1758,14 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                 self.assertEqual(
                     result["unsupported_format_scan"],
                     {
-                        "counts": {"heic": 1, "webp": 1},
+                        "counts": {"cr3": 1, "dng": 1},
                         "scope": "folder",
                         "complete": True,
                     },
                 )
                 first_inference_count = model.detect_and_embed.call_count
                 result.clear()
-                webp.unlink()
+                raw.unlink()
                 processor.process(
                     str(photo_dir),
                     result.update,
@@ -1722,7 +1775,7 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                 self.assertEqual(
                     result["unsupported_format_scan"],
                     {
-                        "counts": {"heic": 1},
+                        "counts": {"cr3": 1},
                         "scope": "folder",
                         "complete": True,
                     },

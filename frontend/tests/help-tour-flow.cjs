@@ -10,6 +10,7 @@ const topicNames = [
   "Dateinamen vorab prüfen",
   "Zuordnungen und Einstellungen sichern",
   "Fortschritt und Hilfe finden",
+  "Alben und Entwürfe finden",
 ];
 const introHeadings = [
   "Bilder hinzufügen",

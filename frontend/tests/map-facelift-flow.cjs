@@ -8,11 +8,22 @@ async function checkExactMapPhotoSelection(browser, errors, newPage, webBase, ap
   let createdId;
   try {
     await page.goto(`${webBase}/#/weltkarte`);
+    const heading = page.locator(".gps-page__header h1");
+    await heading.waitFor();
+    assert.ok(
+      await heading.evaluate(
+        (el) => el.offsetHeight <= parseFloat(getComputedStyle(el).fontSize) * 1.6,
+      ),
+      "Fotokarte must fit on one line",
+    );
+    await page.keyboard.press("Control+f");
+    await page.locator(".map-search-field input:focus").waitFor();
+    await page.keyboard.press("Escape");
     await page
       .getByRole("group", { name: "Kartenansicht" })
       .getByRole("button", { name: "Fotos", exact: true })
       .click();
-    const opener = page.getByRole("button", { name: "Fotos ansehen", exact: true });
+    const opener = page.getByRole("button", { name: "Fotos auswählen", exact: true });
     await opener.click();
     const gallery = page.getByRole("dialog", { name: "Fotos der Kartenauswahl" });
     const tiles = gallery.locator(".gps-page__photo-tile");
@@ -24,7 +35,7 @@ async function checkExactMapPhotoSelection(browser, errors, newPage, webBase, ap
       first.y < 150 && Math.abs(first.y - second.y) < 1,
       `The narrow gallery should show two photos on its first row: ${JSON.stringify({ first, second })}`,
     );
-    await gallery.getByRole("button", { name: "Fotos auswählen", exact: true }).click();
+    await gallery.getByText("0 Fotos ausgewählt", { exact: true }).waitFor();
     const chooseAlbum = gallery.getByRole("button", { name: "Zum Album hinzufügen", exact: true });
     const openImages = gallery.getByRole("button", { name: "In Bilder öffnen", exact: true });
     assert.ok(
@@ -290,7 +301,8 @@ module.exports = async function mapFaceliftFlow(
       await provenance(results).evaluate(sourceFitsTile),
       "Inferred photo provenance is clipped in results",
     );
-    await results.getByRole("button", { name: "Fotos ansehen", exact: true }).click();
+    await openPhotoActions(page);
+    await results.getByRole("button", { name: "Galerie öffnen", exact: true }).click();
     const gallery = page.getByRole("dialog", { name: "Fotos der Kartenauswahl" });
     assert.ok(
       await provenance(gallery).evaluate(sourceFitsTile),
@@ -327,6 +339,10 @@ module.exports = async function mapFaceliftFlow(
     await page.getByRole("button", { name: "Fotobuchbild gestalten", exact: true }).click();
     const book = page.getByRole("dialog", { name: "Fotobuchbild erstellen" });
     await book.waitFor();
+    const bookTitle = await book
+      .getByRole("heading", { name: "Fotobuchbild erstellen", exact: true })
+      .boundingBox();
+    assert.ok(bookTitle?.width >= 180, "Photobook title is squeezed by the section menu");
     assert.ok(
       await notice.evaluate((element) => {
         const { x, y, width, height } = element.getBoundingClientRect();
@@ -450,13 +466,13 @@ async function verifyPhotoMapRoute(page, webBase, photo, screenshot) {
   assert.ok(photo);
   const route = `#/weltkarte/foto/${photo.id}`;
   await page.goto(`${webBase}/${route}`);
-  await openPhotoActions(page);
-  await page.getByRole("button", { name: "In Bilder öffnen", exact: true }).click();
+  await page.getByRole("button", { name: "In „Bilder“ öffnen", exact: true }).click();
   await page.locator(`[data-image-id="${photo.id}"] .image-gallery-card__open`).click();
   const gallery = page.getByRole("dialog");
   // The gallery looks up the location after a short debounce; wait for it before holding the next lookup back.
   await gallery.getByRole("button", { name: "Auf Karte zeigen", exact: true }).waitFor();
   let allowPhotoLocation;
+  let photoFrame;
   const photoLocationReady = new Promise((resolve) => {
     allowPhotoLocation = resolve;
   });
@@ -472,6 +488,14 @@ async function verifyPhotoMapRoute(page, webBase, photo, screenshot) {
     await gallery.getByRole("button", { name: "Auf Karte zeigen", exact: true }).click();
     await page.waitForFunction((hash) => location.hash === hash, route);
     await page.getByText("Aufnahmeort wird geladen …", { exact: true }).waitFor();
+    photoFrame = await page.locator(".gps-map__canvas").boundingBox();
+    assert.equal(
+      await page
+        .locator('#gps-map-results[aria-busy="true"] .gps-page__skeletons .loading-placeholder')
+        .count(),
+      6,
+    );
+
     assert.equal(
       await page.getByRole("button", { name: "Reisen um den Aufnahmetag", exact: true }).count(),
       0,
@@ -481,6 +505,11 @@ async function verifyPhotoMapRoute(page, webBase, photo, screenshot) {
   }
   await page.getByText(`Aufnahmeort von ${photo.filename}`, { exact: true }).waitFor();
   const map = page.getByRole("group", { name: "Weltkarte mit Fotostandorten" });
+  assert.deepEqual(
+    await page.locator(".gps-map__canvas").boundingBox(),
+    photoFrame,
+    "The photo lookup moved the map",
+  );
   const view = await map.getAttribute("viewBox");
   const [year, month, day] = photo.captured_at.slice(0, 10).split("-");
   assert.equal(
@@ -489,12 +518,13 @@ async function verifyPhotoMapRoute(page, webBase, photo, screenshot) {
   );
   await page.getByRole("button", { name: "Verlauf", exact: true }).click();
   await page.getByText("Fester Bereichsfilter", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "Zurück zur Karte am Aufnahmeort", exact: true }).click();
+  await page.getByRole("button", { name: "Standorte", exact: true }).click();
   await page
     .getByRole("region", { name: "Kartenkontext" })
     .getByText("Sichtbarer Kartenausschnitt", { exact: true })
     .waitFor();
   assert.equal(await map.getAttribute("viewBox"), view);
+  await page.getByRole("button", { name: "Verlauf", exact: true }).click();
   await page.getByRole("button", { name: "Reisen um den Aufnahmetag", exact: true }).click();
   await page.getByText("Verlauf in allen Regionen", { exact: true }).waitFor();
   assert.notEqual(
@@ -513,13 +543,110 @@ async function verifyPhotoMapRoute(page, webBase, photo, screenshot) {
 
 async function verifyPlaceJourneyScope(page, webBase) {
   await page.goto(`${webBase}/#/weltkarte`);
+  const finder = page.getByRole("searchbox", { name: "Fotoorte suchen", exact: true });
+  const canvas = page.locator(".gps-map__canvas");
+  await canvas.waitFor();
+  const initialFrame = await canvas.boundingBox();
+  await finder.fill("05.07.2025");
+  await finder.press("Enter");
+  await page
+    .getByRole("button", { name: "Zeitfilter entfernen: 05.07.2025", exact: true })
+    .waitFor();
+  assert.deepEqual(await canvas.boundingBox(), initialFrame, "The first date chip moved the map");
+  await page.getByRole("button", { name: "Zeitfilter entfernen: 05.07.2025", exact: true }).click();
+  await finder.click();
+  const menu = page.getByRole("region", { name: "Kartensuche", exact: true });
+  const menuBox = await menu.boundingBox();
+  const fieldBox = await finder.boundingBox();
+  assert.ok(
+    Math.abs(menuBox.x - fieldBox.x) < 2 && Math.abs(menuBox.y - fieldBox.y - fieldBox.height) < 10,
+    "Search suggestions must sit directly below the field",
+  );
+  const day = page.getByLabel("Aufnahmetag", { exact: true });
+  assert.equal(await day.count(), 0);
+  await menu.getByRole("button", { name: "Tag", exact: true }).click();
+  assert.equal(await menu.locator(".gps-observed-places__main").count(), 0);
+  await day.fill("2025-07-06");
+  await day.press("Enter");
+  await page.getByRole("button", { name: "Zeitfilter entfernen: 06.07.2025", exact: true }).click();
+  let releaseJourney;
+  const journeyGate = new Promise((resolve) => {
+    releaseJourney = resolve;
+  });
+  await page.route(
+    "**/api/map/journey?**",
+    async (route) => {
+      await journeyGate;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  await finder.fill("Paris 2025");
+  try {
+    await menu.getByRole("button", { name: "Reise", exact: true }).click();
+    assert.equal(await menu.locator(".gps-observed-places__main").count(), 0);
+    assert.equal(await finder.inputValue(), "Paris 2025");
+    await finder.press("Enter");
+    await page.getByText("Standortverlauf wird geladen …", { exact: true }).waitFor();
+    assert.ok(
+      await page
+        .locator('#gps-map-results[aria-busy="true"] .gps-page__pending-stops .loading-placeholder')
+        .first()
+        .isVisible(),
+    );
+    assert.deepEqual(await canvas.boundingBox(), initialFrame, "Opening the journey moved the map");
+  } finally {
+    releaseJourney();
+  }
+
+  const trips = page.getByRole("searchbox", { name: "Reisen suchen", exact: true });
+  await trips.waitFor();
+  assert.equal(await trips.inputValue(), "Paris 2025");
+  await page
+    .getByText("Standortverlauf wird geladen …", { exact: true })
+    .waitFor({ state: "hidden" });
+  assert.deepEqual(await canvas.boundingBox(), initialFrame, "Journey totals moved the map");
+  await page.getByRole("button", { name: "Standorte", exact: true }).click();
   await setMapFilters(page);
   await page.getByLabel("Zeitraum", { exact: true }).selectOption("year-2025");
-  await page.getByText("Orte aus meinen Fotos", { exact: true }).click();
+  await page.getByRole("searchbox", { name: "Fotoorte suchen", exact: true }).click();
   await page.getByRole("searchbox", { name: "Fotoorte suchen" }).fill("Paris");
   const result = page.locator(".gps-observed-places__main").filter({ hasText: "Paris" });
-  await result.click();
-  await page.getByRole("button", { name: "Verlauf in Paris", exact: true }).click();
+  await result.waitFor();
+  await finder.press("ArrowDown");
+  await result.and(page.locator(":focus")).waitFor();
+  await result.press("ArrowUp");
+  await finder.and(page.locator(":focus")).waitFor();
+  await finder.press("Escape");
+  assert.equal(await finder.inputValue(), "");
+  assert.ok(await menu.isVisible());
+  await finder.press("Escape");
+  await menu.waitFor({ state: "hidden" });
+  await finder.press("ArrowDown");
+  await menu.waitFor();
+  await finder.fill("Paris");
+  await result.waitFor();
+  await finder.press("Enter");
+  const mode = page.getByRole("group", { name: "Kartenmodus" });
+  const showJourney = mode.getByRole("button", { name: "Verlauf", exact: true });
+  assert.match(await showJourney.getAttribute("aria-description"), /Paris.*2025/);
+  assert.equal(
+    await page.getByRole("button", { name: "Verlauf in Paris", exact: true }).count(),
+    0,
+  );
+  const journeyRequest = page.waitForRequest(
+    (request) => new URL(request.url()).pathname === "/api/map/journey",
+  );
+  await showJourney.click();
+  const paris = new URL((await journeyRequest).url()).searchParams;
+  assert.equal(paris.get("from_date"), "2025-01-01");
+  assert.equal(paris.get("to_date"), "2025-12-31");
+  assert.ok(
+    Number(paris.get("west")) < 2.36 &&
+      Number(paris.get("east")) > 2.34 &&
+      Number(paris.get("north")) > 48.84,
+    "The selected area did not include Paris",
+  );
   await page.getByText("Fester Bereichsfilter", { exact: true }).waitFor();
   assert.equal(await page.getByLabel("Zeitraum", { exact: true }).inputValue(), "year-2025");
   await page.getByRole("button", { name: "Reisen im Zeitraum (alle Orte)", exact: true }).click();
@@ -527,16 +654,18 @@ async function verifyPlaceJourneyScope(page, webBase) {
   assert.equal(await page.getByLabel("Zeitraum", { exact: true }).inputValue(), "year-2025");
   await page.getByRole("button", { name: "Zurück zum Verlauf in Paris", exact: true }).click();
   await page.getByText("Fester Bereichsfilter", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "Zurück zu Paris", exact: true }).click();
-  await page.getByRole("button", { name: "Verlauf in Paris", exact: true }).waitFor();
+  await mode.getByRole("button", { name: "Standorte", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Bereichsfilter entfernen: Paris", exact: true })
+    .waitFor();
 }
 
 async function verifyEmptyMapReset(page) {
   await openMapPosition(page);
-  await setMapFilters(page);
   const viewport = page.getByLabel("Kartenausschnitt", { exact: true });
   const period = page.getByLabel("Zeitraum", { exact: true });
   await viewport.selectOption("Afrika");
+  await setMapFilters(page);
   await period.selectOption("year-2024");
   await page.getByRole("button", { name: "Alle Standorte anzeigen", exact: true }).click();
   assert.equal(await viewport.inputValue(), "Welt");
@@ -577,6 +706,12 @@ async function verifyTravelDraftShortcut(page, webBase, apiBase) {
     const book = page.getByRole("dialog", { name: "Fotobuchbild erstellen" });
     await shortcut.click();
     await book.locator(".gps-album-dialog__preview img").waitFor();
+    await book.getByRole("button", { name: "Zum Gestaltungsabschnitt springen" }).click();
+    await book.getByRole("button", { name: "Ausschnitt", exact: true }).click();
+    await book
+      .getByRole("heading", { name: "Ausschnitt", exact: true })
+      .and(page.locator(":focus"))
+      .waitFor();
     await book.getByLabel("Titel", { exact: true }).fill("Individueller Entwurf der Reise");
     await book.getByRole("button", { name: "Schließen", exact: true }).click();
     await page
@@ -629,13 +764,17 @@ async function verifySavedMapScope(page, webBase, apiBase) {
     const hash = `#/weltkarte/album/${id}`;
     const albumDetail = (url) => url.pathname === `/api/albums/${id}`;
     let albumUnavailable = true;
-    await page.route(albumDetail, (request) =>
+    let releaseAlbum;
+    const albumGate = new Promise((resolve) => {
+      releaseAlbum = resolve;
+    });
+    await page.route(albumDetail, async (request) =>
       albumUnavailable
         ? request.fulfill({
             status: 503,
             json: { detail: "Album vorübergehend nicht erreichbar." },
           })
-        : request.continue(),
+        : albumGate.then(() => request.continue()),
     );
     await page.goto(`${webBase}/?stale-album-catalogue=1${hash}`);
     const loadError = page
@@ -648,7 +787,14 @@ async function verifySavedMapScope(page, webBase, apiBase) {
       "A temporary album lookup failure discarded the direct link",
     );
     albumUnavailable = false;
-    await loadError.getByRole("button", { name: "Erneut versuchen", exact: true }).click();
+    let albumFrame;
+    try {
+      await loadError.getByRole("button", { name: "Erneut versuchen", exact: true }).click();
+      await page.getByText("Album wird geladen …", { exact: true }).waitFor();
+      albumFrame = await page.locator(".gps-map__canvas").boundingBox();
+    } finally {
+      releaseAlbum();
+    }
     await page
       .getByRole("button", { name: `Albumfilter entfernen: ${name}`, exact: true })
       .waitFor();
@@ -657,9 +803,26 @@ async function verifySavedMapScope(page, webBase, apiBase) {
       hash,
       "The old album catalogue discarded a newly saved album link",
     );
+    assert.deepEqual(
+      await page.locator(".gps-map__canvas").boundingBox(),
+      albumFrame,
+      "Loading the album changed the map position",
+    );
     await page.unroute(albumList, serveStaleList);
     await openMapPosition(page);
     await page.getByLabel("Kartenausschnitt", { exact: true }).selectOption("Nordamerika");
+    await page.locator("#gps-map-results").getByText("1 Foto", { exact: true }).waitFor();
+    const journeyRequest = page.waitForRequest(
+      (request) => new URL(request.url()).pathname === "/api/map/journey",
+    );
+    await page.getByRole("button", { name: "Verlauf", exact: true }).click();
+    const albumScope = new URL((await journeyRequest).url()).searchParams;
+    assert.equal(albumScope.get("album_id"), String(id));
+    assert.ok(
+      albumScope.has("east") && Number(albumScope.get("east")) < 0,
+      "Journey should stay in the visible North American viewport",
+    );
+    await page.getByRole("button", { name: "Standorte", exact: true }).click();
     await page.locator("#gps-map-results").getByText("1 Foto", { exact: true }).waitFor();
     await page.getByRole("button", { name: "Fotobuchbild gestalten", exact: true }).click();
     const book = page.getByRole("dialog", { name: "Fotobuchbild erstellen" });
@@ -670,8 +833,7 @@ async function verifySavedMapScope(page, webBase, apiBase) {
       .getByRole("button", { name: "Entwurf speichern und schließen", exact: true })
       .click();
     await book.waitFor({ state: "hidden" });
-    await page.getByRole("link", { name: "Bilder", exact: true }).click();
-    await page.getByRole("button", { name: "Alben", exact: true }).click();
+    await page.getByRole("link", { name: "Alben", exact: true }).click();
     await page
       .getByRole("button", { name: `Fotobuchentwurf öffnen · ${name}`, exact: true })
       .click();
@@ -752,12 +914,15 @@ async function verifyDraftSaveAndClose(page, webBase, apiBase, albumRoute, album
 
   await page.getByRole("link", { name: "Bilder", exact: true }).click();
   await page.locator(".topbar-import-notice").waitFor({ state: "hidden" });
-  await page.getByRole("button", { name: "Alben", exact: true }).click();
+  await page.getByRole("button", { name: "Albumfilter", exact: true }).click();
   const library = page.getByRole("dialog", { name: "Fotoalben" });
   await library
     .getByText("Reisealbum · 12 Fotos · 01.01.2025 – 31.12.2025", { exact: true })
     .waitFor();
-  await library
+  assert.equal(await library.getByRole("button", { name: /Fotobuchentwurf öffnen/ }).count(), 0);
+  await page.keyboard.press("Escape");
+  await page.getByRole("link", { name: "Alben", exact: true }).click();
+  await page
     .getByRole("button", { name: `Fotobuchentwurf öffnen · ${album.name}`, exact: true })
     .click();
   await book.waitFor();
@@ -823,8 +988,9 @@ async function checkCompactMap(browser, errors, newPage, webBase, screenshot) {
     assert.equal(await results.isHidden(), true);
     assert.equal(await filters.getAttribute("aria-expanded"), "false");
     assert.equal(await selection.getAttribute("aria-expanded"), "false");
-    const journeyAction = page.getByRole("button", { name: "Verlauf dieser Auswahl", exact: true });
-    assert.ok(await journeyAction.isHidden());
+    const journeyMode = page.getByRole("button", { name: "Verlauf", exact: true });
+    assert.equal(await journeyMode.count(), 1);
+    assert.ok((await journeyMode.boundingBox()).height >= 44);
     const wideFont = await page.addStyleTag({
       content: '.gps-page { font-family: "DejaVu Sans Mono", monospace; }',
     });
@@ -890,28 +1056,46 @@ async function checkCompactMap(browser, errors, newPage, webBase, screenshot) {
     await screenshot(page, "fotokarte-schmal");
     const beforeSelection = await map.boundingBox();
     await selection.click();
-    await journeyAction.waitFor();
+    const selectionBook = page.getByRole("button", { name: "Fotobuchbild gestalten", exact: true });
+    await selectionBook.waitFor();
+    assert.equal(
+      await page.getByRole("button", { name: "Verlauf anzeigen", exact: true }).count(),
+      0,
+    );
     assert.deepEqual(await map.boundingBox(), beforeSelection, "Selection tools moved the map");
-    await journeyAction.press("Escape");
+    await selectionBook.press("Escape");
     await selection.and(page.locator(":focus")).waitFor();
     await page.setViewportSize({ width: 320, height: 760 });
     const beforeFilters = await map.boundingBox();
+    const directSearch = page.getByRole("button", { name: "Fotoorte suchen", exact: true });
+    for (const tool of [directSearch, filters, selection]) {
+      const icon = await tool.locator("svg").boundingBox();
+      const bounds = await tool.boundingBox();
+      assert.ok(
+        icon?.width && bounds?.width >= 44 && bounds?.height >= 44,
+        "Compact map tools need visible icons and touch targets",
+      );
+    }
+    await directSearch.press("Enter");
+    const placeField = page.getByRole("searchbox", { name: "Fotoorte suchen" });
+    await placeField.and(page.locator(":focus")).waitFor();
+    assert.deepEqual(await map.boundingBox(), beforeFilters, "Direct search moved the map");
+    assert.equal(await filters.getAttribute("aria-expanded"), "false");
+    await placeField.fill("Berlin");
+    await page.getByRole("button", { name: /Fotoorte suchen .*Suche leeren/ }).click();
+    assert.equal(await placeField.inputValue(), "");
+    await placeField.press("Escape");
+    await directSearch.and(page.locator(":focus")).waitFor();
     await filters.click();
     const filterPanel = page.getByRole("region", { name: "Kartenfilter" });
     await filterPanel.waitFor();
     assert.deepEqual(await map.boundingBox(), beforeFilters, "Filters moved the map");
-    const placeSearch = filterPanel.locator("summary");
-    await placeSearch.press("Enter");
-    const placeInput = filterPanel.getByRole("searchbox", { name: "Fotoorte suchen" });
-    await placeInput.and(page.locator(":focus")).waitFor();
-    await placeInput.press("Escape");
-    await placeSearch.and(page.locator(":focus")).waitFor();
     assert.equal(
-      await filters.getAttribute("aria-expanded"),
-      "true",
-      "Closing place search must leave the outer filters open",
+      await filterPanel.getByRole("searchbox").count(),
+      0,
+      "Filters duplicate the place search",
     );
-    await placeSearch.press("Escape");
+    await filterPanel.press("Escape");
     await filters.and(page.locator(":focus")).waitFor();
     await filterPanel.waitFor({ state: "hidden" });
 
@@ -933,11 +1117,13 @@ async function checkCompactMap(browser, errors, newPage, webBase, screenshot) {
     await compactPeriod.selectOption("all");
     await filterPanel.getByRole("button", { name: "Fertig", exact: true }).click();
 
-    const positioning = page.locator("details").filter({ hasText: "Karte positionieren" });
+    const moveMap = page.getByRole("button", { name: "Karte positionieren", exact: true });
+    const positioning = page.getByRole("group", { name: "Karte positionieren", exact: true });
+    const beforeTools = await map.boundingBox();
     const mapViewport = positioning.getByLabel("Kartenausschnitt", { exact: true });
     const country = positioning.getByLabel("Land auf Karte finden", { exact: true });
     await mapViewport.waitFor({ state: "hidden" });
-    await positioning.locator("summary").press("Enter");
+    await moveMap.press("Enter");
     await country.waitFor();
     await mapViewport.selectOption("Europa");
     assert.equal(
@@ -946,7 +1132,17 @@ async function checkCompactMap(browser, errors, newPage, webBase, screenshot) {
       "Positioning should not activate an area filter",
     );
     await mapViewport.selectOption("Welt");
-    await positioning.locator("summary").press("Enter");
+    await country.press("Escape");
+    await moveMap.and(page.locator(":focus")).waitFor();
+    assert.deepEqual(await map.boundingBox(), beforeTools, "Positioning moved the canvas");
+    const display = page.getByRole("button", { name: "Kartendarstellung", exact: true });
+    await display.press("Enter");
+    const styles = page.getByRole("group", { name: "Kartenstil", exact: true });
+    await styles.waitFor();
+    assert.deepEqual(await map.boundingBox(), beforeTools, "Map style choices moved the canvas");
+    assert.equal(await styles.getByRole("button").count(), 3);
+    await styles.getByRole("button").first().press("Escape");
+    await display.and(page.locator(":focus")).waitFor();
 
     const mapControls = page.getByRole("group", { name: "Kartensteuerung" });
     const resetMap = mapControls.getByRole("button", { name: "Weltkarte anzeigen" });
@@ -991,7 +1187,7 @@ async function checkCompactMap(browser, errors, newPage, webBase, screenshot) {
     await resetMap.click();
     await touch.detach();
 
-    const pan = mapControls.getByText("Verschieben", { exact: true });
+    const pan = moveMap;
     const east = mapControls.getByRole("button", { name: "Nach Osten verschieben" });
     assert.equal(await east.count(), 0);
     await mapControls.getByRole("button", { name: "Vergrößern" }).click();
@@ -1257,8 +1453,7 @@ async function checkMapRefresh(page) {
     });
   };
   await page.route(observedPlaces, servePlaces);
-  await setMapFilters(page);
-  const places = page.getByText("Orte aus meinen Fotos", { exact: true });
+  const places = page.getByRole("searchbox", { name: "Fotoorte suchen", exact: true });
   await places.click();
   const placeSearch = page.getByRole("searchbox", { name: "Fotoorte suchen" });
   await placeSearch.fill("Berlin");
@@ -1356,14 +1551,21 @@ async function checkMapRefresh(page) {
     );
     assert.equal(await results.evaluate((element) => element.scrollTop), initialScroll);
     const period = page.getByLabel("Zeitraum", { exact: true });
+    await setMapFilters(page);
     await period.selectOption("this-year");
+    await places.click();
     await berlin.waitFor({ state: "hidden" });
-    await page.getByText("Für diese Auswahl wurden keine passenden Orte gefunden.").waitFor();
+    await page
+      .getByRole("region", { name: "Kartensuche" })
+      .getByRole("status")
+      .filter({ hasText: "Keine Fotoorte gefunden." })
+      .waitFor();
+    await setMapFilters(page);
     await period.selectOption("all");
   } finally {
     release();
     releasePlaces();
     await page.unroute(observedPlaces, servePlaces);
-    await places.click();
+    await setMapFilters(page, false);
   }
 }

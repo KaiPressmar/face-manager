@@ -31,6 +31,7 @@ from ..db.errors import sqlite_is_busy
 from ..models.semantic_model import SemanticModelBusy
 from ..models.visual_model import VisualModelUnavailable
 from .catalog_visibility import register_catalog_functions, visible_photo_sql
+from .video_decode import VIDEO_SUFFIXES, VideoReader
 from .geo_query import GeoPhotoSelection, photo_selection_sql
 from .image_listing import active_photo_people_sql
 from .person_names import normalize_person_name_key
@@ -182,7 +183,11 @@ class RegisteredPhotoPixels:
                         logger.debug("Could not report unavailable photo source", exc_info=True)
                 raise
             verified = file_identity(before)
-            with source, Image.open(source) as image, _analysis_pixels(image) as pixels:
+            with (
+                source,
+                _open_analysis_image(path, source) as image,
+                _analysis_pixels(image, require_single_frame=False) as pixels,
+            ):
                 if file_identity(os.fstat(source.fileno())) != verified:
                     raise RegisteredPhotoChanged(path)
                 if pixels.width * pixels.height * 3 <= self._max_bytes:
@@ -202,10 +207,22 @@ class RegisteredPhotoPixels:
 
 
 @contextmanager
-def _analysis_pixels(image: Image.Image) -> Iterator[Image.Image]:
+def _open_analysis_image(path, source) -> Iterator[Image.Image]:
+    if Path(path).suffix.lower() in VIDEO_SUFFIXES:
+        with VideoReader(source) as reader:
+            frame = reader.frame_at(0)
+        with Image.fromarray(frame.pixels) as image:
+            yield image
+    else:
+        with Image.open(source) as image:
+            yield image
+
+
+@contextmanager
+def _analysis_pixels(image: Image.Image, *, require_single_frame: bool = True) -> Iterator[Image.Image]:
     if min(image.size) <= 0 or image.width * image.height > MAX_IMAGE_PIXELS:
         raise VisualSearchError(422, "Das Bild hat eine zu hohe Auflösung für die visuelle Suche.")
-    if getattr(image, "n_frames", 1) != 1:
+    if require_single_frame and getattr(image, "n_frames", 1) != 1:
         raise VisualSearchError(422, "Wähle ein Bild mit einer einzelnen Aufnahme.")
     # JPEG decoders can reduce the image before allocating a full-size pixel
     # buffer. Transpose before final resizing to preserve the visible orientation.

@@ -1,3 +1,4 @@
+import SearchField from "./SearchField";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useModalFocus } from "../../hooks/useModalFocus";
 import { fetchFolders, FolderNode, FolderTree } from "../../utils/api";
@@ -207,19 +208,14 @@ const FolderFilterModal: React.FC<FolderFilterModalProps> = ({
         </header>
 
         <div className="folder-browser-toolbar">
-          <label className="folder-search">
-            <span aria-hidden="true">⌕</span>
-            <input
-              ref={searchField}
-              autoFocus
-              data-initial-focus
-              type="search"
-              aria-label="Ordner oder Pfad suchen"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Ordner oder Pfad suchen"
-            />
-          </label>
+          <SearchField
+            className="folder-search"
+            inputRef={searchField}
+            initialFocus
+            label="Ordner oder Pfad suchen"
+            value={search}
+            onChange={setSearch}
+          />
           <button
             type="button"
             disabled={draft.size === 0}

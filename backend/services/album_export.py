@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import base64
 import logging
-import ntpath
 import os
-import re
 import struct
 import tempfile
 from io import BytesIO
@@ -15,7 +13,7 @@ from threading import Lock
 from typing import BinaryIO, Callable
 from zipfile import ZIP_STORED, ZipFile
 
-from .export_file import destination_identity, write_export_file
+from .export_file import destination_identity, export_filename, write_export_file
 from .filesystem_paths import filesystem_path
 
 logger = logging.getLogger("face_manager.album_export")
@@ -31,16 +29,6 @@ _MAX_ENCODED_LENGTH = ((_MAX_PNG_BYTES + 2) // 3) * 4
 _MAX_ZIP_PAGES = 32
 _MAX_ZIP_PNG_BYTES = 64 * 1024 * 1024
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
-_WINDOWS_DEVICE_NAME = re.compile(r"(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)", re.IGNORECASE)
-
-
-def _album_filename(filename: str, extension: str) -> str:
-    stem = ntpath.splitext(ntpath.basename(filename[-2048:]))[0] if isinstance(filename, str) else ""
-    stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", stem).strip(" .")
-    stem = stem.encode("utf-8", "ignore")[:140].decode("utf-8", "ignore").rstrip(" .")
-    if _WINDOWS_DEVICE_NAME.match(stem):
-        stem = "_" + stem
-    return (stem or "Face-Manager-Album") + extension
 
 
 def _decode_album_png(encoded: str) -> bytes:
@@ -127,7 +115,7 @@ class AlbumPngExport:
             self._lock.release()
 
     def _save_output(self, filename: str, extension: str, source: BinaryIO) -> dict[str, str]:
-        destination = self._choose_destination(_album_filename(filename, extension))
+        destination = self._choose_destination(export_filename(filename, extension, "Face-Manager-Album"))
         if destination is None:
             return {"status": "cancelled"}
         if not os.path.isabs(destination):

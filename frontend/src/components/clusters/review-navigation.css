@@ -1,173 +1,18 @@
-/* Tab bar of „Gesichter prüfen“ (ReviewNavigation), shared with „Mögliche Fehler“. */
-.person-review-navigation {
-  display: flex;
-  justify-content: start;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px var(--toolbar-gap, 8px);
-  flex: none;
-  margin-bottom: 8px;
-  border-bottom: 1px solid var(--border);
-}
-
-.person-review-navigation__primary,
-.person-review-navigation__more {
+.review-loading header {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
+  min-block-size: 44px;
+  margin: 0 0 8px;
 }
 
-.person-review-navigation__more {
-  position: relative;
+.review-loading h1 {
+  margin: 0;
+  font-size: var(--font-title);
+  line-height: 1.15;
+  letter-spacing: -0.025em;
 }
 
-.person-review-navigation__secondary {
-  position: fixed;
-  z-index: 60;
-  inset: auto;
-  left: var(--floating-left, 8px);
-  display: grid;
-  gap: 2px;
-  max-inline-size: calc(var(--workspace-effective-width, 100vw) - 16px);
-  max-block-size: var(--floating-limit, 18rem);
-  overflow: auto;
-  padding: 5px;
-  border: 1px solid var(--theme-border);
-  border-radius: var(--radius-md);
-  background: var(--theme-overlay);
-  box-shadow: var(--shadow-card);
-}
-
-.person-review-navigation__secondary[data-floating-placement="below"] {
-  top: var(--floating-edge);
-}
-
-.person-review-navigation__secondary[data-floating-placement="above"] {
-  bottom: var(--floating-edge);
-}
-
-.person-review-navigation__secondary :is(button, a) {
-  inline-size: 100%;
-  justify-content: flex-start;
-  text-align: start;
-}
-
-.person-review-navigation__secondary[hidden] {
-  display: none;
-}
-
-.person-review-navigation :is(button, a) {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 40px;
-  padding: 5px 8px;
-  border: 1px solid transparent;
-  border-bottom: 2px solid transparent;
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--text-muted);
-  font: inherit;
-  font-size: var(--font-control);
-  text-decoration: none;
-  overflow-wrap: anywhere;
-}
-
-.person-review-navigation :is(button, a):hover,
-.person-review-navigation [aria-current="page"],
-.person-review-navigation__more-toggle[aria-expanded="true"] {
-  color: var(--text);
-  background: var(--theme-group);
-}
-.person-review-navigation [aria-current="page"],
-.person-review-navigation__more-toggle[data-current] {
-  border-bottom-color: var(--theme-action);
-  background: transparent;
-  color: var(--text);
-  font-weight: 650;
-}
-.person-review-navigation b {
-  flex: none;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-muted);
-  font-size: 0.8em;
-}
-
-.review-page[data-compact-detail] .person-review-navigation {
-  display: none;
-}
-@media (pointer: coarse) {
-  .person-review-navigation :is(button, a) {
-    min-height: 44px;
-  }
-}
-
-@media (min-width: 900px) {
-  .person-review-navigation:not([data-narrow]) .person-review-navigation__more {
-    padding-inline-start: var(--toolbar-gap, 8px);
-    border-inline-start: 1px solid var(--theme-border);
-  }
-}
-
-.person-review-navigation__chevron::after {
-  content: "▾";
-  display: inline-block;
-  margin-inline-start: 2px;
-  font-size: 0.85em;
-}
-.person-review-navigation__more-toggle[aria-expanded="true"]
-  .person-review-navigation__chevron::after {
-  rotate: 180deg;
-}
-
-/* Narrow: all tabs and „Mehr“ share the rows, so the bar stays as low as possible on a phone. */
-.person-review-navigation[data-narrow] {
-  gap: 2px;
-}
-
-.person-review-navigation[data-narrow]
-  :is(.person-review-navigation__primary, .person-review-navigation__more) {
-  display: contents;
-}
-
-/* A tab keeps its label and count on one line when they fit, and the tabs share the rest of the row. At
-   high zoom a tab that no longer fits moves to the next row; only a word wider than the whole bar is broken. */
-.person-review-navigation[data-narrow]
-  :is(.person-review-navigation__primary, .person-review-navigation__more)
-  > :is(button, a) {
-  flex: 1 1 auto;
-  width: max-content;
-  max-width: 100%;
-  overflow-wrap: break-word;
-}
-.person-review-navigation[data-narrow] .person-review-navigation__more-toggle {
-  flex-grow: 0;
-}
-
-.person-review-navigation[data-narrow] :is(button, a) {
-  min-width: 0;
-  padding-inline: 5px;
-  text-align: start;
-}
-
-/* Narrow tabs may wrap the count below the label, but never break a word or a number apart. */
-.person-review-navigation[data-narrow] :is(button, a) {
-  flex-wrap: wrap;
-  column-gap: 4px;
-  row-gap: 0;
-  overflow-wrap: normal;
-  hyphens: manual;
-}
-
-/* Count placeholder while loading: read out as „wird geladen“, shown as a glyph. */
-.person-review-navigation .review-nav-busy {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
+/* Reserve room for common totals before the first response. */
+.person-review-navigation.section-nav b {
+  min-inline-size: 2ch;
 }

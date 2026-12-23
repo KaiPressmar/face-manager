@@ -10,3 +10,4 @@ nvidia-cuda-nvrtc-cu12
 # insightface 0.7.3 requires albumentations unpinned. Stay on the MIT releases;
 # the successor AlbumentationsX is AGPL-3.0.
 albumentations>=2,<2.1
+opencv-python-headless>=4.12.0.88

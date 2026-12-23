@@ -1,0 +1,419 @@
+/* Keep the festive palette in the frame. The chosen accent still signals interaction. */
+:root[data-holiday-look] .app-shell {
+  --winter-pine: #143937;
+  --winter-sky: #1b2b38;
+  --winter-berry: #ec756e;
+  --winter-gold: #ffda8b;
+  --winter-mint: #72d3b6;
+  --winter-cord: #63998a;
+}
+:root[data-holiday-look][data-color-scheme="light"] .app-shell {
+  --winter-pine: #e2f2eb;
+  --winter-sky: #edf4fa;
+  --winter-berry: #c44743;
+  --winter-gold: #a76b13;
+  --winter-mint: #23876f;
+  --winter-cord: #456e62;
+}
+:root[data-holiday-look] .app-shell .workspace-header {
+  background: linear-gradient(
+    105deg,
+    var(--winter-pine),
+    var(--winter-sky) 42%,
+    color-mix(in srgb, var(--theme-panel), var(--winter-pine) 55%)
+  );
+  border-bottom-color: color-mix(in srgb, var(--theme-border), var(--winter-gold) 28%);
+}
+:root[data-holiday-look] .app-shell .workspace-header > .topbar {
+  flex-grow: 0;
+  background: transparent;
+}
+:root[data-holiday-look] .app-shell .workflow-sidebar {
+  background: linear-gradient(
+    to bottom,
+    var(--winter-pine),
+    color-mix(in srgb, var(--theme-sidebar), var(--winter-sky) 60%) 48%,
+    var(--winter-sky)
+  );
+}
+:root[data-holiday-look] .app-shell .sidebar__section-label {
+  color: var(--winter-gold);
+}
+.winter-lights {
+  position: relative;
+  overflow: hidden;
+  color: var(--winter-gold);
+  pointer-events: none;
+  flex: 1 1 0;
+  min-width: 0;
+  align-self: stretch;
+  container-type: size;
+  display: flex;
+  justify-content: center;
+}
+.winter-garland {
+  position: absolute;
+  top: 0;
+  width: min(100%, 440px);
+  height: min(100%, 48px);
+}
+.winter-pendant {
+  display: none;
+  position: absolute;
+  top: 0;
+  width: min(18px, 85%);
+}
+.winter-bulb:nth-of-type(3n + 1) {
+  color: var(--winter-berry);
+}
+.winter-bulb:nth-of-type(3n) {
+  color: var(--winter-mint);
+}
+@container (min-width: 20px) and (max-width: 185px) {
+  .winter-pendant {
+    display: block;
+  }
+}
+@container (max-width:185px) {
+  .winter-garland {
+    display: none;
+  }
+}
+:is(.sidebar, .holiday-settings) button.winter-scene {
+  display: block;
+  position: relative;
+  padding: 0;
+  min-height: 0;
+  width: 100%;
+  min-width: 0;
+  max-width: 260px;
+  flex: none;
+  overflow: hidden;
+  cursor: pointer;
+  line-height: 0;
+  border-radius: var(--radius-lg);
+  border: 1px solid #46748d;
+  background:
+    radial-gradient(ellipse at 68% 100%, #92cede 0%, transparent 62%),
+    linear-gradient(160deg, #091c3a, #154869 62%, #275566);
+  box-shadow: inset 0 1px 0 #ffffff20;
+}
+.sidebar .winter-scene {
+  margin-block-start: auto;
+}
+.winter-scene:focus-visible {
+  outline: 2px solid var(--theme-focus);
+  outline-offset: 3px;
+}
+.winter-scene:is(:hover, :focus-visible) .winter-village {
+  filter: brightness(1.13);
+}
+:root[data-workspace-compact] .sidebar .winter-landscape,
+.app-shell[data-rail] .sidebar .winter-landscape {
+  display: none;
+}
+.winter-scene canvas,
+.winter-snowman {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.winter-snowman {
+  pointer-events: none;
+}
+.winter-ball {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+}
+.winter-comet {
+  position: absolute;
+  width: 30%;
+  height: 2px;
+  border-radius: 100%;
+  background: linear-gradient(90deg, transparent, #fff8c9);
+  filter: drop-shadow(0 0 3px #ffd478);
+  left: -40%;
+  top: 4%;
+}
+.winter-comet::after {
+  content: "✦";
+  position: absolute;
+  right: -5px;
+  top: 1px;
+  font-size: 16px;
+  color: #ffe9a4;
+}
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .winter-lights[data-paused="false"] .winter-bulb {
+    animation: winter-lamp 3s ease-in-out infinite alternate;
+  }
+  .winter-lights[data-paused="false"] .winter-bulb:nth-child(3n) {
+    animation-delay: -2s;
+  }
+  .winter-lights[data-paused="false"] .winter-bulb:nth-child(3n + 1) {
+    animation-delay: -4s;
+  }
+  .winter-scene[data-paused="false"] .winter-ball {
+    animation: winter-hop 0.62s cubic-bezier(0.17, 0.74, 0.2, 1) both;
+  }
+  .winter-scene[data-paused="false"] .winter-comet:not(.winter-comet--distant) {
+    animation: winter-comet 1.6s ease-out 0.25s;
+  }
+}
+.winter-scene[data-paused="true"] * {
+  animation: none;
+}
+@keyframes winter-comet {
+  from {
+    transform: translate(0, 0) rotate(12deg);
+  }
+  to {
+    transform: translate(540%, 34px) rotate(12deg);
+  }
+}
+@keyframes winter-hop {
+  0% {
+    transform: translateY(-42px) rotate(-17deg);
+    opacity: 0;
+  }
+  45% {
+    transform: scale(1.12, 0.8);
+    opacity: 1;
+  }
+  72% {
+    transform: translateY(-4px) scale(0.93, 1.08);
+  }
+  to {
+    transform: none;
+  }
+}
+@keyframes winter-lamp {
+  from {
+    opacity: 0.55;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (forced-colors: active) {
+  .winter-garland,
+  .winter-pendant {
+    display: none;
+  }
+  button.winter-scene {
+    forced-color-adjust: none;
+  }
+}
+[data-holiday-look] .app-shell .sidebar {
+  position: relative;
+}
+.winter-landscape {
+  display: flex;
+  flex: 1 0 auto;
+  margin-inline: -12px;
+  background: linear-gradient(
+    to top,
+    #164562 0,
+    #122e49 min(125px, 60%),
+    transparent min(390px, 100%)
+  );
+}
+:root:not([data-workspace-compact])[data-holiday-look] .app-shell:not([data-rail]) .sidebar {
+  padding-bottom: 0;
+}
+.sidebar.workflow-sidebar button.winter-scene {
+  width: 100%;
+  border: none;
+  box-shadow: none;
+  border-radius: 0;
+  background: radial-gradient(ellipse at 68% 100%, #92cede 0%, transparent 62%);
+  outline-offset: -4px;
+}
+.winter-flurries {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  color: color-mix(in srgb, var(--theme-text) 26%, transparent);
+}
+.winter-flurries::after,
+.winter-flurries::before {
+  content: "";
+  position: absolute;
+  inset: -180px -40px 0;
+  background-image:
+    radial-gradient(circle at 17px 35px, currentColor 1.2px, transparent 1.8px),
+    radial-gradient(circle at 82px 80px, currentColor 1px, transparent 1.5px),
+    radial-gradient(circle at 42px 130px, currentColor 0.7px, transparent 1.3px);
+  background-size: 114px 180px;
+}
+.winter-flurries::after {
+  background-position: 65px 20px;
+  opacity: 0.65;
+}
+.winter-cap {
+  position: absolute;
+  width: 40px;
+  top: -5px;
+  left: 1px;
+  transform: rotate(-17deg);
+  pointer-events: none;
+  filter: drop-shadow(0 1px 1px #0004);
+}
+.winter-finale {
+  inset: 0;
+  position: fixed;
+  overflow: hidden;
+  z-index: 12;
+  pointer-events: none;
+}
+.winter-finale span {
+  position: absolute;
+  top: -32px;
+  color: #fff;
+  text-shadow: 0 0 4px #3673a7;
+}
+.winter-finale span:nth-child(4n + 1) {
+  color: #ffe28d;
+}
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .winter-flurries[data-paused="false"]::before {
+    animation: winter-drift 7s linear infinite;
+  }
+  .winter-flurries[data-paused="false"]::after {
+    animation: winter-drift 12s -5s linear infinite;
+  }
+  .winter-finale span {
+    animation-name: winter-wish;
+    animation-timing-function: linear;
+    animation-fill-mode: both;
+  }
+  .winter-finale[data-paused="true"] span {
+    animation-play-state: paused;
+    visibility: hidden;
+  }
+}
+@keyframes winter-drift {
+  0% {
+    transform: translate(0, 0);
+  }
+  50% {
+    transform: translate(-12px, 90px);
+  }
+  100% {
+    transform: translate(0, 180px);
+  }
+}
+@keyframes winter-wish {
+  0% {
+    transform: translate(0, 0) rotate(0);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.85;
+  }
+  47% {
+    transform: translate(32px, 50vh) rotate(105deg);
+  }
+  100% {
+    transform: translate(-12px, 110vh) rotate(240deg);
+    opacity: 0;
+  }
+}
+.winter-flight {
+  display: none;
+  width: 100%;
+  position: absolute;
+  bottom: 1px;
+  opacity: 0;
+}
+.winter-flight svg {
+  display: block;
+  width: 86px;
+  filter: drop-shadow(0 1px 2px #09233038);
+}
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  @container (min-width: 190px) and (min-height: 46px) {
+    .winter-lights[data-surprise="sleigh"] .winter-garland {
+      animation: winter-lift 6s ease-in-out;
+    }
+    .winter-lights[data-surprise="sleigh"] .winter-flight {
+      display: block;
+      animation: winter-delivery 6s linear;
+    }
+  }
+  .app-shell:has([data-surprise="comet"]) .winter-comet--distant {
+    animation: winter-comet 1.65s ease-out;
+  }
+  .app-shell:has([data-surprise="hat"]) .winter-cap {
+    animation: winter-nod 0.85s ease-in-out 2;
+  }
+  .winter-lights[data-surprise="glow"] .winter-garland,
+  .winter-lights[data-surprise] .winter-pendant {
+    animation: winter-glow 1.4s ease-in-out 2;
+  }
+  @container (max-width: 189px) {
+    .winter-lights[data-surprise]::after {
+      content: "✦";
+      position: absolute;
+      bottom: 0;
+      font-size: 12px;
+      opacity: 0;
+      animation: winter-sparkle 1.45s ease-out 2;
+    }
+  }
+}
+@keyframes winter-sparkle {
+  0% {
+    transform: translate(-6px, -10px) scale(0.5);
+  }
+  45% {
+    opacity: 1;
+  }
+  to {
+    transform: translate(6px, 1px) scale(1.2) rotate(90deg);
+  }
+}
+@keyframes winter-nod {
+  30% {
+    transform: translateY(-5px) rotate(4deg);
+  }
+  65% {
+    transform: rotate(-25deg);
+  }
+}
+@keyframes winter-glow {
+  50% {
+    filter: drop-shadow(0 0 4px var(--winter-gold));
+    transform: translateY(3px);
+  }
+}
+@keyframes winter-lift {
+  18%,
+  82% {
+    transform: translateY(-13px);
+  }
+}
+@keyframes winter-delivery {
+  0% {
+    transform: translateX(-86px);
+    opacity: 0;
+  }
+  16% {
+    opacity: 1;
+  }
+  33% {
+    transform: translate(24%, -2px);
+  }
+  60% {
+    transform: translate(54%, 0px);
+  }
+  84% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate(100%, -6px);
+    opacity: 0;
+  }
+}

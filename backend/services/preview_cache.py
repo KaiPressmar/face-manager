@@ -32,6 +32,9 @@ _TRANSPOSE = {
 
 
 def get_image_geometry(image: Image.Image) -> tuple[int, int, int]:
+    # Pillow reports upright TIFF dimensions and applies orientation during loading.
+    if image.format == "TIFF":
+        return 1, image.width, image.height
     try:
         orientation = image.getexif().get(274, 1)
     except (OSError, ValueError, TypeError):

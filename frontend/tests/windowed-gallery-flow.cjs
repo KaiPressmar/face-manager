@@ -463,21 +463,29 @@ module.exports = async function windowedGalleryFlow(browser, errors, newPage, we
       (await visiblePhotoHeight()) >= 44,
       "The first compact photo must show at least 44 px before scrolling",
     );
-    const filters = page.getByRole("button", { name: "Filter und Sortierung", exact: true });
+    const initialCompactPhoto = await firstCompactCard.boundingBox();
+    const filters = page.getByRole("button", { name: "Filter", exact: true });
     await filters.press("Enter");
     const filterPanel = page.getByRole("group", { name: "Filteroptionen" });
     await filterPanel.waitFor();
     const compactPhoto = await firstCompactCard.boundingBox();
     const filterBounds = await filterPanel.boundingBox();
     assert.ok(
-      filterBounds.y >= 0 && filterBounds.y + filterBounds.height <= compactPhoto.y,
-      "The open filter panel must fit above the results at 320 × 568",
+      filterBounds.y >= 0 &&
+        filterBounds.y + filterBounds.height + 44 <=
+          Math.min(568, compactPhoto.y + compactPhoto.height),
+      "Opening the filter must leave at least 44 px of the first image visible at 320 × 568",
     );
-    await filterPanel.getByRole("combobox", { name: "Sortierung", exact: true }).press("Escape");
+    assert.deepEqual(
+      compactPhoto,
+      initialCompactPhoto,
+      "Opening filters must preserve the grid position",
+    );
+    await filterPanel.getByRole("button", { name: "Schließen", exact: true }).press("Escape");
     await filterPanel.waitFor({ state: "hidden" });
     await filters.and(page.locator(":focus")).waitFor();
     await filters.press("Enter");
-    await page.getByText("Zeitraum", { exact: true }).click();
+    await filterPanel.getByRole("heading", { name: "Zeitraum", exact: true }).waitFor();
     await page.getByLabel("Aufgenommen ab").fill("2025-12-25");
     await page.getByLabel("Aufgenommen bis").fill("2025-12-01");
     await page.getByRole("button", { name: "Zeitraum anwenden" }).click();
@@ -751,26 +759,27 @@ async function photoNavigationFlow(browser, errors, newPage, webBase) {
     await gallery.waitFor({ state: "hidden" });
 
     // The face marker choice is remembered across reloads.
-    const filtersToggle = page.getByRole("button", { name: "Filter und Sortierung", exact: true });
-    await filtersToggle.click();
-    await page.locator("summary", { hasText: "Ansicht" }).click();
-    const overlayMode = page.getByRole("combobox", { name: "Gesichtsmarkierungen" });
-    await overlayMode.selectOption("none");
+    const filtersToggle = page.getByRole("button", { name: "Filter", exact: true });
+    await page.getByRole("button", { name: "Ansicht", exact: true }).click();
+    const overlayMode = page.getByRole("group", { name: "Gesichtsmarkierungen" });
+    const none = overlayMode.getByRole("button", { name: "Keine Markierungen" });
+    await none.click();
     await page.waitForFunction(
       () => document.querySelectorAll(".hologram-label, .hologram-count-chip").length === 0,
     );
     await page.reload();
     await page.locator('[data-image-id="2001"]').waitFor();
     assert.equal(await page.locator(".hologram-label, .hologram-count-chip").count(), 0);
-    await filtersToggle.click();
-    await page.locator("summary", { hasText: "Ansicht" }).click();
-    assert.equal(await overlayMode.inputValue(), "none");
-    await overlayMode.selectOption("all");
-    await filtersToggle.click();
+    await page.getByRole("button", { name: "Ansicht", exact: true }).click();
+    assert.equal(await none.getAttribute("aria-pressed"), "true");
+    const all = overlayMode.getByRole("button", { name: "Alle Gesichter" });
+    await all.click();
+    await all.press("Escape");
 
     // Timeline: jump to February of the file date; the list continues from there and can return to the start.
     await filtersToggle.click();
-    await page.locator("summary", { hasText: "Zeitleiste" }).click();
+    const timelineTrigger = page.getByRole("button", { name: "Zeitleiste", exact: true });
+    await timelineTrigger.click();
     const hint = page.getByText("Dateidatum", { exact: false }).first();
     await hint.waitFor();
     const february = page.getByRole("button", {
@@ -818,8 +827,7 @@ async function photoNavigationFlow(browser, errors, newPage, webBase) {
     const repeatMonth = async (button, offset) => {
       if ((await filtersToggle.getAttribute("aria-expanded")) !== "true")
         await filtersToggle.evaluate((element) => element.click());
-      const summary = page.locator(".library-timeline > summary");
-      await summary.evaluate((element) => element.click());
+      await timelineTrigger.evaluate((element) => element.click());
       await button.and(page.locator(":enabled")).waitFor();
       const scrollTop = await pane.evaluate((element) => {
         element.scrollTop = 650;
@@ -832,7 +840,7 @@ async function photoNavigationFlow(browser, errors, newPage, webBase) {
       const readsBeforeJump = listRequests.length;
       // Avoid Playwright scrolling the button into view before the click.
       await button.evaluate((element) => element.click());
-      await page.locator(".library-timeline[open]").waitFor({ state: "detached" });
+      await page.getByRole("dialog", { name: "Zeitleiste" }).waitFor({ state: "detached" });
       await page.waitForFunction(
         (selector) => document.querySelector(selector).scrollTop < 2,
         paneSelector,

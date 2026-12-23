@@ -1,4 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import SearchField from "../shared/SearchField";
+import { useEffect, useMemo, useRef, useState, type RefObject, type KeyboardEvent } from "react";
+import { formatMapDate, parseMapDate } from "./mapDates";
+import { ModeSwitch } from "../shared/ModeSwitch";
+import { Icon } from "../shared/Icon";
 import { API_BASE, apiFetch, readApiError } from "../../utils/api";
 import { countWithLabel } from "../../utils/germanFormatting";
 import LoadingStatus from "../shared/LoadingStatus";
@@ -6,6 +10,8 @@ import { findNearbyPlace, loadJourneyPlaces, type JourneyPlace } from "./journey
 import type { TravelHome } from "./journeyTrips";
 import type { MapBounds } from "./WorldMap";
 import "./MapObservedPlaces.css";
+
+type SearchMode = "place" | "day" | "trip";
 
 type Cell = {
   latitude: number;
@@ -92,6 +98,13 @@ function groupCells(
 
 interface Props {
   active: boolean;
+  compact: boolean;
+  searchField: RefObject<HTMLInputElement>;
+  scope: string;
+  onOpen: () => void;
+  onClose: () => void;
+  onDay: (day: string) => void;
+  onTrips: (query: string) => void;
   revision: number;
   from: string;
   to: string;
@@ -103,6 +116,13 @@ interface Props {
 
 export default function MapObservedPlaces({
   active,
+  compact,
+  searchField,
+  scope: scopeLabel,
+  onOpen,
+  onClose,
+  onDay,
+  onTrips,
   revision,
   from,
   to,
@@ -111,10 +131,11 @@ export default function MapObservedPlaces({
   onSelect,
   onSetHome,
 }: Props) {
-  const panel = useRef<HTMLDetailsElement>(null);
-  const summary = useRef<HTMLElement>(null);
-  const searchField = useRef<HTMLInputElement>(null);
-  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (active && compact) searchField.current?.focus({ preventScroll: true });
+  }, [active, compact, searchField]);
+  const results = useRef<HTMLDivElement>(null);
+  const [mode, setMode] = useState<SearchMode>("place");
   const [query, setQuery] = useState("");
   const [pages, setPages] = useState<{ latest?: PlacePage; complete?: PlacePage }>({});
   const [manualRequest, setManualRequest] = useState<{ key: string; offset: number }>();
@@ -125,6 +146,9 @@ export default function MapObservedPlaces({
   const requestKey = JSON.stringify([scope, revision]);
   const latest = pages.latest?.scope === scope ? pages.latest : undefined;
   const current = latest?.revision === revision ? latest : undefined;
+  const day = parseMapDate(query);
+  const selectedMode = mode === "place" && day ? "day" : mode;
+  const showPlaces = active && selectedMode === "place";
   const searchTerm = nameKey(query.trim());
   const searchAll = Boolean(searchTerm);
   // Keep exact previous results during refresh, or show partial matches on the first search.
@@ -137,7 +161,7 @@ export default function MapObservedPlaces({
   const offset = current ? current.nextOffset : 0;
   const error =
     wantsPage && failure?.key === requestKey && failure.offset === offset ? failure.message : "";
-  const loading = active && open && wantsPage && offset !== null && !error;
+  const loading = showPlaces && wantsPage && offset !== null && !error;
 
   useEffect(() => {
     if (!loading || offset === null) return;
@@ -184,7 +208,7 @@ export default function MapObservedPlaces({
   }, [loading, from, to, albumId, favoritesOnly, offset, scope, requestKey, revision]);
 
   const visible = useMemo(() => {
-    if (!open || !displayed) return [];
+    if (!showPlaces || !displayed) return [];
     return [...displayed.groups]
       .filter(([, place]) => {
         const transliterated = place.name
@@ -197,7 +221,7 @@ export default function MapObservedPlaces({
         );
       })
       .sort(([, a], [, b]) => b.count - a.count || a.name.localeCompare(b.name, "de"));
-  }, [displayed, open, searchTerm]);
+  }, [displayed, showPlaces, searchTerm]);
 
   const choose = (place: PlaceGroup, year?: string) => {
     if (partialSearch) return;
@@ -209,6 +233,7 @@ export default function MapObservedPlaces({
       const end = `${year}-12-31`;
       period = { from: from > start ? from : start, to: to && to < end ? to : end };
     }
+    reset();
     onSelect(
       {
         name: place.name,
@@ -219,8 +244,6 @@ export default function MapObservedPlaces({
       },
       period,
     );
-    if (panel.current) panel.current.open = false;
-    summary.current?.focus();
   };
 
   const visibleMore = visible.length > visibleLimit;
@@ -230,158 +253,290 @@ export default function MapObservedPlaces({
   if (focusedResult && !visiblePlaces.some(([key]) => key === focusedPlace))
     visiblePlaces.push(focusedResult);
 
-  return (
-    <details
-      ref={panel}
-      className="gps-map-discovery gps-observed-places"
-      name="map-discovery"
-      onToggle={(event) => {
-        const expanded = event.currentTarget.open;
-        setOpen(expanded);
-        if (expanded && document.activeElement === summary.current) {
-          requestAnimationFrame(() => searchField.current?.focus());
+  const reset = () => {
+    setMode("place");
+    setQuery("");
+    setVisibleLimit(RESULTS_PER_PAGE);
+  };
+  const chooseDay = (value: string) => {
+    reset();
+    onDay(value);
+  };
+  const chooseTrip = () => {
+    reset();
+    onTrips(day ? formatMapDate(day) : query.trim());
+  };
+
+  const navigate = (event: KeyboardEvent) => {
+    if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    if (event.target instanceof HTMLInputElement && event.target.type === "date") return;
+    event.preventDefault();
+    if (!active) return onOpen();
+    const rows = Array.from(results.current?.querySelectorAll<HTMLElement>("button, input") ?? []);
+    const currentIndex = rows.findIndex((row) => row === event.target);
+    const next =
+      event.key === "ArrowDown"
+        ? currentIndex + 1
+        : currentIndex < 0
+          ? rows.length - 1
+          : currentIndex - 1;
+    (rows[next] ?? searchField.current)?.focus();
+  };
+  const field = (
+    <div className="gps-observed-places__field" onClick={onOpen}>
+      <SearchField
+        pageSearch
+        className="map-search-field"
+        label="Fotoorte suchen"
+        anchor={compact ? undefined : "map-search"}
+        clearLabel="Fotoorte suchen – Suche leeren"
+        placeholder={
+          selectedMode === "trip"
+            ? "Ort, Jahr oder Reisetitel"
+            : selectedMode === "day"
+              ? "TT.MM.JJJJ"
+              : "Ort, Tag oder Reise"
         }
-      }}
-      onKeyDown={(event) => {
-        if (event.key !== "Escape" || !panel.current?.open) return;
-        event.preventDefault();
-        panel.current.open = false;
-        summary.current?.focus();
-      }}
+        inputRef={searchField}
+        value={query}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" || event.nativeEvent.isComposing) return navigate(event);
+          event.preventDefault();
+          if (!active) onOpen();
+          else if (selectedMode === "trip") chooseTrip();
+          else if (day) chooseDay(day);
+          else if (showPlaces && searchAll && visible.length && !partialSearch)
+            choose(visible[0][1]);
+          else results.current?.querySelector<HTMLElement>("button, input")?.focus();
+        }}
+        onChange={(value) => {
+          onOpen();
+          setQuery(value);
+          setVisibleLimit(RESULTS_PER_PAGE);
+          results.current?.scrollTo(0, 0);
+        }}
+      />
+    </div>
+  );
+
+  const dropdown = active && (
+    <section
+      id="gps-map-places"
+      aria-label="Kartensuche"
+      className="gps-page__workspace-popover gps-observed-places"
     >
-      <summary ref={summary} data-help-anchor="map-search" aria-label="Ort suchen">
-        <strong>Ort suchen</strong>
-        <span>Orte aus meinen Fotos</span>
-      </summary>
-      {open && (
-        <div className="gps-map-discovery__content">
-          <label>
-            Fotoorte suchen
-            <input
-              ref={searchField}
-              type="search"
-              placeholder="Ortsname eingeben"
-              value={query}
-              onChange={(event) => {
-                setQuery(event.target.value);
-                setVisibleLimit(RESULTS_PER_PAGE);
-              }}
-            />
-          </label>
-          {loading && (
-            <LoadingStatus>
-              {partialSearch && visible.length
-                ? "Erste Treffer gefunden. Die Auswahl ist verfügbar, sobald alle Fotoorte geprüft sind."
-                : searchAll
-                  ? "Alle passenden Fotoorte werden gesucht …"
-                  : "Fotoorte werden geladen …"}
-            </LoadingStatus>
-          )}
-          <div className="gps-map-discovery__places">
-            {visiblePlaces.map(([key, place]) => {
-              const years = Object.keys(place.years).sort().reverse();
-              const hasYearChoice =
-                years.length > 1 ||
-                (years.length === 1 && place.years[years[0]].count < place.count);
-              return (
-                <div
-                  key={key}
-                  className="gps-observed-places__place"
-                  onFocus={() => setFocusedPlace(key)}
-                  onBlur={(event) => {
-                    if (!event.currentTarget.contains(event.relatedTarget))
-                      setFocusedPlace(undefined);
-                  }}
-                >
-                  <div className="gps-observed-places__actions">
-                    <button
-                      type="button"
-                      className="gps-observed-places__main"
-                      aria-disabled={partialSearch || undefined}
-                      onClick={() => choose(place)}
-                    >
-                      <strong>{place.name}</strong>{" "}
-                      <small>
-                        {partialSearch ? "Fotoanzahl wird ermittelt" : photoCount(place.count)}
-                        {years.length === 1 ? ` · ${years[0]}` : ""}
-                      </small>
-                    </button>
-                    {onSetHome && (
-                      <button
-                        type="button"
-                        onClick={() => onSetHome(place)}
-                        aria-label={`${place.name} als Heimatort wählen`}
-                      >
-                        Als Heimatort
-                      </button>
-                    )}
-                  </div>
-                  {hasYearChoice && (
-                    <div
-                      className="gps-observed-places__years"
-                      role="group"
-                      aria-label={`Aufnahmejahre in ${place.name}`}
-                    >
-                      <span>Aufnahmejahre</span>
-                      {years.map((year) => (
-                        <button
-                          type="button"
-                          key={year}
-                          aria-label={`${place.name} im Jahr ${year} anzeigen`}
-                          aria-disabled={partialSearch || undefined}
-                          onClick={() => choose(place, year)}
-                        >
-                          {year}
-                          {!partialSearch && ` · ${photoCount(place.years[year].count)}`}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-          {error && (
-            <p role="alert">
-              {error}{" "}
-              <button type="button" onClick={() => setFailure(undefined)}>
-                Erneut versuchen
-              </button>
-            </p>
-          )}
-          {!loading && !error && current?.nextOffset === null && visible.length === 0 && (
-            <div>
-              <p>Für diese Auswahl wurden keine passenden Orte gefunden.</p>
-              {searchAll && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setQuery("");
-                    setVisibleLimit(RESULTS_PER_PAGE);
-                    searchField.current?.focus();
-                  }}
-                >
-                  Suche zurücksetzen
-                </button>
-              )}
-            </div>
-          )}
-          {(visibleMore || moreAvailable) && (
+      {compact && field}
+      <div className="gps-observed-places__tools">
+        <ModeSwitch<SearchMode>
+          label="Suchbereich"
+          value={selectedMode}
+          options={[
+            { value: "place", label: "Ort" },
+            { value: "day", label: "Tag" },
+            { value: "trip", label: "Reise" },
+          ]}
+          onChange={(next) => {
+            if ((next === "place" && day) || (next === "day" && !day && mode !== "day"))
+              setQuery("");
+            setMode(next);
+            results.current?.scrollTo(0, 0);
+            searchField.current?.focus({ preventScroll: true });
+          }}
+        />
+        <button
+          type="button"
+          aria-label="Kartensuche schließen"
+          title="Schließen"
+          onClick={onClose}
+        >
+          <Icon name="close" size={16} />
+        </button>
+      </div>
+      {scopeLabel && selectedMode !== "day" && (
+        <p className="gps-observed-places__hint">{scopeLabel}</p>
+      )}
+      <div className="gps-observed-places__results" ref={results} onKeyDown={navigate}>
+        {selectedMode === "day" &&
+          (day ? (
             <button
+              className="gps-observed-places__action"
               type="button"
-              onClick={() => {
-                if (visibleMore) setVisibleLimit((limit) => limit + RESULTS_PER_PAGE);
-                else if (nextOffset != null) {
-                  setManualRequest({ key: requestKey, offset: nextOffset });
-                  setVisibleLimit((limit) => limit + RESULTS_PER_PAGE);
-                }
+              onClick={() => chooseDay(day)}
+            >
+              {formatMapDate(day)} anzeigen
+            </button>
+          ) : (
+            <form
+              className="gps-observed-places__calendar"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const value = new FormData(event.currentTarget).get("day");
+                if (typeof value === "string" && parseMapDate(value)) chooseDay(value);
               }}
             >
-              Weitere Orte anzeigen
+              {searchAll && (
+                <p role="status" className="gps-observed-places__hint">
+                  Datum als TT.MM.JJJJ eingeben oder im Kalender wählen.
+                </p>
+              )}
+              <label>
+                Aufnahmetag
+                <input
+                  type="date"
+                  name="day"
+                  required
+                  defaultValue={!searchAll && from && from === to ? from : ""}
+                  max="9999-12-31"
+                />
+              </label>
+              <button type="submit">Anzeigen</button>
+            </form>
+          ))}
+        {selectedMode === "trip" && (
+          <>
+            <p className="gps-observed-places__hint">
+              Im Verlauf nach Ort, Jahr oder Reisetitel suchen.
+            </p>
+            <button type="button" className="gps-observed-places__action" onClick={chooseTrip}>
+              <Icon name="history" size={16} />{" "}
+              <span>
+                {searchAll ? `Reisen suchen · „${query.trim()}“` : "Alle Reisen entdecken"}
+              </span>
             </button>
-          )}
-        </div>
+          </>
+        )}
+        {showPlaces && (
+          <>
+            {loading && (
+              <LoadingStatus>
+                {partialSearch && visible.length
+                  ? "Erste Treffer gefunden. Die Auswahl ist verfügbar, sobald alle Fotoorte geprüft sind."
+                  : searchAll
+                    ? "Alle passenden Fotoorte werden gesucht …"
+                    : "Fotoorte werden geladen …"}
+              </LoadingStatus>
+            )}
+            <div>
+              {visiblePlaces.map(([key, place]) => {
+                const years = Object.keys(place.years).sort().reverse();
+                const hasYearChoice =
+                  years.length > 1 ||
+                  (years.length === 1 && place.years[years[0]].count < place.count);
+                return (
+                  <div
+                    key={key}
+                    className="gps-observed-places__place"
+                    onFocus={() => setFocusedPlace(key)}
+                    onBlur={(event) => {
+                      if (!event.currentTarget.contains(event.relatedTarget))
+                        setFocusedPlace(undefined);
+                    }}
+                  >
+                    <div className="gps-observed-places__actions">
+                      <button
+                        type="button"
+                        className="gps-observed-places__main"
+                        aria-disabled={partialSearch || undefined}
+                        onClick={() => choose(place)}
+                      >
+                        <strong>{place.name}</strong>{" "}
+                        <small>
+                          {partialSearch ? "Fotoanzahl wird ermittelt" : photoCount(place.count)}
+                          {years.length === 1 ? ` · ${years[0]}` : ""}
+                        </small>
+                      </button>
+                      {onSetHome && (
+                        <button
+                          type="button"
+                          onClick={() => onSetHome(place)}
+                          aria-label={`${place.name} als Heimatort wählen`}
+                        >
+                          Als Heimatort
+                        </button>
+                      )}
+                    </div>
+                    {hasYearChoice && (
+                      <div
+                        className="gps-observed-places__years"
+                        role="group"
+                        aria-label={`Aufnahmejahre in ${place.name}`}
+                      >
+                        {years.map((year) => (
+                          <button
+                            type="button"
+                            key={year}
+                            aria-label={`${place.name} im Jahr ${year} anzeigen`}
+                            aria-disabled={partialSearch || undefined}
+                            onClick={() => choose(place, year)}
+                          >
+                            {year}
+                            {!partialSearch && ` · ${photoCount(place.years[year].count)}`}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            {error && (
+              <p role="alert">
+                {error}{" "}
+                <button type="button" onClick={() => setFailure(undefined)}>
+                  Erneut versuchen
+                </button>
+              </p>
+            )}
+            {!loading && !error && current?.nextOffset === null && visible.length === 0 && (
+              <div>
+                <p className="gps-observed-places__hint" role="status">
+                  Keine Fotoorte gefunden. {searchAll && "Für Reisen oben „Reise“ wählen."}
+                </p>
+                {searchAll && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuery("");
+                      setVisibleLimit(RESULTS_PER_PAGE);
+                      searchField.current?.focus();
+                    }}
+                  >
+                    Suche zurücksetzen
+                  </button>
+                )}
+              </div>
+            )}
+            {(visibleMore || moreAvailable) && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (visibleMore) setVisibleLimit((limit) => limit + RESULTS_PER_PAGE);
+                  else if (nextOffset != null) {
+                    setManualRequest({ key: requestKey, offset: nextOffset });
+                    setVisibleLimit((limit) => limit + RESULTS_PER_PAGE);
+                  }
+                }}
+              >
+                Weitere Orte anzeigen
+              </button>
+            )}
+          </>
+        )}
+      </div>
+      {!compact && showPlaces && visiblePlaces.length > 0 && !partialSearch && (
+        <p className="gps-observed-places__hint gps-observed-places__keys">
+          ↑ ↓ Auswählen · Enter Öffnen · Esc {searchAll ? "Leeren" : "Schließen"}
+        </p>
       )}
-    </details>
+    </section>
+  );
+  return compact ? (
+    dropdown
+  ) : (
+    <div className="gps-observed-places__anchor">
+      {field}
+      {dropdown}
+    </div>
   );
 }

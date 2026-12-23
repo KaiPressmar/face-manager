@@ -92,24 +92,92 @@ module.exports = async function appearanceSettingsFlow(browser, errors, newPage,
     await page
       .locator("html[data-holiday-look][data-color-scheme=light][data-custom-accent]")
       .waitFor();
-    await page.emulateMedia({ reducedMotion: "reduce" });
-    await appearance.getByRole("button", { name: "Schnee kurz rieseln lassen" }).click();
-    const staticSnow = appearance.locator(".holiday-settings__snow span").last();
+    const preview = appearance
+      .locator(".holiday-settings .winter-scene")
+      .and(page.getByRole("button"));
+    const sidebarScene = page.locator(".sidebar .winter-scene").and(page.getByRole("button"));
+    const pauseSnow = appearance.getByRole("button", { name: "Schnee pausieren", exact: true });
+    const resumeSnow = appearance.getByRole("button", { name: "Schnee fortsetzen", exact: true });
+    const checkStage = async (stage) => {
+      for (const scene of [preview, sidebarScene]) {
+        await scene.and(page.locator(`[data-stage="${stage}"]`)).waitFor();
+      }
+    };
+    const checkGarland = async (selector) => {
+      const decoration = page.locator(selector);
+      await decoration.waitFor();
+      const bounds = await decoration.boundingBox();
+      const history = await page.locator(".workspace-location").boundingBox();
+      const tools = await page.locator(".topbar__actions").boundingBox();
+      assert.ok(
+        bounds.x >= history.x + history.width - 1 && bounds.x + bounds.width <= tools.x + 1,
+        "Winter lights overlap workspace controls",
+      );
+    };
+    await checkGarland(".winter-garland");
+    const sleigh = page.locator(".winter-flight");
+    await page.keyboard.press("Tab");
+    await page.locator('.winter-lights[data-surprise="sleigh"]').waitFor();
+    await page.keyboard.press("Shift+Tab");
     assert.equal(
-      await staticSnow.evaluate((flake) => getComputedStyle(flake).animationName),
-      "none",
+      await sleigh.evaluate((el) => getComputedStyle(el).animationName),
+      "winter-delivery",
     );
-    await appearance.getByRole("button", { name: "Schnee stoppen" }).click();
-    await staticSnow.waitFor({ state: "detached" });
+    await pauseSnow.waitFor();
+    await checkStage(0);
+    await preview.locator('canvas:not([data-still="true"])').waitFor();
+    await preview.locator("canvas[data-depth]").waitFor();
+    for (const stage of [1, 2, 3, 0]) {
+      await preview.click();
+      await checkStage(stage);
+      assert.equal(await page.locator(".winter-finale").count(), stage === 3 ? 1 : 0);
+    }
+
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await preview.locator('canvas[data-still="true"]').waitFor();
+    assert.equal(await sleigh.evaluate((el) => el.getAnimations().length), 0);
+    for (const scene of [preview, sidebarScene]) {
+      assert.equal(
+        await scene.evaluate((node) =>
+          node
+            .getAnimations({ subtree: true })
+            .some((animation) => animation.playState === "running"),
+        ),
+        false,
+        "Winter scene continued animating with reduced motion",
+      );
+    }
+    await page.setViewportSize({ width: 320, height: 680 });
+    await checkGarland(".winter-pendant");
+    await preview.scrollIntoViewIfNeeded();
+    assert.ok(
+      await appearance.locator(".holiday-settings").evaluate((node) => {
+        const bounds = node.getBoundingClientRect();
+        return (
+          bounds.left >= -1 &&
+          bounds.right <= innerWidth + 1 &&
+          node.scrollWidth <= node.clientWidth + 1
+        );
+      }),
+      "Holiday controls overflow the narrow viewport",
+    );
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await preview.locator('canvas:not([data-still="true"])').waitFor();
+    await pauseSnow.click();
+    await resumeSnow.waitFor();
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.reload();
     await page
       .locator("html[data-holiday-look][data-color-scheme=light][data-custom-accent]")
       .waitFor();
+    await resumeSnow.waitFor();
+    await sidebarScene.waitFor();
     await themeMenu.click();
     await page.getByRole("menuitem", { name: "Weihnachtslook ausschalten" }).click();
     await page
       .locator("html:not([data-holiday-look])[data-color-scheme=light][data-custom-accent]")
       .waitFor();
+    await page.locator(".sidebar .winter-scene").waitFor({ state: "detached" });
     await page.clock.setFixedTime(new Date(2027, 1, 1, 12));
     await themeMenu.click();
     assert.equal(await offer.count(), 0, "Off-season appearance menu should not promote the look");
@@ -126,7 +194,7 @@ module.exports = async function appearanceSettingsFlow(browser, errors, newPage,
     assert.ok((await reset).ok());
     assert.equal(await page.locator("html").getAttribute("data-custom-accent"), null);
     console.log(
-      "PASS appearance: custom preview, atomic rapid save, reload, reset and scrollspy without history",
+      "PASS appearance: accent, theme, synchronized winter scenes, reduced motion, persisted snow pause and scrollspy",
     );
   } finally {
     releaseFirstWrite?.();

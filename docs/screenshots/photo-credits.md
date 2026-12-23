@@ -10,6 +10,8 @@ Der Screenshot zum Entfernen aus einem Album zeigt gespiegelte und in der Hellig
 
 Der Screenshot zum Markieren eines Gesichts zeigt das unveränderte NASA-Porträt von Eileen Collins. [NASA-Porträt in scikit-image](https://github.com/scikit-image/scikit-image/blob/v0.25.2/skimage/data/astronaut.png)
 
+Die Screenshots zum Einzelbildexport zeigen einen Beispielclip aus dem gemeinfreien NASA-Porträt von Eileen Collins. [NASA-Porträt in scikit-image](https://github.com/scikit-image/scikit-image/blob/v0.25.2/skimage/data/astronaut.png)
+
 Die Bilder zu Fotobuch, Inhaltssuche, Bildsuche, Fotoindizes und WLAN-Freigabe verwenden dieselben Nationalparkfotos und Porträtvarianten. Als Beispielbild der Bildsuche dient `Beispiel/Milchstraße-Ausschnitt.jpg`, ein Ausschnitt des Fotos „Milky Way over the Cholla Garden“ (Tabelle unten); es kommt kein weiteres Fremdfoto hinzu. Die Suchmodelle werden beim Aufnehmen heruntergeladen und nicht ins Repository übernommen; ihre Lizenz liegt dem Modellpaket bei.
 
 Die gezeigten Nationalparkfotos stammen aus der NPGallery des U.S. National Park Service. Die unten verlinkten Bilder sind dort als gemeinfrei ausgewiesen. Sie erscheinen in der Fotokarte und ihrer Satellitenansicht, in der Reise „Grand Canyon Village – Moab“, in der Hilfe für Reisealben, im Album „Nationalparks im Westen“, in den Favoriten, in der Bildansicht, beim vom Foto geöffneten Kartenort, in der Ortssuche sowie in „Bilder“ hinter Dialogen und den Aktivitäten. Für die Screenshots wurden verkleinerte und zugeschnittene Kopien aus Vistarium verwendet. Die Datumsangaben und Standorte in der App dienen als Beispieldaten. [Vistarium](https://github.com/joshkaspar/vistarium)

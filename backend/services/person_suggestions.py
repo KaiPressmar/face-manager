@@ -221,9 +221,15 @@ def is_person_suggestion_epoch_current(proposal_token: str) -> bool:
     return bool(snapshot) and epoch == get_library_epoch()
 
 
-def _same_photo_keys(row):
-    """Use only exact photo identity when comparing crop coordinates."""
+def _exact_photo_ids(row):
     return [(field, row[field]) for field in ("image_id", "content_hash", "visual_hash") if row[field]]
+
+
+def _same_photo_keys(row):
+    """Use exact photo identity and frame time when comparing crop coordinates."""
+    keys = _exact_photo_ids(row)
+    timestamp = row["video_time_ms"]
+    return keys if timestamp is None else [(field, (value, timestamp)) for field, value in keys]
 
 
 def _named_photo_conflict(person_id, other_person, other_trusted, overlap):
@@ -266,7 +272,7 @@ def _load_person_proposal_references(conn, can_continue):
         else "0"
     )
     rows = conn.execute(
-        f"""SELECT f.id, f.image_id, {comparable_embedding()} AS embedding, f.cluster_id, c.person_id,
+        f"""SELECT f.id, f.image_id, f.video_time_ms, {comparable_embedding()} AS embedding, f.cluster_id, c.person_id,
                    {trust_field} AS trusted_person_id,
                    {rejection_field} AS rejects_label, {_CAPTURE_FIELDS}, {_FACE_BOX_FIELDS}
            FROM face f JOIN cluster c ON c.id = f.cluster_id
@@ -451,7 +457,7 @@ def _proposal_rejections(conn):
     rejected_crops = defaultdict(list)
     if assignment_metadata_available(conn):
         for row in conn.execute(f"""
-            SELECT r.face_id, r.person_id, f.image_id, i.content_hash, i.visual_hash, {_FACE_BOX_FIELDS}
+            SELECT r.face_id, r.person_id, f.image_id, f.video_time_ms, i.content_hash, i.visual_hash, {_FACE_BOX_FIELDS}
             FROM face_person_rejection r JOIN face f ON f.id = r.face_id JOIN image i ON i.id = f.image_id
         """):
             rejected.add((row["face_id"], row["person_id"]))
@@ -475,7 +481,7 @@ def _collect_person_proposals(conn, can_continue):
     required_margin = profile["ambiguity_margin"]
     rejected, rejected_crops = _proposal_rejections(conn)
     rows = conn.execute(
-        f"""SELECT f.id, f.image_id, {comparable_embedding()} AS embedding, f.cluster_id, {_CAPTURE_FIELDS},
+        f"""SELECT f.id, f.image_id, f.video_time_ms, {comparable_embedding()} AS embedding, f.cluster_id, {_CAPTURE_FIELDS},
                    {_FACE_BOX_FIELDS}
            FROM face f JOIN cluster c ON c.id = f.cluster_id
            JOIN image i ON i.id = f.image_id
@@ -1011,7 +1017,7 @@ def _validate_proposal_photo_choices(cur, selections):
     photos = defaultdict(set)
     for _, row, box in choices.values():
         if box is not None:
-            for field, value in _same_photo_keys(row):
+            for field, value in _exact_photo_ids(row):
                 photos[field].add(value)
     if not photos:
         return
@@ -1020,7 +1026,7 @@ def _validate_proposal_photo_choices(cur, selections):
     trust_field = "m.trusted_person_id" if with_metadata else "NULL"
     related = cur.execute(
         f"""
-        SELECT f.id, f.image_id, f.review_status, c.person_id, {trust_field} AS trusted_person_id,
+        SELECT f.id, f.image_id, f.video_time_ms, f.review_status, c.person_id, {trust_field} AS trusted_person_id,
                i.content_hash, i.visual_hash, {_FACE_BOX_FIELDS}
         FROM face f JOIN image i ON i.id = f.image_id LEFT JOIN cluster c ON c.id = f.cluster_id
         {metadata_join}
@@ -1220,7 +1226,7 @@ def accept_person_suggestion_assignments(assignments: list[dict], *, record_hist
             ):
                 raise StalePersonSuggestionError()
             active_faces = cur.execute(
-                f"""SELECT f.id, f.image_id, {comparable_embedding()} AS embedding, {_CAPTURE_FIELDS}, {_FACE_BOX_FIELDS}
+                f"""SELECT f.id, f.image_id, f.video_time_ms, {comparable_embedding()} AS embedding, {_CAPTURE_FIELDS}, {_FACE_BOX_FIELDS}
                     FROM face f JOIN image i ON i.id = f.image_id
                     WHERE f.cluster_id = ? AND f.review_status = ? ORDER BY f.id""",
                 (cluster_id, FACE_REVIEW_STATUS_ACTIVE),

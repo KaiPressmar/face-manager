@@ -1,3 +1,6 @@
+import ReviewPlaceholder from "./ReviewPlaceholder";
+import SearchField from "../shared/SearchField";
+import { Icon } from "../shared/Icon";
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -18,8 +21,10 @@ import {
   usePersonLabeler,
   usePersonStore,
 } from "../../utils/personNames";
-import ReviewPersonSort, { type PersonSort } from "./ReviewPersonSort";
-import ReviewActionPopover from "./ReviewActionPopover";
+import { PERSON_SORTS, type PersonSort } from "./ReviewPersonSort";
+import "./review-person-filters.css";
+import { PersonListTools, type GridSize } from "./PersonGridAppearance";
+import ActionPopover from "../shared/ActionPopover";
 import PersonBatchDismissals from "./PersonBatchDismissals";
 import { useViewedFacePreviews } from "./useViewedFacePreviews";
 import {
@@ -668,7 +673,7 @@ const ProposalDetail: React.FC<DetailProps> = ({
             Gesichtsgruppe öffnen
           </button>
         )}
-        <ReviewActionPopover label="Weitere Vorschlagsaktionen" triggerText="…">
+        <ActionPopover label="Weitere Vorschlagsaktionen" triggerText="…">
           {person && seen.length > 0 && (seen.length > selected.length || waitingForSelection) && (
             <button
               type="button"
@@ -698,7 +703,7 @@ const ProposalDetail: React.FC<DetailProps> = ({
           >
             {person ? "Zuordnung ablehnen" : "Aussortieren ablehnen"}
           </button>
-        </ReviewActionPopover>
+        </ActionPopover>
         {person && (
           <p role="status">
             {allIds.length > seen.length && (
@@ -795,6 +800,7 @@ const ReviewInbox: React.FC<Props> = ({
   const waitingForImport = activity?.state === "waiting" && activity.reason === "import";
   const blockingImport = suggestionBlockerActivityId(activity, "groups");
   const [personSearch, setPersonSearch] = useState("");
+  const [previewSize, setPreviewSize] = useState<GridSize>("standard");
   const [personSort, setPersonSort] = useState<PersonSort>("default");
   const [visiblePersonCount, setVisiblePersonCount] = useState(CARD_BATCH_SIZE);
   const [visibleReviewCount, setVisibleReviewCount] = useState(CARD_BATCH_SIZE);
@@ -1242,7 +1248,9 @@ const ReviewInbox: React.FC<Props> = ({
             onClick={(event) => show(proposal, event.currentTarget)}
           >
             {contents}
-            <span aria-hidden="true">›</span>
+            <span className="review-queue-row__next" aria-hidden="true">
+              <Icon name="forward" size={16} />
+            </span>
           </button>
         )}
         {personBatch && (
@@ -1296,46 +1304,35 @@ const ReviewInbox: React.FC<Props> = ({
     <div
       ref={rootRef}
       className="review-inbox"
+      data-preview-size={previewSize}
       aria-busy={busy || (loading && !proposals.length && !error)}
     >
       <div ref={queueRef} hidden={!!openProposal} className="review-queue">
         {!batch && (!personScoped || listTools) && (
           <div className="review-person-filters review-queue__filters">
             {!personScoped && (
-              <div className="review-queue__search-tools">
-                <label className="review-person-filters__field">
-                  <input
-                    type="search"
-                    value={personSearch}
-                    placeholder="Person suchen"
-                    aria-label="Person suchen"
-                    disabled={busy}
-                    onChange={(event) => {
-                      setPersonSearch(event.currentTarget.value);
-                      setVisiblePersonCount(CARD_BATCH_SIZE);
-                    }}
-                  />
-                </label>
-                <ReviewActionPopover
-                  label={
-                    personSort === "default"
-                      ? "Sortierung"
-                      : `Sortierung: Personen ${personSort === "asc" ? "A–Z" : "Z–A"}`
-                  }
-                  triggerText={
-                    personSort === "default" ? undefined : personSort === "asc" ? "A–Z" : "Z–A"
-                  }
-                >
-                  <ReviewPersonSort
-                    value={personSort}
-                    disabled={busy}
-                    onChange={(sort) => {
-                      setPersonSort(sort);
-                      setVisiblePersonCount(CARD_BATCH_SIZE);
-                    }}
-                  />
-                </ReviewActionPopover>
-              </div>
+              <PersonListTools<PersonSort>
+                sort={personSort}
+                disabled={busy}
+                options={PERSON_SORTS}
+                onSort={(sort) => {
+                  setPersonSort(sort);
+                  setVisiblePersonCount(CARD_BATCH_SIZE);
+                }}
+                size={{ label: "Vorschaugröße", value: previewSize, onChange: setPreviewSize }}
+              >
+                <SearchField
+                  pageSearch
+                  label="Person suchen"
+                  className="review-person-filters__field"
+                  value={personSearch}
+                  disabled={busy}
+                  onChange={(value) => {
+                    setPersonSearch(value);
+                    setVisiblePersonCount(CARD_BATCH_SIZE);
+                  }}
+                />
+              </PersonListTools>
             )}
             {listTools && <div className="review-queue__extra-tools">{listTools}</div>}
           </div>
@@ -1375,17 +1372,21 @@ const ReviewInbox: React.FC<Props> = ({
             )}
           </div>
         )}
-        {(loading || pending) && !waitingForImport && !error && (
-          <p className="review-workflow-feedback" role="status">
-            {!proposals.length
-              ? loading
-                ? "Vorschläge werden geladen …"
-                : "Neue Vorschläge stehen zur Aktualisierung an."
-              : personSuggestionsBlocked
-                ? "Vorschläge werden nach geänderten Prüfdaten aktualisiert."
-                : "Vorschläge werden aktualisiert. Vorhandene Vorschläge kannst du weiter prüfen."}
-          </p>
+        {loading && !proposals.length && !waitingForImport && !error && (
+          <ReviewPlaceholder>Vorschläge werden geladen …</ReviewPlaceholder>
         )}
+        {(loading || pending) &&
+          (proposals.length > 0 || !loading) &&
+          !waitingForImport &&
+          !error && (
+            <p className="review-workflow-feedback" role="status">
+              {!proposals.length
+                ? "Neue Vorschläge stehen zur Aktualisierung an."
+                : personSuggestionsBlocked
+                  ? "Vorschläge werden nach geänderten Prüfdaten aktualisiert."
+                  : "Vorschläge werden aktualisiert. Vorhandene Vorschläge kannst du weiter prüfen."}
+            </p>
+          )}
         {!query &&
           !proposals.length &&
           !loading &&
@@ -1629,7 +1630,7 @@ const ReviewInbox: React.FC<Props> = ({
           <section className="review-queue__section">
             <header className="review-queue__heading">
               <h2 ref={shownPeople.length ? undefined : headingRef} tabIndex={-1}>
-                Vorschläge zum Aussortieren
+                Vorschläge zum Aussortieren · {formatCount(reviewSuggestions.length)}
               </h2>
               {!batch && shownArchive.some((item) => batchEligible({ kind: "archive", item })) && (
                 <button

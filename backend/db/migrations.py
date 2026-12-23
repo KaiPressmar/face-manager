@@ -306,6 +306,20 @@ def create_pending_face_analysis_schema(conn: sqlite3.Connection) -> None:
     """)
 
 
+def _add_motion_media(conn: sqlite3.Connection) -> None:
+    image_columns = {row[1] for row in conn.execute("PRAGMA table_info(image)")}
+    if "media_type" not in image_columns:
+        conn.execute(
+            "ALTER TABLE image ADD COLUMN media_type TEXT NOT NULL DEFAULT 'photo' "
+            "CHECK (media_type IN ('photo', 'video', 'animated_gif'))"
+        )
+    if "duration_ms" not in image_columns:
+        conn.execute("ALTER TABLE image ADD COLUMN duration_ms INTEGER CHECK (duration_ms >= 0)")
+    face_columns = {row[1] for row in conn.execute("PRAGMA table_info(face)")}
+    if "video_time_ms" not in face_columns:
+        conn.execute("ALTER TABLE face ADD COLUMN video_time_ms INTEGER CHECK (video_time_ms >= 0)")
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(2, "Record the embedding space of stored faces", _add_face_embedding_space),
     Migration(3, "Track photos whose analysis ended the app", _add_import_crash_tracking),
@@ -319,6 +333,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(9, "Remember excluded subfolders of managed import sources", _add_import_folder_exclusions),
     Migration(10, "Remember which managed folder branches are hidden from the catalog", _add_catalog_visibility),
     Migration(11, "Keep imported photos awaiting face analysis", create_pending_face_analysis_schema),
+    Migration(12, "Record video duration and the time of each detected face", _add_motion_media),
 )
 SCHEMA_VERSION = MIGRATIONS[-1].version if MIGRATIONS else BASELINE_SCHEMA_VERSION
 

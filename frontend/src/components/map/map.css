@@ -74,7 +74,7 @@
   min-height: 37px;
   width: 100%;
   border: 1px solid var(--border-strong);
-  border-radius: 9px;
+  border-radius: var(--radius-control);
   padding: 0 10px;
   color: var(--text);
   background: var(--surface-2);
@@ -90,7 +90,7 @@
 .gps-page__more,
 .gps-page__empty button {
   border: 1px solid var(--border-strong);
-  border-radius: 9px;
+  border-radius: var(--radius-control);
   min-height: 37px;
   background: var(--surface-2);
   color: var(--text);
@@ -247,7 +247,7 @@
   height: 32px;
   min-width: 36px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   background: rgba(255, 255, 255, 0.09);
   color: #fff;
   font-size: 17px;
@@ -364,7 +364,7 @@
 }
 .gps-page__gallery-wait button {
   padding: 8px;
-  border-radius: 7px;
+  border-radius: var(--radius-control);
 }
 .gps-map__borders {
   pointer-events: none;
@@ -421,14 +421,7 @@
 .gps-page__skeletons > div {
   aspect-ratio: 1.25;
   border-radius: 10px;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  animation: gps-loading 1.4s ease-in-out infinite alternate;
-}
-@keyframes gps-loading {
-  to {
-    opacity: 0.35;
-  }
+  background: var(--theme-group);
 }
 .gps-page__filters {
   display: flex;
@@ -643,9 +636,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .gps-page__skeletons > div {
-    animation: none;
-  }
   .gps-page__photo img {
     transition: none;
   }
@@ -660,7 +650,7 @@
 .gps-map-discovery summary {
   cursor: pointer;
   padding: 9px 10px;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   font-weight: 650;
 }
 .gps-map-discovery summary:hover {
@@ -695,7 +685,7 @@
   max-width: 100%;
   padding: 6px 9px;
   border: 1px solid var(--theme-control-border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   background: var(--theme-panel);
   color: var(--theme-text);
   font: inherit;

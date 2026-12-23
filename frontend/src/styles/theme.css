@@ -1,21 +1,24 @@
 :root {
   color-scheme: dark;
-  --theme-canvas: #191a20;
-  --theme-sidebar: #14151b;
-  --theme-panel: #22232b;
-  --theme-group: #2c2d37;
-  --theme-overlay: #262730;
-  --theme-text: #f4f2f8;
-  --theme-text-secondary: #c1bfca;
-  --theme-border: #3b3c48;
-  --theme-control-border: #777786;
-  --theme-action: var(--user-accent-dark-action, #b8afff);
-  --theme-action-hover: var(--user-accent-dark-action-hover, #cec7ff);
-  --theme-on-action: var(--user-accent-dark-on-action, #221749);
-  --theme-selected: var(--user-accent-dark-selected, #363052);
-  --theme-selected-text: var(--user-accent-dark-selected-text, #dfd9ff);
-  --theme-focus: var(--user-accent-dark-focus, #b5bfff);
-  --theme-focus-on-action: var(--user-accent-dark-focus-on-action, #191a20);
+  --theme-canvas: #151719;
+  --theme-sidebar: #1b1e21;
+  --theme-panel: #202427;
+  --theme-group: #2b3034;
+  --theme-overlay: #262b2f;
+  --theme-text: #f4f6f7;
+  --theme-text-secondary: #b7c1c6;
+  --theme-border: #394145;
+  --theme-control-border: #78868b;
+  --media-action: var(--user-accent-dark-action, #82ded2);
+  --theme-action: var(--media-action);
+  --media-action-hover: var(--user-accent-dark-action-hover, #a2eee5);
+  --theme-action-hover: var(--media-action-hover);
+  --media-on-action: var(--user-accent-dark-on-action, #062f30);
+  --theme-on-action: var(--media-on-action);
+  --theme-selected: var(--user-accent-dark-selected, #193f40);
+  --theme-selected-text: var(--user-accent-dark-selected-text, #b5f6ef);
+  --theme-focus: var(--user-accent-dark-focus, #80dfed);
+  --theme-focus-on-action: var(--user-accent-dark-focus-on-action, #151719);
   --theme-info: #aacbff;
   --theme-info-surface: #29354a;
   --theme-success: #8bddab;
@@ -53,13 +56,16 @@
   --font-control: 0.875rem;
   --font-body: 1rem;
   --font-section: 1.125rem;
-  --font-title: clamp(1.75rem, calc(1.4rem + 1vw), 2.45rem);
+  --font-title: clamp(1.5rem, 1.15rem + 0.9vw, 2rem);
   --workspace-inline: clamp(14px, 2vw, 32px);
   --toolbar-gap: 8px;
   --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 8px;
-  --radius-xl: 12px;
+  --control-height: 36px;
+  --radius-md: 10px;
+  --radius-control: var(--radius-md);
+  --control-weight: 600;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
   --radius-pill: 999px;
   --dur-fast: 130ms;
   --dur: 200ms;
@@ -115,21 +121,21 @@
 
 :root[data-color-scheme="light"] {
   color-scheme: light;
-  --theme-canvas: #f8f7f3;
-  --theme-sidebar: #f0eee8;
-  --theme-panel: #fffefa;
-  --theme-group: #eeece6;
-  --theme-overlay: #fffefa;
-  --theme-text: #222129;
-  --theme-text-secondary: #57545f;
-  --theme-border: #dbd8d1;
-  --theme-control-border: #827d89;
-  --theme-action: var(--user-accent-light-action, #4d3bb6);
-  --theme-action-hover: var(--user-accent-light-action-hover, #392991);
+  --theme-canvas: #ffffff;
+  --theme-sidebar: #f3f6f6;
+  --theme-panel: #f9fbfb;
+  --theme-group: #e9efef;
+  --theme-overlay: #f9fbfb;
+  --theme-text: #162226;
+  --theme-text-secondary: #4f6065;
+  --theme-border: #d8e1e2;
+  --theme-control-border: #748387;
+  --theme-action: var(--user-accent-light-action, #006761);
+  --theme-action-hover: var(--user-accent-light-action-hover, #00514e);
   --theme-on-action: var(--user-accent-light-on-action, #fff);
-  --theme-selected: var(--user-accent-light-selected, #ebe6ff);
-  --theme-selected-text: var(--user-accent-light-selected-text, #372486);
-  --theme-focus: var(--user-accent-light-focus, #4f3bc4);
+  --theme-selected: var(--user-accent-light-selected, #d6f2ee);
+  --theme-selected-text: var(--user-accent-light-selected-text, #004f4b);
+  --theme-focus: var(--user-accent-light-focus, #006b77);
   --theme-focus-on-action: var(--user-accent-light-focus-on-action, #fff);
   --theme-info: #245f82;
   --theme-info-surface: #e5f0f7;
@@ -179,6 +185,9 @@
   :root[data-color-scheme],
   :root[data-custom-accent] .fullscreen-gallery,
   .settings-accent-preview {
+    --media-action: Highlight;
+    --media-action-hover: Highlight;
+    --media-on-action: HighlightText;
     --theme-action: Highlight;
     --theme-action-hover: Highlight;
     --theme-on-action: HighlightText;

@@ -37,6 +37,16 @@
   border-bottom: 1px solid var(--border);
 }
 
+.gps-album-dialog__header .review-action-popover {
+  margin-inline-start: auto;
+}
+.gps-album-dialog__header .review-action-popover__panel {
+  max-inline-size: calc(100vw / var(--app-view-scale, 1) - 16px);
+}
+.gps-album-dialog__option-group h3:focus-visible {
+  outline: 2px solid var(--theme-focus);
+  outline-offset: 2px;
+}
 .gps-album-dialog__header h2 {
   margin: 0;
   font-size: clamp(1.125rem, 3vw, 1.5rem);
@@ -86,9 +96,7 @@
 .gps-album-dialog__pane-switch {
   grid-area: switch;
   display: flex;
-  gap: 4px;
-  padding: 5px var(--photobook-padding);
-  border-bottom: 1px solid var(--border);
+  margin: 4px var(--photobook-padding);
 }
 
 .gps-album-dialog__pane-switch button {
@@ -181,12 +189,12 @@
   grid-column: 1 / -1;
 }
 .gps-album-dialog button,
-.gps-album-dialog input:not([type="checkbox"]):not([type="range"]),
+.gps-album-dialog input:not([type="checkbox"]):not([type="range"]):not([type="search"]),
 .gps-album-dialog select {
   min-height: 40px;
   padding: 6px 10px;
   border: 1px solid var(--theme-control-border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   background: var(--theme-panel);
   color: var(--text-strong);
   font: inherit;
@@ -544,8 +552,8 @@
   display: none;
 }
 
-:where(.gps-album-dialog[data-narrow]) .gps-album-dialog__header {
-  flex-wrap: nowrap;
+:where(.gps-album-dialog[data-narrow]) .gps-album-dialog__heading {
+  flex-basis: 100%;
 }
 :where(.gps-album-dialog[data-narrow]) .gps-album-dialog__header button {
   flex-shrink: 0;
@@ -575,6 +583,9 @@
 }
 :where(.gps-album-dialog[data-narrow]) .gps-album-dialog__route label {
   grid-template-columns: 1fr;
+}
+:where(.gps-album-dialog[data-narrow]) .gps-album-dialog__header .review-action-popover {
+  margin-inline-start: 0;
 }
 :where(.gps-album-dialog[data-narrow]) .gps-album-dialog__header h2 {
   font-size: 1rem;
@@ -637,4 +648,17 @@
 .gps-album-dialog__stop-position input {
   min-width: 0;
   width: 100%;
+}
+
+.gps-album-dialog__search {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+  color: var(--text-muted);
+  font-size: 0.875rem;
+}
+.gps-album-dialog .search-field__clear {
+  border-radius: var(--radius-control);
+  min-height: 0;
+  padding: 0;
 }

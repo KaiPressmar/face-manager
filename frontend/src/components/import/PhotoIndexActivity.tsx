@@ -13,7 +13,8 @@ import {
 } from "../visual-search/visualSearchApi";
 
 import { useVisualIndexStatus } from "../visual-search/VisualIndexStatus";
-import ReviewActionPopover from "../clusters/ReviewActionPopover";
+import { ActivityProgress } from "./ActivityProgress";
+import ActionPopover from "../shared/ActionPopover";
 
 const number = new Intl.NumberFormat("de-DE");
 const timestamp = new Intl.DateTimeFormat("de-DE", { dateStyle: "short", timeStyle: "medium" });
@@ -85,11 +86,16 @@ function IndexProgress({ label, index, state, stale }: PhotoIndexEntry) {
     typeof index.last_commit_at === "number" ? new Date(index.last_commit_at * 1000) : undefined;
   const commitTime = committed && Number.isFinite(committed.getTime()) ? committed : undefined;
   return (
-    <li className="photo-index-activity__item">
+    <li
+      className={`photo-index-activity__item${state === "waiting" || state === "paused" ? " photo-index-activity__item--waiting" : ""}`}
+    >
       <p>
         <strong>{label}</strong> · {number.format(index.indexed)} von {number.format(index.total)}
         {phase && ` · ${phase}`}
       </p>
+      {!stale && state && index.total > 0 && (
+        <ActivityProgress value={(index.indexed / index.total) * 100} label={label} />
+      )}
       {blocker && <p>{blocker}</p>}
       {stale && <p>Letzter bekannter Stand.</p>}
       {(waited || commitTime || index.unavailable > 0) && (
@@ -203,7 +209,7 @@ export default function PhotoIndexActivity({ indexes }: { indexes: PhotoIndexEnt
     <section className="activity-center__section photo-index-activity" aria-label={title}>
       <header className="photo-index-activity__heading">
         {showIndexes && <h3 className="activity-center__section-title">{title}</h3>}
-        <ReviewActionPopover label="Hintergrundoptionen" closeOnAction={false}>
+        <ActionPopover label="Hintergrundoptionen" closeOnAction={false}>
           <div className="photo-index-activity__options">
             <label>
               <input
@@ -244,7 +250,7 @@ export default function PhotoIndexActivity({ indexes }: { indexes: PhotoIndexEnt
             )}
             {error && <p role="alert">{error}</p>}
           </div>
-        </ReviewActionPopover>
+        </ActionPopover>
       </header>
       {activeIndexes.length > 0 && (
         <ul className="photo-index-activity__list">

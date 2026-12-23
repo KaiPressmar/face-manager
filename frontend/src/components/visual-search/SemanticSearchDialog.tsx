@@ -1,3 +1,4 @@
+import SearchField from "../shared/SearchField";
 import LoadingStatus from "../shared/LoadingStatus";
 import { useContext, useEffect, useId, useRef, useState } from "react";
 import { useModalFocus } from "../../hooks/useModalFocus";
@@ -138,23 +139,23 @@ export default function SemanticSearchDialog({
               void run();
             }}
           >
-            <label>
-              Fotoinhalt beschreiben{" "}
-              <input
-                ref={searchField}
-                type="search"
+            <div className="semantic-search-form__description">
+              <span>Fotoinhalt beschreiben</span>
+              <SearchField
+                inputRef={searchField}
+                label="Fotoinhalt beschreiben"
                 maxLength={240}
                 value={text}
                 placeholder="Hund am Strand"
-                data-initial-focus={canSearch || undefined}
+                initialFocus={canSearch}
                 disabled={searching}
-                onChange={(event) => {
-                  setText(event.currentTarget.value);
+                onChange={(value) => {
+                  setText(value);
                   setResult(undefined);
                   setError("");
                 }}
               />
-            </label>
+            </div>
             <SearchScopeField
               label={scopeLabel}
               omitted={omitted}

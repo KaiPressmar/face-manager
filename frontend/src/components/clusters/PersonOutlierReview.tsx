@@ -91,7 +91,7 @@ import GlossaryHint from "../shared/GlossaryHint";
 import type { NavigateToFaceGroup } from "../people/FaceOverlay";
 import FullscreenImageGallery from "../people/FullscreenImageGallery";
 import FaceActionHistory from "./FaceActionHistory";
-import ReviewActionPopover from "./ReviewActionPopover";
+import ActionPopover from "../shared/ActionPopover";
 import PersonAssignment from "./PersonAssignment";
 import "./review-workflow.css";
 import "./person-outlier-review.css";
@@ -695,7 +695,7 @@ export default function PersonOutlierReview({
             </span>
             {selectedItems.length === 0 ? (
               <>
-                <ReviewActionPopover label="Mehrfachauswahl" triggerText="Auswahl">
+                <ActionPopover label="Mehrfachauswahl" triggerText="Auswahl">
                   <button
                     type="button"
                     className="secondary-button"
@@ -704,7 +704,7 @@ export default function PersonOutlierReview({
                   >
                     Automatisch zugeordnete auswählen
                   </button>
-                </ReviewActionPopover>
+                </ActionPopover>
                 <button
                   type="button"
                   className="secondary-button person-outliers__keys"
@@ -738,7 +738,7 @@ export default function PersonOutlierReview({
                 >
                   Andere Person …
                 </button>
-                <ReviewActionPopover
+                <ActionPopover
                   label="Weitere Aktionen für die Auswahl"
                   triggerText="Weitere Aktionen"
                 >
@@ -758,7 +758,7 @@ export default function PersonOutlierReview({
                   >
                     Kein Gesicht
                   </button>
-                </ReviewActionPopover>
+                </ActionPopover>
                 <button
                   type="button"
                   className="secondary-button"

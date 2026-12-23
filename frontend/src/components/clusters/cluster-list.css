@@ -192,6 +192,17 @@
   gap: 4px 10px;
 }
 
+.cluster-nav-search__meta .cluster-size-filter {
+  padding: 4px 8px;
+  min-block-size: var(--control-height);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--theme-action);
+  background: var(--theme-selected);
+  color: var(--theme-selected-text);
+  font: inherit;
+  font-size: var(--font-control);
+}
+
 .cluster-nav-search__meta .cluster-group-select-mode {
   min-block-size: 32px;
   padding-block: 3px;

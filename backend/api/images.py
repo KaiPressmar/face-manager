@@ -1,7 +1,7 @@
 """HTTP endpoints that list and search the photo gallery."""
 
 from datetime import date
-from typing import Annotated, List
+from typing import Annotated, List, Literal
 
 from fastapi import APIRouter, Body, Query, Request
 
@@ -41,6 +41,7 @@ def create_images_router(get_display_platform, group_image_rows):
         favorites_only: bool = False,
         import_job_id: str | None = None,
         search: Annotated[str | None, Query(max_length=1024)] = None,
+        media_type: Literal["photo", "video"] | None = None,
     ):
         """List images and oriented face boxes.
 
@@ -71,6 +72,7 @@ def create_images_router(get_display_platform, group_image_rows):
             selection,
             import_job_id,
             search,
+            media_type,
         )
 
     @router.get("/api/images/timeline")
@@ -91,6 +93,7 @@ def create_images_router(get_display_platform, group_image_rows):
         favorites_only: bool = False,
         import_job_id: str | None = None,
         search: Annotated[str | None, Query(max_length=1024)] = None,
+        media_type: Literal["photo", "video"] | None = None,
     ):
         """Count the photos of a list per month of their file date, in list order.
 
@@ -112,6 +115,7 @@ def create_images_router(get_display_platform, group_image_rows):
             **import_filter,
             **({"selection": selection} if selection is not None else {}),
             **({"search": search} if search is not None else {}),
+            **({"media_type": media_type} if media_type is not None else {}),
         )
         library.get_generation(generation)
         return {
@@ -133,6 +137,7 @@ def create_images_router(get_display_platform, group_image_rows):
         all_photos: bool = False,
         import_job_id: str | None = None,
         search: Annotated[str | None, Query(max_length=1024)] = None,
+        media_type: Literal["photo", "video"] | None = None,
     ):
         """Apply regular library filters to an explicit photo selection."""
         return _get_images_page(
@@ -148,6 +153,7 @@ def create_images_router(get_display_platform, group_image_rows):
             selection.to_selection(),
             import_job_id,
             search,
+            media_type,
         )
 
     def _query_selection(west, east, south, north, from_date, to_date, album_id, favorites_only):
@@ -177,6 +183,7 @@ def create_images_router(get_display_platform, group_image_rows):
         selection,
         import_job_id=None,
         search=None,
+        media_type=None,
     ):
         generation = library.get_generation()
         display_platform = get_display_platform(request)
@@ -194,9 +201,14 @@ def create_images_router(get_display_platform, group_image_rows):
             **import_filter,
             **({"selection": selection} if selection is not None else {}),
             **({"search": search} if search is not None else {}),
+            **({"media_type": media_type} if media_type is not None else {}),
         )
         items = group_image_rows(rows, display_platform)
-        available_persons = list_available_image_persons(normalized_folders, **import_filter)
+        available_persons = list_available_image_persons(
+            normalized_folders,
+            **import_filter,
+            **({"media_type": media_type} if media_type is not None else {}),
+        )
         library.get_generation(generation)
         return {
             "items": items,

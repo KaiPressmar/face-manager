@@ -1,0 +1,145 @@
+/* A compact directory keeps people search and the other criteria reachable together. */
+.filter-bar .filter-bar__panel {
+  container: library-filters / inline-size;
+  color: var(--theme-text);
+  font-size: var(--font-control);
+  scrollbar-gutter: stable;
+}
+.filter-bar .filter-bar__panel-header strong span,
+.filter-person-heading > span + span {
+  color: var(--theme-text-secondary);
+  font-size: var(--font-meta);
+  font-weight: 500;
+}
+.filter-bar .filter-bar__panel .filter-bar__tools {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.app-shell
+  .filter-bar
+  .filter-bar__panel
+  :is(.filter-bar__tools button, .filter-bar__panel-header button) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  height: auto;
+  padding: 6px 8px;
+  background: transparent;
+  border: 0;
+  color: var(--theme-action);
+  border-radius: var(--radius-control);
+  font-size: var(--font-control);
+  white-space: normal;
+}
+.app-shell
+  .filter-bar
+  .filter-bar__panel
+  :is(.filter-bar__tools button, .filter-bar__panel-header button):hover {
+  background: var(--theme-group);
+}
+.filter-bar .filter-bar__person-options {
+  align-items: start;
+  padding-block-start: 12px;
+  border-block-start: 1px solid var(--theme-border);
+}
+.filter-bar .filter-bar__person-options :is(.filter-bar__archive, .filter-bar__chips) {
+  padding: 0;
+  border: 0;
+}
+.filter-bar .filter-bar__person-options .filter-bar__chips {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.filter-person-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.filter-bar .filter-person-heading .filter-bar__row-label {
+  flex: initial;
+}
+.filter-bar .filter-bar__person-search {
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+}
+.filter-person-list,
+.filter-bar .filter-bar__archive .filter-bar__categories {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+.filter-person-list {
+  max-height: 9.75rem;
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--theme-border);
+  border-radius: var(--radius-control);
+}
+.app-shell .filter-bar .filter-bar__person-options .person-filter__chip {
+  max-width: none;
+  width: 100%;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  border: 0;
+  border-radius: var(--radius-control);
+}
+.app-shell
+  .filter-bar
+  .filter-bar__person-options
+  .person-filter__chip:not([aria-pressed="true"]):hover {
+  background: var(--theme-group);
+}
+.app-shell .filter-bar .filter-bar__person-options .person-filter__chip[aria-pressed="true"] {
+  background: var(--theme-selected);
+  color: var(--theme-selected-text);
+  font-weight: 650;
+}
+.app-shell
+  .filter-bar
+  .filter-bar__person-options
+  .person-filter__chip:not(.person-filter__chip--more)::before {
+  width: 12px;
+  height: 12px;
+  margin-inline-end: 8px;
+  border: 1px solid var(--theme-control-border);
+  border-radius: 3px;
+  transform: none;
+  vertical-align: -1px;
+}
+.app-shell
+  .filter-bar
+  .filter-bar__person-options
+  .person-filter__chip[aria-pressed="true"]::before {
+  width: 11px;
+  height: 6px;
+  border: 0;
+  border-inline-start: 2px solid currentColor;
+  border-block-end: 2px solid currentColor;
+  border-radius: 0;
+  transform: translateY(-3px) rotate(-45deg);
+}
+@container library-filters (min-width: 29rem) {
+  .filter-bar .filter-bar__person-options:has(.filter-bar__archive) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.9fr);
+  }
+  .filter-bar .filter-bar__person-options:not(:has(.filter-bar__archive)) .filter-person-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.filter-bar__loading-description {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

@@ -1,4 +1,7 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import { SettingsLoading } from "../shared/WorkspaceLoading";
+import SearchField from "../shared/SearchField";
+import { Icon } from "../shared/Icon";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   AppSettings,
@@ -15,6 +18,11 @@ import {
   updateSettings,
 } from "../../utils/api";
 import { useTheme } from "../../theme/ThemeContext";
+import SettingsTasks, {
+  SETTINGS_NAV_ITEMS,
+  settingsTasks,
+  type SettingsTarget,
+} from "./SettingsTasks";
 import HolidayLookSettings from "./HolidayLookSettings";
 import { ThemeMode } from "../../utils/theme";
 import type { SettingsSection } from "../../utils/navigation";
@@ -191,48 +199,7 @@ function visibleSeparator(value: string) {
   return value.replaceAll(" ", "·");
 }
 
-const SETTINGS_NAV_ITEMS: { section: SettingsSection; label: string; advanced?: boolean }[] = [
-  { section: "darstellung", label: "Darstellung" },
-  { section: "dateinamen", label: "Dateinamen" },
-  { section: "erkennung", label: "Erkennung und Gruppierung", advanced: true },
-  { section: "updates", label: "Updates" },
-  { section: "daten", label: "Daten und Wartung" },
-];
-
 const ADVANCED_LABEL = "Für Fortgeschrittene";
-
-const MAINTENANCE_DESTINATIONS = [
-  { id: "settings-sicherung", label: "Sicherung" },
-  { id: "shared-library-title", label: "Gemeinsame Ordner" },
-  { id: "settings-speicherorte", label: "Speicherorte und Vorschauen" },
-  { id: "settings-modelle", label: "Modelle" },
-  { id: "settings-archivkorrektur", label: "Aussortierte Gesichter" },
-  { id: "settings-diagnostics", label: "Diagnose" },
-];
-
-const SETTINGS_TASKS: { section: SettingsSection; label: string; keywords: string }[] = [
-  { section: "darstellung", label: "Darstellung", keywords: "hell dunkel akzent farbe theme" },
-  { section: "dateinamen", label: "Dateinamen", keywords: "umbenennen namen trennzeichen" },
-  {
-    section: "erkennung",
-    label: "Erkennung und Gruppierung",
-    keywords: "cluster gesichter neu ordnen",
-  },
-  { section: "updates", label: "Updates", keywords: "version aktualisierung" },
-  { section: "sicherung", label: "Sicherung", keywords: "backup export wiederherstellen restore" },
-  {
-    section: "speicherorte",
-    label: "Speicherorte und Vorschauen",
-    keywords: "originale pfade vorschau cache",
-  },
-  { section: "modelle", label: "Modelle", keywords: "modell gesichtserkennung bildähnlichkeit" },
-  { section: "inhaltssuche", label: "Inhaltssuche", keywords: "motiv bilder suche siglip" },
-  {
-    section: "archivkorrektur",
-    label: "Aussortierte Gesichter",
-    keywords: "archiv falsch verworfen",
-  },
-];
 
 type FeedbackArea = "erkennung" | "updates" | "protokoll";
 type StrictnessSave = { value: number; revision: number; libraryId?: string };
@@ -522,13 +489,10 @@ const SettingsPage: React.FC<{
   );
   const [taskSearch, setTaskSearch] = useState("");
   const [taskSearchOpen, setTaskSearchOpen] = useState(false);
-  const taskWords = taskSearch.toLocaleLowerCase("de").trim().split(/\s+/).filter(Boolean);
-  const taskMatches = SETTINGS_TASKS.filter(({ label, keywords }) =>
-    taskWords.every((word) => `${label.toLocaleLowerCase("de")} ${keywords}`.includes(word)),
-  );
   const sharedMaintenanceAvailable =
     sharedLibrary.resource?.available !== false &&
     Boolean(sharedLibrary.resource || sharedLibrary.readError);
+  const taskMatches = settingsTasks(sharedMaintenanceAvailable, taskSearch);
   const logLevelChanged = settings !== null && fileLogLevelInput !== settings.file_log_level;
 
   const applyLoadedSettings = useCallback(
@@ -586,9 +550,20 @@ const SettingsPage: React.FC<{
     setTaskSearch("");
     setTaskSearchOpen(false);
   };
-  const openTaskMatch = (section: SettingsSection) => {
+  const goToTask = (section: SettingsTarget) => {
+    // These optional and diagnostic sections only have local anchors.
+    if (section === "shared-library-title" || section === "settings-diagnostics") {
+      const heading = document.getElementById(section);
+      heading?.scrollIntoView({ block: "start" });
+      heading?.focus({ preventScroll: true });
+    } else {
+      goToSection(section, true);
+    }
+  };
+
+  const openTaskMatch = (section: SettingsTarget) => {
     closeTaskSearch();
-    window.requestAnimationFrame(() => goToSection(section, true));
+    window.requestAnimationFrame(() => goToTask(section));
   };
 
   const report = (area: FeedbackArea, text?: string, error = false) => {
@@ -703,33 +678,26 @@ const SettingsPage: React.FC<{
     [invalidateSettingsDrafts],
   );
 
-  useEffect(() => {
-    if (isLoading) return;
-    const animationFrame = window.requestAnimationFrame(() => {
-      const targetId = activeSection ? `settings-${activeSection}` : "settings-start";
-      const target = document.getElementById(targetId);
-      if (!target || target.closest("[inert]")) return;
-      target.scrollIntoView({ block: "start" });
-      if (
-        activeSection &&
-        (focusSection.current === activeSection ||
-          ["speicherorte", "inhaltssuche", "modelle", "sicherung", "archivkorrektur"].includes(
-            activeSection,
-          ))
-      ) {
-        focusSection.current = undefined;
-        (target.matches("h2, h3, h4")
-          ? target
-          : target.querySelector<HTMLElement>("h2, h3, h4")
-        )?.focus({
-          preventScroll: true,
-        });
-      }
-    });
-    return () => window.cancelAnimationFrame(animationFrame);
-  }, [activeSection, isLoading]);
+  useLayoutEffect(() => {
+    if (!active || isLoading || !activeSection) return;
+    const target = document.getElementById(`settings-${activeSection}`);
+    if (!target) return;
+    target.scrollIntoView({ block: "start" });
+    if (
+      focusSection.current === activeSection ||
+      ["speicherorte", "inhaltssuche", "modelle", "sicherung", "archivkorrektur"].includes(
+        activeSection,
+      )
+    ) {
+      focusSection.current = undefined;
+      (target.matches("h2, h3, h4")
+        ? target
+        : target.querySelector<HTMLElement>("h2, h3, h4")
+      )?.focus({ preventScroll: true });
+    }
+  }, [active, activeSection, isLoading]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const page = settingsPageRef.current;
     const scroller = page?.closest<HTMLElement>(".page-content");
     if (!active || isLoading || !page || !scroller) return;
@@ -764,13 +732,13 @@ const SettingsPage: React.FC<{
     resize.observe(page);
     resize.observe(scroller);
     scroller.addEventListener("scroll", measure, { passive: true });
-    measure();
+    update();
     return () => {
       if (frame !== undefined) window.cancelAnimationFrame(frame);
       resize.disconnect();
       scroller.removeEventListener("scroll", measure);
     };
-  }, [active, isLoading]);
+  }, [active, activeSection, isLoading]);
 
   const persistStrictness = async (save: StrictnessSave) => {
     if (strictnessSaveInFlightRef.current) {
@@ -1289,6 +1257,30 @@ const SettingsPage: React.FC<{
     </>
   );
 
+  const maintenanceLinks = (
+    <nav className="settings-maintenance-nav" aria-label="Daten und Wartung">
+      <SettingsTasks groups={settingsTasks(sharedMaintenanceAvailable)} onChoose={goToTask} />
+    </nav>
+  );
+  const searchResults = taskMatches.length ? (
+    <SettingsTasks groups={taskMatches} onChoose={openTaskMatch} />
+  ) : (
+    <p role="status">Keine passende Einstellung gefunden.</p>
+  );
+  const chooseOnlyResult = (event: React.KeyboardEvent) => {
+    if (
+      event.key === "Enter" &&
+      event.target instanceof HTMLInputElement &&
+      !event.nativeEvent.isComposing &&
+      taskSearch.trim() &&
+      taskMatches.length === 1 &&
+      taskMatches[0].tasks.length === 1
+    ) {
+      event.preventDefault();
+      openTaskMatch(taskMatches[0].tasks[0].section);
+    }
+  };
+
   return (
     <div className="settings-page" ref={settingsPageRef}>
       <div className="settings-page__header" id="settings-start">
@@ -1310,38 +1302,16 @@ const SettingsPage: React.FC<{
               className="settings-task-search"
               onClose={closeTaskSearch}
             >
-              <input
-                type="search"
-                aria-label="Einstellungen finden"
+              <SearchField
+                pageSearch
+                label="Einstellungen finden"
                 placeholder="z. B. Sicherung oder Vorschau"
                 value={taskSearch}
-                data-initial-focus
-                onChange={(event) => setTaskSearch(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && taskWords.length && taskMatches.length === 1) {
-                    event.preventDefault();
-                    openTaskMatch(taskMatches[0].section);
-                  }
-                }}
+                initialFocus
+                onChange={setTaskSearch}
+                onKeyDown={chooseOnlyResult}
               />
-              {taskWords.length > 0 &&
-                (taskMatches.length ? (
-                  <ul aria-label="Passende Einstellungen">
-                    {taskMatches.map(({ section, label }) => (
-                      <li key={section}>
-                        <button
-                          className="settings-nav__link"
-                          type="button"
-                          onClick={() => openTaskMatch(section)}
-                        >
-                          {label}
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p role="status">Keine passende Einstellung gefunden.</p>
-                ))}
+              <div className="settings-task-results">{searchResults}</div>
               <footer>
                 <button type="button" className="secondary-button" onClick={closeTaskSearch}>
                   Schließen
@@ -1353,9 +1323,7 @@ const SettingsPage: React.FC<{
         )}
 
       {isLoading ? (
-        <div className="settings-card" role="status">
-          Lade Einstellungen…
-        </div>
+        <SettingsLoading />
       ) : settingsLoadError ? (
         <div className="settings-card">
           <p role="alert">{settingsLoadError.text}</p>
@@ -1381,6 +1349,40 @@ const SettingsPage: React.FC<{
       ) : (
         <div className="settings-layout">
           <div className="settings-navigation">
+            <div className="settings-index" onKeyDown={chooseOnlyResult}>
+              <SearchField
+                pageSearch
+                label="Einstellungen finden"
+                value={taskSearch}
+                onChange={setTaskSearch}
+              />
+              {taskSearch.trim() ? (
+                <nav aria-label="Gefundene Einstellungen" className="settings-index__targets">
+                  {searchResults}
+                </nav>
+              ) : (
+                <div className="settings-index__targets">
+                  <nav className="settings-nav" aria-label="Bereiche">
+                    {SETTINGS_NAV_ITEMS.map((item) => (
+                      <button
+                        key={item.section}
+                        data-help-anchor={item.section === "daten" ? "maintenance" : undefined}
+                        type="button"
+                        className="settings-nav__link"
+                        aria-current={selectedSection === item.section ? "location" : undefined}
+                        onClick={() => goToSection(item.section, true)}
+                      >
+                        {item.label}
+                        {item.advanced && (
+                          <span className="settings-advanced-tag">{ADVANCED_LABEL}</span>
+                        )}
+                      </button>
+                    ))}
+                  </nav>
+                  {maintenanceLinks}
+                </div>
+              )}
+            </div>
             <button
               type="button"
               className="secondary-button settings-navigation__search"
@@ -1389,18 +1391,7 @@ const SettingsPage: React.FC<{
               title="Einstellungen finden"
               onClick={() => setTaskSearchOpen(true)}
             >
-              <svg
-                width="18"
-                height="18"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.7"
-                aria-hidden="true"
-              >
-                <circle cx="10.5" cy="10.5" r="6.25" />
-                <path d="m15 15 4.5 4.5" strokeLinecap="round" />
-              </svg>
+              <Icon name="search" />
               <span>Einstellungen finden</span>
             </button>
             <label className="settings-compact-navigation">
@@ -1423,21 +1414,6 @@ const SettingsPage: React.FC<{
                 ))}
               </select>
             </label>
-            <nav className="settings-nav" aria-label="Bereiche">
-              {SETTINGS_NAV_ITEMS.map((item) => (
-                <button
-                  key={item.section}
-                  data-help-anchor={item.section === "daten" ? "maintenance" : undefined}
-                  type="button"
-                  className="settings-nav__link"
-                  aria-current={selectedSection === item.section ? "location" : undefined}
-                  onClick={() => goToSection(item.section, true)}
-                >
-                  {item.label}
-                  {item.advanced && <span className="settings-advanced-tag">{ADVANCED_LABEL}</span>}
-                </button>
-              ))}
-            </nav>
           </div>
 
           <div className="settings-sections">
@@ -1991,6 +1967,7 @@ const SettingsPage: React.FC<{
               <header className="settings-group__header">
                 <h2 tabIndex={-1}>Daten und Wartung</h2>
               </header>
+              <div className="settings-maintenance-compact">{maintenanceLinks}</div>
               <section
                 className="settings-card settings-maintenance-overview"
                 aria-labelledby="library-maintenance-overview"
@@ -2046,24 +2023,6 @@ const SettingsPage: React.FC<{
                   Originalfotos separat. Vorschauen sind lokale Zwischendaten.
                 </p>
               </section>
-              <nav className="settings-maintenance-nav" aria-label="Daten und Wartung">
-                {MAINTENANCE_DESTINATIONS.filter(
-                  ({ id }) => id !== "shared-library-title" || sharedMaintenanceAvailable,
-                ).map(({ id, label }) => (
-                  <button
-                    className="settings-nav__link"
-                    key={id}
-                    type="button"
-                    onClick={() => {
-                      const heading = document.getElementById(id);
-                      heading?.scrollIntoView({ block: "start" });
-                      heading?.focus({ preventScroll: true });
-                    }}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </nav>
               <div className="settings-group__cards">
                 <section className="settings-card">
                   <h3 id="settings-sicherung" tabIndex={-1} className="settings-card__title">

@@ -175,6 +175,33 @@ async function test(browser, errors, newPage, webBase, width, height) {
     await updateActiveJob("running");
     const runningImport = popup.locator('[data-activity-task="import:active-job"]');
     await runningImport.getByRole("link", { name: "Fotos ansehen", exact: true }).waitFor();
+    const waitingJobs = Array.from({ length: 6 }, (_, index) => ({
+      ...activeJob,
+      id: `waiting-${index}`,
+      status: "queued",
+      stage: null,
+      photos_available: 0,
+    }));
+    await publish("imports", {
+      ...emptyQueue,
+      jobs: [activeJob, ...waitingJobs, task],
+      running_count: 1,
+      queued_count: 6,
+    });
+    const waiting = popup.getByRole("button", { name: "Warteschlange 6" });
+    const history = popup.getByRole("button", { name: "Zuletzt beendet 1" });
+    await waiting.waitFor();
+    assert.equal(await waiting.getAttribute("aria-expanded"), "false");
+    assert.equal(await history.getAttribute("aria-expanded"), "false");
+    assert.equal(await popup.locator('[data-activity-task^="import:"]').count(), 1);
+    await waiting.press("Enter");
+    assert.equal(await popup.locator("#activity-queue .activity-task").count(), 6);
+    await waiting.press("Space");
+    await waiting.and(page.locator(":focus")).waitFor();
+    await history.press("Enter");
+    await popup.locator('[data-activity-task="import:notice-test"]').waitFor();
+    await history.press("Enter");
+    await updateActiveJob("running");
     const pause = runningImport.getByRole("button", { name: /pausieren$/ });
     const pauseRequest = page.waitForRequest("**/api/imports/active-job/pause");
     await pause.click();
@@ -425,6 +452,36 @@ async function liveAndSystemTasks(browser, errors, newPage, webBase, width, heig
       false,
     );
 
+    await running.getByText("10 %", { exact: true }).waitFor();
+    const previews = popup.locator('[data-activity-task="previews:current"]');
+    const publishPreviews = (user_paused) =>
+      publish("thumbnail-warmup", {
+        task: {
+          status: "paused",
+          user_paused,
+          total_faces: 40,
+          cycle_scanned_faces: 10,
+          cache_complete: false,
+        },
+      });
+    await publishPreviews(false);
+    const queued = popup.getByRole("button", { name: /^Warteschlange/ });
+    await queued.waitFor();
+    assert.equal(await queued.getAttribute("aria-expanded"), "false");
+    assert.equal(await previews.count(), 0);
+    await queued.press("Enter");
+    assert.equal(await queued.getAttribute("aria-expanded"), "true");
+    await previews.getByText("Wartet", { exact: true }).waitFor();
+    assert.equal(await previews.getByText("Pausiert", { exact: true }).count(), 0);
+    assert.equal(await previews.getByRole("progressbar").getAttribute("aria-valuenow"), "25");
+    await previews.getByRole("button", { name: /pausieren$/ }).focus();
+    await publishPreviews(true);
+    await previews.getByText("Pausiert", { exact: true }).waitFor();
+    await previews.getByRole("button", { name: /fortsetzen$/ }).waitFor();
+    assert.equal(await previews.getByRole("button", { name: /pausieren$/ }).count(), 0);
+    assert.ok(await popup.evaluate((node) => node.scrollWidth <= node.clientWidth + 1));
+    await publish("thumbnail-warmup", { task: null });
+
     // A scoped regroup superseded by the user's own change waits; it is neither red nor part of the history.
     await publish("autocluster", {
       task: clusterTask({
@@ -440,7 +497,7 @@ async function liveAndSystemTasks(browser, errors, newPage, webBase, width, heig
       .locator(".activity-center__tasks .activity-task")
       .filter({ hasText: "Gesichtsgruppen aufräumen" });
     await waiting
-      .getByText("Pausiert wegen deiner Änderung – wird automatisch fortgesetzt", { exact: true })
+      .getByText("Nach deiner Änderung geht es automatisch weiter.", { exact: true })
       .waitFor();
     assert.match(await waiting.getAttribute("class"), /activity-task--waiting/);
     assert.equal(await waiting.getByRole("button").count(), 0, "The waiting task offers controls");

@@ -29,6 +29,7 @@ from .face_geometry import detect_upright_faces
 from .face_image_quality import face_comparison_quality
 from .pipeline import ImageDecodeError, ImagePreparer, SourceChangedError, try_face_processing_slot
 from .storage import invalidate_image_query_cache
+from .video_import import open_import_video
 
 logger = logging.getLogger("face_manager.embedding_refresh")
 
@@ -321,7 +322,7 @@ class EmbeddingRefresh:
     def _snapshot(self, image_id: int, space: str):
         with closing(get_conn()) as conn:
             image = conn.execute(
-                "SELECT content_hash, exif_orientation, raw_width, raw_height FROM image WHERE id = ?",
+                "SELECT content_hash, exif_orientation, raw_width, raw_height, media_type FROM image WHERE id = ?",
                 (image_id,),
             ).fetchone()
             if image is None:
@@ -336,7 +337,7 @@ class EmbeddingRefresh:
                 )
             ]
             faces = conn.execute(
-                f"""SELECT id, bbox_x, bbox_y, bbox_w, bbox_h, ({_PENDING}) AS pending
+                f"""SELECT id, bbox_x, bbox_y, bbox_w, bbox_h, video_time_ms, ({_PENDING}) AS pending
                     FROM face WHERE image_id = ? ORDER BY id""",
                 (space, image_id),
             ).fetchall()
@@ -368,23 +369,67 @@ class EmbeddingRefresh:
             return pixels, geometry, "verified"
         return None, None, outcome
 
+    def _read_video_updates(self, state, image, paths, faces):
+        """Analyze each pending face at the timestamp of its recorded crop."""
+        frames = {}
+        for face in faces:
+            frames.setdefault(face["video_time_ms"] or 0, []).append(face)
+        outcome = "unverified"
+        for path in paths:
+            if self._stop.is_set():
+                return "busy"
+            if not self._source_available(path):
+                outcome = "unavailable"
+                continue
+            try:
+                # The canonical hash verifies any alternate file we reopen.
+                with open_import_video(path, image["content_hash"], identity=None) as (video, _):
+                    updates = []
+                    for timestamp, frame_faces in frames.items():
+                        if not any(face["pending"] for face in frame_faces):
+                            continue
+                        frame = video.frame_at(timestamp)
+                        frame_updates = self._frame_updates(state, frame_faces, frame.pixels, None)
+                        if frame_updates is None:
+                            return "busy"
+                        updates.extend(frame_updates)
+                return updates
+            except (ImageDecodeError, SourceChangedError):
+                continue
+            except OSError:
+                if self._on_unavailable is not None:
+                    self._on_unavailable(path)
+                outcome = "unavailable"
+        return outcome
+
     def _refresh_image(self, state, image_id: int, generation) -> int | str:
         """Refresh one photo; return the number of changed faces or a deferral reason."""
         image, paths, faces = self._snapshot(image_id, state.space)
-        pending = {face["id"]: face for face in faces if face["pending"]}
-        if image is None or not pending:
+        if image is None or not any(face["pending"] for face in faces):
             return 0
         if not image["content_hash"]:
             # Without a registered fingerprint a file cannot be proven to be
             # the analyzed photo. The metadata repair fills it in later.
             return "unverified"
-        pixels, geometry, outcome = self._read_pixels(image, paths)
-        if pixels is None:
-            return outcome
+        if image["media_type"] == "video":
+            updates = self._read_video_updates(state, image, paths, faces)
+            if isinstance(updates, str):
+                return updates
+        else:
+            pixels, geometry, outcome = self._read_pixels(image, paths)
+            if pixels is None:
+                return outcome
+            updates = self._frame_updates(state, faces, pixels, geometry)
+            if updates is None:
+                return "busy"
+        return self._commit(state, image_id, image["content_hash"], updates, generation)
+
+    def _frame_updates(self, state, faces, pixels, geometry):
+        pending = {face["id"]: face for face in faces if face["pending"]}
         stored = {face["id"]: box for face in faces if (box := _box(face)) is not None}
         with self._model_slot() as acquired:
             if not acquired:
-                return "busy"
+                return None
             detections = _valid_detections(detect_upright_faces(state.model, pixels, geometry))
             matches = match_faces(stored, [face["bbox"] for face in detections])
             for face_id, box in stored.items():
@@ -405,20 +450,21 @@ class EmbeddingRefresh:
                     detections.append(nearby[nearby_match])
                     matches[face_id] = len(detections) - 1
         if self._stop.is_set():
-            return "busy"
+            return None
         updates = []
         for face_id, face in pending.items():
             bounds = tuple(face[key] for key in ("bbox_x", "bbox_y", "bbox_w", "bbox_h"))
             index = matches.get(face_id)
+            timestamp = face["video_time_ms"]
             if index is None:
-                updates.append((None, None, False, face_id, bounds))
+                updates.append((None, None, False, face_id, bounds, timestamp))
                 continue
             vector = detections[index]["embedding"].astype(np.float32)
             vector /= np.linalg.norm(vector) + 1e-12
             # The import derives this from the same pixels and box.
             quality = face_comparison_quality(pixels, stored[face_id])
-            updates.append((vector.tobytes(), quality, True, face_id, bounds))
-        return self._commit(state, image_id, image["content_hash"], updates, generation)
+            updates.append((vector.tobytes(), quality, True, face_id, bounds, timestamp))
+        return updates
 
     def _commit(self, state, image_id, content_hash, updates, generation) -> int | str:
         if not self._write_lock.acquire(blocking=False):
@@ -433,13 +479,16 @@ class EmbeddingRefresh:
                 if current is None or current[0] != content_hash:
                     return 0
                 # Only a face unchanged since it was analyzed is updated.
-                guard = f"id = ? AND {_PENDING} AND bbox_x IS ? AND bbox_y IS ? AND bbox_w IS ? AND bbox_h IS ?"
-                for vector, quality, matched, face_id, bounds in updates:
+                guard = (
+                    f"id = ? AND {_PENDING} AND bbox_x IS ? AND bbox_y IS ? AND bbox_w IS ? AND bbox_h IS ? "
+                    "AND video_time_ms IS ?"
+                )
+                for vector, quality, matched, face_id, bounds, timestamp in updates:
                     if matched:
                         cursor = conn.execute(
                             f"""UPDATE face SET embedding = ?, embedding_space = ?, comparison_quality = ?
                                 WHERE {guard}""",
-                            (vector, state.space, quality, face_id, state.space, *bounds),
+                            (vector, state.space, quality, face_id, state.space, *bounds, timestamp),
                         )
                     else:
                         # The active model cannot find this face. Like a
@@ -447,7 +496,7 @@ class EmbeddingRefresh:
                         # but takes part in no comparison.
                         cursor = conn.execute(
                             f"UPDATE face SET embedding = NULL, embedding_space = NULL WHERE {guard}",
-                            (face_id, state.space, *bounds),
+                            (face_id, state.space, *bounds, timestamp),
                         )
                     changed += cursor.rowcount
         except sqlite3.OperationalError as error:

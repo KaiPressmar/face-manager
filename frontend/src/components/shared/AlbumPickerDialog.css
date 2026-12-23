@@ -53,7 +53,7 @@
   min-height: 40px;
   padding: 6px 9px;
   border: 1px solid transparent;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   background: var(--theme-group);
   color: var(--text);
   font: inherit;
@@ -124,14 +124,6 @@
   color: var(--text-muted);
 }
 
-.photo-album-library__draft {
-  padding: 0 8px 8px;
-}
-
-.photo-album-dialog .photo-album-library__draft button {
-  color: var(--accent-text);
-}
-
 .photo-album-dialog :focus-visible {
   outline: 2px solid var(--accent-text);
   outline-offset: 2px;
@@ -152,4 +144,18 @@
 
 .photo-album-dialog button.photo-album-delete {
   color: var(--danger-text, var(--text));
+}
+
+.photo-album-library__toolbar .search-field {
+  flex: 1 1 14rem;
+}
+.photo-album-dialog .search-field button.search-field__clear {
+  background: transparent;
+  border-radius: var(--radius-control);
+  padding: 0;
+  min-height: 0;
+}
+.photo-album-dialog button[aria-pressed="true"] {
+  color: var(--theme-selected-text);
+  background: var(--theme-selected);
 }

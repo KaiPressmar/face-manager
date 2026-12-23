@@ -52,7 +52,7 @@
   min-height: 36px;
   padding: 4px 10px;
   border: 1px solid var(--theme-border);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text);
   font: inherit;

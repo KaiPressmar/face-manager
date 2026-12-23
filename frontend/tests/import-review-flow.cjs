@@ -332,6 +332,10 @@ module.exports = async function importReviewFlow(browser, errors, newPage, webBa
     );
     const clusterHistory = panel.getByText("Gesichtsgruppen aktualisieren", { exact: true });
     const previewHistory = panel.getByText("Bildvorschauen vorbereiten", { exact: true });
+    const finished = panel.getByRole("button", { name: "Zuletzt beendet 2" });
+    await finished.waitFor();
+    assert.equal(await finished.getAttribute("aria-expanded"), "false");
+    await finished.press("Enter");
     await clusterHistory.waitFor();
     await previewHistory.waitFor();
     await panel

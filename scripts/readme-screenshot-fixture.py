@@ -267,7 +267,7 @@ def add_import_review(root: Path) -> None:
                     {
                         "added_images": len(images),
                         "known_images": 0,
-                        "unsupported_format_scan": {"counts": {"webp": 1}, "scope": "folder", "complete": True},
+                        "unsupported_format_scan": {"counts": {"dng": 1}, "scope": "folder", "complete": True},
                     }
                 ),
             ),

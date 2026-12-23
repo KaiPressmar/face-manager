@@ -9,19 +9,27 @@ Requests, nicht in diese Versionshinweise.
 
 ### Neu
 
-- Unter „Darstellung“ kannst du einen Weihnachtslook ausprobieren und auf Wunsch kurz Schnee rieseln lassen.
+- Unter „Hilfe → Tastenkürzel“ oder mit Alt+K findest du die Tasten für Suche, Filter, Aktivitäten und Navigation.
+- Du kannst auch WebP, AVIF, GIF, TIFF, BMP und JFIF importieren, ansehen und Gesichter darin erkennen lassen.
+- Unter „Bilder“ findest du auch Videos. Spiele Clips und animierte GIFs ab, kopiere Einzelbilder oder speichere sie als PNG. Erkannte Gesichter führen zur passenden Stelle im Video.
+- Unter „Alben“ findest du deine Sammlungen nach Albumtitel, Reisename oder Reisejahr und kannst Reisealben und Fotobuchentwürfe direkt öffnen. In schmalen Fenstern findest du die Übersicht unter „Mehr“.
+- Der Weihnachtslook bringt eine Lichterkette und ein verschneites Winterdorf in die App. Klicke in den Schnee, um einen Schneemann zu bauen. Die Animationen kannst du jederzeit pausieren.
 - Während eines Imports kannst du bereits verarbeitete Gesichter auswählen und einer Person zuordnen.
 - Du kannst Fotos auch ohne eingerichtete Gesichtserkennung hinzufügen. Unter „Aktivitäten“ holst du die ausstehende Analyse nach, sobald das Modell eingerichtet ist.
 - Unter „Modelle einrichten“ bereitest du Gesichtserkennung, ähnliche Fotos und Inhaltssuche an einem Ort vor. Vorhandene Modelle werden erkannt; Downloads startest du selbst.
 - Unter „Bilder → Ordner verwalten“ kannst du einzelne Unterordner vom Import ausschließen und wieder einbeziehen, auch wenn sie gerade nicht erreichbar sind.
 - In der Ordnerverwaltung kannst du bereits importierte Fotos eines Zweigs aus der Bibliothek ausblenden und wieder einblenden, ohne Dateien oder Zuordnungen zu löschen. Die Vorschau zeigt dir, welche Fotos betroffen sind.
-- Unter „Bilder“ springst du über die Zeitleiste (nach Dateidatum) oder die Monatsauswahl direkt zu einem Zeitraum, und „Nur Monat anzeigen“ beschränkt die Liste darauf. „Alle N Treffer wählen“ wählt bis zu 2.000 Treffer einer Suche, nicht nur die bisher gezeigten.
+- Unter „Bilder“ filterst du nach Aufnahmetag, Zeitraum oder Monat. Die Zeitleiste springt zum Dateidatum. „Alle N Treffer wählen“ wählt bis zu 2.000 Treffer einer Suche, nicht nur die bisher gezeigten.
 - Bei den Vorschlägen einer Person kannst du abgelehnte Gesichter wieder für neue Vorschläge freigeben.
 - Ist für eine Person noch kein Gesicht bestätigt, zeigt „Auffällige Gesichter“ unter „Als typisch verwendet“, womit Face Manager vergleicht. Mit „Das ist …“ und dem Namen der Person bestätigst du mit einem Klick die richtige Gruppe.
 - Die Personenliste lässt sich nach Name oder nach Anzahl der Gesichter sortieren und zeigt, wo noch Gruppen oder Vorschläge zu prüfen sind.
 
 ### Verbessert
 
+- Unter „Personen“ und „Alben“ erkennst du den aktiven Bereich an der farbigen Fläche. Suchfelder und Schaltflächen haben eine einheitliche Form. Beim Seitenwechsel behalten Navigation und Inhalte während des Ladens ihren Platz. Dezente Platzhalter zeigen, wo Fotos, Personen und die Karte erscheinen.
+- Die Seitenleiste lässt sich auf Symbole verkleinern. So bleibt mehr Platz für Fotos und Karte. Unter „Ansicht“ passt du die Bildgröße an. In „Bilder“ findest du dort auch die Sortierung und die Gesichtsmarkierungen.
+- Unter „Personen“ wechselst du über dieselbe Leiste zwischen dem Verzeichnis und allen Prüfbereichen. „Mögliche Fehler“ zählt offene Hinweise nach abgeschlossener Prüfung, „Aussortiert“ die abgelegten Gesichter. Unter „Vergleichsgrenzen“ erfährst du bei Bedarf, weshalb nur ein Teil geprüft werden konnte. Sortierung und Größe wählst du direkt im Menü.
+- In der Kartensuche wechselst du zwischen Ort, Tag und Reise. Mit den Pfeiltasten wählst du Orte und Aufnahmejahre aus. Wechsle oben zwischen „Standorte“ und „Verlauf“, um die Aufnahmeorte deines Bereichs in zeitlicher Reihenfolge zu sehen. Am Computer durchsuchst du die Einstellungen, während die aktuelle Aufgabe sichtbar bleibt.
 - Beim Prüfen stehen die Gesichter im Vordergrund. Wähle gezielt einzelne Gesichter, eine Auswahl oder eine ganze Gruppe. Im Originalfoto weist du das markierte Gesicht direkt zu, ohne andere Gesichter auf dem Bild zu verändern. Auch während eines Imports kannst du bereits verfügbare Gesichter bearbeiten.
 - Unter „Ohne Namen“ prüfst du eine Gruppe auf einmal und blätterst innerhalb deiner Suchtreffer weiter. Einen passenden Vorschlag für die ganze Gruppe kannst du direkt bestätigen. Unter „Aussortiert“ bleiben die Zahlen neben den Kategorien lesbar; Vorschaubilder helfen, Gruppen wiederzufinden.
 - Auf der Fotokarte und im Reiseverlauf bleibt mehr Platz für die Karte; die Fotos eines Stopps findest du direkt beim Stopp.
@@ -29,7 +37,7 @@ Requests, nicht in diese Versionshinweise.
 - Im schmalen Fotovergleich wechselst du zwischen zwei großen Bildern; bei gekoppeltem Zoom reicht ein Satz Bedienelemente.
 - Auf der Karte erkennst du, ob die Fotos aus dem sichtbaren Ausschnitt oder einem festen Bereich stammen. In der Kartengalerie kannst du einzelne Fotos markieren und nur diese in „Bilder“ öffnen oder einem Album hinzufügen.
 - Die Suche nach Einstellungen wie Sicherung oder Vorschau bleibt beim Wechsel zwischen Einstellungsbereichen erreichbar.
-- „Aktivitäten“ hält laufende Importe auch bei Speicherortwarnungen im Blick. Hintergrundoptionen öffnen getrennt von den Aufgaben; laufende und pausierte Fotoindizes bleiben erkennbar.
+- Unter „Aktivitäten“ erkennst du Fortschritt und Ergebnisse laufender Importe auf einen Blick. Die Warteschlange öffnest du bei Bedarf. Warnungen bleiben sichtbar. Hintergrundoptionen öffnen getrennt von den Aufgaben; laufende und pausierte Fotoindizes bleiben erkennbar.
 - Bei Gesichtsvorschlägen siehst du, ob sie auf laufende Importe warten oder schon berechnet werden. Ist genau ein laufender Import der Grund, springst du direkt zu seinem Fortschritt. Bereits verfügbare Vorschläge kannst du inzwischen prüfen.
 - Unter „Mögliche Fehler“ siehst du, ob Face Manager noch wartet oder Gesichter prüft und wie viele bereits geprüft wurden. Aus „Aktivitäten“ gelangst du direkt zu den Hinweisen.
 - Unter „Aktivitäten“ findest du auch laufende Sicherungen, Wiederherstellungen und längere Sammelumbenennungen sowie den Weg zurück zur passenden Ansicht.
@@ -41,7 +49,7 @@ Requests, nicht in diese Versionshinweise.
 - In großen Bibliotheken laden „Bilder“, „Dateinamen“ und die Ordneransicht spürbar schneller, auch direkt nach dem Start, und Zuordnen oder Rückgängigmachen direkt nach dem Aktualisieren der Vorschläge meldet seltener „Bibliothek ist kurz beschäftigt“.
 - Zahlen erscheinen überall einheitlich, zum Beispiel „30.000“ statt „30,000“. Die Galerie zeigt die Gesamtzahl der Fotos, etwa „Foto 269 von 71.183“.
 - Die Schaltfläche für das Farbschema hat ein gut erkennbares Symbol. „Fotos vergleichen“ ist bei der Fotoauswahl immer sichtbar und nennt, dass dafür genau zwei Fotos nötig sind.
-- Auf der Karte heißt die Übersicht der ausgewählten Fotos jetzt „Fotos ansehen“, und in niedrigen Fenstern bleibt mehr Platz für die Karte.
+- Auf der Karte kannst du alle Treffer direkt unter „Bilder“ öffnen oder über das Häkchen einzelne Fotos auswählen. In niedrigen Fenstern bleibt mehr Platz für die Karte.
 - Unter „Dateinamen“ bleiben Auswahl und Dateiaktionen über der Liste. Die Umbenennungsvorschau trennt unveränderte Namen von Konflikten und zeigt genau, welche Dateien geändert werden.
 - Die Rundtour ordnet ihre Schaltflächen übersichtlich an, und unter „Aktivitäten“ zeigen pausierte Aufgaben keine widersprüchliche Restzeit mehr.
 - Die Suche nach Inhalt und nach ähnlichen Fotos zeigt jetzt bis zu 200 statt 24 Treffer. Mit „Weitere Treffer anzeigen“ blendest du sie schrittweise ein, und „In Bilder öffnen“ übernimmt alle gefundenen Treffer.

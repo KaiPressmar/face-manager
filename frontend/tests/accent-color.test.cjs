@@ -12,8 +12,8 @@ test("custom accents accept only full sRGB hex colors", () => {
 
 test("derived roles stay legible on the shipped light, dark and immersive surfaces", () => {
   const cases = {
-    light: ["#f8f7f3", "#f0eee8", "#fffefa", "#eeece6"],
-    dark: ["#191a20", "#14151b", "#22232b", "#2c2d37", "#262730", "#000000", "#111318", "#273137"],
+    light: ["#ffffff", "#f3f6f6", "#f9fbfb", "#e9efef"],
+    dark: ["#151719", "#1b1e21", "#202427", "#2b3034", "#262b2f", "#000000", "#111318", "#273137"],
   };
   const presets = ACCENT_PRESETS.map(({ value }) => value);
   for (const color of [

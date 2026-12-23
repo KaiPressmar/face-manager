@@ -1,33 +1,38 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { focusMenuEntry, moveMenuFocus, openWithArrow, type MenuEntry } from "./menuKeyboard";
+import { Icon, type IconName } from "./Icon";
+import { useEffect, useLayoutEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useBoundedPanel } from "../layout/useBoundedPanel";
-import "./review-action-popover.css";
+import "./ActionPopover.css";
 
-export default function ReviewActionPopover({
+export default function ActionPopover({
   label,
   triggerText,
+  icon,
   children,
   keepMounted = false,
   closeOnAction = true,
 }: {
   label: string;
   triggerText?: string;
+  icon?: IconName;
   children: ReactNode;
   keepMounted?: boolean;
   closeOnAction?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const id = useId();
+  const entry = useRef<MenuEntry>("selected");
   const root = useRef<HTMLDivElement>(null);
   const anchor = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   useBoundedPanel(open, anchor, panel);
 
+  useLayoutEffect(() => {
+    if (open) focusMenuEntry(panel.current, entry.current);
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
-    const firstControl = panel.current?.querySelector<HTMLElement>(
-      "button:not(:disabled), select:not(:disabled), input:not(:disabled)",
-    );
-    (firstControl ?? panel.current)?.focus({ preventScroll: true });
     const dismissOutside = (event: PointerEvent) => {
       if (event.target instanceof Node && !root.current?.contains(event.target)) setOpen(false);
     };
@@ -44,11 +49,20 @@ export default function ReviewActionPopover({
     <div
       ref={root}
       className="review-action-popover"
+      data-escape-layer={open ? "" : undefined}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
       }}
       onKeyDown={(event) => {
-        if (event.key !== "Escape" || !open) return;
+        if (
+          event.key !== "Escape" ||
+          !open ||
+          event.defaultPrevented ||
+          event.nativeEvent.isComposing
+        )
+          return;
+        if (CSS.supports("selector(select:open)") && panel.current?.querySelector("select:open"))
+          return;
         event.preventDefault();
         event.stopPropagation();
         close();
@@ -58,13 +72,36 @@ export default function ReviewActionPopover({
         ref={anchor}
         type="button"
         className="secondary-button"
-        aria-label={triggerText ? label : undefined}
-        title={triggerText ? label : undefined}
+        aria-label={triggerText || icon ? label : undefined}
+        title={label + " · ↓ öffnen, Esc schließen"}
+        aria-keyshortcuts="ArrowDown ArrowUp"
+        onKeyDown={(event) =>
+          openWithArrow(event, (edge) => {
+            entry.current = edge;
+            if (open) focusMenuEntry(panel.current, edge);
+            else setOpen(true);
+          })
+        }
         aria-expanded={open}
         aria-controls={open ? id : undefined}
-        onClick={() => setOpen(!open)}
+        onClick={() => {
+          entry.current = "selected";
+          setOpen(!open);
+        }}
       >
-        {triggerText ?? label}
+        {icon ? (
+          <>
+            <Icon name={icon} />
+            <span>{label}</span>
+          </>
+        ) : triggerText === "…" ? (
+          <Icon name="more" />
+        ) : (
+          <>
+            {triggerText ?? label}
+            <Icon name="chevron" size={16} />
+          </>
+        )}
       </button>
       {(open || keepMounted) && (
         <div
@@ -75,12 +112,15 @@ export default function ReviewActionPopover({
           aria-label={label}
           hidden={!open}
           tabIndex={-1}
+          onKeyDown={(event) => moveMenuFocus(event)}
           onClick={(event) => {
             if (
               closeOnAction &&
+              !event.defaultPrevented &&
               event.target instanceof Element &&
               event.currentTarget.contains(event.target) &&
-              event.target.closest("button:not(:disabled)")
+              !event.target.closest("[data-keep-popover]") &&
+              event.target.closest("button:enabled, a[href]")
             )
               close();
           }}

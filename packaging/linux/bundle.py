@@ -91,6 +91,7 @@ COMMON_RUNTIME_DEPENDENCIES = (
     "python3-gi-cairo",
     "python3-tk",
     "gir1.2-gtk-3.0",
+    "gstreamer1.0-libav",
     "libgl1",
     "libgomp1",
     "librsvg2-common",

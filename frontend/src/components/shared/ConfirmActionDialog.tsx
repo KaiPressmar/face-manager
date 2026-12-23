@@ -1,3 +1,4 @@
+import { ActionButton } from "./ActionButton";
 import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import DialogFrame from "./DialogFrame";
@@ -70,23 +71,17 @@ export default function ConfirmActionDialog({
         )}
         {pending && <p role="status">Aktion wird ausgeführt …</p>}
         <div className="confirm-action-dialog__actions">
-          <button
-            type="button"
-            className="secondary-button"
-            data-initial-focus
-            disabled={pending}
-            onClick={onClose}
-          >
+          <ActionButton data-initial-focus disabled={pending} onClick={onClose}>
             Abbrechen
-          </button>
-          <button
-            type="button"
-            className="primary-button confirm-action-dialog__confirm"
+          </ActionButton>
+          <ActionButton
+            variant="danger"
+            className="confirm-action-dialog__confirm"
             disabled={pending}
             onClick={() => void confirmAction()}
           >
             {confirmLabel}
-          </button>
+          </ActionButton>
         </div>
       </DialogFrame>
     </div>,

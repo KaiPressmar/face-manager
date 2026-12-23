@@ -27,16 +27,9 @@
   font-size: var(--font-control);
 }
 
-.review-nav-busy {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
+.review-page[data-compact-detail] .person-review-navigation {
+  display: none;
 }
-
 .cluster-assignment-workflow {
   display: grid;
   gap: 7px;
@@ -140,6 +133,14 @@
   min-height: 44px;
 }
 
+.review-queue__person-heading > div {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-inline-size: 0;
+}
+
 .review-queue__person-heading h3 {
   margin: 0;
   font-size: var(--font-section);
@@ -153,6 +154,16 @@
 
 .review-queue__person .review-queue__items {
   border-block-start: 0;
+  row-gap: 4px;
+}
+
+.review-queue__person .review-queue-row {
+  border-block-end: 0;
+}
+
+.review-queue-row__next {
+  display: flex;
+  color: var(--theme-text-secondary);
 }
 
 .review-queue__person + .review-queue__person {
@@ -195,9 +206,9 @@
   max-width: 100%;
   padding: 6px 10px;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   color: var(--theme-text);
-  background: transparent;
+  background: var(--theme-panel);
   font: inherit;
   font-size: var(--font-control);
   text-align: start;
@@ -229,7 +240,7 @@
 .review-queue-row__photos {
   display: flex;
   align-items: center;
-  max-width: min(34vw, 174px);
+  max-width: min(40vw, calc(var(--review-preview, 44px) * 3 + 6px));
   gap: 3px;
   flex-wrap: wrap;
 }
@@ -238,7 +249,7 @@
 .review-queue-row__placeholder {
   display: grid;
   place-items: center;
-  width: clamp(23px, 4vw, 39px);
+  width: var(--review-preview, clamp(23px, 4vw, 44px));
   aspect-ratio: 1;
   object-fit: cover;
   border-radius: var(--radius-sm);
@@ -566,7 +577,7 @@
 @container review-inbox (min-width: 660px) {
   .review-queue__section > .review-queue__items,
   .review-queue__person > .review-queue__items {
-    grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(var(--review-item-min, 310px), 1fr));
     column-gap: 12px;
   }
 

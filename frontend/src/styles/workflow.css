@@ -191,7 +191,7 @@
   padding: 4px 9px;
   overflow-wrap: anywhere;
   border: 1px solid var(--accent-border);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: var(--accent-soft);
   color: var(--accent-text);
   font: inherit;
@@ -206,27 +206,6 @@
 
 .library-active-filters > button:hover {
   border-color: var(--accent);
-}
-
-@media (min-width: 1041px) {
-  .filter-bar:not(.filter-bar--photos) {
-    grid-template-columns: max-content minmax(0, 1fr);
-    align-items: center;
-    column-gap: 1rem;
-  }
-
-  .filter-bar:not(.filter-bar--photos) > .filter-bar__controls {
-    display: flex;
-    align-items: center;
-  }
-
-  .filter-bar:not(.filter-bar--photos) > .filter-bar__panel {
-    display: contents;
-  }
-
-  .filter-bar:not(.filter-bar--photos) :is(.filter-bar__person-options, .library-active-filters) {
-    grid-column: 1 / -1;
-  }
 }
 
 @media (pointer: coarse) {
@@ -283,14 +262,26 @@
   margin-top: 6px;
 }
 
-.filter-bar__archive summary {
-  width: fit-content;
-  padding-block: 4px;
-  color: var(--text-muted);
-  font-size: 12px;
-  cursor: pointer;
+.filter-bar__person-options {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+}
+.filter-bar__person-options .filter-bar__chips,
+.filter-bar__archive {
+  min-width: 0;
+  border-block-start: 1px solid var(--theme-border);
+  padding-block-start: 12px;
+}
+.filter-bar__person-options .filter-bar__row-label {
+  flex-basis: 100%;
 }
 
+.filter-bar__archive .person-filter__chip {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .filter-bar__archive .filter-bar__categories {
   border-top: 0;
   padding-top: 6px;
@@ -309,6 +300,7 @@
 }
 
 :root[data-workspace-compact] .workflow-sidebar {
+  container-type: inline-size;
   width: 100%;
   flex: 0 0 auto;
   gap: 6px;
@@ -448,4 +440,100 @@
 }
 :root[data-workspace-compact] .workflow-sidebar__compact-info button {
   min-height: 36px;
+}
+
+/* When text is enlarged, keep all four labels readable, including Personen. */
+:root[data-workspace-compact] .sidebar__nav .neon-card strong {
+  white-space: normal;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+@container (width < 18rem) {
+  :root[data-workspace-compact] .workflow-sidebar__nav {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  :root[data-workspace-compact] .workflow-sidebar__nav > .neon-card > span,
+  :root[data-workspace-compact] .workflow-sidebar__nav .workflow-sidebar__more > span {
+    display: none;
+  }
+}
+
+.filter-bar.filter-bar--files {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.filter-bar--files .library-active-filters {
+  flex-basis: 100%;
+}
+.filter-bar--files .filter-bar__actions {
+  min-width: 0;
+}
+.filter-bar--files .filter-bar__actions .filter-bar__result {
+  flex-wrap: wrap;
+}
+.filter-bar--files .review-action-popover {
+  margin-inline-start: auto;
+}
+.filter-bar--files .filter-bar__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.filter-bar--files .filter-bar__panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.filter-bar--files > .filter-bar__panel[hidden] {
+  display: none;
+}
+.filter-bar--files > .filter-bar__panel[data-open="true"] {
+  position: absolute;
+  inset: calc(100% + 6px) auto auto 0;
+  z-index: 12;
+  inline-size: min(100%, 36rem);
+  max-height: 45dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--theme-overlay);
+  border: 1px solid var(--theme-border);
+  border-radius: var(--radius-lg);
+  padding: 12px;
+  box-shadow: var(--shadow-card);
+}
+
+/* Compact photo filters occupy the space above the first image instead. */
+:is(:root:not([data-workspace-tight]) .filter-bar--photos, .filter-bar--files)
+  > .filter-bar__panel[data-floating-placement] {
+  position: fixed;
+  inset: auto;
+  left: var(--floating-left);
+  inline-size: min(36rem, calc(var(--workspace-effective-width, 100vw) - 16px));
+  max-block-size: min(33rem, var(--floating-limit));
+}
+
+:is(:root:not([data-workspace-tight]) .filter-bar--photos, .filter-bar--files)
+  > .filter-bar__panel[data-floating-placement="below"] {
+  top: var(--floating-edge);
+}
+
+:is(:root:not([data-workspace-tight]) .filter-bar--photos, .filter-bar--files)
+  > .filter-bar__panel[data-floating-placement="above"] {
+  bottom: var(--floating-edge);
+}
+
+/* Align the panel with the start of the workspace when the trigger is near its left edge. */
+:root:not([data-workspace-compact])
+  .filter-bar--files
+  > .filter-bar__panel[data-floating-placement] {
+  left: auto;
+}
+@media (max-width: 1680px) {
+  :root:not([data-workspace-compact])
+    .filter-bar--photos
+    > .filter-bar__panel[data-floating-placement] {
+    left: auto;
+  }
 }

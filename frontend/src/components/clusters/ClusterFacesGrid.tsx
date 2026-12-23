@@ -276,7 +276,7 @@ const ClusterFacesGrid: React.FC<ClusterFacesGridProps> = ({
           : Array.from({ length: skeletonCount }).map((_, index) => (
               <div
                 key={`skeleton-${range.start + index}`}
-                className="cluster-face-placeholder"
+                className="cluster-face-placeholder loading-placeholder"
                 style={{ alignSelf: "start" }}
               />
             ))}
