@@ -13,6 +13,7 @@ Requests, nicht in diese Versionshinweise.
 - Die Albumvorschläge lassen sich nach wiederkehrenden Orten, Ausflügen und Speicherstatus filtern. Aus Reisealben kommst du direkt zur Karte.
 - Für Reiseabschnitte kannst du jetzt auch ein Motorrad auswählen.
 - Mit Umschalt und Ziehen wählst du einen Kartenbereich, mit Umschalt+Enter fixierst du den Ausschnitt.
+- Unter „Bilder → Ansicht“ kannst du Fotos nach Jahr, Monat, Tag oder Ordner gruppieren.
 
 ### Verbessert
 

@@ -1,6 +1,30 @@
 .image-window {
   position: relative;
 }
+.image-window__heading {
+  position: absolute;
+  inset-inline: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.875rem;
+  margin: 0;
+  color: var(--theme-text);
+  font-size: var(--font-section);
+  font-weight: 600;
+}
+
+.image-window__heading span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.image-window__heading::after {
+  content: "";
+  flex: 1;
+  border-block-start: 1px solid var(--theme-border);
+}
+
 .image-window__card {
   position: absolute;
 }

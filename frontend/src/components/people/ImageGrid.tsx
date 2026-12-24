@@ -30,6 +30,8 @@ import { Icon } from "../shared/Icon";
 import { formatMediaTime } from "./GalleryMotion";
 import {
   CARD_GAP,
+  GROUP_HEADER_HEIGHT,
+  type PhotoGrouping,
   galleryDimensions,
   photosInWindow,
   photoWindowBand,
@@ -64,6 +66,7 @@ interface ImageGridProps {
   isLoadingMore: boolean;
   faceOverlayMode: FaceOverlayMode;
   gridSize: ImageGridSize;
+  grouping?: PhotoGrouping;
   onNavigateToCluster: NavigateToFaceGroup;
   onOpenPhotoMap?: (id: number) => void;
   visualSearchScope?: VisualSearchScope;
@@ -439,6 +442,7 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   isLoadingMore,
   faceOverlayMode,
   gridSize,
+  grouping = "none",
   onNavigateToCluster,
   onOpenPhotoMap,
   visualSearchScope,
@@ -577,9 +581,9 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   const positioned = useMemo(
     () =>
       viewport.width > 0
-        ? positionPhotos(images, viewport.width, viewport.columns, previews.current)
+        ? positionPhotos(images, viewport.width, viewport.columns, previews.current, grouping)
         : null,
-    [images, previewRevision, viewport.columns, viewport.width],
+    [images, grouping, previewRevision, viewport.columns, viewport.width],
   );
   const windowPhotos = useMemo(() => {
     if (!positioned) return [];
@@ -991,18 +995,28 @@ const ImageGrid: React.FC<ImageGridProps> = ({
       >
         <div className="image-window" style={{ height: positioned?.height }}>
           {positioned &&
-            windowPhotos.map(({ image, column, top }) => (
-              <div
-                className="image-window__card"
-                key={image.id}
-                style={{
-                  top,
-                  left: column * (positioned.columnWidth + CARD_GAP),
-                  width: positioned.columnWidth,
-                }}
-              >
-                {renderCard(image)}
-              </div>
+            windowPhotos.map(({ image, column, top, heading }) => (
+              <React.Fragment key={image.id}>
+                {heading && (
+                  <h2
+                    className="image-window__heading"
+                    style={{ top: top - GROUP_HEADER_HEIGHT, height: GROUP_HEADER_HEIGHT }}
+                    title={heading}
+                  >
+                    <span>{heading}</span>
+                  </h2>
+                )}
+                <div
+                  className="image-window__card"
+                  style={{
+                    top,
+                    left: column * (positioned.columnWidth + CARD_GAP),
+                    width: positioned.columnWidth,
+                  }}
+                >
+                  {renderCard(image)}
+                </div>
+              </React.Fragment>
             ))}
         </div>
         {photoMenu && menuImage && active && !interactionsDisabled && (

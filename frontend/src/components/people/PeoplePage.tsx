@@ -294,7 +294,12 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
   // Archived faces are hidden unless explicitly filtered for.
   const [faceStatuses, setFaceStatuses] = useState<string[]>([]);
   const {
-    values: { image_grid_size: imageGridSize, photo_face_overlay_mode: faceOverlayMode },
+    values: {
+      image_grid_size: imageGridSize,
+      photo_face_overlay_mode: faceOverlayMode,
+      photo_date_grouping: dateGrouping,
+      photo_folder_grouping: folderGrouping,
+    },
     setPreference,
   } = useUiPreferences();
   const [queryRevision, setQueryRevision] = useState(0);
@@ -2244,6 +2249,29 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
           )
         }
       >
+        {groupingMode === "date" ? (
+          <OptionGroup<typeof dateGrouping>
+            label="Gruppierung nach Dateidatum"
+            value={dateGrouping}
+            options={[
+              { value: "none", label: "Keine Gruppierung" },
+              { value: "year", label: "Jahr" },
+              { value: "month", label: "Monat" },
+              { value: "day", label: "Tag" },
+            ]}
+            onChange={(mode) => setPreference("photo_date_grouping", mode)}
+          />
+        ) : (
+          <OptionGroup<"none" | "folder">
+            label="Gruppierung"
+            value={folderGrouping ? "folder" : "none"}
+            options={[
+              { value: "none", label: "Keine Gruppierung" },
+              { value: "folder", label: "Ordner" },
+            ]}
+            onChange={(mode) => setPreference("photo_folder_grouping", mode === "folder")}
+          />
+        )}
         <label
           className="filter-bar__grid-size"
           title={`Bildgröße im Raster: ${IMAGE_GRID_SIZE_OPTIONS[imageGridSizeIndex].label}`}
@@ -2568,6 +2596,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
           isLoadingMore={isLoadingMore}
           faceOverlayMode={faceOverlayMode}
           gridSize={imageGridSize}
+          grouping={groupingMode === "date" ? dateGrouping : folderGrouping ? "folder" : "none"}
           onNavigateToCluster={onNavigateToCluster}
           onOpenPhotoMap={onOpenPhotoMap}
           visualSearchScope={visualSearchScope}

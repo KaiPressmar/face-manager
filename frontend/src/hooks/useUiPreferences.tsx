@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import type { PhotoGrouping } from "../components/people/photoGridLayout";
 import type { MapStyle } from "../components/map/WorldMap";
 import type { FaceOverlayMode, ImageGridSize } from "../components/people/ImageGrid";
 import { API_BASE, apiFetch, LibraryRecoveryRequired, requiresLibraryRecovery } from "../utils/api";
@@ -12,6 +13,8 @@ interface UiPreferences {
   map_country_names: boolean;
   map_online_details: boolean;
   image_grid_size: ImageGridSize;
+  photo_date_grouping: Exclude<PhotoGrouping, "folder">;
+  photo_folder_grouping: boolean;
   photo_face_overlay_mode: FaceOverlayMode;
   photo_gallery_details_open: boolean;
   photo_gallery_details_width: "narrow" | "medium" | "wide";
@@ -30,6 +33,8 @@ const defaults: UiPreferences = {
   map_country_names: false,
   map_online_details: true,
   image_grid_size: "medium",
+  photo_date_grouping: "none",
+  photo_folder_grouping: false,
   photo_face_overlay_mode: "all",
   photo_gallery_details_open: false,
   photo_gallery_details_width: "medium",

@@ -739,7 +739,13 @@ const scenes = {
       await open(page, "#/bilder");
       await page.getByRole("searchbox", { name: "Fotos suchen", exact: true }).fill("Porträt");
       await page.keyboard.press("Enter");
+      await page.getByRole("button", { name: "Ansicht", exact: true }).click();
+      const year = page.getByRole("button", { name: "Jahr", exact: true });
+      await year.click();
+      await year.press("Escape");
+      await page.locator(".image-window__heading").first().waitFor();
       await capture(page, name);
+      await setPreferences({ photo_date_grouping: "none" });
     }
   },
   async "model-setup"(browser) {

@@ -87,10 +87,18 @@ class UiPreferencesTest(unittest.TestCase):
         self.update({"map_style": "satellite"})
         self.assertIs(self.read()["map_online_details"], False)
 
+    def test_photo_grouping_preferences_are_independent(self):
+        self.update({"photo_folder_grouping": True})
+        for mode in ("none", "year", "month", "day"):
+            self.update({"photo_date_grouping": mode})
+            self.assertEqual(self.read(), {"photo_date_grouping": mode, "photo_folder_grouping": True})
+
     def test_invalid_patch_does_not_write_valid_fields(self):
         for bad_values in (
             {"map_style": "street"},
             {"image_grid_size": "tiny"},
+            {"photo_date_grouping": "folder"},
+            {"photo_folder_grouping": "true"},
             {"map_country_names": "true"},
             {"map_country_names": 1},
             {"map_country_names": None},

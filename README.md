@@ -81,9 +81,13 @@ Face Manager importiert JPEG (JPG, JPEG, JFIF), PNG, WebP, AVIF, GIF, TIFF (TIF,
 
 [Sucharten im Überblick](docs/screenshots/photo-search-modes.webp) · [Tagesfilter](docs/screenshots/photo-filters.webp) · [Filter im schmalen Fenster](docs/screenshots/photo-filters-compact.webp)
 
-Die **Zeitleiste** springt dagegen zu einem Monat des Dateidatums, nach dem die Liste sortiert ist. Das Aufnahmedatum der Kamera kann abweichen. Über die Verlaufspfeile kehrst du zu deiner Fotoauswahl und Scrollposition zurück. In der Ubuntu-Desktop-App kannst du dafür auch die seitlichen Maustasten nutzen. Öffne ein Foto für die Vollbildgalerie. Ist eine Vorschau verfügbar, siehst du sie schon während das Original lädt. Unter **Bilddetails** findest du die Speicherorte und Dateiaktionen neben dem Foto oder bei wenig Platz darunter. In einem breiten Fenster kannst du die Breite der Bilddetails einstellen und festlegen, ob sie beim Öffnen eines Fotos angezeigt werden. Unter **Ansicht** änderst du die Sortierung und die Bildgröße im Raster. Über **Ansicht → Gesichtsmarkierungen** wählst du, welche Gesichtsrahmen in den Fotos erscheinen. Face Manager merkt sich die Auswahl. Viele unbenannte Gesichter auf einem Foto fasst ein einziger Hinweis wie „12 Gesichter“ zusammen. Er öffnet das Foto in der Galerie.
+Die **Zeitleiste** springt dagegen zu einem Monat des Dateidatums, nach dem die Liste sortiert ist. Das Aufnahmedatum der Kamera kann abweichen. Über die Verlaufspfeile kehrst du zu deiner Fotoauswahl und Scrollposition zurück. In der Ubuntu-Desktop-App kannst du dafür auch die seitlichen Maustasten nutzen. Öffne ein Foto für die Vollbildgalerie. Ist eine Vorschau verfügbar, siehst du sie schon während das Original lädt. Unter **Bilddetails** findest du die Speicherorte und Dateiaktionen neben dem Foto oder bei wenig Platz darunter. In einem breiten Fenster kannst du die Breite der Bilddetails einstellen und festlegen, ob sie beim Öffnen eines Fotos angezeigt werden. Unter **Ansicht** änderst du die Sortierung und die Bildgröße im Raster.
 
-![Ansicht mit Sortierung, Bildgröße und Gesichtsmarkierungen](docs/screenshots/photo-view.webp)
+**Ansicht → Gruppierung nach Dateidatum** unterteilt das Raster auf Wunsch nach **Jahr**, **Monat** oder **Tag**. Fotos ohne Dateidatum stehen unter **Ohne Datum**. Bei **Ordner A–Z** oder **Ordner Z–A** kannst du stattdessen unter **Gruppierung** den **Ordner** als Überschrift einblenden. Face Manager merkt sich beide Einstellungen getrennt. Mit **Keine Gruppierung** kehrst du zum durchgehenden Raster zurück.
+
+Über **Ansicht → Gesichtsmarkierungen** wählst du, welche Gesichtsrahmen in den Fotos erscheinen. Face Manager merkt sich die Auswahl. Viele unbenannte Gesichter auf einem Foto fasst ein einziger Hinweis wie „12 Gesichter“ zusammen. Er öffnet das Foto in der Galerie.
+
+![Ansicht mit Sortierung, Gruppierung, Bildgröße und Gesichtsmarkierungen](docs/screenshots/photo-view.webp)
 
 Markiere zwei Fotos und wähle **Fotos vergleichen**. Bei einem Profilvergleich führt **Originalfotos vergleichen** direkt zu den beiden Bildern. Im Vergleich kannst du beide Originale einzeln zoomen oder **Zoom und Ausschnitt koppeln**. Im schmalen Fenster wechselst du zwischen **A** und **B**, ohne dass die Bilder nebeneinander Platz finden müssen. Das Rechtsklickmenü am Foto enthält die Aktionen für die aktuelle Auswahl. Unter **Gespeicherte Filter** kannst du wiederkehrende Foto- und Prüfsuchen benennen und erneut aufrufen.
 
@@ -117,9 +121,9 @@ Unter **Aktivitäten → Fotoindizes** siehst du den Fortschritt beider Suchen, 
 
 Mit **Aktivitäten → Hintergrundoptionen → Bei Inaktivität automatisch beschleunigen** gibst du Hintergrundaufgaben nach 90 Sekunden ohne Eingabe in Face Manager mehr Rechenleistung. Bei der nächsten Eingabe plant die App neue Arbeit wieder mit dem normalen Umfang. Sie berücksichtigt dabei die verfügbaren Prozessorkerne und den freien Arbeitsspeicher.
 
-![Fotobibliothek mit der Suche nach Porträt und den passenden Fotos](docs/screenshots/photo-library.webp)
+![Fotobibliothek mit der Suche nach Porträt und nach Jahren gruppierten Treffern](docs/screenshots/photo-library.webp)
 
-![Schmale Fotobibliothek mit Fotosuche und geschlossenem Filtermenü](docs/screenshots/photo-library-compact.webp)
+![Schmale Fotobibliothek mit Fotosuche und Jahresüberschriften](docs/screenshots/photo-library-compact.webp)
 
 ![Bildvergleich zwischen einem mitgebrachten Ausschnitt und dem Original in der Fotobibliothek](docs/screenshots/visual-photo-search.webp)
 
