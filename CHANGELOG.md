@@ -9,6 +9,14 @@ Requests, nicht in diese Versionshinweise.
 
 ### Neu
 
+### Verbessert
+
+### Behoben
+
+## [0.33.0] - 2026-12-24
+
+### Neu
+
 - Mit „Rahmen bearbeiten“ kannst du ein Gesicht verschieben oder neu umrahmen, ohne die Zuordnung zu verlieren. Der Ausschnitt bleibt beim erneuten Import erhalten und wird von automatischen Vergleichen ausgenommen.
 - Direkt am Foto kannst du einem einzelnen Gesicht eine Person zuweisen oder es als unbekannt markieren. Über „Gesichtsgruppe öffnen“ wechselst du zur gemeinsamen Bearbeitung. In den Bilddetails erreichst du die Gesichter auch bei ausgeblendeten Markierungen.
 
@@ -16,8 +24,6 @@ Requests, nicht in diese Versionshinweise.
 
 - Unsichere Personenvorschläge kannst du am Foto übernehmen oder korrigieren. In der Vorschlagsansicht kannst du für ausgewählte Gesichter auch eine andere Person wählen.
 - Offene Ecken und Namensschilder lassen erkannte Gesichter frei. Über das Gesichtssymbol blendest du die Markierungen in der Fotoübersicht, in allen Galerien und beim manuellen Markieren gemeinsam ein oder aus. Die Auswahl „Nur zugeordnete Gesichter“ bleibt dabei erhalten.
-
-### Behoben
 
 ## [0.32.0] - 2026-12-24
 
