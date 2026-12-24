@@ -9,10 +9,19 @@ Requests, nicht in diese Versionshinweise.
 
 ### Neu
 
+- Unter „Besuche“ findest du Fototage, Ereignisse und Reisen im Kartenausschnitt und kannst passende Vorschläge als Album speichern.
+- Die Albumvorschläge lassen sich nach wiederkehrenden Orten, Ausflügen und Speicherstatus filtern. Aus Reisealben kommst du direkt zur Karte.
+- Für Reiseabschnitte kannst du jetzt auch ein Motorrad auswählen.
+- Mit Umschalt und Ziehen wählst du einen Kartenbereich, mit Umschalt+Enter fixierst du den Ausschnitt.
+
 ### Verbessert
 
 - Auf der Fotokarte findest du Bilder über Fotovorschauen und die gemeinsame Suche nach Ort und Jahr und kannst den Kartenausschnitt fixieren.
-- Im Fotobuch kannst du Ortsnamen und Routen vor dem Speichern in Originalgröße prüfen.
+- Die Fotokarte zeigt Gelände und Aufnahmeorte zusammen und öffnet die Galerie direkt bei den Treffern.
+- Kartendetails sind beim Zoomen standardmäßig online aktiv. Die Anbieter erhalten den angefragten Bereich und deine IP-Adresse. Unter „Kartendarstellung“ kannst du das dauerhaft ausschalten.
+- Auch kürzere Tagesausflüge können als Reise vorgeschlagen werden, wenn mehrere Fotos einen Aufenthalt und die Rückkehr belegen.
+- Die Vorschläge für Verkehrsmittel berücksichtigen Entfernung und Zeit zwischen den Fotos und zeigen bei mehrdeutigen Strecken mehrere Möglichkeiten.
+- Fotobuchkarten haben eine neue Gestaltung mit Verkehrsmittelsymbolen und lassen sich vor dem Speichern in Originalgröße prüfen.
 
 ### Behoben
 

@@ -10,6 +10,7 @@ UiPreferences = dict[str, str | bool]
 
 _PREFERENCE_CHOICES = {
     "map_style": ("standard", "landscape", "satellite"),
+    "map_online_details": (False, True),
     "map_country_names": (False, True),
     "image_grid_size": ("xsmall", "small", "medium", "large"),
     "photo_gallery_details_open": (False, True),

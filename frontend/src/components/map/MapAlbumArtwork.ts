@@ -1,3 +1,4 @@
+import { albumTransports, type AlbumTransport } from "./journeyTransport";
 import { streetAttribution, type StreetPath, type StreetTileData } from "./streetTiles";
 import type { PrintRasterResult, PrintRasterTile } from "./MapPrintRaster";
 import type { JourneyConnection, MapBounds, MapStyle } from "./WorldMap";
@@ -25,27 +26,7 @@ export interface MapAlbumStop extends AlbumPosition {
   arrivalMode?: AlbumTransport;
 }
 
-export const albumTransports = {
-  car: {
-    label: "Auto",
-    path: "M3 16v-4l2-2 2-5h10l2 5 2 2v4M3 12h18M5 16v3m14-3v3M8 15h.01m8 0h.01M3 16h18",
-  },
-  train: {
-    label: "Zug",
-    path: "M8 19l-3 3m11-3 3 3M6 5c0-3 12-3 12 0v11c0 4-12 4-12 0ZM6 11h12M9 15h.01m6 0h.01",
-  },
-  plane: { label: "Flugzeug", path: "M12 3v18M3 14l9-5 9 5M8 21l4-2 4 2" },
-  walk: {
-    label: "Zu Fuß",
-    path: "M13 4a1 1 0 1 0 0-2 1 1 0 0 0 0 2ZM5 12l4-3 3-2 3 4 4 1M12 7l-2 7 4 3 2 5m-6-8-2 4-4 3",
-  },
-  bike: {
-    label: "Fahrrad",
-    path: "M8 17a3 3 0 1 0-6 0 3 3 0 0 0 6 0Zm14 0a3 3 0 1 0-6 0 3 3 0 0 0 6 0ZM5 17l4-9 5 9H5m9 0 3-11h3M7 8h5",
-  },
-  boat: { label: "Schiff", path: "M4 15l8-3 8 3-2 4H6l-2-4Zm3-1V8h10v6m-5-6V4M3 22h18" },
-} as const;
-export type AlbumTransport = keyof typeof albumTransports;
+export { albumTransports, type AlbumTransport };
 type AlbumConnection = JourneyConnection & { transport?: AlbumTransport };
 
 export const albumAccents = {
@@ -167,20 +148,20 @@ interface Frame extends Pixel {
 
 const palettes = {
   sand: {
-    paper: "#f8f3e8",
-    ink: "#253b35",
-    muted: "#4b6259",
-    rule: "#b7c1aa",
-    routeInk: "#945035",
-    mapInk: "#2b535a",
-    sea: "#d8e8e6",
-    land: "#cee0c9",
-    reliefLand: "#d1d7b9",
-    lake: "#adcdd0",
-    river: "#77a5a9",
-    shore: "#9eb29d",
-    border: "#7d8e7d",
-    labelHalo: "#edf1da",
+    paper: "#faf9f4",
+    ink: "#142e31",
+    muted: "#455f60",
+    rule: "#afc3be",
+    routeInk: "#00665f",
+    mapInk: "#00665f",
+    sea: "#c1e5e7",
+    land: "#e4ecdc",
+    reliefLand: "#e4ead9",
+    lake: "#94cdd1",
+    river: "#6aadb4",
+    shore: "#7ca6a2",
+    border: "#698d8c",
+    labelHalo: "#fffff9",
   },
   coast: {
     paper: "#f0f5f6",
@@ -438,6 +419,7 @@ function artworkPalette(input: MapAlbumArtworkInput): Palette {
 }
 const serif = "Georgia, 'Times New Roman', serif";
 const sans = "Arial, Helvetica, sans-serif";
+const headline = "'Segoe UI', 'Helvetica Neue', Arial, sans-serif";
 const zoomInset = 0.12;
 const atlasWidth = 1000;
 const atlasHeight = 500;
@@ -742,78 +724,105 @@ function titleLines(title: string, width: number, scale: number) {
   return { lines: balanced, size };
 }
 
+/** A north mark in the page margin leaves the map and its labels unobstructed. */
+function northMark(x: number, y: number, ink: string, accent: string) {
+  const ticks = Array.from({ length: 24 }, (_, i) =>
+    i === 0
+      ? ""
+      : `<path transform="rotate(${15 * i})" d="M0 -83V${i % 6 ? -75 : -65}" stroke="${ink}" stroke-width="${i % 6 ? 2 : 4}"/>`,
+  );
+  return `<g data-album-north="true" transform="translate(${x} ${y})">
+    ${ticks.join("")}
+    ${text(0, -64, "N", `text-anchor="middle" fill="${ink}" font-size="32" font-weight="700" font-family="${sans}"`)}
+    <path d="M0 -53L28 29 0 16 -28 29Z" fill="${accent}"/>
+    <path d="M0 -53V16L-28 29Z" fill="${ink}" opacity=".58"/>
+    <path d="M-16 30L0 57 16 30 0 23Z" fill="${ink}" opacity=".4"/>
+  </g>`;
+}
+
 function header(
   input: MapAlbumArtworkInput,
   layout: Layout,
-  { paper, ink, muted, rule, routeInk }: Palette,
+  { paper, ink, muted, routeInk, mapInk }: Palette,
 ) {
   const { height, width, margin } = layout;
   const title = input.title.trim();
+  const subtitle = input.subtitle?.trim();
+  const period = input.period?.trim();
+  const background = `<rect width="${width}" height="${height}" fill="${paper}"/>`;
+  if (!title && !subtitle && !period) return { mapTop: margin, svg: background };
   const formatting = input.formatting;
-  const typeface = formatting?.typeface === "sans" ? sans : serif;
+  const accent = readableOn(paper, input.stops?.length ? routeInk : mapInk);
+  const typeface = formatting?.typeface === "serif" ? serif : headline;
   const centered = formatting?.alignment === "center";
   const x = centered ? width / 2 : margin;
   const textAnchor = centered ? 'text-anchor="middle"' : "";
-  // A left-aligned spread gets a complete title on its first page.
-  const textSpace = (input.format === "book-spread" && !centered ? width / 2 : width) - 2 * margin;
+  const spread = input.format === "book-spread" && !centered;
+  const compass = !centered && title ? 245 : 0;
+  const textSpace = (spread ? width / 2 : width - compass) - 2 * margin;
   const { lines, size } = title
     ? titleLines(title, textSpace, clamp(formatting?.titleScale ?? 100, 75, 130) / 100)
     : { lines: [], size: 0 };
-  const background = `<rect width="${width}" height="${height}" fill="${paper}"/>`;
-  if (!title && !input.subtitle?.trim() && !input.period?.trim())
-    return { mapTop: margin, svg: background };
-  const titleTop = 124;
-  let lastBaseline = titleTop + size * (1 + (lines.length - 1) * 0.99);
-  const period = input.period?.trim();
-  const dateAtRight =
-    period &&
-    title &&
-    !centered &&
-    (input.format === "book-spread" ||
-      Math.max(...lines.map((line) => textWidth(line, size))) + textWidth(period, 54) + 150 <
-        textSpace);
-  const date = dateAtRight
-    ? text(
-        width - margin,
-        lastBaseline,
-        period,
-        `data-album-period="true" fill="${readableOn(paper, routeInk)}" font-family="${sans}" font-size="${number(Math.min(54, textSpace / textWidth(period, 1)))}" font-weight="600" text-anchor="end"`,
-      )
-    : "";
-  // Leave room beneath serif descenders before the first subtitle.
-  if (title && (input.subtitle?.trim() || (period && !dateAtRight))) lastBaseline += size * 0.15;
-  const captions = [input.subtitle, dateAtRight ? undefined : period].flatMap((value) => {
-    const caption = value?.trim();
-    if (!caption) return [];
-    const captionSize = Math.min(51, (textSpace - 8) / Math.max(1, textWidth(caption, 1)));
-    lastBaseline += Math.max(57, captionSize + 17);
-    return [
-      text(
-        x + (centered ? 0 : 3),
-        lastBaseline,
-        caption,
-        `fill="${muted}" font-family="${sans}" font-size="${number(captionSize)}" ${textAnchor}`,
-      ),
-    ];
-  });
-  const divider = number(lastBaseline + 40);
+  const dateAtRight = Boolean(period && title && spread);
+  const dateWidth = textSpace - (dateAtRight ? compass : 0);
+  const dateSize = Math.min(51, dateWidth / Math.max(1, textWidth(period ?? "", 1)));
+  const titleTop = period && !dateAtRight ? 179 : 119;
+  const titleBaseline = titleTop + size * (1 + (lines.length - 1) * 1.02);
+  const subtitleSize = Math.min(51, textSpace / Math.max(1, textWidth(subtitle ?? "", 1)));
+  const subtitleBaseline = titleBaseline + (title ? size * 0.2 : 0) + subtitleSize + 21;
+  const mapTop = Math.round(
+    (subtitle ? subtitleBaseline : titleBaseline) + 62 + (subtitle ? 0 : size * 0.15),
+  );
   return {
-    mapTop: divider + 45,
+    mapTop,
     svg: `${background}
+      ${
+        period
+          ? text(
+              dateAtRight ? width - margin - compass : x,
+              dateAtRight ? titleBaseline : 147,
+              period,
+              `data-album-period="true" fill="${accent}" font-family="${sans}" font-size="${number(dateSize)}" font-weight="700" ${dateAtRight ? 'text-anchor="end"' : textAnchor}`,
+            )
+          : ""
+      }
       ${lines
         .map((line, index) =>
           text(
             x,
-            titleTop + size * (1 + index * 0.99),
+            titleTop + size * (1 + index * 1.02),
             line,
-            `fill="${ink}" font-family="${typeface}" font-size="${size}" font-weight="600" ${textAnchor}`,
+            `data-album-title="true" letter-spacing="-0.035em" fill="${ink}" font-family="${typeface}" font-size="${size}" font-weight="700" ${textAnchor}`,
           ),
         )
         .join("")}
-      ${date}${captions.join("")}
-      <line x1="${margin}" x2="${width - margin}" y1="${divider}" y2="${divider}" stroke="${rule}" stroke-width="2"/>
-      <line x1="${centered ? x - 85 : margin}" x2="${centered ? x + 85 : margin + 170}" y1="${divider}" y2="${divider}" stroke="${routeInk}" stroke-width="7"/>`,
+      ${subtitle ? text(x, subtitleBaseline, subtitle, `fill="${muted}" font-family="${sans}" font-size="${number(subtitleSize)}" ${textAnchor}`) : ""}
+      ${compass ? northMark(width - margin - 85, Math.round(mapTop / 2), ink, accent) : ""}`,
   };
+}
+
+/** Horizontal distances on the plate are local to the central parallel. */
+function scaleBar(
+  bounds: MapBounds,
+  frame: Frame,
+  right: number,
+  baseline: number,
+  palette: Palette,
+) {
+  const latitude = (bounds.north + bounds.south) / 2;
+  const metersPerUnit =
+    (((40075017 * (bounds.east - bounds.west)) / 360) * Math.cos((latitude * Math.PI) / 180)) /
+    frame.width;
+  const target = metersPerUnit * 300;
+  const unit = 10 ** Math.floor(Math.log10(target));
+  const meters = (target >= 5 * unit ? 5 : target >= 2 * unit ? 2 : 1) * unit;
+  if (!Number.isFinite(meters) || meters <= 0) return "";
+  const label = meters >= 1000 ? `${(meters / 1000).toLocaleString("de-DE")} km` : `${meters} m`;
+  const width = number(meters / metersPerUnit);
+  return `<g data-album-scale="true" transform="translate(${number(right - width)} ${baseline - 9})">
+    ${text(-22, 9, label, `text-anchor="end" fill="${palette.ink}" font-family="${sans}" font-size="34" font-weight="600"`)}
+    <path d="M0 -17V0H${width}V-17M${width / 2} 0V-12" fill="none" stroke="${palette.ink}" stroke-width="5"/>
+  </g>`;
 }
 
 function stationList(
@@ -822,25 +831,25 @@ function stationList(
   top: number,
   bottom: number,
   continued: boolean,
-  transportOnly: boolean,
   { ink, muted, rule, routeInk, paper }: Palette,
   markerNumbers: ReadonlyMap<string, number>,
   formatting?: AlbumFormatting,
 ) {
   if (!stops.length) return "";
   const { margin, width } = layout;
-  const heading = transportOnly
-    ? "Verkehrsmittel nach Zielstopp"
-    : continued
-      ? "Weitere Stationen"
-      : "Stationen";
+  const heading = continued ? "Weitere Stationen" : "Stationen";
   const columns = formatting?.listColumns ?? 2;
-  const typeface = formatting?.typeface === "sans" ? sans : serif;
+  const typeface = formatting?.typeface === "serif" ? serif : sans;
   const numberInk = readableOn(paper, routeInk);
   const columnWidth = (width - margin * 2 - (columns - 1) * 68) / columns;
   const rowHeight = Math.min(161, (bottom - top - 87) / Math.ceil(stops.length / columns));
   return (
-    text(margin, top + 47, heading, `fill="${ink}" font-family="${typeface}" font-size="58"`) +
+    text(
+      margin,
+      top + 47,
+      heading,
+      `fill="${ink}" font-family="${typeface}" font-size="58" font-weight="700"`,
+    ) +
     stops
       .map((stop, index) => {
         const col = index % columns;
@@ -852,11 +861,7 @@ function stationList(
           ? `Anreise: ${albumTransports[stop.arrivalMode].label}`
           : "";
         const markerNumber = markerNumbers.get(stop.id);
-        const subtitle = [
-          transportOnly ? "" : stop.subtitle,
-          arrival,
-          markerNumber ? `Kartenpunkt ${markerNumber}` : "",
-        ]
+        const subtitle = [stop.subtitle, arrival, markerNumber ? `Kartenpunkt ${markerNumber}` : ""]
           .filter(Boolean)
           .join(" · ");
         const subSize = Math.min(37, (columnWidth - 120) / Math.max(1, textWidth(subtitle, 1)));
@@ -873,7 +878,7 @@ function stationList(
 }
 
 function frameShape(frame: Frame, attrs: string, rounded = true) {
-  return `<rect x="${frame.x}" y="${frame.y}" width="${frame.width}" height="${frame.height}"${rounded ? ' rx="32"' : ""} ${attrs}/>`;
+  return `<rect x="${frame.x}" y="${frame.y}" width="${frame.width}" height="${frame.height}"${rounded ? ' rx="18"' : ""} ${attrs}/>`;
 }
 
 function albumPageSvg(size: AlbumDimensions, layout: Layout, title: string, content: string) {
@@ -949,7 +954,7 @@ function baseMap(
               ({ x: tileX, y, side, dataUrl }) =>
                 `<rect x="${tileX - x}" y="${y}" width="${side}" height="${side}" fill="${palette.reliefLand}"/>
             <image x="${tileX - x}" y="${y}" width="${side}" height="${side}" href="${xml(dataUrl)}" preserveAspectRatio="none"
-              opacity=".48" style="mix-blend-mode:multiply"/>`,
+              opacity=".56" style="mix-blend-mode:multiply"/>`,
             )
             .join("")}
         </g>`
@@ -998,7 +1003,42 @@ function clipLine(start: Pixel, end: Pixel, frame: Frame): [Pixel, Pixel] | null
 
 function transportIcon(mode: AlbumTransport, x: number, y: number, color: string, size: number) {
   return `<path d="${albumTransports[mode].path}" transform="translate(${number(x - size / 2)} ${number(y - size / 2)}) scale(${size / 24})"
-    fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`;
+    fill="none" stroke="${color}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>`;
+}
+
+/** A map without a stop list explains each mode once, even on a long itinerary. */
+function transportKey(
+  modes: ReadonlyMap<AlbumTransport, number>,
+  { margin, width }: Layout,
+  y: number,
+  { paper, routeInk, ink, muted }: Palette,
+) {
+  if (!modes.size) return "";
+  const color = readableOn(paper, routeInk);
+  const entries = [...modes].map(([mode, count]) => {
+    const label = albumTransports[mode].label;
+    const description = count === 1 ? "1 Etappe" : `${count} Etappen`;
+    return {
+      mode,
+      label,
+      description,
+      width: 164 + Math.max(textWidth(label, 48), textWidth(description, 38)),
+    };
+  });
+  const totalWidth = entries.reduce((sum, entry) => sum + entry.width, 0);
+  const scale = Math.min(1, (width - 2 * margin) / totalWidth);
+  let x = 0;
+  const items = entries.map((entry) => {
+    const position = x;
+    x += entry.width;
+    return `<g data-album-mode="${entry.mode}" transform="translate(${number(position)} 0)">
+      <rect x="0" y="-41" width="82" height="82" rx="21" fill="${color}" fill-opacity=".09"/>
+      ${transportIcon(entry.mode, 41, 0, color, 62)}
+      ${text(104, -2, entry.label, `font-family="${sans}" fill="${ink}" font-weight="700" font-size="48"`)}
+      ${text(104, 43, entry.description, `font-family="${sans}" fill="${muted}" font-size="38"`)}
+    </g>`;
+  });
+  return `<g transform="translate(${margin} ${y}) scale(${scale})">${items.join("")}</g>`;
 }
 
 function journeyLines(
@@ -1006,77 +1046,89 @@ function journeyLines(
   bounds: MapBounds,
   frame: Frame,
   { routeInk, paper }: Palette,
-  clipFrame = frame,
+  clipFrame: Frame,
+  markers: { positions: readonly (Pixel & { radius: number })[]; labelBoxes: readonly Frame[] },
 ) {
   const center = (bounds.west + bounds.east) / 2;
   const badges: string[] = [];
-  const used: Pixel[] = [];
+  const arrows: string[] = [];
+  const used = [...markers.positions];
   const underlay = readableOn(routeInk, paper, 3);
   const badgeInk = readableOn(paper, routeInk);
   const drawn = new Set<string>();
+  // Reserve the stops and their text first. Keep icons clear of other legs' arrows.
+  const available = (point: Pixel, radius: number) =>
+    inside(point, frame, radius + 5) &&
+    used.every(
+      (other) => Math.hypot(point.x - other.x, point.y - other.y) > radius + other.radius + 9,
+    ) &&
+    markers.labelBoxes.every(
+      (box) =>
+        point.x + radius < box.x ||
+        point.x - radius > box.x + box.width ||
+        point.y + radius < box.y ||
+        point.y - radius > box.y + box.height,
+    );
   const lines = connections.flatMap(({ from, to, transport }) => {
     const base = nearLongitude(from.longitude, center);
     const finish = base + direction(from.longitude, to.longitude);
-    const segments = [-360, 0, 360].flatMap((shift) => {
-      const start = mapPixel(bounds, frame, base + shift, from.latitude);
-      const end = mapPixel(bounds, frame, finish + shift, to.latitude);
-      const clipped = clipLine(start, end, clipFrame);
-      if (!clipped) return [];
-      const [a, b] = clipped;
-      const dx = b.x - a.x,
-        dy = b.y - a.y;
-      const length = Math.hypot(dx, dy);
-      const angle = number((Math.atan2(dy, dx) * 180) / Math.PI);
-      const x = number(a.x + dx * 0.62),
-        y = number(a.y + dy * 0.62);
-      const key = [a.x, a.y, b.x, b.y].map((coordinate) => Math.round(coordinate / 12)).join(":");
-      const duplicate = drawn.has(key);
-      drawn.add(key);
-      const line = `<line x1="${number(a.x)}" y1="${number(a.y)}" x2="${number(b.x)}" y2="${number(b.y)}"`;
-      return [
-        {
-          a,
-          dx,
-          dy,
-          length,
-          svg: duplicate
-            ? ""
-            : `${line} stroke="${underlay}" stroke-width="16" stroke-linecap="round"/>
-        ${line} data-album-connection="true"
-        stroke="${routeInk}" stroke-width="10" stroke-dasharray="17 19" stroke-linecap="round"/>
-        ${
-          length > 132
-            ? `<path d="M-13 -12 L4 0 L-13 12" fill="none" stroke="${routeInk}" stroke-width="9"
-          stroke-linecap="round" stroke-linejoin="round" transform="translate(${x} ${y}) rotate(${angle})"/>`
-            : ""
-        }`,
-        },
-      ];
-    });
+    const segments = [-360, 0, 360]
+      .flatMap((shift) => {
+        const start = mapPixel(bounds, frame, base + shift, from.latitude);
+        const end = mapPixel(bounds, frame, finish + shift, to.latitude);
+        const clipped = clipLine(start, end, clipFrame);
+        if (!clipped) return [];
+        const [a, b] = clipped;
+        const dx = b.x - a.x,
+          dy = b.y - a.y;
+        const length = Math.hypot(dx, dy);
+        const angle = number((Math.atan2(dy, dx) * 180) / Math.PI);
+        const key = [a.x, a.y, b.x, b.y].map((coordinate) => Math.round(coordinate / 12)).join(":");
+        const duplicate = drawn.has(key);
+        drawn.add(key);
+        const line = `<line x1="${number(a.x)}" y1="${number(a.y)}" x2="${number(b.x)}" y2="${number(b.y)}"`;
+        // Fit whole dashes to each leg so both ends meet the stops cleanly.
+        const step = length / Math.max(1, Math.round(length / 76));
+        return [
+          {
+            length,
+            angle,
+            pointAt: (fraction: number) => ({
+              x: number(a.x + dx * fraction),
+              y: number(a.y + dy * fraction),
+            }),
+            svg: duplicate
+              ? ""
+              : `${line} stroke="${underlay}" stroke-width="25" stroke-opacity=".92" stroke-linecap="round"/>
+          ${line} data-album-connection="true" stroke="${routeInk}" stroke-width="14" stroke-linecap="round"
+          ${length > 135 ? `stroke-dasharray="${number(step * 0.64)} ${number(step * 0.36)}" stroke-dashoffset="${number(step * 0.32)}"` : ""}/>`,
+          },
+        ];
+      })
+      .sort((a, b) => b.length - a.length);
     if (transport) {
-      const candidates = [...segments]
-        .sort((a, b) => b.length - a.length)
-        .filter(({ length }) => length > 110)
-        .flatMap(({ a, dx, dy }) =>
-          [0.37, 0.52, 0.72].map((fraction) => ({
-            x: number(a.x + dx * fraction),
-            y: number(a.y + dy * fraction),
-          })),
-        );
-      const position = candidates.find(
-        (point) =>
-          inside(point, frame, 32) &&
-          used.every((other) => Math.hypot(point.x - other.x, point.y - other.y) > 70),
-      );
+      const position = segments
+        .flatMap(({ pointAt }) => [0.39, 0.5, 0.66, 0.28, 0.78].map(pointAt))
+        .find((point) => available(point, 56));
       if (position) {
-        used.push(position);
-        badges.push(`<g data-album-transport="${transport}"><circle cx="${position.x}" cy="${position.y}" r="29"
-          fill="${paper}" stroke="${badgeInk}" stroke-width="4"/>${transportIcon(transport, position.x, position.y, badgeInk, 37)}</g>`);
+        used.push({ ...position, radius: 56 });
+        badges.push(`<g data-album-transport="${transport}" transform="translate(${position.x} ${position.y})">
+          <rect x="-51" y="-51" width="102" height="102" rx="29" fill="${paper}" stroke="${paper}" stroke-width="14"/>
+          <rect x="-51" y="-51" width="102" height="102" rx="29" fill="none" stroke="${badgeInk}" stroke-width="5"/>
+          ${transportIcon(transport, 0, 0, badgeInk, 76)}</g>`);
       }
+    }
+    for (const { length, svg, angle, pointAt } of segments) {
+      if (!svg || length < 248) continue;
+      const position = [0.68, 0.56, 0.28, 0.8].map(pointAt).find((point) => available(point, 36));
+      if (!position) continue;
+      used.push({ ...position, radius: 36 });
+      arrows.push(`<path d="M-27 -25L34 0 -27 25 -16 0Z" fill="${routeInk}" stroke="${underlay}" stroke-width="5"
+        stroke-linejoin="round" transform="translate(${position.x} ${position.y}) rotate(${angle})"/>`);
     }
     return segments.map(({ svg }) => svg);
   });
-  return lines.join("") + badges.join("");
+  return lines.join("") + arrows.join("") + badges.join("");
 }
 
 const markerOffsets: Pixel[] = [
@@ -1100,7 +1152,7 @@ function albumMarkers(
   const markerStyle = stops.length && !mapOnly ? "standard" : (input.markerStyle ?? "standard");
   const markerNumbers = new Map<string, number>();
   if (markerStyle === "none")
-    return { svg: "", markerNumbers, positions: [], hasGroupedStops: false };
+    return { svg: "", markerNumbers, positions: [], labelBoxes: [], hasGroupedStops: false };
   const points: (AlbumPoint & { label: string; stop?: MapAlbumStop })[] = stops.length
     ? stops.map((stop) => ({ ...stop, label: String(stop.number), stop }))
     : (input.points ?? []).map((point, index) => ({
@@ -1108,15 +1160,15 @@ function albumMarkers(
         label: String(point.count ?? index + 1),
       }));
   const radius = number(
-    ((markerStyle === "dots" ? 22 : mapOnly ? 29 : points.length > 100 ? 30 : 41) *
+    ((markerStyle === "dots" ? 22 : mapOnly ? 34 : points.length > 100 ? 30 : 41) *
       clamp(input.markerScale ?? 100, 70, 140)) /
       100,
   );
   const placed: Pixel[] = [];
   const center = (bounds.west + bounds.east) / 2;
   const color = stops.length ? routeInk : mapInk;
-  const markerInk = readableOn(paper, color);
-  const ring = contrast(paper, color) >= 3 ? "" : `stroke="${markerInk}" stroke-width="10"`;
+  const markerInk = readableOn(color, paper);
+  const ring = contrast(paper, color) >= 3 ? "" : `stroke="${markerInk}" stroke-width="14"`;
   const groups: { origin: Pixel; members: typeof points }[] = [];
   for (const point of points) {
     const origin = mapPixel(bounds, frame, nearLongitude(point.longitude, center), point.latitude);
@@ -1131,6 +1183,13 @@ function albumMarkers(
     else groups.push({ origin, members: [point] });
   }
 
+  // Preserve the actual endpoints when a crop removes part of a journey.
+  const markEnds =
+    mapOnly &&
+    markerStyle === "standard" &&
+    input.showRoute !== false &&
+    Boolean(input.connections?.length) &&
+    groups.length > 1;
   const labels: { x: number; y: number; title: string; visits: number }[] = [];
   const svg = groups
     .map(({ members, origin }) => {
@@ -1175,15 +1234,23 @@ function albumMarkers(
       ) {
         labels.push({ x, y, title: placeName, visits });
       }
-      const fontSize = Math.min(radius * (mapOnly ? 1.22 : 1), (radius * 2.55) / label.length);
+      const fontSize = Math.min(radius * 1.18, (radius * 2.55) / label.length);
       const grouped =
         visits > 1
           ? ` data-album-visits="${members.map(({ stop }) => stop?.number).join(",")}"`
           : "";
+      const finish = markEnds && !label && first.stop === input.stops?.[input.stops.length - 1];
+      const start = markEnds && !label && first.stop === input.stops?.[0];
+      const symbol = finish
+        ? `<path data-album-finish="true" transform="translate(${number(x)} ${number(y)}) scale(${number(radius / 34)})" fill="${markerInk}" d="M-14 -19H-9V19H-14Z M-9 -19H18L10 -9 18 2H-9Z"/>`
+        : !label && markerStyle !== "dots"
+          ? `<circle cx="${number(x)}" cy="${number(y)}" r="${number(radius * (start ? 0.53 : 0.31))}" fill="${markerInk}"/>`
+          : "";
       return `<g data-album-marker="${xml(first.label)}"${grouped}>
       ${x !== origin.x || y !== origin.y ? `<line x1="${number(origin.x)}" y1="${number(origin.y)}" x2="${number(x)}" y2="${number(y)}" stroke="${color}" stroke-width="4"/>` : ""}
       ${ring ? `<circle cx="${number(x)}" cy="${number(y)}" r="${radius}" fill="none" ${ring}/>` : ""}
-      <circle cx="${number(x)}" cy="${number(y)}" r="${radius}" fill="${label ? paper : color}" stroke="${label ? color : paper}" stroke-width="6"/>
+      <circle cx="${number(x)}" cy="${number(y)}" r="${radius}" fill="${color}" stroke="${paper}" stroke-width="7"/>
+      ${symbol}
       ${label ? text(x, y + fontSize * 0.34, label, `fill="${markerInk}" text-anchor="middle" font-family="${sans}" font-weight="700" font-size="${number(fontSize)}"`) : ""}
     </g>`;
     })
@@ -1199,7 +1266,7 @@ function albumMarkers(
             mapPixel(bounds, frame, start + direction(from.longitude, to.longitude), to.latitude),
           ] as const;
         });
-  const labelSize = labels.length <= 12 ? 52 : 42;
+  const labelSize = labels.length <= 12 ? 56 : 44;
   const labelBoxes: Frame[] = [];
   const placeLabels = labels
     .sort((a, b) => b.visits - a.visits)
@@ -1211,6 +1278,15 @@ function albumMarkers(
         { x: x - radius - width - 12, y: y - height / 2 },
         { x: x - width / 2, y: y + radius + 12 },
         { x: x - width / 2, y: y - radius - height - 12 },
+        // Leave room for labels above a sloping line, including beside a spread's fold.
+        { x: x - radius, y: y - radius - height - 22 },
+        { x: x + radius - width, y: y - radius - height - 22 },
+        { x: x - radius, y: y + radius + 22 },
+        { x: x + radius - width, y: y + radius + 22 },
+        { x: x - width - radius, y: y - radius - height },
+        { x: x + radius, y: y - radius - height },
+        { x: x - width - radius, y: y + radius },
+        { x: x + radius, y: y + radius },
       ];
       const candidates = offsets.filter(
         (point) =>
@@ -1240,16 +1316,23 @@ function albumMarkers(
       const position =
         preferred.find(
           (point) =>
-            !routes.some(([start, end]) => clipLine(start, end, { ...point, width, height })),
+            !routes.some(([start, end]) =>
+              clipLine(start, end, {
+                x: point.x - 15,
+                y: point.y - 15,
+                width: width + 30,
+                height: height + 30,
+              }),
+            ),
         ) ?? preferred[0];
       if (!position) return "";
       labelBoxes.push({ ...position, width, height });
       return text(
-        position.x + 8,
-        position.y + labelSize,
+        position.x + width / 2,
+        position.y + height / 2 + labelSize * 0.34,
         title,
-        `data-album-place-label="true" fill="${labelInk}"
-      paint-order="stroke" stroke="${labelHalo}" stroke-width="10" stroke-linejoin="round" font-family="${sans}"
+        `data-album-place-label="true" text-anchor="middle" fill="${labelInk}"
+      paint-order="stroke" stroke="${labelHalo}" stroke-width="13" stroke-linejoin="round" font-family="${sans}"
       font-size="${labelSize}" font-weight="700"`,
       );
     })
@@ -1257,6 +1340,7 @@ function albumMarkers(
   return {
     svg: svg + placeLabels,
     markerNumbers,
+    labelBoxes,
     positions: placed.map((position) => ({ ...position, radius })),
     hasGroupedStops: groups.some(({ members }) => members.length > 1),
   };
@@ -1540,12 +1624,14 @@ export async function buildMapAlbumArtwork(input: MapAlbumArtworkInput): Promise
   const continuedStops =
     Math.min(Math.ceil(layout.continuedStops / 2), Math.floor((height - 299 - head.mapTop) / 112)) *
     columns;
-  const listedStops = input.fullBleed
-    ? []
-    : transportOnly
-      ? stops.filter((stop) => stop.arrivalMode).slice(0, firstStops)
-      : stops;
-  const availableHeight = height - head.mapTop - 245 - footerExtra;
+  const listedStops = input.fullBleed || transportOnly ? [] : stops;
+  const modes = new Map<AlbumTransport, number>();
+  if (transportOnly && !input.fullBleed) {
+    for (const { arrivalMode } of stops) {
+      if (arrivalMode) modes.set(arrivalMode, (modes.get(arrivalMode) ?? 0) + 1);
+    }
+  }
+  const availableHeight = height - head.mapTop - 245 - footerExtra - (modes.size ? 86 : 0);
   const coverRows = Math.ceil(Math.min(listedStops.length, firstStops) / columns);
   const frameHeight = coverRows
     ? Math.max(mapHeight, Math.min(frameWidth * 1.05, availableHeight - 72 - coverRows * 142))
@@ -1652,11 +1738,22 @@ export async function buildMapAlbumArtwork(input: MapAlbumArtworkInput): Promise
         printSize.height / (bounds.north - bounds.south),
       ) > 30,
   } satisfies Partial<MapAlbumPage>;
+  // One continuous wash across a spread, underneath all lettering and route symbols.
+  // Leave photographic tiles and explicitly selected swatches untouched.
+  const wash =
+    style !== "satellite" && !hasOnlineSatellite && !input.colors?.land && !input.colors?.water
+      ? `<defs><linearGradient id="album-light" x1="0%" y1="0%" x2="65%" y2="100%">
+          <stop stop-color="${palette.paper}" stop-opacity=".24"/>
+          <stop offset=".48" stop-color="${palette.paper}" stop-opacity="0"/>
+          <stop offset="1" stop-color="${palette.shore}" stop-opacity=".16"/>
+        </linearGradient></defs>
+        ${frameShape(frame, 'fill="url(#album-light)"', false)}`
+      : "";
   const plate = `<defs><clipPath id="album-map-clip">${frameShape(frame, "", !input.fullBleed)}</clipPath></defs>
     <g clip-path="url(#album-map-clip)">
-      ${baseMap(detail, frame, bounds, style, raster, mapPalette, satelliteTiles, loadedRelief?.tiles)}${streetArtwork}
+      ${baseMap(detail, frame, bounds, style, raster, mapPalette, satelliteTiles, loadedRelief?.tiles)}${wash}${streetArtwork}
       ${input.showCountryNames ? countryNames(bounds, frame, markers.positions, mapPalette) : ""}
-      ${input.showRoute === false ? "" : journeyLines(connections, bounds, frame, palette, clipFrame)}${markers.svg}
+      ${input.showRoute === false ? "" : journeyLines(connections, bounds, frame, palette, clipFrame, markers)}${markers.svg}
     </g>
     ${input.fullBleed ? "" : frameShape(frame, `fill="none" stroke="${palette.rule}" stroke-width="3"`)}`;
 
@@ -1711,27 +1808,34 @@ export async function buildMapAlbumArtwork(input: MapAlbumArtworkInput): Promise
     const grouped = markers.markerNumbers.size > 0;
     const markerLegend = allStops.length
       ? grouped
-        ? "+ kennzeichnet mehrere Stopps am selben Kartenpunkt."
+        ? "+ Mehrere Stopps am selben Ort"
         : transportOnly && input.markerStyle !== "dots" && markers.hasGroupedStops
-          ? "Zahlen zeigen mehrere Stopps am selben Kartenpunkt."
+          ? "Anzahl der Stopps je Ort"
           : ""
       : points?.length && input.markerStyle !== "dots" && input.markerStyle !== "none"
-        ? "Zahlen zeigen Fotos je Kartenpunkt."
+        ? "Anzahl der Fotos je Ort"
         : "";
-    const routeLegend =
-      connections.length && input.showRoute !== false
-        ? "Gestrichelte Linien verbinden Aufnahmeorte."
-        : "";
-    const legend = continuation ? "" : [markerLegend, routeLegend].filter(Boolean).join(" ");
+    const showLineKey = !continuation && connections.length > 0 && input.showRoute !== false;
+    const legend = continuation
+      ? ""
+      : [showLineKey && "Luftlinie", markerLegend].filter(Boolean).join(" · ");
     const pageNumber = groups.length > 1 ? `${index + 1} / ${groups.length}` : "";
     const footerLines = continuation ? [] : credits;
     const footerBaseline = height - Math.max(92, 47 + footerLines.length * 38);
     const footerRule = Math.min(height - 147, footerBaseline - 18);
     const footerText = `fill="${palette.muted}" font-family="${sans}" font-size="31"`;
-    const legendFont = Math.min(31, (frameWidth - 660) / Math.max(1, textWidth(legend, 1)));
+    const legendX = margin + 570;
+    const legendTextX = legendX + (showLineKey ? 134 : 0);
+    const legendFont = Math.min(
+      34,
+      (width - margin - legendTextX - 530) / Math.max(1, textWidth(legend, 1)),
+    );
+    const keyColor = readableOn(palette.paper, palette.routeInk, 3);
     const footer = `<line x1="${margin}" x2="${width - margin}" y1="${footerRule}" y2="${footerRule}" stroke="${palette.rule}" stroke-width="2"/>
       ${text(margin, footerBaseline, continuation ? "Fotokarte · Stationen" : "Kartendaten von Natural Earth", footerText)}
-      ${legend ? text(margin + 515, footerBaseline, legend, `fill="${palette.muted}" font-family="${sans}" font-size="${legendFont}"`) : ""}
+      ${showLineKey ? `<g transform="translate(${legendX} ${footerBaseline - 11})"><path d="M0 0H89" stroke="${keyColor}" stroke-dasharray="21 15" stroke-width="9" stroke-linecap="round"/><path d="M80 -15L115 0 80 15 89 0Z" fill="${keyColor}"/></g>` : ""}
+      ${legend ? text(legendTextX, footerBaseline, legend, `fill="${palette.ink}" font-family="${sans}" font-size="${number(legendFont)}" font-weight="600"`) : ""}
+      ${!pageNumber ? scaleBar(bounds, frame, width - margin, footerBaseline, palette) : ""}
       ${footerLines.map((line, lineIndex) => text(margin, height - 47 - (footerLines.length - lineIndex - 1) * 38, line, footerText)).join("")}
       ${pageNumber ? text(width - margin, footerBaseline, pageNumber, `fill="${palette.ink}" font-family="${sans}" font-size="31" text-anchor="end"`) : ""}`;
     const svg = albumPageSvg(
@@ -1739,13 +1843,12 @@ export async function buildMapAlbumArtwork(input: MapAlbumArtworkInput): Promise
       layout,
       input.title,
       `
-      ${head.svg}${index === 0 ? plate : ""}${stationList(
+      ${head.svg}${index === 0 ? plate : ""}${transportKey(modes, layout, footerRule - 88, palette)}${stationList(
         group,
         layout,
         listTop,
         footerRule - 30,
         continuation,
-        transportOnly,
         palette,
         markers.markerNumbers,
         input.formatting,

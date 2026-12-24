@@ -1,6 +1,6 @@
 # Face Manager
 
-Face Manager ordnet deine Fotos auf deinem PC oder Laptop mit Windows oder Ubuntu. Du kannst Gesichtern Namen geben, Aufnahmeorte auf der Offline-Karte finden und Reisen als Album oder Fotobuchbild festhalten.
+Face Manager ordnet deine Fotos auf deinem PC oder Laptop mit Windows oder Ubuntu. Du kannst Gesichtern Namen geben, Aufnahmeorte auf der Fotokarte finden und Reisen als Album oder Fotobuchbild festhalten.
 
 [Download](#download-und-installation) · [Erste Schritte](#erste-schritte) · [Bebilderte Tour](#bebilderte-tour) · [Datenschutz](#daten-und-datenschutz) · [Lizenz](#lizenz) · [Quellcode](#aus-dem-quellcode-starten)
 
@@ -353,7 +353,7 @@ Falls Face Manager den Status unterbrochener Umbenennungen nicht laden kann, ver
 
 ### Fotos eines Ortes aus einem bestimmten Jahr ansehen
 
-Öffne ein Foto mit Aufnahmeort und wähle **Auf Karte zeigen**. Wechsle neben dem Titel zu **Verlauf**. **Reisen um den Aufnahmetag** sucht im passenden Zeitraum auch außerhalb des Aufnahmeorts. **Zurück zum Foto** bringt dich zur ursprünglichen Galerieansicht. Wenn du ein Album auf der Karte geöffnet hast, führt **Zurück zum Album** wieder zu seiner Auswahl unter „Bilder“.
+Öffne ein Foto mit Aufnahmeort und wähle **Auf Karte zeigen**. Wechsle neben dem Titel zu **Verlauf**. **Reisen um den Aufnahmetag** sucht im passenden Zeitraum auch außerhalb des Aufnahmeorts. **Zurück zum Foto** bringt dich zur ursprünglichen Galerieansicht. Kommst du aus einem Album in „Bilder“, führt der Pfeil am Albumnamen zur ursprünglichen Auswahl zurück. Das × daneben entfernt lediglich den Albumfilter. In kleinen Fenstern steht der Rückweg beim Titel. Bei einem Einstieg aus der Albenübersicht führt „Zurück zu Alben“ dorthin zurück.
 
 ![Vom Foto geöffnete Karte mit Aufnahmeort, Datum und den Aktionen für Verlauf, Reisen und Rückkehr zum Foto](docs/screenshots/photo-map-from-gallery.webp)
 
@@ -361,11 +361,21 @@ Falls Face Manager den Status unterbrochener Umbenennungen nicht laden kann, ver
 
 ![Fotoort bei Moab in der Ortssuche mit Aufnahmejahren 2025, 2024 und 2023](docs/screenshots/photo-map-place-years.webp)
 
-Die aktiven Filter stehen über der Karte. Die Trefferzahl findest du bei den Fotos rechts, im schmalen Fenster über der Karte. Unter **Standorte** folgen die Fotos dem sichtbaren Kartenausschnitt, bis du einen festen Bereich auswählst. Die Fotoliste neben der Karte lädt beim Scrollen automatisch nach. **In „Bilder“ öffnen** zeigt alle Treffer in der Bilderübersicht. Über das Häkchen **Fotos auswählen** markierst du einzelne Treffer. Die drei Punkte bieten **Galerie öffnen** und **Zum Album hinzufügen**.
+Die aktiven Filter stehen über der Karte. Die Trefferzahl findest du bei den Fotos rechts, im schmalen Fenster über der Karte. Unter **Standorte** folgen die Fotos dem sichtbaren Kartenausschnitt, bis du einen festen Bereich auswählst. Die Fotoliste neben der Karte lädt beim Scrollen automatisch nach. **Galerie** zeigt die Treffer, ohne die Karte zu verlassen. Über das Häkchen **Fotos auswählen** markierst du einzelne Treffer. Die drei Punkte bieten **In „Bilder“ öffnen** für die weitere Suche in allen aktuellen Kartentreffern und **Zum Album hinzufügen**.
 
-Mit **Ausschnitt fixieren** oder **Bereich zeichnen** legst du fest, welche Fotos beim Verschieben der Karte sichtbar bleiben. **Fixierung lösen** lässt die Treffer wieder dem Ausschnitt folgen. Mit **Fotoorte auf Karte zeigen** zentrierst du die Karte auf die Fotoauswahl. In kleinen Fenstern wechselt die Ansicht dabei zur Karte, wo du mit der Tastatur weiterarbeiten kannst. Wechsle neben **Fotokarte** von **Standorte** zu **Verlauf**. Ein gewählter Ort oder Bereich hat Vorrang. Hast du nur hineingezoomt, übernimmt der Verlauf den sichtbaren Ausschnitt. Bei der Weltansicht ohne Ortsfilter gilt die ganze Karte. Zeitraum, Album und Favoriten bleiben erhalten. Für einen eingegrenzten Ausschnitt kannst du **Passende Fotos ohne Standort einbeziehen**. Mit **Standorte** kehrst du zur vorherigen Ansicht zurück. Mit **Favoriten** zeigt die Karte nur deine Favoriten an. Das gilt auch für Fotoorte, den Verlauf und Fotobücher aus dieser Auswahl.
+Halte **Umschalt** gedrückt und ziehe mit der linken Maustaste ein Rechteck auf. **Esc** bricht die Auswahl ab. Hat die Karte den Fokus, verschiebst du sie mit den Pfeiltasten und fixierst den sichtbaren Ausschnitt mit **Umschalt+Enter**. Auch mit **Ausschnitt fixieren** oder **Bereich zeichnen** legst du fest, welche Fotos beim Verschieben der Karte sichtbar bleiben. **Fixierung lösen** lässt die Treffer wieder dem Ausschnitt folgen. Mit **Fotoorte auf Karte zeigen** zentrierst du die Karte auf die Fotoauswahl. In kleinen Fenstern wechselt die Ansicht dabei zur Karte, wo du mit der Tastatur weiterarbeiten kannst. Wechsle neben **Fotokarte** von **Standorte** zu **Verlauf**. Ein gewählter Ort oder Bereich hat Vorrang. Hast du nur hineingezoomt, übernimmt der Verlauf den sichtbaren Ausschnitt. Bei der Weltansicht ohne Ortsfilter gilt die ganze Karte. Zeitraum, Album und Favoriten bleiben erhalten. Für einen eingegrenzten Ausschnitt kannst du **Passende Fotos ohne Standort einbeziehen**. Mit **Standorte** kehrst du zur vorherigen Ansicht zurück. Mit **Favoriten** zeigt die Karte nur deine Favoriten an. Das gilt auch für Fotoorte, den Verlauf und Fotobücher aus dieser Auswahl.
 
 ![Drei Fotos aus Moab im Jahr 2025 mit Ortsfilter, Jahresfilter und dem Umschalter für den Verlauf](docs/screenshots/photo-map-place-selection.webp)
+
+### Mehrere Besuche am selben Ort unterscheiden
+
+Wähle einen Ort oder ziehe einen Bereich auf. Bei mehreren Treffern öffnet **Besuche** neben **Galerie** die passenden Fototage und Albumvorschläge. Im schmalen Fenster wechselst du zuerst zu **Fotos**. Wähle Jahr, Monat und unter **Ansicht** etwa **Ausflüge** oder **Ereignisse**. **Fototage** grenzt die Karte auf den gewählten Tag ein. Der Ortsfilter bleibt erhalten.
+
+Ein Vorschlag zeigt den ganzen Anlass. „8 von 28 Fotos in der Auswahl“ bedeutet, dass acht Bilder zu deinen Kartenfiltern passen. Die anderen zwanzig gehören zum selben Vorschlag. Prüfe die Auswahl vor dem Speichern. Bereits gespeicherte Vorschläge führen zum Album.
+
+![Besuche im Kartenausschnitt mit Jahr, Monat und einem möglichen Urlaub](docs/screenshots/photo-map-visits.webp)
+
+Unter **Alben → Vorschläge** findest du getrennte Besuche im ausgewählten Jahr über **Wiederkehrende Orte**. Mit **Offen** blendest du gespeicherte Vorschläge aus. Du kannst einen Tagesausflug als Reise speichern und über **Reise auf Karte** zum Verlauf und zum Fotobuch wechseln.
 
 ### Wiederkehrende Stopps und einzelne Reisen finden
 
@@ -387,7 +397,7 @@ Mit **Ausschnitt fixieren** oder **Bereich zeichnen** legst du fest, welche Foto
 
 ### Alben wiederfinden und erstellen
 
-Öffne **Alben** in der Seitenleiste oder im kleinen Fenster unter **Mehr → Alben**. Kombiniere Teile des Titels oder Reisenamens mit dem Start- oder Endjahr der Reise. Über **Alben verwalten** änderst oder löschst du Alben. Wähle bei Bedarf **Reisealben** oder **Fotobuchentwürfe**. Das Titelbild öffnet die Fotos des Albums. **Entwurf öffnen** führt direkt zur Gestaltung. Über den Zurück-Pfeil kommst du zur gefilterten Übersicht zurück. Wenn du bereits in **Bilder** suchst, grenzt **Albumfilter** die aktuelle Suche ein. Bei wenig Platz öffnet **Alle Alben** die Auswahl der Sammlungen.
+Öffne **Alben** in der Seitenleiste oder im kleinen Fenster unter **Mehr → Alben**. Kombiniere Teile des Titels oder Reisenamens mit dem Start- oder Endjahr der Reise. Über **Alben verwalten** änderst oder löschst du Alben. Wähle bei Bedarf **Reisealben** oder **Fotobuchentwürfe**. Das Titelbild öffnet die Fotos des Albums. **Reise auf Karte** zeigt die Stopps eines Reisealbums. **Entwurf öffnen** führt direkt zur Gestaltung. Über den Zurück-Pfeil kommst du zur gefilterten Übersicht zurück. Wenn du bereits in **Bilder** suchst, grenzt **Albumfilter** die aktuelle Suche ein. Bei wenig Platz öffnet **Alle Alben** die Auswahl der Sammlungen.
 
 ![Albumübersicht mit Titelsuche, Reisealben und Fotobuchentwürfen](docs/screenshots/albums.webp)
 
@@ -409,7 +419,7 @@ Für ein leeres Album wählst du **Alben → Neues Album**. Gib einen Namen ein 
 
 ### Karte in einem kleinen Fenster oder mit mehr Details nutzen
 
-In kleinen Fenstern wechselst du zwischen **Karte** und **Fotos** oder **Stopps**. Der Fotostreifen unter der Karte öffnet einzelne Bilder direkt. Über das Raster daneben siehst du alle Treffer. Unter **Kartenfilter** wählst du Zeitraum, Album und Favoriten. Unter der Karte findest du Zoom, **Karte positionieren**, **Kartendarstellung** und die Bereichswahl. Über **Kartendarstellung** wählst du den Kartenstil direkt. Weitere Fotoaktionen öffnest du über die drei Punkte neben dem Häkchen. Den Schalter **Verlauf** findest du auch hier neben **Standorte**. Unter **Aktionen** findest du **Reisealbum erstellen** und **Fotobuchbild gestalten**. Öffnest du die Fotos eines Stopps, siehst du nur dessen Treffer; **Zur Stoppliste** führt zur Reise zurück. Über **Fotos auswählen** markierst du einzelne Treffer, um nur diese in **Bilder** zu öffnen oder in ein Album aufzunehmen.
+In kleinen Fenstern wechselst du zwischen **Karte** und **Fotos** oder **Stopps**. Der Fotostreifen unter der Karte öffnet einzelne Bilder direkt. Über das Raster daneben siehst du alle Treffer. Unter **Kartenfilter** wählst du Zeitraum, Album und Favoriten. Unter der Karte findest du Zoom, **Karte positionieren**, **Kartendarstellung** und die Bereichswahl. Das Ebenensymbol öffnet **Kartendarstellung** mit einer Vorschau für jeden Kartenstil. Beim regionalen Zoom nutzt die Standardkarte das feinere lokale Relief und zeigt nahe Orte an, wenn genug Platz bleibt. Weitere Fotoaktionen öffnest du über die drei Punkte neben dem Häkchen. Den Schalter **Verlauf** findest du auch hier neben **Standorte**. Unter **Aktionen** findest du **Reisealbum erstellen** und **Fotobuchbild gestalten**. Öffnest du die Fotos eines Stopps, siehst du nur dessen Treffer; **Zur Stoppliste** führt zur Reise zurück. Über **Fotos auswählen** markierst du einzelne Treffer, um nur diese in **Bilder** zu öffnen oder in ein Album aufzunehmen.
 
 ![Fotokarte im schmalen Fenster mit Kartenansicht, Fotoansicht und Kartenfilter](docs/screenshots/photo-map-compact.webp)
 
@@ -419,7 +429,7 @@ Unter **Karte positionieren** kannst du ein Land auf der Karte anzeigen. In eine
 
 Die Markierungen zeigen eine Fotovorschau und die Anzahl der Bilder. Bei vielen Markierungen siehst du zunächst nur Zahlen. Unter **Kartendarstellung** kannst du **Fotovorschauen anzeigen** ausschalten.
 
-Die Offline-Übersicht gibt es unter **Kartendarstellung** in den Stilen **Standard**, **Landschaft** und **Satellit**. Aktiviere dort **Kartendetails online**, um beim Zoomen Straßen, Gebäude und feinere Gelände- oder Satellitenbilder zu laden. Zoome mit **+**, per Doppelklick, mit **Strg und Mausrad** über der Karte oder auf dem Touchscreen mit zwei Fingern. Außerhalb der Karte ändert **Strg und Mausrad** die Ansichtsgröße. **Strg+0** setzt die Ansichtsgröße zurück. Die Satellitendetails haben eine Auflösung von etwa zehn Metern pro Pixel. Die Straßenkarte zeigt je nach Maßstab zuerst Hauptstraßen, danach kleinere Straßen und beim Heranzoomen auch Wege, Straßennamen und Gebäudekonturen.
+Die Offline-Übersicht gibt es unter **Kartendarstellung** in den Stilen **Standard**, **Landschaft** und **Satellit**. **Kartendetails online** ist standardmäßig aktiv. Beim Zoomen lädt die App Straßen, Gebäude und feinere Gelände- oder Satellitenbilder. Die Anbieter erhalten den angefragten Bereich und deine IP-Adresse. Schalte die Option im Ebenenmenü aus, um ausschließlich die lokalen Karten zu nutzen. Diese Wahl bleibt gespeichert. Zoome mit **+**, per Doppelklick, mit **Strg und Mausrad** über der Karte oder auf dem Touchscreen mit zwei Fingern. Außerhalb der Karte ändert **Strg und Mausrad** die Ansichtsgröße. **Strg+0** setzt die Ansichtsgröße zurück. Die Satellitendetails haben eine Auflösung von etwa zehn Metern pro Pixel. Die Straßenkarte zeigt je nach Maßstab zuerst Hauptstraßen, danach kleinere Straßen und beim Heranzoomen auch Wege, Straßennamen und Gebäudekonturen.
 
 ![Offline-Satellitenansicht mit Ländernamen, Fotostandorten und NASA-Quellenangabe](docs/screenshots/satellite.webp)
 
@@ -434,7 +444,7 @@ Wähle in **Karte** die gewünschten Fotos oder eine Reise und klicke über der 
 
 Über **100 %** prüfst du die Details der Druckvorschau in Originalgröße. Scrolle zu den Ortsnamen und kontrolliere, ob die Route gut erkennbar ist. Mit **Einpassen** oder **Esc** siehst du wieder die ganze Seite. **Zum Ausschnitt** führt direkt zur Einstellung des Bildausschnitts. Der Vorschauzoom verändert die gespeicherte Datei nicht.
 
-Neue Entwürfe starten als einseitige Landschaftskarte mit **Sand & Salbei** in **28 × 21 cm bei 300 dpi**. Route und Stopps heben sich vom dezenten Relief ab. [Layouts und Farbwelten](docs/screenshots/photobook-layout-comparison.webp) · [Kartengrundlagen](docs/screenshots/photobook-basemap-comparison.webp) · [Druckformate](docs/screenshots/photobook-format-comparison.webp)
+Neue Entwürfe starten als einseitige Landschaftskarte mit **Sand & Salbei** in **28 × 21 cm bei 300 dpi**. Ein Nordpfeil und der Maßstab helfen bei der Orientierung. Gestrichelte Linien verbinden die Aufnahmeorte in zeitlicher Reihenfolge. Die tatsächlich gefahrene Strecke kann davon abweichen.
 
 **Doppelseite (56 × 21 cm)** speichert die Karte als ein durchgehendes Bild mit bis zu 300 dpi. Mit **Entwurf im Album speichern** kannst du sie später mit denselben Einstellungen für die **Falzzone** weiterbearbeiten. Die App meldet Markierungen im Falzbereich. Die Hilfsfläche bleibt auf die Vorschau beschränkt.
 
@@ -454,7 +464,11 @@ Unter **Darstellung** kannst du Kartenstil, Markierungen, Ortsnamen und Verbindu
 
 ![Fotobuchvorschau mit eigenem Ortsnamen, ausgeblendetem Stopp und korrigierbaren Koordinaten](docs/screenshots/photobook-stop-overrides.webp)
 
-Unter **Route gestalten** lassen sich Verkehrsmittel für einzelne Etappen eintragen. Die **Landschaft** nutzt das feinere, mitgelieferte Relief automatisch. Unter **Darstellung** kannst du es ausschalten, Straßen und Gebäude einbetten oder für den Stil **Satellit** hochauflösende Satellitendetails laden. Der Ausschnitt und die Pixelmaße der Kartenfläche bestimmen die Detailstufe. Die Vorschau entspricht der PNG-Datei und weist auf fehlende Kacheln oder die begrenzte Auflösung der Quelle hin. Die Offline-Karte bleibt als Grundlage sichtbar, wenn Kacheln fehlen. Quellenangaben stehen im Kartenbild.
+Unter **Route gestalten** wählst du für jede Etappe **Auto**, **Motorrad**, **Zug**, **Flugzeug**, **Zu Fuß**, **Fahrrad** oder **Schiff**. Die App vergleicht Luftlinie und Aufnahmezeiten. Bei ähnlichen Geschwindigkeiten stehen mehrere Vorschläge zur Wahl. Erst deine Auswahl wird gespeichert. Bei „Karte auf einer Seite“ fasst eine Legende die Etappen pro Verkehrsmittel zusammen. Auf kurzen Abschnitten kann das Symbol aus Platzgründen entfallen. Im Layout mit Stoppliste steht die Anreise beim jeweiligen Ziel.
+
+![Verkehrsmittel je Etappe mit Motorrad und Symbolen in der Druckvorschau](docs/screenshots/photobook-transport.webp)
+
+Die **Landschaft** nutzt das feinere, mitgelieferte Relief automatisch. Unter **Darstellung** kannst du es ausschalten, Straßen und Gebäude einbetten oder für den Stil **Satellit** hochauflösende Satellitendetails laden. Der Ausschnitt und die Pixelmaße der Kartenfläche bestimmen die Detailstufe. Die Vorschau entspricht der PNG-Datei und weist auf fehlende Kacheln oder die begrenzte Auflösung der Quelle hin. Die Offline-Karte bleibt als Grundlage sichtbar, wenn Kacheln fehlen. Quellenangaben stehen im Kartenbild.
 
 ![Druckvorschau mit Offline-Satellitenübersicht und der Option für hochauflösende Satellitendetails](docs/screenshots/photobook-satellite-settings.webp)
 
@@ -602,7 +616,7 @@ Fehlt die interne Rückrollkopie nach einer unterbrochenen Wiederherstellung, f�
 
 Unter **Aussortierte Gesichter prüfen** kannst du frühere Sicherungen vergleichen und eine eigene Sicherung derselben Bibliothek hinzufügen. Die gefundenen Hinweise erscheinen auch unter **Mögliche Fehler** bei der betroffenen Person. Die Sicherung zeigt den früheren Archivstatus. Wähle die Gesichter aus, für die er wieder gelten soll.
 
-Karte, Reiseverlauf und Fotobuch-Export verwenden lokal mitgelieferte Karten- und Satellitendaten. Wenn du **Kartendetails online** einschaltest, fragt Face Manager beim Zoomen die benötigten Kartenkacheln bei EOX und OpenFreeMap ab. In der Fotobuchgestaltung werden Straßen- und Satellitenkacheln nach separater Aktivierung für den Druckausschnitt geladen. Die Anbieter erhalten den gewählten Kartenbereich und die IP-Adresse der Verbindung. Fotos, Foto-IDs und Aufnahmezeiten bleiben auf dem Gerät. Die Einstellung gilt für die laufende Karten- bzw. Fotobuchsitzung. Die optionale Update-Suche fragt GitHub nach neuen Versionen. Das Modell für ähnliche Fotos kannst du ausdrücklich von PyTorch laden, das Modellpaket für die Inhaltssuche von GitHub oder aus einer lokalen Datei. Fotos, Beispielbilder und Suchindizes bleiben auf dem Gerät. [Kartendaten und Quellen](frontend/src/components/map/world-land.LICENSE.md) · [Datenaustausch in der Vorschau für gemeinsame Ordner](docs/shared-library-design.md)
+Karte, Reiseverlauf und Fotobuch-Export verwenden lokal mitgelieferte Karten- und Satellitendaten. Für **Kartendetails online** fragt Face Manager beim Zoomen standardmäßig die benötigten Kartenkacheln bei EOX und OpenFreeMap ab. Du kannst das unter **Kartendarstellung** dauerhaft ausschalten. In der Fotobuchgestaltung werden Straßen- und Satellitenkacheln nach separater Aktivierung für den Druckausschnitt geladen. Die Anbieter erhalten den gewählten Kartenbereich und die IP-Adresse der Verbindung. Fotos, Foto-IDs und Aufnahmezeiten bleiben auf dem Gerät. Die separate Freigabe der Druckdetails gilt für die laufende Fotobuchsitzung. Die optionale Update-Suche fragt GitHub nach neuen Versionen. Das Modell für ähnliche Fotos kannst du ausdrücklich von PyTorch laden, das Modellpaket für die Inhaltssuche von GitHub oder aus einer lokalen Datei. Fotos, Beispielbilder und Suchindizes bleiben auf dem Gerät. [Kartendaten und Quellen](frontend/src/components/map/world-land.LICENSE.md) · [Datenaustausch in der Vorschau für gemeinsame Ordner](docs/shared-library-design.md)
 
 <a id="license"></a>
 

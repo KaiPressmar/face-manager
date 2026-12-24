@@ -463,26 +463,53 @@
 .gps-album-dialog__route fieldset {
   display: grid;
   gap: 6px;
-  max-height: 220px;
+  max-height: 300px;
   overflow-y: auto;
 }
 .gps-album-dialog__route label {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(125px, 190px);
+  grid-template-columns: minmax(0, 1fr) minmax(145px, 175px);
   padding: 5px;
 }
 .gps-album-dialog__route label span {
   overflow-wrap: anywhere;
 }
+.gps-album-dialog__leg + .gps-album-dialog__leg {
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+}
+.gps-album-dialog__transport-select {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 6px;
+}
+.gps-album-dialog__transport-select select {
+  flex: 1;
+}
+.gps-album-dialog__transport-select svg {
+  flex: none;
+  color: var(--accent);
+}
 .gps-album-dialog__transport-hint {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 10px;
+  gap: 6px;
   align-items: center;
   margin: 0 5px 5px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.gps-album-dialog__transport-hint span {
+  flex-basis: 100%;
 }
 .gps-album-dialog__transport-hint button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
   font-size: 12px;
+  border-color: var(--theme-control-border);
 }
 .gps-album-dialog__preview {
   min-inline-size: 0;

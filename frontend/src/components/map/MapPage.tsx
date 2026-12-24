@@ -30,6 +30,7 @@ import MapGallery, { type MapGalleryOpening } from "./MapGallery";
 import MapPhotoTile from "./MapPhotoTile";
 import MapAlbumDialog, { type MapAlbumOpening } from "./MapAlbumDialog";
 import MapJourney, { journeyStopLabel } from "./MapJourney";
+import MapVisits from "./MapVisits";
 import MapTrips from "./MapTrips";
 import MapObservedPlaces from "./MapObservedPlaces";
 import AlbumPickerDialog from "../shared/AlbumPickerDialog";
@@ -225,11 +226,16 @@ const MapPage: React.FC<Props> = ({
   const [showPreviews, setShowPreviews] = useState(true);
   const [view, setView] = useState<MapView>(INITIAL_VIEW);
   const [mode, setMode] = useState<"locations" | "journey">("locations");
-  const [onlineDetails, setOnlineDetails] = useState(false);
   const {
-    values: { map_style: mapStyle, map_country_names: showNames },
+    values: { map_style: mapStyle, map_country_names: showNames, map_online_details: allowDetails },
+    loading: preferencesLoading,
+    failure: preferenceFailure,
     setPreference,
   } = useUiPreferences();
+  // Wait for the stored opt-out before mounting any layer that requests external tiles.
+  const preferencesReady =
+    !preferencesLoading && preferenceFailure !== "load" && preferenceFailure !== "library-recovery";
+  const onlineDetails = preferencesReady && allowDetails;
   const [journeyResult, setJourneyResult] = useState<MapResult<Journey> | null>(null);
   const [journeyStopId, setJourneyStopId] = useState<string | undefined>();
   const [journeyOrigin, setJourneyOrigin] = useState<JourneyOrigin>();
@@ -267,6 +273,7 @@ const MapPage: React.FC<Props> = ({
   const [workspaceWidth, setWorkspaceWidth] = useState(0);
   const workspaceRef = useRef<HTMLDivElement>(null);
   const compactLayout = workspaceWidth ? workspaceWidth < 780 : viewportWidth <= 960;
+  const wideHeader = workspaceWidth >= 1120;
   const wasCompact = useRef(compactLayout);
   const [compactPane, setCompactPane] = useState<MapPane>("map");
   const [queryPanel, setQueryPanel] = useState<"filters" | "places">();
@@ -302,6 +309,7 @@ const MapPage: React.FC<Props> = ({
   const moreController = useRef<AbortController | null>(null);
   const galleryOpenerRef = useRef<HTMLElement | null>(null);
   const albumOpenerRef = useRef<HTMLButtonElement | null>(null);
+  const [visits, setVisits] = useState<{ selection: GeoPhotoSelection; label: string }>();
   const [gallery, setGallery] = useState<MapGalleryOpening | null>(null);
   const [album, setAlbum] = useState<MapAlbumOpening | null>(null);
   const openedDraftRequest = useRef<number>();
@@ -597,6 +605,7 @@ const MapPage: React.FC<Props> = ({
   useEffect(() => {
     if (!active) {
       clearGallery();
+      setVisits(undefined);
       setAlbum(null);
       setSaveSelection(undefined);
     }
@@ -1163,7 +1172,7 @@ const MapPage: React.FC<Props> = ({
     if (region) setView(viewForBounds(region));
   };
   const changeOnlineDetails = (enabled: boolean) => {
-    setOnlineDetails(enabled);
+    setPreference("map_online_details", enabled);
     if (!enabled || !region || !regionName || isJourney || view.zoom !== OFFLINE_PLACE_ZOOM) return;
     const frame = viewForBounds(region);
     if (
@@ -1720,7 +1729,7 @@ const MapPage: React.FC<Props> = ({
   );
   const photobookAction = (
     <ActionButton
-      icon="album"
+      icon="book"
       variant="quiet"
       ref={photobookButton}
       className="gps-page__photobook"
@@ -1772,21 +1781,32 @@ const MapPage: React.FC<Props> = ({
   const photoMenuTrigger = (fallback: HTMLElement) =>
     photoActionsArea.current?.querySelector<HTMLButtonElement>("button[aria-expanded]") ?? fallback;
 
+  const canBrowseVisits = !isJourney && !trip && imageTotal > 1;
   const photoActions = images.length > 0 && (
     <div
       className="gps-results-actions gps-page__photo-actions"
+      data-visits={canBrowseVisits || undefined}
       role="group"
       aria-label="Aktionen für Fototreffer"
       ref={photoActionsArea}
     >
-      {onOpenImages && (
+      <ActionButton
+        icon={canBrowseVisits ? undefined : "grid"}
+        variant="primary"
+        aria-label="Galerie öffnen"
+        aria-describedby="gps-result-count"
+        title="Treffer in der Kartengalerie öffnen"
+        onClick={(event) => openGallery(event.currentTarget, null)}
+      >
+        Galerie
+      </ActionButton>
+      {canBrowseVisits && (
         <ActionButton
-          variant="primary"
-          aria-describedby="gps-result-count"
-          title="Alle angezeigten Treffer in „Bilder“ öffnen"
-          onClick={() => openInImages(selection)}
+          title="Fototage, Reisen und Ereignisse finden"
+          aria-haspopup="dialog"
+          onClick={() => setVisits({ selection, label: scopeLabels.join(" · ") })}
         >
-          In „Bilder“ öffnen
+          Besuche
         </ActionButton>
       )}
       <button
@@ -1799,12 +1819,16 @@ const MapPage: React.FC<Props> = ({
         <Icon name="select" />
       </button>
       <ActionPopover key={filterKey} label="Weitere Fotoaktionen" triggerText="…">
-        <ActionButton
-          icon="grid"
-          onClick={(event) => openGallery(photoMenuTrigger(event.currentTarget), null)}
-        >
-          Galerie öffnen
-        </ActionButton>
+        {onOpenImages && (
+          <ActionButton
+            icon="photos"
+            aria-describedby="gps-result-count"
+            title="Alle aktuellen Kartentreffer in die Bilderübersicht übernehmen"
+            onClick={() => openInImages(selection)}
+          >
+            In „Bilder“ öffnen
+          </ActionButton>
+        )}
         <ActionButton
           icon="album"
           aria-describedby="gps-result-count"
@@ -1966,6 +1990,11 @@ const MapPage: React.FC<Props> = ({
     );
   };
 
+  const albumReturn =
+    openAlbumId &&
+    selectedAlbum?.id === openAlbumId &&
+    onReturnToPhoto &&
+    returnToPhotoLabel === "Zurück zum Album";
   const filterChips = hasFilters && (
     <div className="gps-page__filters" role="group" aria-label="Aktive Filter">
       {region && (
@@ -2009,16 +2038,29 @@ const MapPage: React.FC<Props> = ({
         </button>
       )}
       {selectedAlbum && (
-        <button
-          type="button"
-          onClick={() => {
-            chooseAlbum("");
-            focusFilterScope();
-          }}
-          aria-label={`Albumfilter entfernen: ${selectedAlbum.name}`}
-        >
-          {selectedAlbum.name} <span aria-hidden="true">×</span>
-        </button>
+        <div className="gps-page__album-chip">
+          {albumReturn && !compactLayout && (
+            <button
+              type="button"
+              aria-label={returnToPhotoLabel}
+              title={`Zurück zum Album „${selectedAlbum.name}“`}
+              onClick={onReturnToPhoto}
+            >
+              <Icon name="back" size={16} /> <span>{selectedAlbum.name}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              chooseAlbum("");
+              focusFilterScope();
+            }}
+            aria-label={`Albumfilter entfernen: ${selectedAlbum.name}`}
+          >
+            {(!albumReturn || compactLayout) && selectedAlbum.name}{" "}
+            <span aria-hidden="true">×</span>
+          </button>
+        </div>
       )}
       {favoritesOnly && (
         <button
@@ -2035,12 +2077,14 @@ const MapPage: React.FC<Props> = ({
       <button
         type="button"
         className="gps-page__reset"
+        title="Filter zurücksetzen"
+        aria-label="Filter zurücksetzen"
         onClick={() => {
           reset();
           focusFilterScope();
         }}
       >
-        Filter zurücksetzen
+        <Icon name="history" size={16} /> <span>Filter zurücksetzen</span>
       </button>
     </div>
   );
@@ -2122,6 +2166,9 @@ const MapPage: React.FC<Props> = ({
             <>
               <div className="gps-page__selection-scope">
                 <span>
+                  {!compactLayout && (
+                    <Icon name={isJourney ? "route" : region ? "lock" : "frame"} size={16} />
+                  )}
                   {journeyStop
                     ? "Gesamter Verlauf"
                     : region
@@ -2164,6 +2211,7 @@ const MapPage: React.FC<Props> = ({
       <button
         type="button"
         data-help-anchor="map-area"
+        title="Mit Umschalt und linker Maustaste direkt einen Bereich aufziehen"
         className={selectMode ? "gps-page__tool--active" : ""}
         aria-pressed={selectMode}
         onClick={() => {
@@ -2176,18 +2224,19 @@ const MapPage: React.FC<Props> = ({
             });
         }}
       >
-        <Icon name="select" size={16} /> {selectMode ? "Auswahl beenden" : "Bereich zeichnen"}
+        <Icon name={selectMode ? "close" : "drawArea"} size={17} />{" "}
+        {selectMode ? "Auswahl beenden" : "Bereich zeichnen"}
       </button>
       {(!region || isJourney || selectMode) && (
         <button
           type="button"
-          title="Fotos auf diesen Ausschnitt begrenzen, auch wenn du die Karte verschiebst"
+          title="Ausschnitt fixieren (auf der Karte Umschalt+Enter)"
           onClick={() => {
             selectRegion(viewport);
             if (compactLayout && !isJourney) switchCompactPane("results", true);
           }}
         >
-          Ausschnitt fixieren
+          <Icon name="lock" size={16} /> Ausschnitt fixieren
         </button>
       )}
       {region && !isJourney && (
@@ -2200,12 +2249,12 @@ const MapPage: React.FC<Props> = ({
             });
           }}
         >
-          Fixierung lösen
+          <Icon name="unlock" size={16} /> Fixierung lösen
         </button>
       )}
       {!areaInView && !selectMode && (
         <button type="button" onClick={showArea}>
-          Filterbereich zeigen
+          <Icon name="frame" size={16} /> Filterbereich zeigen
         </button>
       )}
       {isJourney && Boolean(journey?.stops.length) && (
@@ -2215,7 +2264,7 @@ const MapPage: React.FC<Props> = ({
             if (journey) setView(journeyView(journey, journeyDetail));
           }}
         >
-          Route einpassen
+          <Icon name="frame" size={16} /> Route einpassen
         </button>
       )}
     </div>
@@ -2247,16 +2296,15 @@ const MapPage: React.FC<Props> = ({
               <div role="group" aria-label="Karte verschieben" className="gps-page__directions">
                 {pan}
               </div>
+              <small>
+                Auf der Karte mit Umschalt und linker Maustaste einen Bereich aufziehen. Mit
+                Umschalt+Enter den Ausschnitt fixieren, mit Esc abbrechen.
+              </small>
             </div>
           </ActionPopover>
         </div>
         <div className="gps-page__layers" data-online={onlineDetails || undefined}>
-          <ActionPopover
-            label="Kartendarstellung"
-            icon="settings"
-            keepMounted
-            closeOnAction={false}
-          >
+          <ActionPopover label="Kartendarstellung" icon="layers" keepMounted closeOnAction={false}>
             <OptionGroup<MapStyle>
               label="Kartenstil"
               value={mapStyle}
@@ -2289,9 +2337,11 @@ const MapPage: React.FC<Props> = ({
                 </label>
               )}
               <div className="gps-page__online-details">
+                <small>Kartenübersicht und Fotobuch-Export funktionieren offline.</small>
                 <label>
                   <input
                     type="checkbox"
+                    disabled={!preferencesReady}
                     checked={onlineDetails}
                     aria-describedby="gps-online-details-note"
                     onChange={(event) => changeOnlineDetails(event.target.checked)}
@@ -2299,7 +2349,8 @@ const MapPage: React.FC<Props> = ({
                   Kartendetails online
                 </label>
                 <span id="gps-online-details-note">
-                  Fragt beim Zoomen den sichtbaren Bereich bei Kartenanbietern ab.
+                  Beim Zoomen erhalten EOX und OpenFreeMap den angefragten Bereich und deine
+                  IP-Adresse. Fotos bleiben auf dem Gerät. Die Einstellung wird gespeichert.
                 </span>
               </div>
             </div>
@@ -2323,6 +2374,7 @@ const MapPage: React.FC<Props> = ({
     <div
       ref={workspaceRef}
       className="gps-page"
+      data-wide={wideHeader || undefined}
       data-compact={compactLayout || undefined}
       data-narrow={viewportWidth <= 540 || undefined}
       data-small={viewportWidth <= 620 || undefined}
@@ -2330,6 +2382,18 @@ const MapPage: React.FC<Props> = ({
     >
       <div className="gps-page__top">
         <header className="gps-page__header">
+          {onReturnToPhoto && (openPhotoId || openAlbumId) && !(albumReturn && !compactLayout) && (
+            <button
+              type="button"
+              className="secondary-button gps-page__return"
+              aria-label={returnToPhotoLabel ?? "Zu den Bildern"}
+              title={returnToPhotoLabel ?? "Zu den Bildern"}
+              onClick={onReturnToPhoto}
+            >
+              <Icon name="back" size={16} />
+              <span>{returnToPhotoLabel ?? "Zu den Bildern"}</span>
+            </button>
+          )}
           <h1>Fotokarte</h1>
           <ModeSwitch
             label="Kartenmodus"
@@ -2339,28 +2403,21 @@ const MapPage: React.FC<Props> = ({
               {
                 value: "locations",
                 label: "Standorte",
+                icon: compactLayout ? undefined : "map",
                 anchor: "map-locations",
                 description: "Fotos nach Aufnahmeort auf der Karte anzeigen.",
               },
               {
                 value: "journey",
                 label: "Verlauf",
+                icon: compactLayout ? undefined : "route",
                 anchor: "map-journey",
                 description: journeyExplanation,
               },
             ]}
             onChange={changeMode}
           />
-          {onReturnToPhoto && (openPhotoId || openAlbumId) && (
-            <button
-              type="button"
-              className="secondary-button gps-page__return"
-              onClick={onReturnToPhoto}
-            >
-              {returnToPhotoLabel ?? "Zu den Bildern"}
-            </button>
-          )}
-          {!compactLayout && !journeyStop && photobookAction}
+          {!compactLayout && !wideHeader && !journeyStop && photobookAction}
         </header>
         <div
           className="gps-page__workspace-controls"
@@ -2495,7 +2552,9 @@ const MapPage: React.FC<Props> = ({
           >
             <Icon name="filter" size={16} />
             <span className="gps-page__tool-label">Kartenfilter</span>
-            {activeFilterCount > 0 && <span aria-hidden="true"> ({activeFilterCount})</span>}
+            {compactLayout && activeFilterCount > 0 && (
+              <span aria-hidden="true">{activeFilterCount}</span>
+            )}
           </button>
           {(compactLayout || journeyStop) && (
             <button
@@ -2709,6 +2768,7 @@ const MapPage: React.FC<Props> = ({
             {(compactLayout || journeyStop) && selectionActions}
           </section>
         </div>
+        {wideHeader && !journeyStop && photobookAction}
         {!compactLayout && selectionControls}
       </div>
       {dateError && !filtersOpen && (
@@ -2834,7 +2894,7 @@ const MapPage: React.FC<Props> = ({
             showCountryNames={showNames}
             workspaceControls={renderMapTools}
             onlineDetails={onlineDetails && active && (!compactLayout || compactPane === "map")}
-            onEnableOnlineDetails={() => changeOnlineDetails(true)}
+            onEnableOnlineDetails={preferencesReady ? () => changeOnlineDetails(true) : undefined}
             journeyStops={journey?.stops}
             journeyConnections={journey?.connections}
             activeJourneyStop={journeyStopId}
@@ -2850,42 +2910,13 @@ const MapPage: React.FC<Props> = ({
             onMarkerClick={handleMarkerClick}
             selectionMode={selectMode}
           />
-          <div className="gps-page__map-foot">
-            <span>
+          {(selectMode || (region && pointsLoading && !isJourney)) && (
+            <div className="gps-page__map-foot" role="status">
               {selectMode
                 ? "Bereich mit Maus oder einem Finger aufziehen"
-                : isJourney
-                  ? "Gestrichelte Linien verbinden Aufnahmeorte in zeitlicher Reihenfolge."
-                  : region
-                    ? "Die Fotos bleiben beim Verschieben auf den gewählten Bereich begrenzt."
-                    : view.zoom > INITIAL_VIEW.zoom
-                      ? "Die Fotos folgen dem Kartenausschnitt."
-                      : "Wähle eine Markierung, um die Fotos dort zu sehen."}
-            </span>
-            <span className="gps-page__touch-hint">Mit zwei Fingern zoomen</span>
-            {!isJourney && region && pointsLoading && (
-              <span role="status">Kartenausschnitt wird aktualisiert …</span>
-            )}
-            {mapStyle === "satellite" ? (
-              <a
-                className="gps-map__credit"
-                href="https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/"
-                target="_blank"
-                rel="noreferrer"
-              >
-                NASA Earth Observatory · Natural Earth
-              </a>
-            ) : (
-              <a
-                className="gps-map__credit"
-                href="https://www.naturalearthdata.com/"
-                target="_blank"
-                rel="noreferrer"
-              >
-                Kartendaten: Natural Earth
-              </a>
-            )}
-          </div>
+                : "Kartenausschnitt wird aktualisiert …"}
+            </div>
+          )}
           {compactLayout && !showResultsPane && !isJourney && images.length > 0 && (
             <div
               className="gps-page__filmstrip"
@@ -2984,7 +3015,7 @@ const MapPage: React.FC<Props> = ({
                           ? regionName || "Gewählter Bereich"
                           : view.zoom === INITIAL_VIEW.zoom
                             ? "Alle Standorte"
-                            : "Kartenausschnitt"
+                            : "Im Ausschnitt"
                         : region
                           ? regionName || "Fotos im gewählten Bereich"
                           : "Fotos im Kartenausschnitt"}
@@ -3215,11 +3246,55 @@ const MapPage: React.FC<Props> = ({
         </section>
       </div>
       <aside className="gps-page__collection" aria-label="Standortübersicht">
-        {!showLocationTotalsAbove && locationTotals}
-        <span className="gps-page__privacy">
-          Kartenübersicht und Fotobuch-Export funktionieren offline.
-        </span>
+        {isJourney ? (
+          <span className="gps-page__legend">
+            <Icon name="route" size={16} /> Gestrichelte Linien verbinden Aufnahmeorte in zeitlicher
+            Reihenfolge.
+          </span>
+        ) : !showLocationTotalsAbove ? (
+          locationTotals
+        ) : (
+          <span className="gps-page__legend">
+            <Icon name="map" size={16} /> Mit Umschalt und Ziehen einen Bereich wählen.
+          </span>
+        )}
+        <span className="gps-page__touch-hint">Mit zwei Fingern zoomen</span>
+        {mapStyle === "satellite" ? (
+          <a
+            className="gps-map__credit"
+            href="https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/"
+            target="_blank"
+            rel="noreferrer"
+          >
+            NASA Earth Observatory · Natural Earth
+          </a>
+        ) : (
+          <a
+            className="gps-map__credit"
+            href="https://www.naturalearthdata.com/"
+            target="_blank"
+            rel="noreferrer"
+          >
+            Kartendaten: Natural Earth
+          </a>
+        )}
       </aside>
+      {active && visits && (
+        <MapVisits
+          selection={visits.selection}
+          label={visits.label}
+          albums={albums}
+          onClose={() => setVisits(undefined)}
+          onDay={(day) => {
+            setVisits(undefined);
+            applyDateRange(day, day);
+          }}
+          onOpen={(chosen) => {
+            setVisits(undefined);
+            openInImages(chosen);
+          }}
+        />
+      )}
       {openedGallery && (
         <MapGallery
           opening={openedGallery}

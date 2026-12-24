@@ -1,10 +1,12 @@
 import "./ModeSwitch.css";
+import { Icon, type IconName } from "./Icon";
 import type { Ref } from "react";
 
 interface Mode<T extends string> {
   value: T;
   label: string;
   controls?: string;
+  icon?: IconName;
   anchor?: string;
   description?: string;
   ref?: Ref<HTMLButtonElement>;
@@ -38,6 +40,7 @@ export function ModeSwitch<T extends string>({
           aria-pressed={option.value === value}
           onClick={() => onChange(option.value)}
         >
+          {option.icon && <Icon name={option.icon} size={16} />}
           {option.label}
         </button>
       ))}

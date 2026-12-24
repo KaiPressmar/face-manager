@@ -82,6 +82,11 @@ class UiPreferencesTest(unittest.TestCase):
                 self.update(bad_values)
             self.assertEqual(raised.exception.status_code, 422)
 
+    def test_offline_map_choice_survives_style_changes(self):
+        self.update({"map_online_details": False})
+        self.update({"map_style": "satellite"})
+        self.assertIs(self.read()["map_online_details"], False)
+
     def test_invalid_patch_does_not_write_valid_fields(self):
         for bad_values in (
             {"map_style": "street"},
@@ -89,6 +94,7 @@ class UiPreferencesTest(unittest.TestCase):
             {"map_country_names": "true"},
             {"map_country_names": 1},
             {"map_country_names": None},
+            {"map_online_details": "true"},
             {"help_introduction_seen": []},
             {"help_introduction_v2": "step_999"},
             {"help_introduction_v2": True},

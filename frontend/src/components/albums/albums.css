@@ -251,3 +251,106 @@
     flex: 1 1 100%;
   }
 }
+
+.album-suggestion-tools {
+  gap: 8px;
+}
+.album-suggestion-tools select {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  min-block-size: 40px;
+  font-size: var(--font-control);
+}
+.album-suggestion-tools [role="status"] {
+  font-variant-numeric: tabular-nums;
+}
+.albums-cover .album-suggestion-state,
+.album-suggestion-group-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--font-meta);
+  font-weight: 600;
+}
+.albums-cover .album-suggestion-state[data-saved="true"] {
+  color: var(--theme-action);
+}
+.album-suggestion-state svg,
+.album-suggestion-visits svg {
+  flex: none;
+}
+.album-suggestion-visits {
+  text-align: start;
+}
+.photo-album-dialog.album-suggestion-dialog {
+  inline-size: min(840px, 100%);
+  max-block-size: min(740px, calc(100dvh / var(--app-view-scale, 1) - 24px));
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.album-suggestion-dialog .album-suggestion-details {
+  font-size: var(--font-control);
+}
+.album-suggestion-group legend {
+  margin: 0;
+  font-size: var(--font-control);
+  color: var(--theme-text);
+}
+.album-suggestion-group-actions {
+  justify-content: space-between;
+  color: var(--theme-text-secondary);
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.album-suggestion-dialog .album-suggestion-group-actions button.action-button {
+  font-size: var(--font-control);
+  color: var(--theme-action);
+  padding-inline: 4px;
+  background: transparent;
+}
+.album-suggestion-dialog .album-suggestion-actions button.action-button--primary:not(:disabled) {
+  background: var(--theme-action);
+  color: var(--theme-on-action);
+}
+.album-suggestion-dialog
+  .album-suggestion-actions
+  button.action-button--primary:hover:not(:disabled) {
+  background: var(--theme-action-hover);
+}
+.album-suggestion-dialog .album-suggestion-fields :is(input, select) {
+  min-inline-size: 0;
+  inline-size: 100%;
+}
+.album-suggestion-grid small {
+  font-size: var(--font-meta);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 700px) {
+  .album-suggestion-tools .albums-search {
+    flex-basis: 100%;
+    max-inline-size: none;
+  }
+  .album-suggestion-tools select {
+    flex: 1 1 8rem;
+    min-block-size: 44px;
+  }
+  .album-suggestion-tools select:first-of-type {
+    flex-basis: 11rem;
+  }
+  .album-suggestion-visits {
+    min-block-size: 44px;
+  }
+}
+@media (max-height: 540px) {
+  .photo-album-dialog.album-suggestion-dialog,
+  .album-suggestion-form {
+    grid-template-rows: auto;
+  }
+  .album-suggestion-photos {
+    overflow: visible;
+  }
+}
+
+.albums-grid .albums-draft + .albums-draft {
+  display: flex;
+}

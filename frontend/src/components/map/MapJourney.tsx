@@ -4,6 +4,8 @@ import type { Journey, JourneyStop } from "./mapData";
 import { describeJourneyPlaces, loadJourneyPlaces, type JourneyPlace } from "./journeyPlaces";
 import { countWithLabel } from "../../utils/germanFormatting";
 import { kilometers } from "./journeyTrips";
+import { albumTransports, suggestJourneyTransport } from "./journeyTransport";
+import { JourneyTransportIcon } from "./JourneyTransportIcon";
 
 const numbers = new Intl.NumberFormat("de-DE");
 const dates = new Intl.DateTimeFormat("de-DE", {
@@ -182,6 +184,11 @@ export default function MapJourney({
           const match = location?.nearby;
           const inferredCount = stop.inferred_image_ids?.length ?? 0;
           const leg = showLegDistances && legs.get(stop.id);
+          const previous = visibleStops[index - 1];
+          const hint =
+            leg && previous && leg.fromId === previous.id
+              ? suggestJourneyTransport(previous, stop)
+              : undefined;
           return (
             <li key={stop.id}>
               {index > 0 && stop.section !== visibleStops[index - 1].section && (
@@ -193,7 +200,14 @@ export default function MapJourney({
               )}
               {leg && leg.fromId === visibleStops[index - 1]?.id && (
                 <p className="gps-journey__gap gps-journey__leg">
-                  <span aria-hidden="true">↓</span>{" "}
+                  {hint && hint !== "road-or-rail" ? (
+                    <span title="Geschätzt aus Aufnahmezeiten und Luftlinie">
+                      <JourneyTransportIcon mode={hint} /> {albumTransports[hint].label} möglich
+                      ·{" "}
+                    </span>
+                  ) : (
+                    <span aria-hidden="true">↓ </span>
+                  )}
                   {leg.km < 1
                     ? "Unter 1 km Luftlinie"
                     : `${numbers.format(Math.round(leg.km))} km Luftlinie`}

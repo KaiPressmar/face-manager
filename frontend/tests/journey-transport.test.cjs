@@ -1,8 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { suggestJourneyTransport } = require("./load-typescript.cjs")(
-  "src/components/map/journeyTransport.ts",
-);
+const { suggestJourneyTransport, journeyTransportSuggestion, albumTransports } =
+  require("./load-typescript.cjs")("src/components/map/journeyTransport.ts");
 
 const stage = (latitude, longitude, value) => ({
   latitude,
@@ -45,4 +44,28 @@ test("uses departure from the previous stop and a short path across the dateline
   const after = stage(-16, -179.998, time("13:09"));
   assert.equal(suggestJourneyTransport({ ...before, end_utc: time("13:00") }, after), "walk");
   assert.equal(suggestJourneyTransport(before, after), undefined);
+});
+
+test("suggests cycling, fast rail and short flights with explicit clock offsets", () => {
+  const departure = stage(0, 0, time("08:00"));
+  assert.equal(suggestJourneyTransport(departure, stage(0, 0.07, time("08:27"))), "bike");
+  assert.equal(suggestJourneyTransport(departure, stage(0, 1.8, time("09:00"))), "train");
+  assert.equal(
+    suggestJourneyTransport(departure, stage(0, 4.5, "2024-07-13T11:00:00+02:00")),
+    "plane",
+  );
+  assert.equal(
+    suggestJourneyTransport({ ...departure, uncertain: true }, stage(0, 0.07, time("08:27"))),
+    undefined,
+  );
+});
+
+test("leaves ambiguous road and rail legs open to motorcycle, car or train", () => {
+  const proposal = journeyTransportSuggestion(
+    stage(0, 0, time("08:00")),
+    stage(0, 0.5, time("08:45")),
+  );
+  assert.deepEqual(proposal.modes, ["car", "motorcycle", "train"]);
+  assert.match(proposal.evidence, /55,6 km Luftlinie · 45 Min\./);
+  assert.equal(albumTransports.motorcycle.label, "Motorrad");
 });

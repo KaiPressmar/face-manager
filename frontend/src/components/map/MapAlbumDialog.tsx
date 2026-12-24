@@ -34,7 +34,8 @@ import {
   readMapDraftSource,
   type MapDraftSource,
 } from "./mapDraftSource";
-import { suggestJourneyTransport } from "./journeyTransport";
+import { journeyTransportSuggestion } from "./journeyTransport";
+import { JourneyTransportIcon } from "./JourneyTransportIcon";
 import {
   albumAccents,
   albumBookDimensions,
@@ -220,7 +221,7 @@ function readAlbumDraft(value: unknown) {
   );
   const titleScale = draft.formatting?.titleScale;
   const formatting: AlbumFormatting = {
-    typeface: draft.formatting?.typeface === "sans" ? "sans" : "serif",
+    typeface: draft.formatting?.typeface === "serif" ? "serif" : "sans",
     alignment: draft.formatting?.alignment === "center" ? "center" : "left",
     titleScale: frameValue(titleScale, 75, 130, 100),
     margins: isChoice(["narrow", "wide"], draft.formatting?.margins)
@@ -637,6 +638,7 @@ export default function MapAlbumDialog({
       return [{ from, to, transport }];
     });
     return {
+      byId,
       stops: opening.journey
         ? visibleStops.map((stop) => ({ ...stop, arrivalMode: arrivals.get(stop.id) }))
         : undefined,
@@ -2228,7 +2230,7 @@ export default function MapAlbumDialog({
                       Schrift
                       <select
                         aria-label="Schrift"
-                        value={formatting.typeface ?? "serif"}
+                        value={formatting.typeface ?? "sans"}
                         onChange={(event) => {
                           changeFormatting(
                             "typeface",
@@ -2453,6 +2455,9 @@ export default function MapAlbumDialog({
                                   .map(({ key, start, end }) => (
                                     <option key={key} value={key}>
                                       {start.number}. {start.title} → {end.number}. {end.title}
+                                      {(!printRoute.byId.has(start.id) ||
+                                        !printRoute.byId.has(end.id)) &&
+                                        " (ausgeblendet)"}
                                     </option>
                                   ))}
                               </select>
@@ -2580,20 +2585,27 @@ export default function MapAlbumDialog({
                   <details className="gps-album-dialog__details gps-album-dialog__route">
                     <summary tabIndex={0}>Route gestalten</summary>
                     <p>
-                      Verkehrsmittel pro Etappe wählen. Vorschläge beruhen auf Luftlinie und
-                      Aufnahmezeiten.
+                      Die Vorschläge beruhen auf Luftlinie und Aufnahmezeiten. Erst deine Auswahl
+                      erscheint im Fotobuch.
                     </p>
                     <fieldset disabled={busy} aria-label="Verkehrsmittel pro Etappe">
-                      {legs?.map(({ key, start, end }) => {
+                      {legs?.map((leg) => {
+                        const { key } = leg;
+                        const visibleStart = printRoute.byId.get(leg.start.id);
+                        const visibleEnd = printRoute.byId.get(leg.end.id);
+                        const hidden = !visibleStart || !visibleEnd;
+                        const start = visibleStart ?? leg.start;
+                        const end = visibleEnd ?? leg.end;
                         const controlId = `gps-album-transport-${key}`;
                         const storedKey = annotationLegs[key] ?? key;
                         const unresolved =
                           annotations.legs.unresolved.includes(key) ||
                           (!annotationLegs[key] &&
                             ![start.id, end.id].every((id) => canReanchor(id)));
-                        const hint =
-                          !unresolved && !transports[storedKey]
-                            ? suggestJourneyTransport(start, end)
+                        const selectedMode = transports[annotationLegs[key]];
+                        const suggestion =
+                          !hidden && !unresolved && !selectedMode
+                            ? journeyTransportSuggestion(start, end)
                             : undefined;
                         const changeTransport = (mode?: AlbumTransport) => {
                           if (!annotationLegs[key] && mode)
@@ -2605,50 +2617,54 @@ export default function MapAlbumDialog({
                           updateTransport(storedKey, mode);
                         };
                         return (
-                          <div key={key}>
+                          <div key={key} className="gps-album-dialog__leg">
                             <label>
                               <span id={`gps-album-leg-${key}`}>
                                 {start.number}. {start.title} → {end.number}. {end.title}
+                                {hidden && " (ausgeblendet)"}
                               </span>
-                              <select
-                                id={controlId}
-                                aria-labelledby={`gps-album-leg-${key}`}
-                                disabled={unresolved}
-                                value={transports[annotationLegs[key]] ?? ""}
-                                onChange={(event) => {
-                                  changeTransport(
-                                    event.target.value
-                                      ? (event.target.value as AlbumTransport)
-                                      : undefined,
-                                  );
-                                }}
-                              >
-                                <option value="">Nicht angegeben</option>
-                                {Object.entries(albumTransports).map(([value, { label }]) => (
-                                  <option key={value} value={value}>
-                                    {label}
-                                  </option>
-                                ))}
-                              </select>
+                              <span className="gps-album-dialog__transport-select">
+                                {selectedMode && <JourneyTransportIcon mode={selectedMode} />}
+                                <select
+                                  id={controlId}
+                                  aria-labelledby={`gps-album-leg-${key}`}
+                                  disabled={unresolved || hidden}
+                                  value={selectedMode ?? ""}
+                                  onChange={(event) => {
+                                    changeTransport(
+                                      event.target.value
+                                        ? (event.target.value as AlbumTransport)
+                                        : undefined,
+                                    );
+                                  }}
+                                >
+                                  <option value="">Nicht angegeben</option>
+                                  {Object.entries(albumTransports).map(([value, { label }]) => (
+                                    <option key={value} value={value}>
+                                      {label}
+                                    </option>
+                                  ))}
+                                </select>
+                              </span>
                             </label>
-                            {hint && (
-                              <p className="gps-album-dialog__transport-hint">
-                                {hint === "road-or-rail"
-                                  ? "Auto oder Zug möglich"
-                                  : `${albumTransports[hint].label} möglich`}
-                                {hint !== "road-or-rail" && (
+                            {suggestion && (
+                              <div className="gps-album-dialog__transport-hint">
+                                <span>{suggestion.evidence}</span>
+                                {suggestion.modes.map((mode) => (
                                   <button
+                                    key={mode}
                                     type="button"
                                     onClick={() => {
-                                      changeTransport(hint);
+                                      changeTransport(mode);
                                       document.getElementById(controlId)?.focus();
                                     }}
-                                    aria-label={`${albumTransports[hint].label} für Etappe ${start.number} bis ${end.number} übernehmen`}
+                                    aria-label={`${albumTransports[mode].label} für Etappe ${start.number} bis ${end.number} übernehmen`}
                                   >
-                                    Übernehmen
+                                    <JourneyTransportIcon mode={mode} />
+                                    {albumTransports[mode].label}
                                   </button>
-                                )}
-                              </p>
+                                ))}
+                              </div>
                             )}
                           </div>
                         );

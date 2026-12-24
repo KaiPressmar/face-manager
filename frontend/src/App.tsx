@@ -685,6 +685,7 @@ const App: React.FC = () => {
               handleOpenImages({ image_ids: [...imageIds], album_suggestion_label: label })
             }
             onOpen={(id) => handleOpenImages({ album_id: id })}
+            onMap={handleOpenAlbumMap}
             onDraft={(id) => handleOpenAlbumMap(id, true)}
           />
         );

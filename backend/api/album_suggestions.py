@@ -3,19 +3,25 @@
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Path, Query
+from pydantic import Field
 
-from ..services.album_suggestions import MAX_YEAR, get_suggestion, list_suggestions
+from ..services.album_suggestions import MAX_YEAR, get_suggestion, list_suggestions, list_visits
 from ..services.library_epoch import get_library_epoch
 from ..services.visual_search import VisualSearchError, VisualSearchService
 from . import library
+from .photo_selection import _GeoSelectionBody
 
 Year = Annotated[int, Query(ge=1, le=MAX_YEAR)]
 OptionalYear = Annotated[int | None, Query(ge=1, le=MAX_YEAR)]
 SuggestionId = Annotated[str, Path(pattern=r"^[0-9a-f]{32}$")]
 
 
+class _VisitBody(_GeoSelectionBody):
+    year: int | None = Field(default=None, strict=True, ge=1, le=MAX_YEAR)
+
+
 def create_album_suggestions_router(visual_search: VisualSearchService | None = None):
-    router = APIRouter(prefix="/api/album-suggestions")
+    router = APIRouter(prefix="/api")
 
     def similar(image_id: int, eligible: set[int]) -> set[int]:
         if visual_search is None or not visual_search.enabled:
@@ -26,14 +32,21 @@ def create_album_suggestions_router(visual_search: VisualSearchService | None = 
             return set()
         return {photo["id"] for photo in result["items"] if photo.get("is_variant") or photo["score"] >= 0.9}
 
-    @router.get("")
+    @router.post("/geo/visits")
+    def visits(data: _VisitBody):
+        generation = library.get_generation()
+        result = list_visits(data.to_selection(), data.year)
+        library.get_generation(generation)
+        return result
+
+    @router.get("/album-suggestions")
     def suggestions(year: OptionalYear = None):
         generation = library.get_generation()
         result = list_suggestions(year)
         library.get_generation(generation)
         return result
 
-    @router.get("/{suggestion_id}")
+    @router.get("/album-suggestions/{suggestion_id}")
     def detail(suggestion_id: SuggestionId, year: Year):
         generation = library.get_generation()
         epoch = get_library_epoch()

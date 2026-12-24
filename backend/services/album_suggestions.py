@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from bisect import bisect_left, bisect_right
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
@@ -15,6 +15,7 @@ from uuid import NAMESPACE_URL, uuid5
 from ..db.schema import get_conn
 from .capture_evidence import capture_evidence, distinct_capture_indexes, same_capture
 from .catalog_visibility import visible_photo_sql
+from .geo_query import GeoPhotoSelection, photo_selection_sql
 from .journey import (
     Observation,
     _UnlocatedCapture,
@@ -83,6 +84,7 @@ class Suggestion:
             "id": self.id,
             "kind": self.kind,
             "possible_vacation": self.possible_vacation,
+            "start_time": min(photo.wall for photo in self.members).strftime("%H:%M"),
             "title": title,
             "from_date": start.isoformat(),
             "to_date": end.isoformat(),
@@ -214,6 +216,19 @@ def _observed_trips(stops: list[dict], photos: dict[int, Capture], guards: list[
     yield run
 
 
+def _day_outing(located: list[Capture]) -> bool:
+    """A long leg or a documented return after a sustained stop away from home base."""
+    origin = located[0].observed
+    distances = [_distance_km(origin, photo.observed) for photo in located]
+    if max(distances) >= 60:
+        return True
+    if distances[-1] > 5:
+        return False
+    # Short outings need more evidence than one remote GPS reading.
+    away = [photo for photo, km in zip(located, distances) if km >= 15]
+    return len(away) >= 3 and away[-1].utc - away[0].utc >= timedelta(minutes=30)
+
+
 def _trips(captures: list[Capture]):
     photos = {photo.id: photo for photo in captures if photo.visible and photo.eligible}
     observations = [photo.observed for photo in captures if photo.observed is not None]
@@ -239,9 +254,7 @@ def _trips(captures: list[Capture]):
         members = tuple(photos[image_id] for stop in stops for image_id in stop["image_ids"])
         located = [photo for photo in members if photo.observed]
         days = {photo.wall.date() for photo in located}
-        if len(located) < 2 or (
-            len(days) < 2 and not any(_distance_km(located[0].observed, photo.observed) >= 60 for photo in located[1:])
-        ):
+        if len(located) < 2 or (len(days) < 2 and not _day_outing(located)):
             continue
         inferred = tuple(image_id for stop in stops for image_id in stop["inferred_image_ids"])
         yield Suggestion("trip", members, inferred, len(days) >= 2)
@@ -299,7 +312,7 @@ def _suggestions(captures, year: int):
     result = (*_events(captures), *_trips(captures))
     return sorted(
         (item for item in result if item.dates[0].year <= year <= item.dates[1].year),
-        key=lambda item: (item.dates[1], item.kind == "trip", item.dates[0], item.id),
+        key=lambda item: (item.dates[1], item.kind == "trip", max(photo.wall for photo in item.members), item.id),
         reverse=True,
     )
 
@@ -320,6 +333,67 @@ def list_suggestions(year: int | None):
         "suggestions": [item.summary() for item in suggestions[:MAX_SUGGESTIONS]],
         "truncated": truncated or len(suggestions) > MAX_SUGGESTIONS,
     }
+
+
+def list_visits(selection: GeoPhotoSelection, year: int | None):
+    """Find GPS days and intersect complete library events with their matching photo IDs."""
+    where, params = photo_selection_sql(selection, require_coordinates=True)
+    days = []
+    years = []
+    with closing(get_conn()) as conn:
+        conn.execute("BEGIN")
+        # Keep the full calendar even if the suggestion engine caps its capture window.
+        rows = conn.execute(
+            f"""SELECT substr(i.captured_at, 1, 10) AS day, COUNT(*) AS photo_count, MAX(i.id) AS cover_image_id
+                FROM image i WHERE {where} AND i.captured_at IS NOT NULL
+                GROUP BY day ORDER BY day DESC""",
+            params,
+        )
+        for row in rows:
+            try:
+                day = date.fromisoformat(row["day"])
+            except ValueError:
+                continue
+            if day.year > MAX_YEAR:
+                continue
+            if not years or years[-1] != day.year:
+                years.append(day.year)
+            if year is None:
+                year = day.year
+            if day.year == year:
+                days.append(
+                    {
+                        "date": day.isoformat(),
+                        "photo_count": row["photo_count"],
+                        "cover_image_id": row["cover_image_id"],
+                    }
+                )
+        if not days:
+            return {"years": years, "year": year, "days": [], "suggestions": [], "truncated": False}
+
+        # The same descending order and cap as _captures ensure every possible
+        # member is covered, without materializing IDs for the entire library.
+        matched = {
+            row[0]
+            for row in conn.execute(
+                f"""SELECT i.id FROM image i WHERE {where} AND i.captured_at >= ? AND i.captured_at < ?
+                    ORDER BY i.captured_at DESC, i.id DESC LIMIT ?""",
+                (*params, date(year, 1, 1).isoformat(), date(year + 1, 1, 1).isoformat(), MAX_CAPTURE_ROWS),
+            )
+        }
+        captures, truncated = _captures(conn, year)
+    suggestions = []
+    for item in _suggestions(captures, year):
+        by_month = Counter(photo.wall.date().isoformat()[:7] for photo in item.members if photo.id in matched)
+        if not by_month:
+            continue
+        if len(suggestions) == MAX_SUGGESTIONS:
+            truncated = True
+            break
+        suggestions.append(
+            {**item.summary(), "matching_count": sum(by_month.values()), "matching_months": dict(by_month)}
+        )
+    return {"years": years, "year": year, "days": days, "suggestions": suggestions, "truncated": truncated}
 
 
 def _trusted_people(conn, photos: set[int]):
