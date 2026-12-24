@@ -51,7 +51,7 @@ export const introduction: readonly HelpStep[] = [
   },
   {
     title: "Bilder finden",
-    text: "Im Suchfeld findest du Fotos nach Dateiname oder Ordner. Mit „Filter“ grenzt du nach Personen, Ordnern oder Aufnahmezeitraum ein. „Ansicht“ öffnet Sortierung, Bildgröße und Gesichtsmarkierungen.",
+    text: "Im Suchfeld findest du Fotos nach Dateiname oder Ordner. Mit „Filter“ grenzt du nach Personen, Ordnern oder Aufnahmezeitraum ein. „Ansicht“ öffnet Sortierung, Gruppierung, Bildgröße und Gesichtsmarkierungen.",
     anchors: ["photo-search", "photo-filters"],
   },
   {
@@ -105,7 +105,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       },
       {
         title: "Fotos suchen",
-        text: "Gib einen Teil des Dateinamens oder des Ordnerpfads in das Suchfeld „Fotos suchen“ ein. Mit der Lupe oder der Eingabetaste suchst du sofort. Die Suche lässt sich mit Filtern für Personen, Alben und Aufnahmezeiträume kombinieren. Bei mehreren Personen müssen alle auf demselben Foto sein. Mit „Ansicht“ änderst du Sortierung, Bildgröße und Gesichtsmarkierungen. Unter „Gespeicherte Filter“ kannst du häufige Suchen benennen und wieder öffnen.",
+        text: "Gib einen Teil des Dateinamens oder des Ordnerpfads in das Suchfeld „Fotos suchen“ ein. Mit der Lupe oder der Eingabetaste suchst du sofort. Die Suche lässt sich mit Filtern für Personen, Alben und Aufnahmezeiträume kombinieren. Bei mehreren Personen müssen alle auf demselben Foto sein. Unter „Ansicht“ wählst du Sortierung, Bildgröße und Gesichtsmarkierungen. Bei zeitlicher Sortierung kannst du nach Jahr, Monat oder Tag des Dateidatums gruppieren, bei Ordnersortierung nach Ordner. „Keine Gruppierung“ zeigt wieder das durchgehende Raster. Unter „Gespeicherte Filter“ kannst du häufige Suchen benennen und wieder öffnen.",
         emptyLibraryNote:
           "Sobald deine Bibliothek Fotos enthält, findest du das Suchfeld über dem Fotoraster.",
         anchors: ["photo-search"],

@@ -123,6 +123,11 @@ module.exports = async function personDirectoryFlow(browser, errors, newPage, we
     await page.keyboard.press("End");
     await pictureOrder.getByRole("button").last().and(page.locator(":focus")).waitFor();
     await page.keyboard.press("Tab");
+    const grouping = page.getByRole("group", { name: "Gruppierung nach Dateidatum" });
+    await grouping.getByRole("button", { pressed: true }).and(page.locator(":focus")).waitFor();
+    await page.keyboard.press("ArrowDown");
+    await grouping.getByRole("button", { name: "Jahr" }).and(page.locator(":focus")).waitFor();
+    await page.keyboard.press("Tab");
     const gridSize = page.getByRole("slider", { name: "Bildgröße im Raster" });
     await gridSize.and(page.locator(":focus")).waitFor();
     await page.keyboard.press("ArrowDown");

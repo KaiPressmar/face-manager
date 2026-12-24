@@ -9,6 +9,8 @@ Requests, nicht in diese Versionshinweise.
 
 ### Neu
 
+- Unter „Bilder → Ansicht“ kannst du Fotos nach Jahr, Monat, Tag oder Ordner gruppieren.
+
 ### Verbessert
 
 - Auf der Fotokarte findest du Bilder über Fotovorschauen und die gemeinsame Suche nach Ort und Jahr und kannst den Kartenausschnitt fixieren.
