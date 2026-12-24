@@ -79,7 +79,9 @@ cleanup() {
 trap cleanup EXIT
 cd "$PROJECT_ROOT"
 fixture_options=()
-if [[ "${UI_SMOKE_JOURNEY_ONLY:-0}" == "1" ]]; then
+if [[ "${UI_SMOKE_FAMILY:-0}" == "1" ]]; then
+  fixture_options+=(--family)
+elif [[ "${UI_SMOKE_JOURNEY_ONLY:-0}" == "1" ]]; then
   if [[ "${UI_SMOKE_LARGE_JOURNEY:-0}" == "1" ]]; then
     fixture_options+=(--large-journey)
   else

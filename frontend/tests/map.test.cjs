@@ -292,3 +292,55 @@ test("inferred photo matches cannot move a hidden stop override", () => {
   );
   assert.deepEqual(resolved.overrides, { keys: { 17: "7" }, unresolved: ["25"] });
 });
+
+test("nearby names avoid photo groups, map edges and duplicate city labels", () => {
+  const label = {
+    id: "photo",
+    kind: "nearby",
+    name: "Moab",
+    longitude: 0,
+    latitude: 0,
+    minZoom: 5,
+    priority: 1,
+  };
+  const bounds = { west: -5, east: 5, north: 5, south: -5 };
+  const size = { width: 400, height: 200 };
+  const labels = layoutMapLabels(
+    [label, { ...label, id: "city", kind: "city", longitude: 3 }],
+    6,
+    bounds,
+    size,
+    [
+      { x: 200, y: 100 },
+      { x: 200, y: 138 },
+    ],
+  );
+  assert.deepEqual(
+    labels.map(({ id, x, y }) => [id, x, y]),
+    [["photo", 200, 66]],
+  );
+  assert.deepEqual(
+    layoutMapLabels([label], 6, bounds, { width: 45, height: 45 }, [{ x: 22, y: 22 }]),
+    [],
+  );
+});
+
+test("Grand Canyon Village moves above the stop when the route runs southwest", () => {
+  const label = {
+    id: "canyon",
+    kind: "nearby",
+    name: "Grand Canyon Village",
+    longitude: -112.1,
+    latitude: 36.06,
+    minZoom: 5,
+    priority: 1,
+  };
+  const bounds = { west: -117.1, east: -107.1, south: 33.06, north: 39.06 };
+  const size = { width: 600, height: 360 };
+  const layout = (other) =>
+    layoutMapLabels([label], 6, bounds, size, [{ x: 300, y: 180 }], [{ from: label, to: other }]);
+  assert.equal(Math.round(layout({ longitude: -115.1, latitude: 34.06 })[0].y), 146);
+  // A shallow leg passes above the text, despite intersecting bounding boxes.
+  assert.equal(Math.round(layout({ longitude: -117.1, latitude: 35.36 })[0].y), 214);
+  assert.equal(Math.round(layout({ longitude: -112.1, latitude: 34.06 })[0].y), 146);
+});

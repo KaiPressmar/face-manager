@@ -301,7 +301,6 @@ module.exports = async function mapFaceliftFlow(
       await provenance(results).evaluate(sourceFitsTile),
       "Inferred photo provenance is clipped in results",
     );
-    await openPhotoActions(page);
     await results.getByRole("button", { name: "Galerie öffnen", exact: true }).click();
     const gallery = page.getByRole("dialog", { name: "Fotos der Kartenauswahl" });
     assert.ok(
@@ -369,6 +368,16 @@ module.exports = async function mapFaceliftFlow(
       }),
       "The print preview does not fit in the initial narrow dialog",
     );
+    const proof = book.getByRole("button", { name: "Vorschau in Originalgröße" });
+    await proof.click();
+    const enlarged = book.getByRole("region", { name: "Vergrößerte Vorschau" });
+    await enlarged.and(page.locator(":focus")).waitFor();
+    assert.ok(
+      await enlarged.evaluate((el) => el.scrollWidth > el.clientWidth && el.scrollLeft > 0),
+    );
+    await enlarged.press("Escape");
+    await proof.and(page.locator(":focus")).waitFor();
+    assert.equal(await proof.getAttribute("aria-pressed"), "false");
     const exportPng = book
       .getByRole("group", { name: "Datei exportieren" })
       .getByRole("button", { name: "PNG speichern", exact: true });
@@ -466,6 +475,7 @@ async function verifyPhotoMapRoute(page, webBase, photo, screenshot) {
   assert.ok(photo);
   const route = `#/weltkarte/foto/${photo.id}`;
   await page.goto(`${webBase}/${route}`);
+  await openPhotoActions(page);
   await page.getByRole("button", { name: "In „Bilder“ öffnen", exact: true }).click();
   await page.locator(`[data-image-id="${photo.id}"] .image-gallery-card__open`).click();
   const gallery = page.getByRole("dialog");
@@ -582,6 +592,11 @@ async function verifyPlaceJourneyScope(page, webBase) {
     { times: 1 },
   );
   await finder.fill("Paris 2025");
+  await menu
+    .locator(".gps-observed-places__main")
+    .filter({ hasText: /Paris.*2025/ })
+    .first()
+    .waitFor();
   try {
     await menu.getByRole("button", { name: "Reise", exact: true }).click();
     assert.equal(await menu.locator(".gps-observed-places__main").count(), 0);
@@ -667,6 +682,11 @@ async function verifyEmptyMapReset(page) {
   await viewport.selectOption("Afrika");
   await setMapFilters(page);
   await period.selectOption("year-2024");
+  await page.getByRole("button", { name: "Weltweit suchen", exact: true }).click();
+  assert.equal(await viewport.inputValue(), "Welt");
+  assert.equal(await period.inputValue(), "year-2024");
+  await openMapPosition(page);
+  await viewport.selectOption("Afrika");
   await page.getByRole("button", { name: "Alle Standorte anzeigen", exact: true }).click();
   assert.equal(await viewport.inputValue(), "Welt");
   assert.equal(await period.inputValue(), "all");
@@ -977,7 +997,11 @@ async function checkCompactMap(browser, errors, newPage, webBase, screenshot) {
     const map = page.getByRole("group", { name: "Weltkarte mit Fotostandorten" });
     const results = page.locator("#gps-map-results");
     await map.waitFor();
-    await page.locator(".gps-map__marker").first().waitFor();
+    await page.locator('.gps-map__preview[opacity="1"]').first().waitFor();
+    await page.getByRole("button", { name: "Alle Fototreffer anzeigen" }).click();
+    await results.waitFor();
+    await mapButton.click();
+    await map.waitFor();
     await page
       .locator(".gps-page__selection-scope")
       .filter({ hasText: /Sichtbarer Kartenausschnitt/ })
@@ -1103,7 +1127,7 @@ async function checkCompactMap(browser, errors, newPage, webBase, screenshot) {
     await filterPanel.getByRole("button", { name: "Fertig", exact: true }).click();
     await filters.and(page.locator(":focus")).waitFor();
     assert.equal(await filters.getAttribute("aria-describedby"), "gps-map-active-filters");
-    assert.match(await filters.innerText(), /Kartenfilter\s*\(1\)/);
+    assert.match(await filters.innerText(), /Kartenfilter\s+1$/);
     await photoButton.click();
     await mapButton.click();
     await filters.click();
@@ -1156,7 +1180,7 @@ async function checkCompactMap(browser, errors, newPage, webBase, screenshot) {
     );
     await resetMap.click();
 
-    await page.getByRole("button", { name: "Bereich wählen", exact: true }).click();
+    await page.getByRole("button", { name: "Bereich zeichnen", exact: true }).click();
     await verifyPinch(page, map, touch);
     assert.equal(
       await map.locator(".gps-map__selection").count(),
@@ -1181,7 +1205,7 @@ async function checkCompactMap(browser, errors, newPage, webBase, screenshot) {
     });
     await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     await map.locator(".gps-map__selection").waitFor();
-    await page.getByRole("button", { name: "Auswahl löschen", exact: true }).click();
+    await page.getByRole("button", { name: "Fixierung lösen", exact: true }).click();
     await resetMap.click();
     await touch.detach();
 

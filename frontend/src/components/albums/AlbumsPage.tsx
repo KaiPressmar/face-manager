@@ -20,6 +20,7 @@ interface Props {
   active: boolean;
   showSuggestions?: boolean;
   onOpen: (id: string) => void;
+  onMap: (id: string) => void;
   onDraft: (id: string) => void;
   onOpenSuggestion?: (id: string, label: string, imageIds: readonly number[]) => void;
 }
@@ -29,6 +30,7 @@ export default function AlbumsPage({
   active,
   showSuggestions,
   onOpen,
+  onMap,
   onDraft,
   onOpenSuggestion,
 }: Props) {
@@ -216,6 +218,16 @@ export default function AlbumsPage({
                       {countWithLabel(album.photo_count, "Foto", "Fotos")}
                     </small>
                   </button>
+                  {album.journey && album.photo_count > 0 && (
+                    <button
+                      type="button"
+                      className="albums-draft"
+                      onClick={() => onMap(album.id)}
+                      aria-label={`Reise auf Karte zeigen · ${album.name}`}
+                    >
+                      <Icon name="map" size={16} /> Reise auf Karte
+                    </button>
+                  )}
                   {album.layout_draft && (
                     <button
                       type="button"

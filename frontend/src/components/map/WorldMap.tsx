@@ -1,3 +1,5 @@
+import { findNearbyPlace, loadJourneyPlaces } from "./journeyPlaces";
+import { Icon } from "../shared/Icon";
 import React, {
   useCallback,
   useEffect,
@@ -7,6 +9,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { loadPrintRelief, type PrintRasterTile } from "./MapPrintRaster";
 import type { MapPoint } from "../../utils/api";
 import borders from "./world-borders.json";
 import countries from "./world-countries.json";
@@ -130,7 +133,7 @@ interface Point {
 interface LabelCandidate extends GeographicPosition {
   id: string;
   name: string;
-  kind: "country" | "city";
+  kind: "country" | "city" | "nearby";
   minZoom: number;
   priority: number;
 }
@@ -188,13 +191,39 @@ export function groupJourneyStops(stops: readonly JourneyStop[], bounds: MapBoun
   return groups;
 }
 
+// Test the two box axes and the segment normal. A bounding box alone would
+// unnecessarily hide names along diagonal routes. Include room for arrowheads.
+function routeCrossesLabel(from: Point, to: Point, box: Box) {
+  const padding = 5;
+  if (
+    Math.max(from.x, to.x) < box.left - padding ||
+    Math.min(from.x, to.x) > box.right + padding ||
+    Math.max(from.y, to.y) < box.top - padding ||
+    Math.min(from.y, to.y) > box.bottom + padding
+  )
+    return false;
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const cx = (box.left + box.right) / 2;
+  const cy = (box.top + box.bottom) / 2;
+  const radius =
+    Math.abs(dy) * ((box.right - box.left) / 2 + padding) +
+    Math.abs(dx) * ((box.bottom - box.top) / 2 + padding);
+  return Math.abs((cx - from.x) * dy - (cy - from.y) * dx) <= radius;
+}
+
 export function layoutMapLabels(
   candidates: readonly LabelCandidate[],
   zoom: number,
   bounds: MapBounds,
   size: MapSize,
   markers: readonly Point[],
+  segments: readonly JourneyConnection[] = [],
 ) {
+  const route = segments.map(({ from, to }) => ({
+    from: viewportPoint(from, bounds, size),
+    to: viewportPoint(to, bounds, size),
+  }));
   const occupied: Box[] = markers.map(({ x, y }) => ({
     left: x - MARKER_HIT_RADIUS,
     right: x + MARKER_HIT_RADIUS,
@@ -211,31 +240,56 @@ export function layoutMapLabels(
         label.latitude <= bounds.north,
     )
     .sort((left, right) => {
-      if (left.kind !== right.kind) return left.kind === "country" ? -1 : 1;
+      if (left.kind !== right.kind) {
+        const rank = { nearby: 0, country: 1, city: 2 };
+        return rank[left.kind] - rank[right.kind];
+      }
       return right.priority - left.priority;
     });
 
   const visible: Array<LabelCandidate & Point> = [];
+  const fits = (box: Box) =>
+    box.left >= 3 &&
+    box.right <= size.width - 3 &&
+    box.top >= 3 &&
+    box.bottom <= size.height - 3 &&
+    !occupied.some(
+      (other) =>
+        box.left < other.right &&
+        box.right > other.left &&
+        box.top < other.bottom &&
+        box.bottom > other.top,
+    ) &&
+    !route.some(({ from, to }) => routeCrossesLabel(from, to, box));
+  const localNames = new Set<string>();
   for (const label of labels) {
     const { x, y } = viewportPoint(label, bounds, size);
+    // Place a nearby name next to its photo group, leaving the full hit area clear.
+    if (localNames.has(label.name)) continue;
+    if (label.kind === "nearby") {
+      const half = label.name.length * 3.8 + 5;
+      for (const [cx, cy] of [
+        [x, y + 34],
+        [x, y - 34],
+        [x + 25 + half, y],
+        [x - 25 - half, y],
+      ]) {
+        const box = { left: cx - half, right: cx + half, top: cy - 10, bottom: cy + 10 };
+        if (!fits(box) || (box.bottom > size.height - 42 && box.left < 125)) continue;
+        occupied.push(box);
+        localNames.add(label.name);
+        visible.push({ ...label, x: cx, y: cy });
+        break;
+      }
+      continue;
+    }
     const textWidth = label.name.length * (label.kind === "country" ? 7.4 : 6.5);
     const [left, right] =
       label.kind === "country"
         ? [x - textWidth / 2 - 4, x + textWidth / 2 + 4]
         : [x - 3, x + textWidth + 11];
     const box = { left, right, top: y - 9, bottom: y + 9 };
-    if (box.left < 3 || box.right > size.width - 3 || box.top < 3 || box.bottom > size.height - 3)
-      continue;
-    if (
-      occupied.some(
-        (other) =>
-          box.left < other.right &&
-          box.right > other.left &&
-          box.top < other.bottom &&
-          box.bottom > other.top,
-      )
-    )
-      continue;
+    if (!fits(box)) continue;
     occupied.push(box);
     visible.push({ ...label, x, y });
   }
@@ -317,6 +371,7 @@ interface Gesture {
   current: Point;
   bounds: MapBounds;
   view: MapView;
+  initialSelectionMode: boolean;
   selecting: boolean;
   dragging: boolean;
 }
@@ -385,6 +440,7 @@ interface Props {
   onGridChange: (grid: MapGrid) => void;
   selection: MapBounds | null;
   onSelectionChange: (bounds: MapBounds | null) => void;
+  previewUrl?: (id: number) => string;
   onMarkerClick: (marker: MapPoint) => void;
   selectionMode: boolean;
   onCancelSelection: () => void;
@@ -430,6 +486,8 @@ const loadDetailLakes = () => import("./world-detail-lakes.json");
 const loadDetailRivers = () => import("./world-detail-rivers.json");
 const loadDetailCities = () => import("./world-detail-cities.json");
 
+const loadLocalNames = async () => ({ default: await loadJourneyPlaces() });
+
 function useDetailedLayer<T>(enabled: boolean, load: () => Promise<{ default: T }>) {
   const [layer, setLayer] = useState<T | null>(null);
   useEffect(() => {
@@ -449,6 +507,48 @@ function useDetailedLayer<T>(enabled: boolean, load: () => Promise<{ default: T 
   return layer;
 }
 
+// Keep the count marker usable while a thumbnail loads or if the original is offline.
+function MarkerPhoto({ src, label }: { src: string; label: string }) {
+  const [loaded, setLoaded] = useState(false);
+  const badgeWidth = Math.max(18, label.length * 7 + 8);
+  return (
+    <g
+      className="gps-map__preview"
+      aria-hidden="true"
+      opacity={loaded ? 1 : 0}
+      pointerEvents="none"
+    >
+      <rect x="-19" y="-19" width="38" height="38" rx="9" className="gps-map__frame" />
+      <image
+        href={src}
+        x="-17"
+        y="-17"
+        width="34"
+        height="34"
+        preserveAspectRatio="xMidYMid slice"
+        onLoad={() => setLoaded(true)}
+      />
+      <rect
+        x={21 - badgeWidth}
+        y="4"
+        width={badgeWidth}
+        height="17"
+        rx="8.5"
+        className="gps-map__badge"
+      />
+      <text
+        x={21 - badgeWidth / 2}
+        y="13"
+        textAnchor="middle"
+        dominantBaseline="central"
+        fontSize="11"
+      >
+        {label}
+      </text>
+    </g>
+  );
+}
+
 const WorldMap: React.FC<Props> = ({
   view,
   onViewChange,
@@ -458,6 +558,7 @@ const WorldMap: React.FC<Props> = ({
   selection,
   onSelectionChange,
   onMarkerClick,
+  previewUrl,
   selectionMode,
   onCancelSelection,
   compactControls = false,
@@ -621,6 +722,22 @@ const WorldMap: React.FC<Props> = ({
     (showRasterDetail &&
       (rasterDetailStatus === "unavailable" || rasterDetailStatus === "partial"));
   const overviewPixels = (satellite ? 5400 : 4096) / (zoom * viewportSize.width);
+  // Reuse the local atlas after a zoom settles. During gestures the overview stays available.
+  const [terrain, setTerrain] = useState<{ bounds: MapBounds; tiles: PrintRasterTile[] }>();
+  const regional = style === "standard" && !rasterReady && zoom >= 5 && zoom < 96;
+  useEffect(() => {
+    if (!regional) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      const result = await loadPrintRelief(bounds, viewportSize, controller.signal);
+      if (!controller.signal.aborted)
+        setTerrain(result.status === "ready" ? { bounds, tiles: result.tiles } : undefined);
+    }, 220);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [regional, bounds, viewportSize]);
   const reliefOpacity = clamp(overviewPixels * 1.5, 0, 0.68);
   const satelliteOpacity = clamp(overviewPixels * 2, 0.28, 1);
   const scale = mapScale(displayBounds, viewportSize.width);
@@ -658,15 +775,39 @@ const WorldMap: React.FC<Props> = ({
     x: (x - vb.x) / scaleX,
     y: (y - vb.y) / scaleY,
   }));
+  const showNearby = zoom >= 5 && markerPositions.length > 0 && markerPositions.length <= 32;
+  const localPlaces = useDetailedLayer(showNearby, loadLocalNames);
+  const nearby: LabelCandidate[] = [];
+  if (showNearby && localPlaces) {
+    const locations = [
+      ...markers.map(({ marker }) => marker),
+      ...stopPositions.map(({ stops }) => stops[0]),
+    ];
+    locations.forEach((location, index) => {
+      const place = findNearbyPlace(localPlaces, location.latitude, location.longitude);
+      if (!place) return;
+      const { x, y } = markerPositions[index];
+      nearby.push({
+        id: `nearby-${index}`,
+        kind: "nearby",
+        minZoom: 5,
+        priority: 1,
+        name: place.name,
+        longitude: unprojectX(vb.x + x * scaleX),
+        latitude: unprojectY(vb.y + y * scaleY),
+      });
+    });
+  }
   const streetLevel = streetDetailLevel(scale.meters / scale.pixels);
   const labels =
     showCountryNames || zoom >= 4
       ? layoutMapLabels(
-          showCountryNames ? [...countryCandidates, ...cityCandidates] : cityCandidates,
+          [...nearby, ...(showCountryNames ? countryCandidates : []), ...cityCandidates],
           zoom,
           displayBounds,
           viewportSize,
           markerPositions,
+          journeySegments,
         )
       : [];
 
@@ -688,7 +829,7 @@ const WorldMap: React.FC<Props> = ({
     const gesture = gestureRef.current;
     if (
       gesture &&
-      (gesture.selecting !== selectionMode ||
+      (gesture.initialSelectionMode !== selectionMode ||
         gesture.view !== view ||
         !gesture.captureTarget.isConnected)
     ) {
@@ -734,10 +875,16 @@ const WorldMap: React.FC<Props> = ({
       return;
     }
     const target = event.target as Element;
+    // Latch Shift at pointer-down, so releasing it before the mouse is safe.
+    const selecting = selectionMode || (event.pointerType === "mouse" && event.shiftKey);
+    if (selecting || !target.closest(".gps-map__marker")) {
+      event.currentTarget.focus({ preventScroll: true });
+      if (selecting && event.pointerType === "mouse") event.preventDefault();
+    }
     // Keep marker taps on the element the pointer originally hit.
     const captureTarget =
-      !selectionMode && target.closest(".gps-map__marker") ? target : event.currentTarget;
-    suppressMarkerClick.current = false;
+      !selecting && target.closest(".gps-map__marker") ? target : event.currentTarget;
+    suppressMarkerClick.current = selecting;
     gestureRef.current = {
       pointerId: event.pointerId,
       pointerType: event.pointerType,
@@ -746,11 +893,12 @@ const WorldMap: React.FC<Props> = ({
       current: position,
       bounds,
       view,
-      selecting: selectionMode,
+      initialSelectionMode: selectionMode,
+      selecting,
       dragging: false,
     };
     captureTarget.setPointerCapture(event.pointerId);
-    if (selectionMode) setDragBounds(boundsForDrag(bounds, position, position));
+    if (selecting) setDragBounds(boundsForDrag(bounds, position, position));
   };
 
   const pinchView = (
@@ -818,7 +966,7 @@ const WorldMap: React.FC<Props> = ({
   const handlePointerUp = (event: React.PointerEvent<SVGSVGElement>) => {
     if (finishPinch(event, true)) return;
     const gesture = finishGesture(event.pointerId);
-    if (!gesture || gesture.selecting !== selectionMode) return;
+    if (!gesture || gesture.initialSelectionMode !== selectionMode) return;
     const { position, rect } = pointerPosition(event);
     if (!gesture.selecting) {
       if (gesture.dragging) onViewChange(viewAfterPan(gesture, position));
@@ -848,7 +996,7 @@ const WorldMap: React.FC<Props> = ({
     : selection.west > selection.east
       ? [projectBounds({ ...selection, east: 180 }), projectBounds({ ...selection, west: -180 })]
       : [projectBounds(selection)];
-  const activeRect = selectionMode && dragBounds && projectBounds(dragBounds);
+  const activeRect = dragBounds && projectBounds(dragBounds);
   const markerInteractions = (activate: () => void) => ({
     onPointerUp: (event: React.PointerEvent<SVGGElement>) => {
       const gesture = gestureRef.current;
@@ -935,7 +1083,7 @@ const WorldMap: React.FC<Props> = ({
         disabled={view.zoom >= MAX_ZOOM}
         onClick={() => onViewChange(normalizedView({ ...view, zoom: view.zoom * 1.5 }))}
       >
-        +
+        <Icon name="plus" size={18} />
       </button>
       <button
         type="button"
@@ -944,7 +1092,7 @@ const WorldMap: React.FC<Props> = ({
         disabled={view.zoom <= 1}
         onClick={() => onViewChange(normalizedView({ ...view, zoom: view.zoom / 1.5 }))}
       >
-        −
+        <Icon name="minus" size={18} />
       </button>
       <button
         type="button"
@@ -952,7 +1100,7 @@ const WorldMap: React.FC<Props> = ({
         title="Weltkarte anzeigen"
         onClick={() => onViewChange({ longitude: 0, latitude: 0, zoom: 1 })}
       >
-        ⌖
+        <Icon name="globe" size={18} />
       </button>
     </>
   );
@@ -981,13 +1129,14 @@ const WorldMap: React.FC<Props> = ({
         <svg
           ref={svgRef}
           data-map-zoom
-          className={`gps-map__svg${selectionMode ? " gps-map__svg--select" : ""}${landscape ? " gps-map__svg--landscape" : ""}${satellite && (satelliteVisible || rasterReady) ? " gps-map__svg--satellite" : ""}`}
+          className={`gps-map__svg${selectionMode || activeRect ? " gps-map__svg--select" : ""}${landscape ? " gps-map__svg--landscape" : ""}${satellite && (satelliteVisible || rasterReady) ? " gps-map__svg--satellite" : ""}`}
           viewBox={`${vb.x} ${vb.y} ${vb.width} ${vb.height}`}
           preserveAspectRatio="none"
           role="group"
           aria-label="Weltkarte mit Fotostandorten"
           tabIndex={0}
           aria-describedby="gps-map-keyboard-hint"
+          aria-keyshortcuts="Shift+Enter Escape"
           onFocus={(event) => {
             const marker = (event.target as Element).closest("[data-map-marker]");
             focusedMarkerRef.current = marker;
@@ -998,15 +1147,30 @@ const WorldMap: React.FC<Props> = ({
             if (event.relatedTarget) focusedMarkerRef.current = null;
           }}
           onKeyDown={(event) => {
-            if (selectionMode && event.key === "Escape") {
+            const gesture = gestureRef.current;
+            const pinch = pinchRef.current;
+            if (event.key === "Escape" && (selectionMode || gesture || pinch)) {
               event.preventDefault();
-              onCancelSelection();
+              suppressMarkerClick.current = true;
+              if (gesture) finishGesture(gesture.pointerId);
+              if (pinch) {
+                pinchRef.current = null;
+                pinch.contacts.forEach(({ target, id }) => releaseCapture(target, id));
+                clearPreview();
+              }
+              if (selectionMode) onCancelSelection();
               return;
             }
-            if (event.target !== event.currentTarget) return;
-            if (selectionMode && event.key === "Enter") {
+            if (event.target !== event.currentTarget || gesture || pinch) return;
+            if (
+              (selectionMode || event.shiftKey) &&
+              event.key === "Enter" &&
+              !event.ctrlKey &&
+              !event.metaKey &&
+              !event.altKey
+            ) {
               event.preventDefault();
-              onSelectionChange(bounds);
+              if (!event.repeat) onSelectionChange(bounds);
               return;
             }
             const directions: Record<string, [number, number]> = {
@@ -1032,7 +1196,12 @@ const WorldMap: React.FC<Props> = ({
           onPointerUp={handlePointerUp}
           onPointerCancel={cancelGesture}
           onDoubleClick={(event) => {
-            if (selectionMode || (event.target as Element).closest(".gps-map__marker")) return;
+            if (
+              event.shiftKey ||
+              selectionMode ||
+              (event.target as Element).closest(".gps-map__marker")
+            )
+              return;
             const rect = event.currentTarget.getBoundingClientRect();
             onViewChange(
               zoomBetweenPoints(view, 2, {
@@ -1054,7 +1223,7 @@ const WorldMap: React.FC<Props> = ({
           <desc id="gps-map-keyboard-hint">
             {selectionMode
               ? "Mit den Pfeiltasten verschieben, mit Plus und Minus zoomen. Enter übernimmt den sichtbaren Bereich, Escape beendet die Auswahl."
-              : "Mit den Pfeiltasten verschieben. Mit Plus und Minus oder Strg und Mausrad zoomen. Mit Tab zu den Markierungen wechseln, dort mit den Pfeiltasten auswählen und mit Enter öffnen."}
+              : "Mit den Pfeiltasten verschieben. Mit Plus und Minus oder Strg und Mausrad zoomen. Mit Umschalt und Enter den Ausschnitt fixieren. Mit gedrückter Umschalttaste einen Bereich ziehen. Escape bricht die Bewegung ab. Mit Tab zu den Markierungen wechseln, dort mit den Pfeiltasten auswählen und mit Enter öffnen."}
           </desc>
           <rect width={WIDTH} height={HEIGHT} className="gps-map__sea" />
           {[0, 1, 2, 3, 4, 5].map((line) => (
@@ -1078,21 +1247,40 @@ const WorldMap: React.FC<Props> = ({
             />
           ))}
           <path d={coastPath} className="gps-map__land" fillRule="evenodd" />
-          {landscape && (
-            <g aria-hidden="true" className="gps-map__relief">
+          {!satellite && (
+            <g aria-hidden="true" className={landscape ? "gps-map__relief" : "gps-map__terrain"}>
               <defs>
                 <clipPath id={landClipId}>
                   <path d={coastPath} clipRule="evenodd" />
                 </clipPath>
               </defs>
-              <image
-                href="./map/world-relief.webp"
-                width={WIDTH}
-                height={HEIGHT}
-                preserveAspectRatio="none"
-                clipPath={`url(#${landClipId})`}
-                style={{ opacity: reliefOpacity }}
-              />
+              {regional && terrain?.bounds === bounds ? (
+                <g clipPath={`url(#${landClipId})`}>
+                  {terrain.tiles.map(({ x, y, side, dataUrl }) => (
+                    <image
+                      key={`${x}:${y}`}
+                      x={x}
+                      y={y}
+                      width={side}
+                      height={side}
+                      href={dataUrl}
+                      preserveAspectRatio="none"
+                      style={{ opacity: Math.min(0.44, overviewPixels * 2.3) }}
+                    />
+                  ))}
+                </g>
+              ) : (
+                <image
+                  href="./map/world-relief.webp"
+                  width={WIDTH}
+                  height={HEIGHT}
+                  preserveAspectRatio="none"
+                  clipPath={`url(#${landClipId})`}
+                  style={{
+                    opacity: landscape ? reliefOpacity : Math.min(0.36, overviewPixels * 0.58),
+                  }}
+                />
+              )}
             </g>
           )}
           {satellite && satelliteState !== "failed" && (
@@ -1235,6 +1423,11 @@ const WorldMap: React.FC<Props> = ({
               const countFontSize = Math.min(11, (radius * 2 - 6) / (countLabel.length * 0.6));
               const photoCount = `${countLabel} Foto${marker.count === 1 ? "" : "s"}`;
               const markerKey = locationMarkerKey(marker);
+              // Bound image requests on dense maps. Zooming into a group reveals its previews.
+              const src =
+                markers.length <= 32 && marker.preview_id && countLabel.length <= 5
+                  ? previewUrl?.(marker.preview_id)
+                  : undefined;
               return (
                 <g
                   key={markerKey}
@@ -1265,6 +1458,7 @@ const WorldMap: React.FC<Props> = ({
                   <text textAnchor="middle" dominantBaseline="central" fontSize={countFontSize}>
                     {countLabel}
                   </text>
+                  {src && <MarkerPhoto key={src} src={src} label={countLabel} />}
                 </g>
               );
             })}

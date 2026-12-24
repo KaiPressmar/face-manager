@@ -36,6 +36,7 @@ export interface AlbumSuggestion {
   id: string;
   kind: "event" | "trip";
   possible_vacation: boolean;
+  start_time?: string;
   title: string;
   from_date: string;
   to_date: string;

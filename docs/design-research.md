@@ -94,3 +94,51 @@ Für den Vergleich eine Ausgangsaufnahme und eine Aufnahme nach der Änderung mi
 - [WCAG 2.2, Kontrast](https://www.w3.org/TR/WCAG22/#contrast-minimum) verlangt in Stufe AA für gewöhnlichen Text mindestens 4,5 zu 1, für großen Text mindestens 3 zu 1. Für [erforderliche visuelle Merkmale von Bedienelementen und Zuständen](https://www.w3.org/TR/WCAG22/#non-text-contrast) gelten grundsätzlich 3 zu 1 zur angrenzenden Farbe. Beschriftungen über Fotos auf hellen und dunklen Motiven prüfen.
 - [Zielgröße](https://www.w3.org/TR/WCAG22/#target-size-minimum) bezieht sich auf die anklickbare Fläche. Der AA-Richtwert beträgt 24 × 24 CSS-Pixel mit definierten Ausnahmen. Für kleine Symbole die Trefferfläche vergrößern. [Tastaturfokus](https://www.w3.org/TR/WCAG22/#focus-not-obscured-minimum) darf durch fixierte Leisten nicht vollständig verdeckt sein. Für Face Manager den ganzen Fokusring sichtbar halten.
 - Das W3C beschreibt für [Befehlsmenüs](https://www.w3.org/WAI/ARIA/apg/patterns/menubar/) Pfeiltasten und die Rückkehr aus Untermenüs. Ein Filterformular mit Eingaben bleibt ein Formular. Für [modale Dialoge](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/) den Fokus hineinsetzen, Tab im Dialog halten und beim Schließen zurückführen. Bei unwiderruflichen Aktionen zuerst eine sichere Option fokussieren.
+
+## Vom Aufnahmeort zur Fotobuchseite
+
+Die folgenden Beobachtungen beruhen auf den verlinkten Bedienhilfen und dem Webcode von Immich. Sie beschreiben jeweils die genannte Plattform.
+
+- [Immich Web](https://github.com/immich-app/immich/blob/main/web/src/routes/%28user%29/map/%5B%5Bphotos%3Dphotos%5D%5D/%5B%5BassetId%3Did%5D%5D/%2Bpage.svelte) öffnet zur Ortsgruppe eine schließbare Fotoansicht mit Anzahl und Auswahlaktionen. Auf breiten Bildschirmen liegt sie neben der Karte, auf schmalen darunter. Bei uns bleibt das Raster am Desktop sichtbar. Im kleinen Fenster zeigen vier Vorschaubilder, was sich hinter „Fotos“ verbirgt.
+- [Google Fotos für Android](https://support.google.com/photos/answer/6153599?hl=de&co=GENIE.Platform%3DAndroid) verbindet unter „Orte“ eine Karte mit den Bildern im sichtbaren Ausschnitt. Die Heatmap hilft, Schwerpunkte zu finden. Face Manager braucht zusätzlich einen festen Bereich, damit man beim Vergleichen benachbarter Orte und beim Gestalten einer Buchseite dieselben Fotos behält.
+- [Apple Fotos auf dem iPhone](https://support.apple.com/de-de/guide/iphone/iph390138909/ios) bietet die Karte in der Mediathek und in Sammlungen an. Eine Miniatur führt zu den Bildern des Aufnahmeorts. Für ein Album ist der räumliche Zusammenhang seiner eigenen Bilder relevant. Deshalb startet ein Fotoalbum mit seinen Aufnahmeorten im Bild und behält den Rückweg zur Sammlung.
+
+### Prüfwege
+
+1. **Stöbern.** Karte verschieben, eine Fotogruppe öffnen und die Karte erneut verschieben. Die Liste bleibt auf die gewählte Gruppe begrenzt. „Fixierung lösen“ wechselt zurück zum sichtbaren Ausschnitt. Ein Foto mit dem Herz markieren und zur Liste zurückkehren.
+2. **Wiederfinden.** Ort mit mehreren Aufnahmejahren suchen. „Moab 2025“ soll dieselbe Auswahl liefern wie der Jahresknopf bei Moab. Bei einem widersprechenden Zeitfilter den Filter sichtbar lassen. Aus der Suche zu den Reisevorschlägen wechseln und den Suchtext übernehmen.
+3. **Eingrenzen.** Album, Jahr und Favoriten kombinieren. Bei leerem Ausschnitt zuerst die räumliche Begrenzung erweitern können. „Alle Standorte anzeigen“ setzt auch die übrigen Filter zurück.
+4. **Reise nachvollziehen.** Vom Foto zum Aufnahmeort, dann zum Verlauf und zu einem wiederholten Besuch wechseln. Stoppfotos, alle Treffer und markierte Einzelbilder sind unterschiedliche Mengen. Vom Stopp zur Liste und vom Verlauf zum ursprünglichen Foto zurückkehren.
+5. **Drucken.** Dieselbe Reise als Einzel- und Doppelseite prüfen. Ortsnamen, Route und Falz in der vergrößerten Vorschau kontrollieren. „Zum Ausschnitt“ ändert den Arbeitsbereich. Erst die dortigen Regler ändern die Ausgabe. Die Falzhilfe bleibt beim Export unsichtbar.
+
+## Welche Aufgabe gehört auf welche Fläche?
+
+Die Karte beantwortet zuerst „Wo sind meine Fotos?“. Danach können Nutzer den zeitlichen Ablauf ansehen oder eine druckbare Seite gestalten. Ein Entwurf mit drei gleichrangigen Seiten für Orte, Reisen und Ausgabe hätte die Suche, den aktuellen Bereich und die Auswahl auf jeder Seite gebraucht. Beim Rückweg wäre unklar, welche Auswahl noch gilt. Deshalb teilen sich Standorte und Verlauf eine Karte. Die Druckgestaltung bekommt einen eigenen Dialog mit eigener Auswahl der Etappen und einer unabhängigen Vorschau.
+
+| Beobachtung am bisherigen Stand                                                                                                                      | Entscheidung und Abgleich mit den Vorbildern                                                                                                                                                                                                                         |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Auf breiten Bildschirmen standen Titel, Suchfeld und Aktionen weit auseinander. Auf kleinen Laptops brach die Ergebnisüberschrift mitten im Wort um. | Auf breiten Bildschirmen liegen Modus, Suche, Filter und Fotobuch in einer Zeile. Darunter bleibt die Auswahl sichtbar. Bei weniger Platz rücken Suche und Filter in diese Zeile. Wie bei Immich bleiben die Ergebnisse am Desktop neben der Karte.                  |
+| Der gleiche Filter war als Zahl und als einzelner entfernbarer Chip sichtbar. Dazu kamen dauerhafte Hinweise zur Offline-Nutzung und zur Karte.      | Die Zahl bleibt in der kompakten Ansicht. Den Offline-Hinweis zeigt das Ebenenmenü an der Stelle, an der man Online-Daten freigibt. Die Quelle bleibt sichtbar.                                                                                                      |
+| Größere regionale Ausschnitte zeigten Städte ohne Bezug zu den Fotos.                                                                                | Wie bei Apple führen Vorschaubilder zu den Aufnahmen. Das lokale Ortsverzeichnis liefert auch Namen in der Nähe der Fotos. Sie haben Vorrang vor anderen Städten. Die mitlaufende Auswahl nach dem Vorbild von Google Fotos lässt sich für einen Vergleich fixieren. |
+| Die reine Luftlinie wirkte im Buch wie eine tatsächlich zurückgelegte Strecke.                                                                       | Die Legende erklärt die gestrichelte Linie. Die Vorschläge nennen Luftlinie und Zeitabstand. Auto, Motorrad und Zug können dieselben Aufnahmedaten erklären. Erst eine bestätigte Wahl erscheint im Entwurf.                                                         |
+
+Bei der Abnahme auch das Beispielalbum auf 1024 × 768 und 1440 × 940 öffnen. Die Rückkehr zum Album, die Ergebnisüberschrift und die Kartenwerkzeuge müssen lesbar bleiben. In der Gestaltung eine Etappe auf „Motorrad“ setzen, einen Endpunkt ausblenden und dessen Position wiederherstellen. Vorschläge dürfen keine bereits getroffene Wahl ersetzen.
+
+### Rückweg oder neue Auswahl?
+
+Wer ein Album auf der Karte betrachtet, möchte oft die ursprüngliche Sortierung oder Auswahl wiedersehen. Der Pfeil am Albumnamen führt dorthin zurück. Das × daneben löst nur den Filter. Beim Einstieg aus der Albenübersicht oder einem einzelnen Foto steht der jeweilige Rückweg beim Seitentitel. Die kompakte Ansicht zeigt ihn ebenfalls dort, weil die Filter in einem Menü liegen.
+
+Für die Treffer hat das Durchsehen Vorrang. „Galerie“ öffnet die Aufnahmen im Kartenkontext. Die drei Punkte bieten den Wechsel zur Bilderübersicht mit der aktuellen Teilmenge, etwa um sie zusätzlich nach Personen zu filtern. Die Position der Aktionen bleibt beim Verschieben der Karte gleich.
+
+Die Standardkarte erhält im hellen Modus helle Wasserflächen und dunkle Ortsnamen, im dunklen Modus dunkle Wasserflächen und helle Schrift. Das Druckmotiv bleibt unabhängig vom Bildschirmmodus. Die Kartenansicht lädt bei passendem Zoom standardmäßig Online-Details. Eine gespeicherte Offline-Wahl hat Vorrang. Für Druckdetails gilt eine eigene Freigabe.
+
+### Viele Fotos am gleichen Ort
+
+Wer weiß, dass die Familie öfter in Potsdam war, beginnt mit der Karte. Wer eine Feier anhand des Datums sucht, beginnt bei den Albumvorschlägen. Beide Wege führen zur gleichen Fotoauswahl mit derselben Zuordnung zum gespeicherten Album. Eine weitere Hauptseite für Ausflüge würde diese Entscheidung verdoppeln.
+
+- **Wo war das?** Fotos im Ausschnitt folgen der Karte. Ein fester Bereich bleibt beim Verschieben erhalten. „Besuche“ fragt erst beim Öffnen die zugehörigen Fototage ab. Der neueste passende Jahrgang wird zuerst angezeigt.
+- **Welcher Samstag war es?** Tage enthalten nur Fotos der Auswahl. Uhrzeiten unterscheiden mehrere Ereignisse am selben Tag. Die Liste der Tage bleibt auch dann verfügbar, wenn die Vorschläge für einen Jahrgang begrenzt sind.
+- **Wie bekomme ich die gesamte Reise?** Ein gemeinsames Foto verbindet den Kartentreffer mit einem Anlass. Eine zeitliche Überschneidung allein würde die parallele Reise eines anderen Familienmitglieds einschließen. Der Vorschlag darf weitere Fotos enthalten und weist die Teilmenge aus.
+- **Habe ich das schon sortiert?** Ein gespeicherter Vorschlag öffnet sein Album. Den nächsten offenen Anlass findet man unter „Alben“. Das Titelbild öffnet die Fotos, „Reise auf Karte“ den Verlauf und „Entwurf öffnen“ eine bereits gestaltete Buchseite.
+
+Für die Browserprüfung erzeugt `UI_SMOKE_FAMILY=1 UI_SMOKE_ONLY=familyVisits ./scripts/check-ui.sh` eine isolierte Bibliothek mit 25.285 synthetischen Bildern. Die Serie enthält wiederkehrende Ausflüge, Gruppen am selben Tag, Aufnahmen ohne Position und mehrtägige Reisen. Die Platzhalter prüfen die zeitliche und räumliche Zuordnung. Sie erlauben keine Aussage über die Qualität der visuellen Ähnlichkeitssuche in echten Familienfotos.

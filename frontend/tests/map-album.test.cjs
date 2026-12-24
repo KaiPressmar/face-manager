@@ -213,6 +213,16 @@ test("book-sized portrait and landscape layouts preserve the physical aspect rat
   }
 });
 
+test("a book spread has a single continuous wash below the map symbols", async () => {
+  const [page] = await buildMapAlbumArtwork({
+    ...artwork,
+    format: "book-spread",
+    points: [{ latitude: 5, longitude: 5, count: 7 }],
+  });
+  assert.equal(page.svg.match(/<linearGradient id="album-light"/g)?.length, 1);
+  assert.match(page.svg, /url\(#album-light\)[\s\S]*data-album-marker="7"/);
+});
+
 test("custom colors retain exact swatches while paper labels and markers stay legible", async () => {
   assert.equal(normalizeAlbumColor("#FB1"), "#ffbb11");
   assert.equal(normalizeAlbumColor(" <script> "), undefined);
@@ -225,11 +235,12 @@ test("custom colors retain exact swatches while paper labels and markers stay le
     formatting: { typeface: "sans", alignment: "center", margins: "wide", titleScale: 120 },
   });
   assert.match(page.svg, /<rect width="3508" height="2480" fill="#141414"/);
+  assert.doesNotMatch(page.svg, /album-light/);
   assert.match(page.svg, /fill="#a2b3c4"/);
   assert.match(page.svg, /fill="#222222"/);
   assert.match(
     page.svg,
-    /fill="#ffffff" font-family="Arial, Helvetica, sans-serif" font-size="174" font-weight="600" text-anchor="middle">Berlin/,
+    /fill="#ffffff" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="174" font-weight="700" text-anchor="middle">Berlin/,
   );
   const marker = page.svg.match(/data-album-marker="23"[\s\S]*?<\/g>/)?.[0];
   assert.match(marker, /r="57.4" fill="#141414" stroke="#141414"/);
@@ -447,6 +458,9 @@ test("single-page layout remains one image with many assigned transports and an 
   assert.equal(pages.length, 1);
   assert.deepEqual([pages[0].width, pages[0].height], [3543, 3543]);
   assert.doesNotMatch(pages[0].svg, />Meine Fotokarte<\/text>/);
+  assert.equal((pages[0].svg.match(/data-album-mode="train"/g) ?? []).length, 1);
+  assert.match(pages[0].svg, />18 Etappen<\/text>/);
+  assert.doesNotMatch(pages[0].svg, /data-album-stop=/);
   assert.deepEqual(
     markerNumbers(pages[0]),
     stops.map(({ number }) => number),
@@ -625,10 +639,9 @@ test("transport stays leg-specific on a return trip and appears in print even wi
   });
   assert.equal((page.svg.match(/data-album-transport="plane"/g) ?? []).length, 1);
   assert.equal((page.svg.match(/data-album-transport="boat"/g) ?? []).length, 1);
-  assert.match(page.svg, /Verkehrsmittel nach Zielstopp/);
-  assert.match(page.svg, /Anreise: Flugzeug/);
-  assert.match(page.svg, /Anreise: Schiff/);
-  assert.doesNotMatch(page.svg, /data-album-stop="1"/);
+  assert.match(page.svg, /data-album-mode="plane"[^]*?>Flugzeug<\/text>/);
+  assert.match(page.svg, /data-album-mode="boat"[^]*?>Schiff<\/text>/);
+  assert.doesNotMatch(page.svg, /data-album-stop=/);
 });
 
 test("PNG print density replaces rather than duplicates an existing physical-size chunk", async () => {
@@ -746,4 +759,55 @@ test("high-resolution landscape relief is independent of the unavailable overvie
     assert.match(page.svg, /data-album-print-relief="true"[\s\S]*data:image\/webp;base64,abc=/);
     assert.match(page.svg, /Kartendaten von Natural Earth/);
   }
+});
+
+test("a spread keeps dates opposite the title and places labels away from the route", async () => {
+  const stops = [
+    { id: "1", number: 1, title: "West", placeName: "West", longitude: 1, latitude: 0 },
+    { id: "2", number: 2, title: "Ost", placeName: "Ost", longitude: 2, latitude: 0 },
+  ];
+  const [page] = await buildMapAlbumArtwork({
+    ...artwork,
+    format: "book-spread",
+    period: "Juli 2025",
+    stops,
+    showStopsList: false,
+    connections: [{ from: stops[0], to: stops[1] }],
+    fitJourney: true,
+  });
+  assert.match(page.svg, /data-album-period="true"[^>]*text-anchor="end">Juli 2025<\/text>/);
+  const markerX = page.svg.match(/data-album-marker="1"[^>]*>\s*<circle cx="([\d.]+)"/);
+  const labelX = page.svg.match(/<text x="([\d.]+)" [^>]*data-album-place-label="true"[^>]*>West</);
+  assert.ok(markerX && labelX && Number(labelX[1]) < Number(markerX[1]));
+});
+
+test("atlas uses shared motorcycle artwork and keeps print furniture out of full bleed", async () => {
+  const start = { id: "1", number: 1, longitude: 8, latitude: 47, title: "Start" };
+  const end = {
+    id: "2",
+    number: 2,
+    longitude: 10,
+    latitude: 48,
+    title: "Ziel",
+    arrivalMode: "motorcycle",
+  };
+  const input = {
+    ...artwork,
+    stops: [start, end],
+    fitJourney: true,
+    connections: [{ from: start, to: end, transport: "motorcycle" }],
+  };
+  const [page] = await buildMapAlbumArtwork(input);
+  assert.match(page.svg, /data-album-title="true"[^>]*sans-serif/);
+  assert.match(page.svg, /data-album-north="true"/);
+  assert.match(page.svg, /data-album-scale="true"[^]*? km<\/text>/);
+  assert.match(page.svg, /data-album-transport="motorcycle"/);
+  assert.match(page.svg, /Anreise: Motorrad/);
+  const [serif] = await buildMapAlbumArtwork({ ...input, formatting: { typeface: "serif" } });
+  assert.match(serif.svg, /data-album-title="true"[^>]*Georgia/);
+  const [bleed] = await buildMapAlbumArtwork({ ...input, fullBleed: true });
+  assert.doesNotMatch(bleed.svg, /data-album-(?:north|scale|title)=/);
+  assert.match(bleed.svg, /data-album-transport="motorcycle"/);
+  assert.match(bleed.svg, /data-album-finish="true"/);
+  assert.doesNotMatch(page.svg, /data-album-finish=/);
 });

@@ -211,6 +211,16 @@ async function capture(page, name, { element, clip, from, size, pad = 16, live =
   }
   if (element) await element.screenshot({ path: file });
   else await page.screenshot({ path: file, ...(clip ? { clip } : {}) });
+  if (process.env.README_SCREENSHOT_LIGHT_OUT) {
+    // Recheck the same state and viewport in light mode, including any open panel.
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.locator('html[data-color-scheme="light"]').waitFor({ state: "attached" });
+    await page.waitForTimeout(300);
+    const lightFile = path.join(process.env.README_SCREENSHOT_LIGHT_OUT, `${name}.png`);
+    if (element) await element.screenshot({ path: lightFile });
+    else await page.screenshot({ path: lightFile, ...(clip ? { clip } : {}) });
+    await page.emulateMedia({ colorScheme: "dark" });
+  }
   console.log(`captured ${name}`);
 }
 
@@ -576,15 +586,23 @@ const scenes = {
   async "photo-map"(browser) {
     const page = await newPage(browser, { width: 1440, height: 940 });
     await open(page, `#/weltkarte/album/${fixture.album_id}`);
-    await page.getByRole("button", { name: "In „Bilder“ öffnen" }).first().waitFor();
+    await page.getByRole("button", { name: "Galerie öffnen", exact: true }).first().waitFor();
+    await page
+      .locator(".gps-map__terrain image[href^='data:']")
+      .first()
+      .waitFor({ state: "attached" });
+    await page.locator(".gps-map__place-label--nearby").first().waitFor();
     await capture(page, "photo-map");
+    await page.getByRole("button", { name: "Besuche", exact: true }).click();
+    await page.locator(".map-visits__list button").first().waitFor();
+    await capture(page, "photo-map-visits");
   },
   async "photo-map-from-gallery"(browser) {
     const page = await newPage(browser, { width: 1440, height: 920 });
     await openPhoto(page, "Turret", "Turret-Arch.jpg");
     await page.getByRole("button", { name: "Auf Karte zeigen" }).first().click();
     await page.getByRole("button", { name: "Zurück zum Foto" }).waitFor();
-    await page.getByRole("button", { name: "In „Bilder“ öffnen" }).first().waitFor();
+    await page.getByRole("button", { name: "Galerie öffnen", exact: true }).first().waitFor();
     await capture(page, "photo-map-from-gallery");
   },
   async "photo-map-place-years"(browser) {
@@ -596,7 +614,7 @@ const scenes = {
     await year.waitFor();
     await capture(page, "photo-map-place-years");
     await year.click();
-    await page.getByRole("button", { name: "In „Bilder“ öffnen" }).first().waitFor();
+    await page.getByRole("button", { name: "Galerie öffnen", exact: true }).first().waitFor();
     await capture(page, "photo-map-place-selection");
   },
   async "photo-map-repeat-stops"(browser) {
@@ -721,7 +739,13 @@ const scenes = {
       await open(page, "#/bilder");
       await page.getByRole("searchbox", { name: "Fotos suchen", exact: true }).fill("Porträt");
       await page.keyboard.press("Enter");
+      await page.getByRole("button", { name: "Ansicht", exact: true }).click();
+      const year = page.getByRole("button", { name: "Jahr", exact: true });
+      await year.click();
+      await year.press("Escape");
+      await page.locator(".image-window__heading").first().waitFor();
       await capture(page, name);
+      await setPreferences({ photo_date_grouping: "none" });
     }
   },
   async "model-setup"(browser) {
@@ -1147,6 +1171,21 @@ const scenes = {
     const page = await newPage(browser, { width: 1440, height: 1000 });
     await openPhotobook(page);
     await capture(page, "photobook");
+  },
+  async "photobook-transport"(browser) {
+    const page = await newPage(browser, { width: 1440, height: 1000 });
+    const dialog = await openPhotobook(page);
+    const details = await photobookOpen(dialog, "Route gestalten");
+    const legs = dialog
+      .getByRole("group", { name: "Verkehrsmittel pro Etappe" })
+      .getByRole("combobox");
+    await legs.first().selectOption("walk");
+    await legs.nth(1).selectOption("motorcycle");
+    await legs.nth(4).selectOption("motorcycle");
+    await legs.nth(7).selectOption("car");
+    await photobookPreview(page);
+    await photobookScrollTo(details);
+    await capture(page, "photobook-transport");
   },
   async "photobook-spread"(browser) {
     const page = await newPage(browser, { width: 1140, height: 1014 });

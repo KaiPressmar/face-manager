@@ -1828,6 +1828,7 @@ _INTERACTIVE_SEARCH_POSTS = frozenset(
 
 _READ_ONLY_POSTS = _INTERACTIVE_SEARCH_POSTS | {
     "/api/albums/photo-selection",
+    "/api/geo/visits",
     "/api/images/search",
     "/api/map/images/selection",
     "/api/map/points/selection",

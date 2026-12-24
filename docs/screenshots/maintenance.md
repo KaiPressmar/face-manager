@@ -87,6 +87,8 @@ The `updates` scene answers the release check in the browser with a fixed next
 version, so it never contacts GitHub. The script captures a production build,
 as users see the app. Open each result and check it before committing.
 
+Set `README_SCREENSHOT_LIGHT_OUT` to an absolute directory to check the same scenes as PNGs with a light system theme. For example, use it with the map and photo book scenes. The demo library keeps online map details off for reproducible captures.
+
 The photo book pictures (`photobook*`) open the dialog for the example trip. The pictures `photobook-layout-comparison`,
 `photobook-basemap-comparison` and `photobook-format-comparison` are composite sheets without any app interface and are
 not produced by this script.

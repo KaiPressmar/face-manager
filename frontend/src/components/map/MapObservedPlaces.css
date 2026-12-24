@@ -140,3 +140,31 @@
     display: none;
   }
 }
+
+.gps-observed-places__scope,
+.gps-observed-places__main strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+}
+.gps-observed-places__scope svg,
+.gps-observed-places__main svg {
+  flex: none;
+  color: var(--theme-action);
+}
+.gps-observed-places__place + .gps-observed-places__place {
+  border-block-start: 1px solid var(--theme-border);
+}
+.gps-observed-places__main small,
+.gps-observed-places__years {
+  font-variant-numeric: tabular-nums;
+}
+.gps-observed-places__results {
+  min-block-size: min(5rem, 24dvh);
+}
+@media (max-height: 500px) {
+  .gps-observed-places__keys {
+    display: none;
+  }
+}

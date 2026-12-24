@@ -675,14 +675,16 @@ def main() -> int:
         [
             ("last_seen_changelog_version", (ROOT / "VERSION").read_text().strip()),
             ("automatic_update_checks", "0"),
-            ("ui_theme", "dark"),
+            ("ui_theme", "system" if os.environ.get("README_SCREENSHOT_LIGHT_OUT") else "dark"),
             ("clustering_recipe", f"{CLUSTERING_RECIPE_VERSION}:current"),
         ],
     )
     conn.commit()
     conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     conn.close()
-    update_ui_preferences({"help_introduction_seen": True, "help_introduction_v2": "completed"})
+    update_ui_preferences(
+        {"map_online_details": False, "help_introduction_seen": True, "help_introduction_v2": "completed"}
+    )
     manifest.update(faces=face_id, images=image_id, persons={"eileen": 1, "grace": 2})
     (root / "readme-screenshots.json").write_text(
         json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"

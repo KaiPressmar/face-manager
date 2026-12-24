@@ -79,11 +79,12 @@ async function newPage(
     persistentPreferences = false,
     legacyPersonNames = true,
     freshModelSetup = false,
+    defaultMapDetails = false,
     ...options
   } = {},
 ) {
   const page = await browser.newPage({ viewport: { width, height }, ...options });
-  page.setDefaultTimeout(12000);
+  page.setDefaultTimeout(Number(process.env.UI_SMOKE_TIMEOUT_MS) || 12000);
   page.on("pageerror", (error) => errors.push(error.message));
   guards.attachConsoleGuard(page, errors);
   if (legacyPersonNames) {
@@ -126,6 +127,8 @@ async function newPage(
     // Each flow starts with fresh presentation preferences unless it exercises
     // installation-wide persistence against the actual test backend.
     const preferences = freshModelSetup ? {} : { model_setup_v1_dismissed: true };
+    // Only the tile fixture exercises the online default. Other tests stay local.
+    if (!defaultMapDetails) preferences.map_online_details = false;
     await page.route("**/api/ui-preferences", (route) => {
       if (route.request().method() === "PATCH") {
         const { values, only_if_absent } = route.request().postDataJSON();
@@ -959,12 +962,12 @@ async function mapFlow(browser, errors) {
       "The first page of the map selection is empty",
     );
 
-    const selectArea = page.getByRole("button", { name: "Bereich wählen", exact: true });
+    const selectArea = page.getByRole("button", { name: "Bereich zeichnen", exact: true });
     await selectArea.press("Enter");
     await page.locator(".gps-map__svg").press("Escape");
     await selectArea.waitFor();
     await selectArea.press("Enter");
-    await page.getByRole("button", { name: "Sichtbaren Bereich wählen" }).press("Enter");
+    await page.getByRole("button", { name: "Ausschnitt fixieren" }).press("Enter");
     await waitForCount(85);
     await page.getByRole("button", { name: "Zur Fotoliste springen" }).press("Enter");
     assert.equal(await page.evaluate(() => document.activeElement?.id), "gps-map-results");
@@ -1019,7 +1022,7 @@ async function mapFlow(browser, errors) {
     await page.getByLabel("Kartenausschnitt", { exact: true }).selectOption("Welt");
     await waitForCount(85);
 
-    await page.getByRole("button", { name: "Bereich wählen", exact: true }).click();
+    await page.getByRole("button", { name: "Bereich zeichnen", exact: true }).click();
     const box = await page.locator(".gps-map__svg").boundingBox();
     assert.ok(box);
     await page.mouse.move(box.x + (box.width * 170) / 360, box.y + (box.height * 25) / 180);
@@ -1453,7 +1456,7 @@ async function mapWithoutStorageFlow(browser, errors) {
 }
 
 async function onlineMapDetailsFlow(browser, errors) {
-  const page = await newPage(browser, 1280, 920, errors);
+  const page = await newPage(browser, 1280, 920, errors, { defaultMapDetails: true });
   const requested = [];
   const image = Buffer.from(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1uoAAAAASUVORK5CYII=",
@@ -1482,7 +1485,7 @@ async function onlineMapDetailsFlow(browser, errors) {
     const maps = page.getByRole("group", { name: "Weltkarte mit Fotostandorten" });
     const online = page.getByRole("checkbox", { name: "Kartendetails online", exact: true });
     await openMapDisplay(page);
-    assert.equal(await online.isChecked(), false);
+    assert.equal(await online.isChecked(), true);
     await setMapStyle(page, "landscape");
     await online.check();
     await page.getByRole("searchbox", { name: "Fotoorte suchen", exact: true }).click();
@@ -1492,11 +1495,14 @@ async function onlineMapDetailsFlow(browser, errors) {
     assert.equal(requested.length, 0, "The world overview contacted a map provider");
     await openMapDisplay(page);
     await online.uncheck();
+    await page.reload();
+    await openMapDisplay(page);
+    assert.equal(await online.isChecked(), false, "Saved offline preference lost on reload");
     await page.getByRole("searchbox", { name: "Fotoorte suchen", exact: true }).click();
     await page.getByRole("searchbox", { name: "Fotoorte suchen" }).fill("Berlin");
     await berlin.click();
     await page.getByText(/Offline-Übersicht · Straßen/).waitFor();
-    assert.equal(requested.length, 0, "Zooming contacted a map provider before opt-in");
+    assert.equal(requested.length, 0, "Zooming contacted a map provider while disabled");
     await page.getByRole("img", { name: /^Maßstab .* (m|km)$/ }).waitFor();
     await page.getByRole("button", { name: "Online-Kartendetails einblenden" }).click();
     await openMapDisplay(page);
@@ -1548,6 +1554,7 @@ async function onlineMapDetailsFlow(browser, errors) {
 
     await openMapDisplay(page);
     await online.uncheck();
+    await page.keyboard.press("Escape");
     await roads.waitFor({ state: "detached" });
     await page.getByText(/Offline-Übersicht · Straßen/).waitFor();
     const count = requested.length;
@@ -1556,7 +1563,7 @@ async function onlineMapDetailsFlow(browser, errors) {
     assert.notEqual(await maps.getAttribute("viewBox"), before, "Double click did not zoom in");
     assert.equal(requested.length, count);
     console.log(
-      "PASS online map details: opt-in, street geometry, both raster styles, offline fallback and retry",
+      "PASS online map details: active by default, persistent opt-out, street geometry, both raster styles, offline fallback and retry",
     );
   } finally {
     await page.close();
@@ -1654,26 +1661,46 @@ async function mapSelectionAndJourneyFlow(browser, errors) {
     await page.route("**/*", (route) =>
       new URL(route.request().url()).origin === localOrigin ? route.fallback() : route.abort(),
     );
+    const satelliteLoaded = page.waitForResponse(
+      (response) => response.url().endsWith("/map/world-satellite.webp") && response.ok(),
+    );
+    const reliefLoaded = page.waitForResponse(
+      (response) => response.url().endsWith("/map/world-relief.webp") && response.ok(),
+    );
     await page.goto(`${webBase}/#/weltkarte`);
     const results = page.locator("#gps-map-results");
     await results.getByText("85 Fotos", { exact: true }).waitFor();
+    const surface = page.locator(".gps-map__svg").first();
+    await surface.press("Shift+Enter");
+    const release = page.getByRole("button", { name: "Fixierung lösen" });
+    await release.click();
+    const box = await surface.boundingBox();
+    const original = await surface.getAttribute("viewBox");
+    for (const cancel of [true, false]) {
+      await page.keyboard.down("Shift");
+      await page.mouse.move(box.x + 80, box.y + 55);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width * 0.7, box.y + box.height * 0.8, { steps: 5 });
+      await surface.locator(".gps-map__selection--drag").waitFor();
+      if (cancel) await page.keyboard.press("Escape");
+      await page.mouse.up();
+      await page.keyboard.up("Shift");
+      await surface.locator(".gps-map__selection--drag").waitFor({ state: "detached" });
+      assert.equal(await surface.getAttribute("viewBox"), original);
+      if (cancel) assert.equal(await release.count(), 0);
+      else await release.click();
+    }
     await openMapPosition(page);
     await page.getByLabel("Kartenausschnitt", { exact: true }).selectOption("Europa");
     await openMapDisplay(page);
     await page.getByLabel("Ländernamen anzeigen").check();
     await page.locator(".gps-map__place-label--country").first().waitFor();
-    const reliefLoaded = page.waitForResponse(
-      (response) => response.url().endsWith("/map/world-relief.webp") && response.ok(),
-    );
     await setMapStyle(page, "landscape");
     await reliefLoaded;
     await page.locator(".gps-map__relief image").waitFor({ state: "attached" });
     await page.getByLabel("Ländernamen anzeigen").uncheck();
     assert.equal(await page.locator(".gps-map__place-label--country").count(), 0);
     assert.equal(await page.locator(".gps-map__relief image").count(), 1);
-    const satelliteLoaded = page.waitForResponse(
-      (response) => response.url().endsWith("/map/world-satellite.webp") && response.ok(),
-    );
     await setMapStyle(page, "satellite");
     await satelliteLoaded;
     await page
@@ -1694,8 +1721,8 @@ async function mapSelectionAndJourneyFlow(browser, errors) {
     await openMapPosition(page);
     await page.getByLabel("Kartenausschnitt", { exact: true }).selectOption("Welt");
     await results.getByText("85 Fotos", { exact: true }).waitFor();
-    await page.getByRole("button", { name: "Bereich wählen", exact: true }).click();
-    await page.getByRole("button", { name: "Sichtbaren Bereich wählen" }).click();
+    await page.getByRole("button", { name: "Bereich zeichnen", exact: true }).click();
+    await page.getByRole("button", { name: "Ausschnitt fixieren" }).click();
     await openMapPosition(page);
     await page.getByLabel("Kartenausschnitt", { exact: true }).selectOption("Europa");
     await results.getByText("85 Fotos", { exact: true }).waitFor();
@@ -1763,7 +1790,6 @@ async function mapSelectionAndJourneyFlow(browser, errors) {
     assert.ok(await exportButton.evaluate((element) => element === document.activeElement));
     assert.equal(await getMapStyle(page), "landscape");
 
-    await openPhotoActions(page);
     const opener = results.getByRole("button", { name: "Galerie öffnen", exact: true });
     await opener.click();
     const grid = page.getByRole("dialog", { name: "Fotos der Kartenauswahl" });
@@ -1913,6 +1939,7 @@ async function mapSelectionAndJourneyFlow(browser, errors) {
       await selectionToggle.click();
     await screenshot(page, "map-journey");
     await results.getByRole("button", { name: /^Tokio-002.* öffnen$/ }).waitFor();
+    await openPhotoActions(page);
     const [exact] = await Promise.all([
       page.waitForResponse(
         (response) => response.url().includes("/api/images/search?") && response.ok(),
@@ -3504,7 +3531,7 @@ async function denseJourneyReview(browser, errors) {
     await scope.selectOption("Europa");
     // The Europe response frames the route and changes the map coordinates.
     await page.getByText("3 Stopps · 15 Fotos", { exact: true }).waitFor();
-    await page.getByRole("button", { name: "Bereich wählen", exact: true }).click();
+    await page.getByRole("button", { name: "Bereich zeichnen", exact: true }).click();
     await map.scrollIntoViewIfNeeded();
     const box = await map.boundingBox();
     const [mapX, mapY, mapWidth, mapHeight] = (await map.getAttribute("viewBox"))
@@ -3547,8 +3574,8 @@ async function denseJourneyReview(browser, errors) {
     await results.getByRole("button", { name: "Stopp auf Karte zeigen", exact: true }).click();
     const cityView = (await map.getAttribute("viewBox")).split(" ").map(Number);
     assert.ok(cityView[2] < 1, "City stop did not zoom below a district-wide view");
-    await page.getByRole("button", { name: "Bereich wählen", exact: true }).click();
-    await page.getByRole("button", { name: "Sichtbaren Bereich wählen", exact: true }).click();
+    await page.getByRole("button", { name: "Bereich zeichnen", exact: true }).click();
+    await page.getByRole("button", { name: "Ausschnitt fixieren", exact: true }).click();
     await page.getByText("5 Stopps · 25 Fotos", { exact: true }).waitFor();
     await page.getByRole("button", { name: "Fotobuchbild gestalten" }).click();
     await album.getByText("Route gestalten", { exact: true }).click();
@@ -3567,6 +3594,9 @@ async function denseJourneyReview(browser, errors) {
     );
     await suggestion.click();
     assert.equal(await draftLeg.inputValue(), "walk");
+    await draftLeg.selectOption({ label: "Motorrad" });
+    assert.equal(await draftLeg.inputValue(), "motorcycle");
+    await album.locator(".gps-album-dialog__transport-select svg").first().waitFor();
     await album.locator('.gps-album-dialog__preview[aria-busy="false"] img').waitFor();
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Entwurf verwerfen", exact: true }).click();
@@ -3581,7 +3611,7 @@ async function denseJourneyReview(browser, errors) {
     await page.getByText("5 Stopps · 25 Fotos", { exact: true }).waitFor();
     await page
       .getByRole("region", { name: "Ausgewählte Reise" })
-      .getByText(/5 Stopps/)
+      .getByRole("button", { name: "Zurück zu den Reisen" })
       .waitFor();
     await results
       .getByText(/Luftlinie/)
@@ -4045,6 +4075,18 @@ async function suggestionRefreshFlow(browser, errors) {
               helpTourFlow.journeyFlow(browser, errors, newPage, webBase),
           }
         : {
+            ...(process.env.UI_SMOKE_FAMILY === "1"
+              ? {
+                  familyVisits: (browser, errors) =>
+                    require("./family-visits-flow.cjs")(
+                      browser,
+                      errors,
+                      newPage,
+                      webBase,
+                      screenshot,
+                    ),
+                }
+              : {}),
             workspaceNavigation: (browser, errors) =>
               workspaceNavigationFlow(browser, errors, newPage, webBase, true),
             durablePreferencesFlow,

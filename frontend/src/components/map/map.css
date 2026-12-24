@@ -190,7 +190,7 @@
   cursor: crosshair;
 }
 .gps-map__sea {
-  fill: #142739;
+  fill: #152e3b;
 }
 .gps-map__graticule {
   stroke: #648196;
@@ -198,7 +198,7 @@
   stroke-width: 0.6;
 }
 .gps-map__land {
-  fill: #45685f;
+  fill: #365955;
   stroke: #80a78f;
   stroke-width: 0.5;
   vector-effect: non-scaling-stroke;
@@ -465,10 +465,6 @@
   color: var(--text-muted);
   font-weight: 700;
 }
-.gps-page__privacy {
-  margin-left: auto;
-  max-width: 360px;
-}
 .gps-page__pending {
   color: var(--accent);
 }
@@ -550,10 +546,6 @@
 :where(.gps-page[data-compact]) .gps-page__skeletons {
   grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
 }
-:where(.gps-page[data-compact]) .gps-page__privacy {
-  margin-left: 0;
-  max-width: none;
-}
 
 :where(.gps-page[data-compact]) .gps-page__stat {
   display: none;
@@ -630,9 +622,6 @@
 }
 :where(.gps-page[data-small]) .gps-page__collection {
   gap: 8px 17px;
-}
-:where(.gps-page[data-small]) .gps-page__privacy {
-  flex-basis: 100%;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -744,4 +733,24 @@
   .gps-map-trips__albums-link {
     min-height: 44px;
   }
+}
+
+.gps-map__frame {
+  fill: #fff;
+  stroke: #172f32;
+  stroke-width: 1;
+}
+.gps-map__preview image {
+  clip-path: inset(0 round 7px) fill-box;
+}
+.gps-map__badge {
+  fill: var(--theme-action);
+  stroke: var(--theme-on-action);
+}
+.gps-map__marker .gps-map__preview text {
+  fill: var(--theme-on-action);
+}
+.gps-map__marker:is(:hover, :focus-visible, [aria-pressed="true"]) .gps-map__frame {
+  stroke: #49f0ed;
+  stroke-width: 4;
 }
