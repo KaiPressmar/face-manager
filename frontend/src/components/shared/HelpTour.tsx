@@ -164,6 +164,9 @@ export default function HelpTour({
                 ["Menüeintrag wählen", "↑ / ↓"],
                 ["Erster und letzter Eintrag", "Pos1 / Ende"],
                 ["Suche leeren oder schließen", "Esc"],
+                ["Karte zoomen", "Strg+Mausrad"],
+                ["Bereich auf der Karte wählen", "Umschalt+Ziehen"],
+                ["Fokussierten Kartenausschnitt fixieren", "Umschalt+Enter"],
                 ["Tastenkürzel anzeigen", "Alt+K"],
               ].map(([label, keys]) => (
                 <div key={keys}>

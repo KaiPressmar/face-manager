@@ -170,7 +170,7 @@ class _AlbumLayoutDraftBody(_AlbumDraftOptions):
     transports: (
         dict[
             Annotated[str, Field(pattern=r"^[0-9]{1,19}:[0-9]{1,19}$")],
-            Literal["car", "train", "plane", "walk", "bike", "boat"],
+            Literal["car", "motorcycle", "train", "plane", "walk", "bike", "boat"],
         ]
         | None
     ) = None

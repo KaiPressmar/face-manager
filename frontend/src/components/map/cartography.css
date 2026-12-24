@@ -41,6 +41,7 @@
 }
 
 .gps-map__labels,
+.gps-map__terrain,
 .gps-map__relief,
 .gps-map__water,
 .gps-map__satellite,
@@ -105,6 +106,10 @@
   outline-offset: 2px;
 }
 
+.gps-map__terrain image {
+  mix-blend-mode: overlay;
+}
+
 .gps-map__relief image {
   mix-blend-mode: multiply;
   opacity: 0.68;
@@ -135,6 +140,13 @@
   letter-spacing: 0.15px;
 }
 
+.gps-map__place-label--nearby text {
+  font-size: 12px;
+  font-weight: 700;
+  fill: #fff;
+  stroke-width: 3;
+}
+
 .gps-map__place-label--city text,
 .gps-map__place-label--city circle {
   fill: var(--map-city-label);
@@ -148,7 +160,7 @@
 .gps-map__journey-line,
 .gps-map__journey-line-outline {
   stroke-linecap: round;
-  stroke-dasharray: 5 6;
+  stroke-dasharray: 6 6;
   vector-effect: non-scaling-stroke;
 }
 
@@ -159,8 +171,8 @@
 }
 
 .gps-map__journey-line {
-  stroke: #ffd895;
-  stroke-width: 2;
+  stroke: #ffda92;
+  stroke-width: 2.5;
 }
 
 .gps-map__journey-direction {
@@ -192,4 +204,48 @@
 
 .gps-map__marker.gps-map__journey-stop text {
   fill: #51331a;
+}
+
+:root[data-color-scheme="light"]
+  .gps-map__svg:not(.gps-map__svg--landscape, .gps-map__svg--satellite) {
+  --map-lake: #93c9d6;
+  --map-river: #4a9bac;
+  --map-label: #243f44;
+  --map-city-label: #28444b;
+  --map-label-outline: #f7fbf9;
+  .gps-map__sea {
+    fill: #afd7e1;
+  }
+  .gps-map__land {
+    fill: #c4d7c7;
+    stroke: #8eac98;
+  }
+  .gps-map__terrain image {
+    mix-blend-mode: multiply;
+  }
+  .gps-map__place-label--nearby text {
+    fill: #163b3e;
+  }
+  .gps-map__selection {
+    stroke: #006366;
+    fill: rgb(0 95 92 / 12%);
+  }
+  .gps-map__border {
+    stroke: #647f78;
+  }
+}
+.gps-page .gps-map__details-info {
+  background: var(--theme-group);
+  color: var(--theme-text-secondary);
+}
+.gps-page .gps-map__details-info a {
+  color: var(--theme-text);
+}
+.gps-page .gps-map__details-info button {
+  background: var(--theme-panel);
+  border-color: var(--theme-control-border);
+  color: var(--theme-text);
+}
+.gps-page .gps-map__viewport :is(button, summary, a):focus-visible {
+  outline-color: var(--theme-focus);
 }

@@ -67,7 +67,7 @@ export const introduction: readonly HelpStep[] = [
   },
   {
     title: "Fotos auf der Karte finden",
-    text: "Auf der Karte findest du Fotos mit gespeichertem Aufnahmeort. Aus einer Auswahl kannst du ein Reisealbum oder eine Seite fürs Fotobuch gestalten.",
+    text: "Auf der Karte findest du Fotos mit gespeichertem Aufnahmeort. „Besuche“ neben „Galerie“ zeigt Fototage und Vorschläge für den Ausschnitt. Prüfe vor dem Speichern auch die Fotos außerhalb des Ausschnitts. Aus einer Auswahl kannst du ein Reisealbum oder eine Seite fürs Fotobuch gestalten.",
     anchors: ["nav-map"],
     action: { destination: "map", label: "Karte öffnen" },
   },
@@ -176,7 +176,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
     steps: [
       {
         title: "Fotostandorte ansehen",
-        text: "Wähle „Standorte“ und tippe eine Fotovorschau oder Zahl auf der Karte an, um Fotos von diesem Ort zu sehen. Unter „Karte positionieren“ springst du zu einem Land. Auf dem Touchscreen kannst du mit zwei Fingern zoomen.",
+        text: "Wähle „Standorte“ und tippe eine Fotovorschau oder Zahl auf der Karte an, um Fotos von diesem Ort zu sehen. Unter „Karte positionieren“ springst du zu einem Land. Das Ebenensymbol öffnet „Kartendarstellung“. Dort kannst du „Kartendetails online“ abschalten. Beim Zoomen erhalten Kartenanbieter sonst den angefragten Bereich und deine IP-Adresse. Auf dem Touchscreen kannst du mit zwei Fingern zoomen.",
         anchors: ["map-locations"],
       },
       {
@@ -191,7 +191,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       },
       {
         title: "Kartenausschnitt auswählen",
-        text: "„Ausschnitt fixieren“ hält die Treffer beim Verschieben fest. Mit „Bereich zeichnen“ wählst du ein Rechteck. Über „Fixierung lösen“ folgen die Fotos wieder der Karte.",
+        text: "„Ausschnitt fixieren“ hält die Treffer beim Verschieben fest. Ziehe mit gedrückter Umschalttaste und linker Maustaste ein Rechteck auf oder wähle „Bereich zeichnen“. Mit Fokus auf der Karte fixiert Umschalt+Enter den Ausschnitt. Esc bricht das Zeichnen ab. Über „Fixierung lösen“ folgen die Fotos wieder der Karte. „Galerie“ öffnet die Treffer hier. Unter „Weitere Fotoaktionen“ übergibt „In »Bilder« öffnen“ die Treffer an die Bilderübersicht.",
         note: "Alle Treffer kannst du direkt unter „Bilder“ öffnen. Für einzelne Fotos wähle das Häkchen „Fotos auswählen“. Über die drei Punkte öffnest du die Galerie oder fügst die Treffer einem Album hinzu.",
         anchors: ["map-area", "map-position"],
       },
@@ -231,7 +231,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       },
       {
         title: "Gestaltung weiterverwenden",
-        text: "Wähle Format und Layout. In einem schmalen Fenster findest du beides unter „Gestaltung“. Prüfe mit „100 %“ die Details und kehre mit „Einpassen“ zur ganzen Seite zurück. Über „Zum Ausschnitt“ änderst du den gedruckten Bereich. Unter „Stopps beschriften“ kannst du Namen und Position von Stopps ändern oder sie ausblenden. Am unteren Rand speicherst du einzelne Seiten als PNG oder mehrere als ZIP.",
+        text: "Wähle Format und Layout. In einem schmalen Fenster findest du beides unter „Gestaltung“. Prüfe mit „100 %“ die Details und kehre mit „Einpassen“ zur ganzen Seite zurück. Über „Zum Ausschnitt“ änderst du den gedruckten Bereich. Unter „Stopps beschriften“ kannst du Stopps verschieben, benennen oder ausblenden. Unter „Route gestalten“ wählst du pro Etappe ein Verkehrsmittel, zum Beispiel „Motorrad“. Vorschläge aus Luftlinie und Aufnahmezeiten übernimmst du per Klick. Am unteren Rand speicherst du einzelne Seiten als PNG oder mehrere als ZIP.",
         note: "Bei „Doppelseite“ ist die Falzzone als Vorschauhilfe einstellbar. Die Landschaftskarte nutzt feinere lokale Geländedetails. Unter „Darstellung“ kannst du Straßen, Gebäude und beim Satellitenstil höher aufgelöste Satellitenbilder einbetten. Mit „Entwurf im Album speichern“ kannst du später unter „Alben → Fotobuchentwürfe“ mit denselben Einstellungen weiterarbeiten.",
         anchors: ["photobook"],
       },
@@ -297,7 +297,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       {
         title: "Album suchen",
         text: "Kombiniere Teile des Albumtitels, des Reisenamens und das Jahr von Reisebeginn oder Reiseende. In kleinen Fenstern öffnet „Alle Alben“ die Auswahl. Wähle „Reisealben“ für gespeicherte Reisen. Öffne das Titelbild, um die Fotos zu sehen. Der Zurück-Pfeil bringt dich zu deiner Suche zurück.",
-        note: "Unter „Vorschläge“ findest du Ereignisse, Reisen und mögliche Urlaube. Öffne eine Gruppe, prüfe die Fotos und speichere deine Auswahl als Album. „Auswahl in Bilder öffnen“ zeigt die ausgewählten Fotos im normalen Raster.",
+        note: "Unter „Vorschläge“ findest du Ereignisse, Ausflüge, Reisen und mögliche Urlaube. „Wiederkehrende Orte“ zeigt getrennte Besuche im selben Jahr. Mit „Offen“ blendest du gespeicherte Alben aus. Öffne eine Gruppe, prüfe die Fotos und speichere deine Auswahl als Album. „Auswahl in Bilder öffnen“ zeigt die ausgewählten Fotos im normalen Raster.",
         anchors: ["album-search"],
       },
       {

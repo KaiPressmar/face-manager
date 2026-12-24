@@ -10,7 +10,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 
-def seed_journeys(conn, root: Path, now: str, *, large: bool = False) -> int:
+def seed_journeys(conn, root: Path, now: str, *, large: bool = False, family: bool = False) -> int:
     paris = ("Paris", 48.8566, 2.3522)
     lyon = ("Lyon", 45.7640, 4.8357)
     marseille = ("Marseille", 43.2965, 5.3698)
@@ -51,16 +51,40 @@ def seed_journeys(conn, root: Path, now: str, *, large: bool = False) -> int:
             ((start + timedelta(days=index * 15)).date().isoformat(), routes[index % len(routes)])
             for index in range(72)
         )
+    if family:
+        # Twelve years of recurring outings, celebrations and summer holidays.
+        potsdam = ("Potsdam", 52.4009, 13.0591)
+        lake = ("Wannsee", 52.423, 13.169)
+        routes = (
+            (berlin, potsdam, potsdam, lake, lake, berlin, berlin),
+            (berlin,) * 7,
+            (berlin, lake, lake, lake, potsdam, potsdam, berlin),
+        )
+        trips = tuple(
+            (
+                (datetime(year, 1, 2) + timedelta(days=index * 6)).date().isoformat(),
+                (berlin, paris, lyon, marseille, nice, geneva, berlin) if index == 32 else routes[index % 3],
+            )
+            for year in range(2014, 2026)
+            for index in range(60)
+        )
     count = 0
     for trip, (day, stops) in enumerate(trips, 1):
         start = datetime.fromisoformat(day).replace(tzinfo=timezone.utc)
         offsets = (
             (480, 600, 628, 656, 684, 712, 1080) if day == "2026-09-22" else (480, 660, 900, 1260, 1920, 2220, 2520)
         )
+        if family:
+            offsets = (480, 600, 628, 780, 808, 990, 1018)
+            if stops[1] == paris:
+                offsets = (480, 1260, 2280, 3720, 5160, 6600, 7740)
         for stop, ((city, latitude, longitude), minute) in enumerate(zip(stops, offsets), 1):
             for picture in range(5):
                 captured = start + timedelta(minutes=minute + picture * 5)
                 missing_location = day == "2026-09-22" and stop == 2 and picture == 2
+                if family:
+                    missing_location = picture == 1 and trip % 4 == 0
+                    longitude += (trip % 23 - 11) * 0.00015
                 coordinates = (None, None) if missing_location else (latitude + picture * 0.0002, longitude)
                 time_source = "exif_original_offset" if missing_location else "gps_utc"
                 path = root / f"Reise-{trip:02d}-{stop:02d}-{picture + 1}-{city}.jpg"
@@ -97,8 +121,10 @@ def seed_journeys(conn, root: Path, now: str, *, large: bool = False) -> int:
 
 
 def main() -> None:
-    if len(sys.argv) not in (2, 3) or (len(sys.argv) == 3 and sys.argv[2] not in {"--journey", "--large-journey"}):
-        raise SystemExit("Usage: ui-fixture.py TEMP_DATA_DIRECTORY [--journey|--large-journey]")
+    if len(sys.argv) not in (2, 3) or (
+        len(sys.argv) == 3 and sys.argv[2] not in {"--journey", "--large-journey", "--family"}
+    ):
+        raise SystemExit("Usage: ui-fixture.py TEMP_DATA_DIRECTORY [--journey|--large-journey|--family]")
     root = Path(sys.argv[1]).resolve()
     root.mkdir(parents=True, exist_ok=True)
     os.environ["FACE_MANAGER_DATA_DIR"] = str(root)
@@ -167,7 +193,11 @@ def main() -> None:
             ("automatic_update_checks", "0"),
         ],
     )
-    journey_count = seed_journeys(conn, root, now, large="--large-journey" in sys.argv[2:]) if len(sys.argv) == 3 else 0
+    journey_count = (
+        seed_journeys(conn, root, now, large="--large-journey" in sys.argv[2:], family="--family" in sys.argv[2:])
+        if len(sys.argv) == 3
+        else 0
+    )
     conn.commit()
     conn.close()
     print(

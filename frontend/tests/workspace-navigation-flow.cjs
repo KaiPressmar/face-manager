@@ -1,8 +1,17 @@
+const { openPhotoActions } = require("./map-controls.cjs");
 const assert = require("node:assert/strict");
 
 const marker = (page) => page.evaluate(() => window.history.state.faceManagerWorkspace);
 const waitForEntry = (page, id) =>
   page.waitForFunction((entryId) => window.history.state?.faceManagerWorkspace?.id === entryId, id);
+
+// During a query change the old thumbnails remain visible. Wait until the
+// restored result is interactive before tearing down its document.
+async function waitForPhotos(page) {
+  const pane = page.locator('[data-workspace-page="people"].page-pane--active');
+  await pane.locator("[data-image-id]").first().waitFor();
+  await pane.locator(".photo-library-select:enabled").waitFor({ state: "attached" });
+}
 
 module.exports = async function workspaceNavigationFlow(
   browser,
@@ -100,7 +109,7 @@ module.exports = async function workspaceNavigationFlow(
     const first = await marker(page);
     assert.equal(await back.isDisabled(), true);
     const pictures = page.locator('[data-workspace-page="people"] > .page-content');
-    await pictures.locator("[data-image-id]").first().waitFor();
+    await waitForPhotos(page);
     const skipLink = page.getByRole("link", { name: "Zum Hauptinhalt", exact: true });
     await skipLink.press("Enter");
     assert.ok(
@@ -207,16 +216,19 @@ module.exports = async function workspaceNavigationFlow(
     await waitForEntry(page, map.id);
     assert.equal(await dialog.count(), 0, "Forward reopened a dismissed modal");
 
+    await openPhotoActions(page);
     await page
       .locator("#gps-map-results")
       .getByRole("button", { name: "In „Bilder“ öffnen", exact: true })
       .click();
     await page.waitForFunction(() => history.state?.geoSelection?.bounds);
     const selection = await marker(page);
+    await waitForPhotos(page);
     await page.reload();
     await waitForEntry(page, selection.id);
     assert.equal(new URL(page.url()).hash, "#/bilder/auswahl");
     await page.getByRole("button", { name: "Kartenausschnitt entfernen" }).waitFor();
+    await waitForPhotos(page);
     await back.click();
     await waitForEntry(page, map.id);
 
@@ -248,7 +260,12 @@ module.exports = async function workspaceNavigationFlow(
       );
       await page.evaluate(() => history.go(-2));
       await waitForEntry(page, second.id);
+      await page
+        .getByRole("button", { name: "Kartenausschnitt entfernen" })
+        .waitFor({ state: "hidden" });
+      await waitForPhotos(page);
       await page.reload();
+      await waitForPhotos(page);
       await forward.click();
       await waitForEntry(page, review.id);
       await page.reload();
@@ -599,14 +616,17 @@ async function libraryIdentityFlow(browser, errors, newPage, webBase, storageBlo
     await waitForLibrary(library);
     assert.equal((await marker(page)).generation, first.generation + 3);
 
+    await openPhotoActions(page);
     await page
       .locator("#gps-map-results")
       .getByRole("button", { name: "In „Bilder“ öffnen", exact: true })
       .click();
     const selection = await marker(page);
+    await waitForPhotos(page);
     await page.reload();
     await page.getByRole("button", { name: "Kartenausschnitt entfernen" }).waitFor();
     assert.equal((await marker(page)).generation, selection.generation);
+    await waitForPhotos(page);
 
     verification = new Promise((resolve) => {
       releaseVerification = resolve;
@@ -642,6 +662,7 @@ async function libraryIdentityFlow(browser, errors, newPage, webBase, storageBlo
       )
       .waitFor();
     assert.equal(new URL(page.url()).hash, "#/bilder");
+    await waitForPhotos(page);
 
     await sidebar.getByRole("link", { name: "Personen", exact: true }).click();
     const directory = page.getByRole("searchbox", { name: "Person suchen" });
@@ -685,6 +706,7 @@ async function controlShapeFlow(browser, errors, newPage, webBase) {
         assert.equal(radius, expected, path + " " + selector);
       }
       if (path === "bilder") {
+        await waitForPhotos(page);
         await page.keyboard.press("Alt+k");
         const dialog = page.getByRole("dialog", { name: "Tastenkürzel" });
         await dialog.waitFor();

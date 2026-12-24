@@ -110,3 +110,35 @@ Die folgenden Beobachtungen beruhen auf den verlinkten Bedienhilfen und dem Webc
 3. **Eingrenzen.** Album, Jahr und Favoriten kombinieren. Bei leerem Ausschnitt zuerst die räumliche Begrenzung erweitern können. „Alle Standorte anzeigen“ setzt auch die übrigen Filter zurück.
 4. **Reise nachvollziehen.** Vom Foto zum Aufnahmeort, dann zum Verlauf und zu einem wiederholten Besuch wechseln. Stoppfotos, alle Treffer und markierte Einzelbilder sind unterschiedliche Mengen. Vom Stopp zur Liste und vom Verlauf zum ursprünglichen Foto zurückkehren.
 5. **Drucken.** Dieselbe Reise als Einzel- und Doppelseite prüfen. Ortsnamen, Route und Falz in der vergrößerten Vorschau kontrollieren. „Zum Ausschnitt“ ändert den Arbeitsbereich. Erst die dortigen Regler ändern die Ausgabe. Die Falzhilfe bleibt beim Export unsichtbar.
+
+## Welche Aufgabe gehört auf welche Fläche?
+
+Die Karte beantwortet zuerst „Wo sind meine Fotos?“. Danach können Nutzer den zeitlichen Ablauf ansehen oder eine druckbare Seite gestalten. Ein Entwurf mit drei gleichrangigen Seiten für Orte, Reisen und Ausgabe hätte die Suche, den aktuellen Bereich und die Auswahl auf jeder Seite gebraucht. Beim Rückweg wäre unklar, welche Auswahl noch gilt. Deshalb teilen sich Standorte und Verlauf eine Karte. Die Druckgestaltung bekommt einen eigenen Dialog mit eigener Auswahl der Etappen und einer unabhängigen Vorschau.
+
+| Beobachtung am bisherigen Stand                                                                                                                      | Entscheidung und Abgleich mit den Vorbildern                                                                                                                                                                                                                         |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Auf breiten Bildschirmen standen Titel, Suchfeld und Aktionen weit auseinander. Auf kleinen Laptops brach die Ergebnisüberschrift mitten im Wort um. | Auf breiten Bildschirmen liegen Modus, Suche, Filter und Fotobuch in einer Zeile. Darunter bleibt die Auswahl sichtbar. Bei weniger Platz rücken Suche und Filter in diese Zeile. Wie bei Immich bleiben die Ergebnisse am Desktop neben der Karte.                  |
+| Der gleiche Filter war als Zahl und als einzelner entfernbarer Chip sichtbar. Dazu kamen dauerhafte Hinweise zur Offline-Nutzung und zur Karte.      | Die Zahl bleibt in der kompakten Ansicht. Den Offline-Hinweis zeigt das Ebenenmenü an der Stelle, an der man Online-Daten freigibt. Die Quelle bleibt sichtbar.                                                                                                      |
+| Größere regionale Ausschnitte zeigten Städte ohne Bezug zu den Fotos.                                                                                | Wie bei Apple führen Vorschaubilder zu den Aufnahmen. Das lokale Ortsverzeichnis liefert auch Namen in der Nähe der Fotos. Sie haben Vorrang vor anderen Städten. Die mitlaufende Auswahl nach dem Vorbild von Google Fotos lässt sich für einen Vergleich fixieren. |
+| Die reine Luftlinie wirkte im Buch wie eine tatsächlich zurückgelegte Strecke.                                                                       | Die Legende erklärt die gestrichelte Linie. Die Vorschläge nennen Luftlinie und Zeitabstand. Auto, Motorrad und Zug können dieselben Aufnahmedaten erklären. Erst eine bestätigte Wahl erscheint im Entwurf.                                                         |
+
+Bei der Abnahme auch das Beispielalbum auf 1024 × 768 und 1440 × 940 öffnen. Die Rückkehr zum Album, die Ergebnisüberschrift und die Kartenwerkzeuge müssen lesbar bleiben. In der Gestaltung eine Etappe auf „Motorrad“ setzen, einen Endpunkt ausblenden und dessen Position wiederherstellen. Vorschläge dürfen keine bereits getroffene Wahl ersetzen.
+
+### Rückweg oder neue Auswahl?
+
+Wer ein Album auf der Karte betrachtet, möchte oft die ursprüngliche Sortierung oder Auswahl wiedersehen. Der Pfeil am Albumnamen führt dorthin zurück. Das × daneben löst nur den Filter. Beim Einstieg aus der Albenübersicht oder einem einzelnen Foto steht der jeweilige Rückweg beim Seitentitel. Die kompakte Ansicht zeigt ihn ebenfalls dort, weil die Filter in einem Menü liegen.
+
+Für die Treffer hat das Durchsehen Vorrang. „Galerie“ öffnet die Aufnahmen im Kartenkontext. Die drei Punkte bieten den Wechsel zur Bilderübersicht mit der aktuellen Teilmenge, etwa um sie zusätzlich nach Personen zu filtern. Die Position der Aktionen bleibt beim Verschieben der Karte gleich.
+
+Die Standardkarte erhält im hellen Modus helle Wasserflächen und dunkle Ortsnamen, im dunklen Modus dunkle Wasserflächen und helle Schrift. Das Druckmotiv bleibt unabhängig vom Bildschirmmodus. Die Kartenansicht lädt bei passendem Zoom standardmäßig Online-Details. Eine gespeicherte Offline-Wahl hat Vorrang. Für Druckdetails gilt eine eigene Freigabe.
+
+### Viele Fotos am gleichen Ort
+
+Wer weiß, dass die Familie öfter in Potsdam war, beginnt mit der Karte. Wer eine Feier anhand des Datums sucht, beginnt bei den Albumvorschlägen. Beide Wege führen zur gleichen Fotoauswahl mit derselben Zuordnung zum gespeicherten Album. Eine weitere Hauptseite für Ausflüge würde diese Entscheidung verdoppeln.
+
+- **Wo war das?** Fotos im Ausschnitt folgen der Karte. Ein fester Bereich bleibt beim Verschieben erhalten. „Besuche“ fragt erst beim Öffnen die zugehörigen Fototage ab. Der neueste passende Jahrgang wird zuerst angezeigt.
+- **Welcher Samstag war es?** Tage enthalten nur Fotos der Auswahl. Uhrzeiten unterscheiden mehrere Ereignisse am selben Tag. Die Liste der Tage bleibt auch dann verfügbar, wenn die Vorschläge für einen Jahrgang begrenzt sind.
+- **Wie bekomme ich die gesamte Reise?** Ein gemeinsames Foto verbindet den Kartentreffer mit einem Anlass. Eine zeitliche Überschneidung allein würde die parallele Reise eines anderen Familienmitglieds einschließen. Der Vorschlag darf weitere Fotos enthalten und weist die Teilmenge aus.
+- **Habe ich das schon sortiert?** Ein gespeicherter Vorschlag öffnet sein Album. Den nächsten offenen Anlass findet man unter „Alben“. Das Titelbild öffnet die Fotos, „Reise auf Karte“ den Verlauf und „Entwurf öffnen“ eine bereits gestaltete Buchseite.
+
+Für die Browserprüfung erzeugt `UI_SMOKE_FAMILY=1 UI_SMOKE_ONLY=familyVisits ./scripts/check-ui.sh` eine isolierte Bibliothek mit 25.285 synthetischen Bildern. Die Serie enthält wiederkehrende Ausflüge, Gruppen am selben Tag, Aufnahmen ohne Position und mehrtägige Reisen. Die Platzhalter prüfen die zeitliche und räumliche Zuordnung. Sie erlauben keine Aussage über die Qualität der visuellen Ähnlichkeitssuche in echten Familienfotos.

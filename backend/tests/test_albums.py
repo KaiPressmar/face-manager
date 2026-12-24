@@ -269,7 +269,7 @@ class AlbumsTest(unittest.TestCase):
             "style": "satellite",
             "format": "square-300",
             "formatting": {"typeface": "sans"},
-            "transports": {"1:2": "train"},
+            "transports": {"1:2": "train", "2:3": "motorcycle"},
             "showStopsList": False,
         }
         result = album_api.update_album(album["id"], album_api._AlbumUpdateBody(layout_draft=draft))

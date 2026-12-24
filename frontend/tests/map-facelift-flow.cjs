@@ -301,7 +301,6 @@ module.exports = async function mapFaceliftFlow(
       await provenance(results).evaluate(sourceFitsTile),
       "Inferred photo provenance is clipped in results",
     );
-    await openPhotoActions(page);
     await results.getByRole("button", { name: "Galerie öffnen", exact: true }).click();
     const gallery = page.getByRole("dialog", { name: "Fotos der Kartenauswahl" });
     assert.ok(
@@ -476,6 +475,7 @@ async function verifyPhotoMapRoute(page, webBase, photo, screenshot) {
   assert.ok(photo);
   const route = `#/weltkarte/foto/${photo.id}`;
   await page.goto(`${webBase}/${route}`);
+  await openPhotoActions(page);
   await page.getByRole("button", { name: "In „Bilder“ öffnen", exact: true }).click();
   await page.locator(`[data-image-id="${photo.id}"] .image-gallery-card__open`).click();
   const gallery = page.getByRole("dialog");
@@ -1127,7 +1127,7 @@ async function checkCompactMap(browser, errors, newPage, webBase, screenshot) {
     await filterPanel.getByRole("button", { name: "Fertig", exact: true }).click();
     await filters.and(page.locator(":focus")).waitFor();
     assert.equal(await filters.getAttribute("aria-describedby"), "gps-map-active-filters");
-    assert.match(await filters.innerText(), /Kartenfilter\s*\(1\)/);
+    assert.match(await filters.innerText(), /Kartenfilter\s+1$/);
     await photoButton.click();
     await mapButton.click();
     await filters.click();

@@ -11,6 +11,7 @@ export const INTRODUCTION_STEP_COUNT = 7;
 interface UiPreferences {
   map_style: MapStyle;
   map_country_names: boolean;
+  map_online_details: boolean;
   image_grid_size: ImageGridSize;
   photo_date_grouping: Exclude<PhotoGrouping, "folder">;
   photo_folder_grouping: boolean;
@@ -30,6 +31,7 @@ const PREFERENCE_TIMEOUT_MS = 5000;
 const defaults: UiPreferences = {
   map_style: "standard",
   map_country_names: false,
+  map_online_details: true,
   image_grid_size: "medium",
   photo_date_grouping: "none",
   photo_folder_grouping: false,
