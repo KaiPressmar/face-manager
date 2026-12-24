@@ -7,6 +7,8 @@ interface Props {
   onClose: () => void;
   busy?: boolean;
   describedBy?: string;
+  /** Let a child control handle Escape before the surrounding dialog. */
+  deferEscape?: (target: EventTarget | null) => boolean;
   returnFocusRef?: RefObject<HTMLElement>;
   headerActions?: ReactNode;
   children: ReactNode;
@@ -19,13 +21,14 @@ export default function DialogFrame({
   onClose,
   busy = false,
   describedBy,
+  deferEscape,
   returnFocusRef,
   headerActions,
   children,
 }: Props) {
   const titleId = useId();
   const dialog = useRef<HTMLElement>(null);
-  useModalFocus(dialog, onClose, !busy, true, undefined, undefined, returnFocusRef);
+  useModalFocus(dialog, onClose, !busy, true, deferEscape, undefined, returnFocusRef);
   const heading = <h2 id={titleId}>{title}</h2>;
   return (
     <section

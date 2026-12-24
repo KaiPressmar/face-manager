@@ -1,3 +1,5 @@
+import { FaceVisibilityControl } from "./components/people/FaceVisibilityControl";
+import type { FaceOverlayMode } from "./components/people/ImageGrid";
 import { ActivityDisclosure } from "./components/import/ActivityDisclosure";
 import { ActivityProgress } from "./components/import/ActivityProgress";
 import "./components/import/activities.css";
@@ -33,6 +35,8 @@ const roles = [
 const people = ["Ada", "Ellen", "Emil", "Grace"];
 function Styleguide() {
   const [scheme, setScheme] = useState<"light" | "dark">("light");
+  const [markers, setMarkers] = useState<FaceOverlayMode>("all");
+  const [lastMarkers, setLastMarkers] = useState<"all" | "assigned">("all");
   const [query, setQuery] = useState("");
   const [reverse, setReverse] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -120,6 +124,21 @@ function Styleguide() {
             ? names.join(" · ")
             : "Keine Person gefunden. Versuche einen kürzeren Namen."}
         </p>
+      </section>
+      <section>
+        <h2>Gesichter im Foto</h2>
+        <p>
+          Das Gesichtssymbol blendet die Rahmen aus und stellt die letzte Auswahl wieder her. Der
+          Pfeil öffnet alle drei Anzeigeoptionen.
+        </p>
+        <FaceVisibilityControl
+          mode={markers}
+          scope={lastMarkers}
+          onChange={(value) => {
+            if (value !== "none") setLastMarkers(value);
+            setMarkers(value);
+          }}
+        />
       </section>
       <section>
         <h2>Ansicht wechseln</h2>

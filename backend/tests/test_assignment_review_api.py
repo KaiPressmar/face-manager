@@ -459,6 +459,22 @@ class AssignmentReviewApiTest(unittest.TestCase):
         )
         self.assertEqual(self.assignments(), [(1, 1, "active"), (2, 1, "active"), (3, 1, "active")])
 
+    def test_gallery_assignment_guards_existing_and_new_targets_without_review_scope(self):
+        body = {
+            "action": "assign_person",
+            "face_ids": [2],
+            "expected_library_id": self.library_id,
+            "expected_faces": [{"id": 2, "cluster_id": 1, "review_status": "active", "person_name": "Andrea"}],
+            "person_name": "Ben",
+        }
+        for target in (None, 1):
+            with self.assertRaises(HTTPException) as stale:
+                app.api_batch_update_faces({**body, "expected_target_person_id": target})
+            self.assertEqual(stale.exception.status_code, 409)
+        self.assertEqual(self.assignments()[1], (2, 1, "active"))
+        app.api_batch_update_faces({**body, "expected_target_person_id": 2})
+        self.assertEqual(self.assignments(), [(1, 1, "active"), (2, 2, "active"), (3, 1, "active")])
+
     def test_review_reassignment_refuses_changed_target(self):
         body = {
             "action": "assign_person",

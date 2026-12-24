@@ -8,9 +8,9 @@ import React, {
   useState,
   type RefObject,
 } from "react";
+import GalleryFaceEditor from "./GalleryFaceEditor";
 import FaceOverlay, { type NavigateToFaceGroup } from "./FaceOverlay";
-import { assignLabelLanes, collapsedUnnamedFaces } from "../../utils/faceLabels";
-import { usePersonLabeler, usePersonStoreReady } from "../../utils/personNames";
+import { usePersonStoreReady } from "../../utils/personNames";
 import FullscreenImageGallery from "./FullscreenImageGallery";
 import {
   API_BASE,
@@ -129,7 +129,7 @@ const ImageCard = React.memo(function ImageCard({
   active,
   interactionsDisabled,
   faceOverlayMode,
-  onNavigateToCluster,
+  onEditFace,
   onImageGeometryNeeded,
   onOpen,
   onTogglePhoto,
@@ -145,7 +145,7 @@ const ImageCard = React.memo(function ImageCard({
   active: boolean;
   interactionsDisabled: boolean;
   faceOverlayMode: FaceOverlayMode;
-  onNavigateToCluster: NavigateToFaceGroup;
+  onEditFace: (selection: { image: FaceImage; face: FaceImage["faces"][number] }) => void;
   onImageGeometryNeeded: (image: FaceImage) => void;
   onOpen: (imageId: number) => void;
   onTogglePhoto: (imageId: number, extend: boolean) => void;
@@ -165,7 +165,6 @@ const ImageCard = React.memo(function ImageCard({
   const requestEpoch = useMemo(() => photoMediaRequestEpoch(), [previewSrc]);
   const cardRef = useRef<HTMLDivElement>(null);
   const personLabelsReady = usePersonStoreReady();
-  const labelOf = usePersonLabeler();
   const updatePreview = useCallback(
     (next: CachedPreview) => {
       previews.set(previewUrl, next);
@@ -368,46 +367,20 @@ const ImageCard = React.memo(function ImageCard({
         personLabelsReady &&
         sourceSize &&
         previewSize &&
-        (() => {
-          const visibleFaces = img.faces.filter(
-            (face) => faceOverlayMode === "all" || Boolean(face.person_name),
-          );
-          // Many unnamed faces would cover each other with identical labels: one chip counts them.
-          const collapsed = collapsedUnnamedFaces(visibleFaces);
-          const lanes = assignLabelLanes(
-            collapsed ? visibleFaces.filter((face) => !collapsed.has(face.id)) : visibleFaces,
-            sourceSize.w,
-            3,
-            labelOf,
-          );
-          return (
-            <>
-              {visibleFaces.map((face) => (
-                <FaceOverlay
-                  key={face.id}
-                  face={face}
-                  naturalWidth={sourceSize.w}
-                  naturalHeight={sourceSize.h}
-                  stackIndex={lanes.get(face.id) ?? 0}
-                  showLabel={!collapsed?.has(face.id)}
-                  disabled={interactionsDisabled}
-                  onNavigateToCluster={onNavigateToCluster}
-                />
-              ))}
-              {collapsed && (
-                <button
-                  type="button"
-                  className="hologram-count-chip"
-                  disabled={interactionsDisabled}
-                  aria-label={`${collapsed.size} Gesichter ohne Namen, ${img.filename || "Bild"} in Galerie öffnen`}
-                  onClick={() => onOpen(img.id)}
-                >
-                  {collapsed.size} Gesichter
-                </button>
-              )}
-            </>
-          );
-        })()}
+        img.faces.length > 0 && (
+          <FaceOverlay
+            faces={img.faces.filter(
+              (face) => faceOverlayMode === "all" || Boolean(face.person_name),
+            )}
+            naturalWidth={sourceSize.w}
+            naturalHeight={sourceSize.h}
+            disabled={selecting || interactionsDisabled}
+            onOpenCrowd={() => onOpen(img.id)}
+            onEdit={(id) =>
+              onEditFace({ image: img, face: img.faces.find((face) => face.id === id)! })
+            }
+          />
+        )}
     </div>
   );
 });
@@ -461,6 +434,7 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   onAddToAlbum,
   emptyState,
 }) => {
+  const [editing, setEditing] = useState<{ image: FaceImage; face: FaceImage["faces"][number] }>();
   const [gallerySelection, setGallerySelection] = useState<{
     photo: FaceImage;
     index: number;
@@ -923,7 +897,7 @@ const ImageGrid: React.FC<ImageGridProps> = ({
         active={active}
         interactionsDisabled={interactionsDisabled}
         faceOverlayMode={faceOverlayMode}
-        onNavigateToCluster={onNavigateToCluster}
+        onEditFace={setEditing}
         onImageGeometryNeeded={onImageGeometryNeeded}
         onOpen={openGallery}
         onTogglePhoto={onToggleSelection}
@@ -1177,6 +1151,20 @@ const ImageGrid: React.FC<ImageGridProps> = ({
         </div>
       )}
 
+      {editing && active && (
+        <GalleryFaceEditor
+          {...editing}
+          canAdjust={
+            editing.image.media_type !== "animated_gif" && editing.image.media_type !== "video"
+          }
+          onClose={() => setEditing(undefined)}
+          onNavigateToCluster={onNavigateToCluster}
+          onSaved={(message) => {
+            setEditing(undefined);
+            showFileActionMessage(message);
+          }}
+        />
+      )}
       {galleryOpen && (
         <FullscreenImageGallery
           images={galleryImages}

@@ -1,4 +1,7 @@
-:root {
+:root,
+.fullscreen-gallery,
+.gallery-face-theme,
+.gallery-face-assignment-backdrop {
   color-scheme: dark;
   --theme-canvas: #151719;
   --theme-sidebar: #1b1e21;
@@ -183,6 +186,9 @@
 
 @media (forced-colors: active) {
   :root[data-color-scheme],
+  .fullscreen-gallery,
+  .gallery-face-theme,
+  .gallery-face-assignment-backdrop,
   :root[data-custom-accent] .fullscreen-gallery,
   .settings-accent-preview {
     --media-action: Highlight;

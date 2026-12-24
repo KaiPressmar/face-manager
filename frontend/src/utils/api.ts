@@ -206,9 +206,15 @@ export async function requiresLibraryRecovery(response: Response) {
 }
 
 let libraryMediaRevision = 0;
+const correctedCrops = new Map<number, number>();
+
+export function invalidateFaceCrop(faceId: number) {
+  correctedCrops.set(faceId, Date.now());
+}
 
 export function invalidateLibraryMediaUrls() {
   libraryMediaRevision += 1;
+  correctedCrops.clear();
 }
 
 /**
@@ -306,7 +312,8 @@ export function faceCropUrl(faceId: number, retry?: number) {
   const query = mediaToken
     ? `m=${encodeURIComponent(mediaToken)}`
     : `v=2&library=${libraryMediaRevision}`;
-  return `${API_BASE}/faces/${faceId}/crop?${query}${retry ? `&retry=${retry}` : ""}`;
+  const revision = correctedCrops.get(faceId);
+  return `${API_BASE}/faces/${faceId}/crop?${query}${revision ? `&crop=${revision}` : ""}${retry ? `&retry=${retry}` : ""}`;
 }
 
 export interface FolderNode {
@@ -1695,17 +1702,30 @@ export function parsePersonSuggestionPage(
 export function fetchPersonSuggestion(
   clusterId: number,
   signal?: AbortSignal,
+  expectedLibraryId?: string,
 ): Promise<PersonSuggestion | null> {
-  return sharedRead(`person-suggestions/${clusterId}`, signal, async (res) => {
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error("Der Personenvorschlag konnte nicht geladen werden.");
-    const item = await res.json();
-    return typeof item?.proposal_token === "string" &&
-      Array.isArray(item.face_ids) &&
-      item.cluster_id === clusterId
-      ? (item as PersonSuggestion)
-      : null;
-  });
+  const path = `person-suggestions/${clusterId}`;
+  return sharedReads.run(
+    expectedLibraryId ? `${path}@${expectedLibraryId}` : path,
+    signal,
+    async (shared) => {
+      const res = await apiFetch(`${API_BASE}/${path}`, { signal: shared });
+      if (res.status === 404) return null;
+      if (!res.ok) throw new Error("Der Personenvorschlag konnte nicht geladen werden.");
+      if (
+        expectedLibraryId &&
+        (res.headers.get("X-Assignment-Library-Id") !== expectedLibraryId ||
+          res.headers.get("X-Person-Suggestions-Reviewable") !== "1")
+      )
+        return null;
+      const item = await res.json();
+      return typeof item?.proposal_token === "string" &&
+        Array.isArray(item.face_ids) &&
+        item.cluster_id === clusterId
+        ? (item as PersonSuggestion)
+        : null;
+    },
+  );
 }
 
 export async function acceptPersonSuggestions(

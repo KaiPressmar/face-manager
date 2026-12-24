@@ -18,32 +18,32 @@
   overscroll-behavior: contain;
   border: 1px solid var(--theme-border);
   border-radius: var(--radius-lg);
-  background: var(--surface-1);
-  color: var(--text);
-  box-shadow: var(--shadow-dialog);
+  background: var(--theme-panel);
+  color: var(--theme-text);
+  box-shadow: var(--theme-dialog-shadow);
 }
 
-.manual-face-header,
+.manual-face-dialog > header,
 .manual-face-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
+  gap: var(--toolbar-gap);
 }
 
-.manual-face-header {
+.manual-face-dialog > header {
   position: sticky;
   top: 0;
   z-index: 3;
   justify-content: space-between;
   padding: 10px clamp(12px, 3vw, 24px);
-  border-bottom: 1px solid var(--border);
-  background: var(--surface-1);
+  border-bottom: 1px solid var(--theme-border);
+  background: var(--theme-panel);
 }
 
-.manual-face-header h2 {
+.manual-face-dialog > header h2 {
   margin: 0;
-  font-size: 1.25rem;
+  font-size: var(--font-section);
 }
 
 .manual-face-content {
@@ -68,11 +68,11 @@
 
 .manual-face-assignment {
   padding-block-start: 12px;
-  border-block-start: 1px solid var(--border-solid);
+  border-block-start: 1px solid var(--theme-border);
 }
 
 .manual-face-content p[role="alert"] {
-  color: var(--danger-soft-text, var(--text));
+  color: var(--theme-danger);
 }
 
 .manual-face-stage {
@@ -80,7 +80,7 @@
   place-items: center;
   min-width: 0;
   border-radius: var(--radius-sm);
-  background: var(--surface-2);
+  background: var(--theme-group);
 }
 
 .manual-face-canvas {
@@ -126,15 +126,13 @@
   z-index: 1;
   box-sizing: border-box;
   pointer-events: none;
-  border: 1px solid #fff;
-  box-shadow: 0 0 0 1px #20272a;
-  opacity: 0.66;
+  opacity: 0.85;
 }
 
 .manual-face-rectangle > span {
   position: absolute;
-  width: 24px;
-  height: 24px;
+  width: min(24px, 75%);
+  height: min(24px, 75%);
   transform: translate(-50%, -50%);
 }
 
@@ -189,27 +187,18 @@
   background: #152933;
 }
 
-.manual-face-header > button,
-.manual-face-actions > button {
-  min-height: 44px;
-  padding: 6px 12px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-control);
-  background: var(--surface-2);
-  color: var(--text);
-  font: inherit;
+.manual-face-actions:has(> .action-button--primary) {
+  justify-content: flex-end;
 }
 
-.manual-face-dialog button:focus-visible,
 .manual-face-canvas:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--theme-focus);
   outline-offset: 3px;
 }
 
-.manual-face-dialog .cluster-person-combobox__input,
-.manual-face-dialog .cluster-action-button {
+.manual-face-dialog .cluster-person-combobox__input {
   min-height: 44px;
-  font-size: 1rem;
+  font-size: var(--font-body);
 }
 
 .manual-face-dialog .cluster-assign-bar {
@@ -222,26 +211,20 @@
   min-width: 0;
 }
 
-.manual-face-dialog .cluster-action-button {
-  max-width: 100%;
-  overflow-wrap: anywhere;
-  white-space: normal;
-}
-
 .manual-face-dialog .cluster-person-combobox__menu {
   position: static;
   margin-top: 4px;
 }
 
 .manual-face-coordinates {
-  font-size: 0.875rem;
-  color: var(--text-muted);
+  font-size: var(--font-control);
+  color: var(--theme-text-secondary);
 }
 
 @media (pointer: coarse) {
   .manual-face-rectangle > span {
-    width: 44px;
-    height: 44px;
+    width: min(44px, 75%);
+    height: min(44px, 75%);
   }
 }
 
@@ -252,10 +235,10 @@
   }
 }
 
-.manual-face-area > h3,
+.manual-face-area h3,
 .manual-face-assignment > h3 {
   margin: 0;
-  font-size: 1rem;
+  font-size: var(--font-body);
 }
 
 @media (min-width: 920px) {
@@ -263,7 +246,7 @@
     --manual-face-image-height: 54dvh;
   }
 
-  .manual-face-content {
+  .manual-face-content:has(.manual-face-assignment) {
     grid-template-columns: minmax(0, 1fr) minmax(15rem, 19rem);
   }
 
@@ -272,7 +255,7 @@
     padding-block-start: 0;
     padding-inline-start: 16px;
     border-block-start: 0;
-    border-inline-start: 1px solid var(--border-solid);
+    border-inline-start: 1px solid var(--theme-border);
   }
 
   .manual-face-dialog .cluster-assign-bar {
@@ -294,14 +277,19 @@
 }
 
 .manual-face-actions > button[aria-pressed="true"] {
-  border-color: var(--accent-border);
-  background: var(--accent-soft);
-  color: var(--accent-text);
+  border-color: var(--theme-action);
+  background: var(--theme-selected);
+  color: var(--theme-selected-text);
 }
 
-@media (pointer: coarse) {
-  .manual-face-rectangle > span {
-    width: 32px;
-    height: 32px;
+@media (max-width: 480px) {
+  .manual-face-dialog > header h2 {
+    font-size: var(--font-body);
+  }
+  .manual-face-content {
+    gap: 8px;
+  }
+  .manual-face-content > p {
+    font-size: var(--font-control);
   }
 }
