@@ -621,6 +621,9 @@ async function photoNavigationFlow(browser, errors, newPage, webBase) {
     locations: [],
     faces: [],
   }));
+  photos.forEach((photo, index) => {
+    photo.created_at = index < 150 ? "2026-03-15" : index < 300 ? "2026-02-14" : "2026-01-13";
+  });
   photos[0].faces = [0, 1, 2, 3, 4].map((index) => face(9000 + index, index));
   photos[1].faces = [face(9100, 0), face(9101, 1), face(9102, 2, "Anna")];
   // Jan 100, Feb 150, Mar 150 (newest first): offsets 0, 150, 300 in list order.
@@ -761,6 +764,12 @@ async function photoNavigationFlow(browser, errors, newPage, webBase) {
     // The face marker choice is remembered across reloads.
     const filtersToggle = page.getByRole("button", { name: "Filter", exact: true });
     await page.getByRole("button", { name: "Ansicht", exact: true }).click();
+    const groups = page.getByRole("group", { name: "Gruppierung nach Dateidatum" });
+    const continuous = groups.getByRole("button", { name: "Keine Gruppierung" });
+    assert.equal(await continuous.getAttribute("aria-pressed"), "true");
+    const march = page.getByRole("heading", { name: "März 2026" });
+    await groups.getByRole("button", { name: "Monat" }).click();
+    await march.waitFor();
     const overlayMode = page.getByRole("group", { name: "Gesichtsmarkierungen" });
     const none = overlayMode.getByRole("button", { name: "Keine Markierungen" });
     await none.click();
@@ -772,6 +781,9 @@ async function photoNavigationFlow(browser, errors, newPage, webBase) {
     assert.equal(await page.locator(".hologram-label, .hologram-count-chip").count(), 0);
     await page.getByRole("button", { name: "Ansicht", exact: true }).click();
     assert.equal(await none.getAttribute("aria-pressed"), "true");
+    await march.waitFor();
+    await continuous.click();
+    await march.waitFor({ state: "hidden" });
     const all = overlayMode.getByRole("button", { name: "Alle Gesichter" });
     await all.click();
     await all.press("Escape");
