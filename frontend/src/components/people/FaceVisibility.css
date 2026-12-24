@@ -1,0 +1,109 @@
+.face-visibility {
+  display: inline-flex;
+  flex: none;
+  align-items: stretch;
+  border-radius: var(--radius-control);
+  color: var(--text-muted);
+  box-shadow: inset 0 0 0 1px var(--theme-control-border);
+}
+
+.face-visibility:has(> .face-visibility__toggle[aria-pressed="true"]) {
+  background: var(--theme-selected);
+  color: var(--theme-selected-text);
+}
+
+.face-visibility .face-visibility__toggle,
+.fullscreen-gallery .gallery-header .gallery-actions .face-visibility__toggle {
+  display: grid;
+  place-items: center;
+  min-height: 36px;
+  min-width: 44px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  border-radius: var(--radius-control) 0 0 var(--radius-control);
+}
+
+.face-visibility > .review-action-popover {
+  display: flex;
+}
+.face-visibility > .review-action-popover > button,
+.fullscreen-gallery .gallery-header .face-visibility > .review-action-popover > button {
+  display: grid;
+  place-items: center;
+  min-width: 36px;
+  min-height: var(--control-height);
+  color: inherit;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  box-shadow: inset 1px 0 color-mix(in srgb, currentColor 24%, transparent);
+  border-radius: 0 var(--radius-control) var(--radius-control) 0;
+}
+.face-visibility .review-action-popover__panel {
+  inline-size: min(17rem, 90vw);
+}
+.fullscreen-gallery .gallery-header .face-visibility .option-group > button.option-group__choice {
+  width: 100%;
+  justify-content: space-between;
+  height: auto;
+  white-space: normal;
+  padding: 6px 10px;
+  color: var(--theme-text);
+  font-weight: 500;
+}
+.fullscreen-gallery .gallery-header .face-visibility .option-group > button[aria-pressed="true"] {
+  background: var(--theme-selected);
+  color: var(--theme-selected-text);
+}
+.face-visibility > .review-action-popover > button:hover,
+.face-visibility .face-visibility__toggle:hover,
+.fullscreen-gallery .gallery-header .gallery-actions .face-visibility__toggle:hover {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.face-visibility > .review-action-popover > button:focus-visible,
+.face-visibility .face-visibility__toggle:focus-visible {
+  outline: 2px solid var(--theme-focus);
+  outline-offset: -3px;
+}
+
+.fullscreen-gallery .gallery-header .gallery-actions .face-visibility__toggle,
+:root[data-workspace-tight] .face-visibility .face-visibility__toggle {
+  min-height: 44px;
+}
+
+@media (pointer: coarse) {
+  .face-visibility .face-visibility__toggle,
+  .face-visibility > .review-action-popover > button,
+  .fullscreen-gallery .gallery-header .face-visibility > .review-action-popover > button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+/* Keep the compact action row free for photo commands. */
+@media (max-width: 850px) {
+  .fullscreen-gallery .gallery-header .gallery-title {
+    padding-inline-end: 146px;
+  }
+  .fullscreen-gallery .gallery-header .face-visibility {
+    position: absolute;
+    inset: 6px 64px auto auto;
+  }
+}
+
+@media (forced-colors: active) {
+  .face-visibility {
+    border: 1px solid ButtonText;
+  }
+  .face-visibility:has(> .face-visibility__toggle[aria-pressed="true"]) {
+    background: ButtonFace;
+    color: ButtonText;
+  }
+  .face-visibility__toggle[aria-pressed="true"] {
+    outline: 2px solid Highlight;
+  }
+}

@@ -2083,7 +2083,7 @@ button.folder-expand-button:hover:not(:disabled) {
     font-size: 0;
   }
 
-  .gallery-actions button span {
+  .gallery-actions button:not(.option-group__choice) span {
     font-size: 18px;
   }
 

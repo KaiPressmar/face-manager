@@ -25,6 +25,7 @@ import { PERSON_SORTS, type PersonSort } from "./ReviewPersonSort";
 import "./review-person-filters.css";
 import { PersonListTools, type GridSize } from "./PersonGridAppearance";
 import ActionPopover from "../shared/ActionPopover";
+import PersonAssignmentDialog from "./PersonAssignmentDialog";
 import PersonBatchDismissals from "./PersonBatchDismissals";
 import { useViewedFacePreviews } from "./useViewedFacePreviews";
 import {
@@ -71,6 +72,17 @@ interface Props {
     decisions: PersonSuggestionDecision[],
     onPhotoConflict: ReportPhotoConflict,
   ) => Promise<boolean>;
+  reassignment?: Pick<
+    React.ComponentProps<typeof PersonAssignmentDialog>,
+    "people" | "peopleStatus" | "onRetry"
+  > & {
+    assign: (
+      item: PersonSuggestion,
+      selected: number[],
+      name: string,
+      targetId: number | null,
+    ) => Promise<boolean>;
+  };
   onDismissPerson: (item: PersonSuggestionSummary) => Promise<boolean>;
   onAcceptReview: (suggestions: ReviewSuggestion[]) => Promise<boolean>;
   onDismissReview: (item: ReviewSuggestion) => Promise<boolean>;
@@ -96,6 +108,8 @@ const LOAD_ERROR_REASON = "Lade die Vorschläge erneut, um die Prüfung fortzuse
 
 const previewCropUrl = (id: number, attempt?: number) => faceCropUrl(id, attempt);
 
+const uncertain = (item: PersonSuggestionSummary) =>
+  item.proposal_kind === "hint" || !item.recommended;
 const personKey = (item: Pick<PersonSuggestion, "cluster_id" | "proposal_token">) =>
   item.cluster_id + ":" + item.proposal_token;
 const archiveKey = (item: ReviewSuggestion) =>
@@ -315,6 +329,7 @@ interface DetailProps {
   onOpenCluster: () => void;
   onOpenFace?: OpenFace;
   onAccept: Props["onAcceptSelectedPeople"];
+  reassignment: Props["reassignment"];
   onAcceptReview: Props["onAcceptReview"];
   onDismiss: () => Promise<boolean>;
 }
@@ -333,6 +348,7 @@ const ProposalDetail: React.FC<DetailProps> = ({
   onOpenCluster,
   onOpenFace,
   onAccept,
+  reassignment,
   onAcceptReview,
   onDismiss,
 }) => {
@@ -352,6 +368,7 @@ const ProposalDetail: React.FC<DetailProps> = ({
   );
   const [attempts, setAttempts] = useState<Record<number, number>>({});
   const [saving, setSaving] = useState(false);
+  const [changingPerson, setChangingPerson] = useState(false);
   const [failed, setFailed] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [photoConflict, setPhotoConflict] = useState<PersonSuggestionPhotoConflict>();
@@ -446,6 +463,7 @@ const ProposalDetail: React.FC<DetailProps> = ({
       if (
         await action((conflict) => {
           hasPhotoConflict = true;
+          setChangingPerson(false);
           setPhotoConflict(conflict);
         })
       )
@@ -464,7 +482,7 @@ const ProposalDetail: React.FC<DetailProps> = ({
       className="review-person-detail"
       aria-label={person ? "Gruppe prüfen" : "Ablagevorschlag prüfen"}
       onKeyDown={(event) => {
-        if (event.key !== "Escape" || saving) return;
+        if (event.defaultPrevented || event.key !== "Escape" || saving || changingPerson) return;
         event.preventDefault();
         event.stopPropagation();
         onClose();
@@ -484,6 +502,11 @@ const ProposalDetail: React.FC<DetailProps> = ({
             ? `Gehören diese Gesichter zu „${labelOf(person.person_name)}“?`
             : `Als „${archiveLabel(archive!)}“ ablegen`}
         </h2>
+        {person && uncertain(person) && (
+          <p className="review-person-detail__uncertain">
+            Unsicherer Vorschlag · Vergleiche die Gesichter und wähle nur die passenden aus.
+          </p>
+        )}
         <p>{person ? facesLabel(allIds.length) : facesLabel(archive!.face_count)}</p>
       </header>
       {(loadError || retrying) && (
@@ -638,6 +661,52 @@ const ProposalDetail: React.FC<DetailProps> = ({
                   ? `${selected.length} ausgewählte Gesichter zuordnen`
                   : "Gesichter zuordnen"}
             </button>
+            {reassignment && hasSuggestionFaces(person) && (
+              <>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={!canAssign}
+                  aria-haspopup="dialog"
+                  onClick={() => {
+                    // Freeze the reviewed subset before more previews can enter the viewport.
+                    setExcluded(new Set(allIds.filter((id) => !selected.includes(id))));
+                    setFailed(false);
+                    setChangingPerson(true);
+                  }}
+                >
+                  Andere Person wählen
+                </button>
+                {changingPerson && (
+                  <PersonAssignmentDialog
+                    people={reassignment.people}
+                    peopleStatus={reassignment.peopleStatus}
+                    busy={saving}
+                    faceCount={saving || canAssign ? selected.length : 0}
+                    wholeGroup={false}
+                    explicitScope
+                    onRetry={reassignment.onRetry}
+                    error={
+                      saving
+                        ? undefined
+                        : (assignReason ??
+                          (failed
+                            ? "Die Änderung konnte nicht gespeichert werden. Versuche es erneut."
+                            : undefined))
+                    }
+                    onClose={() => setChangingPerson(false)}
+                    onAssign={(name, targetId) => {
+                      if (!canAssign) return;
+                      void save((onConflict) =>
+                        targetId === person.person_id
+                          ? onAccept([personDecision(person, selected, "detail")], onConflict)
+                          : reassignment.assign(person, selected, name, targetId),
+                      );
+                    }}
+                  />
+                )}
+              </>
+            )}
             {selected.length > 0 && (
               <button
                 type="button"
@@ -788,6 +857,7 @@ const ReviewInbox: React.FC<Props> = ({
   onOpenCluster,
   onOpenFace,
   onAcceptSelectedPeople,
+  reassignment,
   onDismissPerson,
   onAcceptReview,
   onDismissReview,
@@ -1047,7 +1117,9 @@ const ReviewInbox: React.FC<Props> = ({
     const { item } = proposal;
     if (!item.recommended || conflictingIds.has(item.cluster_id)) return false;
     return proposal.kind === "person"
-      ? !!proposal.item.proposal_token && proposal.item.preview_face_ids.length > 0
+      ? proposal.item.proposal_kind !== "hint" &&
+          !!proposal.item.proposal_token &&
+          proposal.item.preview_face_ids.length > 0
       : item.face_count > 0 && item.face_count === item.preview_face_ids.length;
   };
   const markable = (proposal: Proposal, ids: number[]) => {
@@ -1170,9 +1242,11 @@ const ReviewInbox: React.FC<Props> = ({
     const previewStatusId = `review-preview-${anchor}`;
     const summary = conflictingIds.has(item.cluster_id)
       ? "Widersprüchliche Vorschläge"
-      : inBatch && person
-        ? `${facesLabel(ids.length)} in der Vorschau`
-        : facesLabel(item.face_count);
+      : person && uncertain(person)
+        ? `Unsicherer Vorschlag · ${facesLabel(person.face_count)}`
+        : inBatch && person
+          ? `${facesLabel(ids.length)} in der Vorschau`
+          : facesLabel(item.face_count);
     const contents = (
       <>
         {!personBatch && (
@@ -1691,6 +1765,7 @@ const ReviewInbox: React.FC<Props> = ({
                 : undefined
             }
             onAccept={onAcceptSelectedPeople}
+            reassignment={reassignment}
             onAcceptReview={onAcceptReview}
             onDismiss={() =>
               detail.kind === "person" ? onDismissPerson(detail.item) : onDismissReview(detail.item)

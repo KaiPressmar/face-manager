@@ -32,6 +32,16 @@ module.exports = async function manualFaceFlow(
     await editor.getByRole("button", { name: "Vorschläge anzeigen", exact: true }).click();
     await editor.getByRole("button", { name: /^Vorschlag 1/ }).click();
     assert.equal(suggestions, 1);
+    const proposed = editor.locator(".manual-face-rectangle");
+    await proposed.waitFor();
+    const canvas = editor.getByLabel("Foto zum Markieren");
+    await canvas.press("ArrowRight");
+    await canvas.press("Shift+ArrowDown");
+    const proposedBox = await proposed.evaluate((element) => [
+      parseFloat(element.style.left),
+      parseFloat(element.style.height),
+    ]);
+    assert.deepEqual(proposedBox, [44, 30], "Taking a detector hint must leave the box editable");
     await page.keyboard.press("Escape");
     await editor.waitFor({ state: "hidden" });
     await mark.and(page.locator(":focus")).waitFor();

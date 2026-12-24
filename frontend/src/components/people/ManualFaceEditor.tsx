@@ -1,10 +1,14 @@
+import { FaceVisibility, useFaceVisibility } from "./FaceVisibility";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import { useModalFocus } from "../../hooks/useModalFocus";
+import { ActionButton } from "../shared/ActionButton";
+import DialogFrame from "../shared/DialogFrame";
 import { listPersons } from "../../utils/personNames";
 import {
   fetchManualFacePreview,
   fetchManualFaceSuggestions,
   saveManualFace,
+  saveFaceCorrection,
+  type FaceCorrection,
   type NormalizedFaceRectangle,
   type SavedManualFace,
 } from "../../utils/manualFaces";
@@ -28,7 +32,7 @@ const arrowSteps: Record<string, Point> = {
   ArrowDown: { x: 0, y: 1 },
 };
 const clamp = (number: number, low: number, high: number) => Math.max(low, Math.min(high, number));
-const percent = (number: number) => `${Math.round(number * 100)} %`;
+const percent = (number: number) => `${Math.round(number * 100)}\u00a0%`;
 
 function rectangleStyle(rectangle: NormalizedFaceRectangle) {
   return {
@@ -112,22 +116,35 @@ export interface ManualFaceEditorSource {
   label: string;
   contentHash?: string | null;
   allowSuggestions?: boolean;
-  existing: NormalizedFaceRectangle[];
+  existing: (NormalizedFaceRectangle & { assigned: boolean })[];
 }
+
+type EditorProps = {
+  source: ManualFaceEditorSource;
+  onClose: () => void;
+} & (
+  | {
+      correction?: never;
+      onCorrected?: never;
+      onSaved: (face: SavedManualFace, name: string, rectangle: NormalizedFaceRectangle) => void;
+    }
+  | {
+      correction: FaceCorrection;
+      onSaved?: never;
+      onCorrected: () => void;
+    }
+);
 
 export default function ManualFaceEditor({
   source,
   onClose,
   onSaved,
-}: {
-  source: ManualFaceEditorSource;
-  onClose: () => void;
-  onSaved: (face: SavedManualFace, name: string, rectangle: NormalizedFaceRectangle) => void;
-}) {
-  const titleId = useId();
+  correction,
+  onCorrected,
+}: EditorProps) {
+  const mode = useFaceVisibility();
   const instructionsId = useId();
   const coordinatesId = useId();
-  const dialogRef = useRef<HTMLElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const gesture = useRef<Gesture | null>(null);
   const tapPointer = useRef<{ id: number; start: Point; moved: boolean } | null>(null);
@@ -137,7 +154,21 @@ export default function ManualFaceEditor({
   const [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(null);
   const [photoError, setPhotoError] = useState("");
   const [photoRetry, setPhotoRetry] = useState(0);
-  const [rectangle, setRectangle] = useState<NormalizedFaceRectangle | null>(null);
+  // Some detector boxes cross an image edge. Keep the raw original for the
+  // concurrency check, but only offer the visible portion for editing.
+  const [initial] = useState(() => {
+    if (!correction) return null;
+    const { x, y, width, height } = correction.original;
+    const left = clamp(x, 0, 1);
+    const top = clamp(y, 0, 1);
+    return {
+      x: left,
+      y: top,
+      width: clamp(x + width, left, 1) - left,
+      height: clamp(y + height, top, 1) - top,
+    };
+  });
+  const [rectangle, setRectangle] = useState(initial);
   const [dragging, setDragging] = useState(false);
   const [tapMode, setTapMode] = useState(false);
   const [firstCorner, setFirstCorner] = useState<Point | null>(null);
@@ -153,27 +184,20 @@ export default function ManualFaceEditor({
   const [saveError, setSaveError] = useState("");
   const ready = photo !== undefined && dimensions !== null && !photoError;
   const canAssign = ready && !dragging && !tapMode && validRectangle(rectangle);
-  const allowSuggestions = source.allowSuggestions !== false && photo?.originalAvailable !== false;
+  const changed =
+    initial &&
+    rectangle &&
+    (["x", "y", "width", "height"] as const).some(
+      (key) => Math.abs(rectangle[key] - initial[key]) > 1e-8,
+    );
+  const allowSuggestions =
+    !correction && source.allowSuggestions !== false && photo?.originalAvailable !== false;
   const finishTapping = () => {
     tapPointer.current = null;
     setTapMode(false);
     setFirstCorner(null);
     setCornerError("");
   };
-
-  useModalFocus(
-    dialogRef,
-    onClose,
-    !saving,
-    true,
-    (target) =>
-      target instanceof HTMLElement && target.matches('[role="combobox"][aria-expanded="true"]'),
-    () => {
-      if (!tapMode) return false;
-      finishTapping();
-      return true;
-    },
-  );
 
   useEffect(() => {
     const request = new AbortController();
@@ -201,6 +225,7 @@ export default function ManualFaceEditor({
   }, [photoRetry, source.imageId]);
 
   useEffect(() => {
+    if (correction) return;
     let disposed = false;
     setPeopleStatus("loading");
     void listPersons()
@@ -215,7 +240,7 @@ export default function ManualFaceEditor({
     return () => {
       disposed = true;
     };
-  }, [peopleRetry]);
+  }, [peopleRetry, correction]);
 
   useEffect(() => () => suggestionRequest.current?.abort(), []);
 
@@ -355,7 +380,7 @@ export default function ManualFaceEditor({
     setSaveError("");
   };
 
-  const assign = async (name: string) => {
+  const save = async (name?: string) => {
     if (savingRef.current || !canAssign || !photo) return;
     const box = rectangle;
     if (!box) return;
@@ -363,8 +388,19 @@ export default function ManualFaceEditor({
     setSaving(true);
     setSaveError("");
     try {
-      const face = await saveManualFace(source.imageId, box, name, photo.token, source.contentHash);
-      onSaved(face, name, box);
+      if (correction) {
+        await saveFaceCorrection(source.imageId, correction, box, photo.token, source.contentHash);
+        onCorrected();
+      } else if (name) {
+        const face = await saveManualFace(
+          source.imageId,
+          box,
+          name,
+          photo.token,
+          source.contentHash,
+        );
+        onSaved(face, name, box);
+      }
     } catch (error) {
       setSaveError(
         error instanceof Error ? error.message : "Die Markierung konnte nicht gespeichert werden.",
@@ -377,30 +413,35 @@ export default function ManualFaceEditor({
 
   return (
     <div className="manual-face-backdrop">
-      <section
-        ref={dialogRef}
+      <DialogFrame
         className="manual-face-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        aria-busy={saving}
-      >
-        <header className="manual-face-header">
-          <h2 id={titleId}>Gesicht markieren</h2>
-          <button type="button" onClick={onClose} disabled={saving}>
+        title={correction ? "Gesichtsrahmen bearbeiten" : "Gesicht markieren"}
+        busy={saving}
+        deferEscape={(target) =>
+          target instanceof HTMLElement && target.matches('[role="combobox"][aria-expanded="true"]')
+        }
+        onClose={tapMode ? finishTapping : onClose}
+        headerActions={
+          <ActionButton variant="quiet" onClick={onClose} disabled={saving}>
             Abbrechen
-          </button>
-        </header>
+          </ActionButton>
+        }
+      >
         <div className="manual-face-content">
           <div className="manual-face-area">
-            <h3>Rahmen setzen</h3>
+            <div className="manual-face-actions">
+              <h3>{correction ? "Rahmen anpassen" : "Rahmen setzen"}</h3>
+              <FaceVisibility />
+            </div>
             <p id={instructionsId}>
-              Ziehe einen Rahmen um das Gesicht oder tippe zwei Ecken an. Mit den Pfeiltasten
-              verschiebst du den Rahmen. Halte dabei Umschalt, um die Größe zu ändern.
+              {correction
+                ? "Ziehe die Mitte oder eine Ecke. Die Zuordnung bleibt erhalten. Automatische Vergleiche entfallen für dieses Gesicht."
+                : "Ziehe einen Rahmen um das Gesicht oder tippe zwei Ecken an. Du kannst den Rahmen danach verschieben und an den Ecken anpassen."}{" "}
+              Pfeiltasten verschieben den Rahmen. Mit Umschalt ändern sie die Größe.
             </p>
             <div className="manual-face-actions">
-              <button
-                type="button"
+              <ActionButton
+                icon="drawArea"
                 aria-pressed={tapMode}
                 disabled={!ready || saving || dragging}
                 onClick={() => {
@@ -415,7 +456,7 @@ export default function ManualFaceEditor({
                 }}
               >
                 Zwei Ecken antippen
-              </button>
+              </ActionButton>
             </div>
             {tapMode && (
               <p id={coordinatesId} className="manual-face-coordinates" role="status">
@@ -432,9 +473,9 @@ export default function ManualFaceEditor({
             )}
             {photoError && (
               <div className="manual-face-actions">
-                <button type="button" onClick={() => setPhotoRetry((previous) => previous + 1)}>
+                <ActionButton onClick={() => setPhotoRetry((previous) => previous + 1)}>
                   Foto erneut laden
-                </button>
+                </ActionButton>
               </div>
             )}
             {ready && !photo.originalAvailable && (
@@ -479,8 +520,9 @@ export default function ManualFaceEditor({
                   />
                 )}
                 {ready &&
+                  mode !== "none" &&
                   source.existing
-                    .filter(validRectangle)
+                    .filter((box) => validRectangle(box) && (mode === "all" || box.assigned))
                     .map((box, index) => (
                       <span
                         key={index}
@@ -510,7 +552,7 @@ export default function ManualFaceEditor({
                     style={{ left: `${firstCorner.x * 100}%`, top: `${firstCorner.y * 100}%` }}
                   />
                 )}
-                {rectangle && !tapMode && (
+                {ready && rectangle && !tapMode && (
                   <div
                     className="manual-face-rectangle"
                     style={rectangleStyle(rectangle)}
@@ -531,16 +573,35 @@ export default function ManualFaceEditor({
               </p>
             )}
             <div className="manual-face-actions">
-              <button
-                type="button"
-                disabled={!ready || saving || dragging}
-                onClick={() => place(centered)}
-              >
-                Rahmen platzieren
-              </button>
+              {correction ? (
+                <>
+                  <ActionButton
+                    disabled={!ready || saving || dragging || (!changed && !tapMode)}
+                    onClick={() => initial && place(initial)}
+                  >
+                    Zurücksetzen
+                  </ActionButton>
+                  <ActionButton
+                    variant="primary"
+                    icon="check"
+                    disabled={!canAssign || !changed || saving}
+                    onClick={() => void save()}
+                  >
+                    Rahmen speichern
+                  </ActionButton>
+                </>
+              ) : (
+                <ActionButton
+                  icon="frame"
+                  disabled={!ready || saving || dragging}
+                  onClick={() => place(centered)}
+                >
+                  Rahmen platzieren
+                </ActionButton>
+              )}
               {allowSuggestions && (
-                <button
-                  type="button"
+                <ActionButton
+                  icon="suggestion"
                   disabled={!ready || saving || suggestionsLoading}
                   onClick={() => void toggleSuggestions()}
                 >
@@ -549,7 +610,7 @@ export default function ManualFaceEditor({
                     : showSuggestions && suggestions
                       ? "Vorschläge ausblenden"
                       : "Vorschläge anzeigen"}
-                </button>
+                </ActionButton>
               )}
             </div>
             {showSuggestions && suggestions && !suggestions.length && (
@@ -559,22 +620,24 @@ export default function ManualFaceEditor({
               <p role="status">{suggestionError} Du kannst den Rahmen selbst ziehen.</p>
             )}
           </div>
-          <div className="manual-face-assignment">
-            <h3>Person wählen</h3>
-            <PersonAssignment
-              people={people}
-              peopleStatus={peopleStatus}
-              faceCount={canAssign ? 1 : 0}
-              busy={saving}
-              wholeGroup={false}
-              onRetry={() => setPeopleRetry((previous) => previous + 1)}
-              onAssign={(name) => void assign(name)}
-            />
-            {saving && <p role="status">Markierung wird gespeichert …</p>}
-            {saveError && <p role="alert">{saveError}</p>}
-          </div>
+          {!correction && (
+            <div className="manual-face-assignment">
+              <h3>Person wählen</h3>
+              <PersonAssignment
+                people={people}
+                peopleStatus={peopleStatus}
+                faceCount={canAssign ? 1 : 0}
+                busy={saving}
+                wholeGroup={false}
+                onRetry={() => setPeopleRetry((previous) => previous + 1)}
+                onAssign={(name) => void save(name)}
+              />
+            </div>
+          )}
+          {saving && <p role="status">Markierung wird gespeichert …</p>}
+          {saveError && <p role="alert">{saveError}</p>}
         </div>
-      </section>
+      </DialogFrame>
     </div>
   );
 }

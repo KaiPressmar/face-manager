@@ -244,3 +244,113 @@ class ManualFaceTest(unittest.IsolatedAsyncioTestCase):
         with patch.object(app, "suggest_face_boxes", side_effect=suggest):
             self.assertEqual(await app.api_face_box_suggestions(1), {"items": suggestions})
         self.changed.assert_not_called()
+
+    async def test_correct_detected_face_in_place_with_rotated_preview(self):
+        picture, digest = self.register(make_file=True, content_hash="verified")
+        original = picture.read_bytes()
+        body = await self.from_preview()
+        created = await app.api_create_manual_face(1, body)
+        face_id = created["face_id"]
+        with closing(schema.get_conn()) as conn, conn:
+            conn.execute(
+                """UPDATE face SET is_manual=0, embedding=X'0102', embedding_space='old',
+                            comparison_quality='old' WHERE id=?""",
+                (face_id,),
+            )
+        self.changed.reset_mock()
+        router = app.create_face_rectangles_router(
+            app._verified_face_source,
+            app.safe_cluster_mutation,
+            app._handle_sqlite_write_contention,
+            self.changed,
+        )
+        update = next(route.endpoint for route in router.routes if route.name == "update_face_rectangle")
+        expected = {key: body[key] for key in ("x", "y", "width", "height")}
+        data = {
+            **expected,
+            "x": 0.25,
+            "expected_rectangle": expected,
+            "expected_content_hash": digest,
+            "expected_library_id": app.get_library_epoch(),
+            "preview_token": body["preview_token"],
+        }
+        for change, status in [
+            ({"expected_library_id": "other"}, 409),
+            ({"expected_content_hash": None}, 409),
+            ({"preview_token": "invalid"}, 409),
+            ({"width": 0}, 422),
+            ({"expected_rectangle": None}, 422),
+            ({"expected_rectangle": {**expected, "y": 0.24}}, 409),
+        ]:
+            with self.subTest(change=change), self.assertRaises(HTTPException) as error:
+                await update(1, face_id, {**data, **change})
+            self.assertEqual(error.exception.status_code, status)
+        self.changed.assert_not_called()
+        self.assertEqual(await update(1, face_id, data), created)
+        with self.assertRaises(HTTPException) as stale:
+            await update(1, face_id, data)
+        self.assertEqual(stale.exception.status_code, 409)
+        self.changed.assert_called_once_with("face_rectangle_changed")
+        self.assertEqual(picture.read_bytes(), original)
+        detail = app.api_image_detail(SimpleNamespace(headers={}), 1)
+        self.assertEqual(
+            detail["faces"],
+            [
+                {
+                    "id": face_id,
+                    "cluster_id": created["cluster_id"],
+                    "person_name": "Alex",
+                    "bbox_x": 20,
+                    "bbox_y": 30,
+                    "bbox_w": 16,
+                    "bbox_h": 30,
+                    "review_status": "active",
+                    "is_manual": True,
+                }
+            ],
+        )
+        with closing(schema.get_conn()) as conn:
+            self.assertEqual(
+                tuple(
+                    conn.execute(
+                        "SELECT embedding, embedding_space, comparison_quality FROM face WHERE id=?",
+                        (face_id,),
+                    ).fetchone()
+                ),
+                (None, None, None),
+            )
+
+    async def test_correction_keeps_archived_status_and_rejects_duplicate(self):
+        self.register(geometry=(1, 120, 80), content_hash="registered")
+        self.cache_preview("registered", 1)
+        body = await self.from_preview()
+        with closing(schema.get_conn()) as conn, conn:
+            conn.executescript("""
+                INSERT INTO face(id,image_id,bbox_x,bbox_y,bbox_w,bbox_h,review_status)
+                VALUES(1,1,-1.25,20,24,20,'unknown_person'),(2,1,60,20,24,20,'active');
+                INSERT INTO face_pair_separation VALUES (1, 2);
+            """)
+        router = app.create_face_rectangles_router(
+            app._verified_face_source,
+            app.safe_cluster_mutation,
+            app._handle_sqlite_write_contention,
+            self.changed,
+        )
+        update = next(route.endpoint for route in router.routes if route.name == "update_face_rectangle")
+        data = {
+            **body,
+            "x": 0.5,
+            "expected_rectangle": {**BOX, "x": -1.25 / 120},
+            "expected_content_hash": "registered",
+            "expected_library_id": app.get_library_epoch(),
+        }
+        with self.assertRaises(HTTPException) as duplicate:
+            await update(1, 1, data)
+        self.assertEqual(duplicate.exception.status_code, 409)
+        self.assertEqual(await update(1, 1, {**data, "x": 0.1}), {"face_id": 1, "cluster_id": None})
+        with closing(schema.get_conn()) as conn:
+            self.assertEqual(tuple(conn.execute("SELECT * FROM face_pair_separation").fetchone()), (1, 2))
+            self.assertEqual(
+                [tuple(row) for row in conn.execute("SELECT bbox_x, review_status FROM face ORDER BY id")],
+                [(12, "unknown_person"), (60, "active")],
+            )

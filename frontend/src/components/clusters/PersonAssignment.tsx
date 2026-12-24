@@ -2,6 +2,7 @@ import { useId, useState } from "react";
 import { countWithLabel } from "../../utils/germanFormatting";
 import { resolveAssignmentTarget } from "../../utils/personNameCore";
 import PersonCombobox, { personKey, type PersonOption } from "./PersonCombobox";
+import "./PersonAssignment.css";
 
 export type { PersonOption } from "./PersonCombobox";
 

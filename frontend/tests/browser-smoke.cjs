@@ -1972,6 +1972,60 @@ async function mapSelectionAndJourneyFlow(browser, errors) {
   }
 }
 
+async function galleryFaceActions(browser, errors) {
+  const page = await newPage(browser, 1140, 800, errors, { reducedMotion: "reduce" });
+  const writes = [];
+  try {
+    await page.route("**/api/faces/batch", (route) => {
+      writes.push(route.request().postDataJSON());
+      return route.fulfill({ json: { status: "ok", updated_count: 1 } });
+    });
+    await page.goto(`${webBase}/#/gesichter-pruefen/person/1`);
+    await page
+      .getByRole("button", { name: /^Foto öffnen:/ })
+      .first()
+      .press("Enter");
+    const gallery = page.getByRole("dialog", { name: "Bildansicht" });
+    const overlay = gallery.locator(".hologram-overlay").first();
+    const id = Number(await overlay.getAttribute("data-face-id"));
+    await overlay.locator("button").press("Enter");
+    const edit = page.getByRole("dialog", { name: "Dieses Gesicht bearbeiten" });
+    await edit.getByRole("combobox").fill("Ben Beispiel");
+    await edit.getByRole("button", { name: "Person zuweisen" }).click();
+    const save = edit.getByRole("button", { name: "Änderung speichern" });
+    await save.waitFor();
+    assert.equal(writes.length, 0);
+    await save.click();
+    await edit.waitFor({ state: "hidden" });
+    assert.deepEqual(writes[0].face_ids, [id]);
+    assert.equal(writes[0].action, "assign_person");
+    assert.equal(writes[0].expected_target_person_id, 2);
+    const clusterId = writes[0].expected_faces[0].cluster_id;
+    await gallery.getByRole("button", { name: "Gesichtsmarkierungen", exact: true }).click();
+    await gallery.getByRole("button", { name: "Bilddetails", exact: true }).click();
+    await gallery
+      .getByRole("button", { name: /Dieses Gesicht bearbeiten/ })
+      .first()
+      .click();
+    await edit.getByRole("button", { name: "Als unbekannt markieren" }).click();
+    await save.click();
+    await edit.waitFor({ state: "hidden" });
+    assert.deepEqual(writes[1].face_ids, [id]);
+    assert.equal(writes[1].action, "mark_unknown_person");
+    await gallery
+      .getByRole("button", { name: /Gesichtsgruppe öffnen/ })
+      .first()
+      .click();
+    await page.waitForURL(`**/#/gesichter-pruefen/gruppe/${clusterId}`);
+    assert.equal(writes.length, 2);
+    console.log(
+      "PASS profile gallery: confirmed single face writes, hidden markers and exact group navigation",
+    );
+  } finally {
+    await page.close();
+  }
+}
+
 async function pagedLibraryFacesFlow(browser, errors) {
   const page = await newPage(browser, 1024, 650, errors);
   const targetIndex = 44;
@@ -2113,7 +2167,22 @@ async function pagedLibraryFacesFlow(browser, errors) {
       "20%",
     );
     assert.ok(detailRequests >= 2, "Geometry was not retried after the transient failure");
+    const visibility = gallery.getByRole("button", { name: "Gesichtsmarkierungen", exact: true });
+    await gallery.getByRole("button", { name: "Angezeigte Gesichter" }).click();
+    await gallery.getByRole("button", { name: "Nur zugeordnete Gesichter" }).click();
+    await visibility.click();
+    assert.equal(await gallery.locator(".hologram-box").count(), 0);
     await gallery.getByRole("button", { name: "Galerie schließen" }).click();
+    const gridToggle = page.getByRole("button", { name: "Gesichtsmarkierungen", exact: true });
+    assert.equal(await gridToggle.getAttribute("aria-pressed"), "false");
+    assert.equal(await card.locator(".hologram-box").count(), 0);
+    await gridToggle.click();
+    await page.getByRole("button", { name: "Angezeigte Gesichter" }).click();
+    await page.getByRole("button", { name: "Nur zugeordnete Gesichter", pressed: true }).waitFor();
+    await page.getByRole("button", { name: "Alle Gesichter", exact: true }).click();
+    await scrollToCard(target.id);
+    await card.scrollIntoViewIfNeeded();
+    await box.waitFor();
 
     await scrollToEnd(photos.at(-1).id);
     const pendingRefresh = page.waitForRequest((request) => {
@@ -4087,6 +4156,15 @@ async function suggestionRefreshFlow(browser, errors) {
                     ),
                 }
               : {}),
+            galleryFaceActions,
+            galleryHint: (browser, errors) =>
+              require("./face-correction-flow.cjs").galleryHint(
+                browser,
+                errors,
+                newPage,
+                webBase,
+                apiBase,
+              ),
             workspaceNavigation: (browser, errors) =>
               workspaceNavigationFlow(browser, errors, newPage, webBase, true),
             durablePreferencesFlow,
@@ -4167,6 +4245,8 @@ async function suggestionRefreshFlow(browser, errors) {
             freshInstallFlow,
             manualFace: (browser, errors) =>
               manualFaceFlow(browser, errors, newPage, webBase, apiBase, screenshot),
+            faceCorrection: (browser, errors) =>
+              require("./face-correction-flow.cjs")(browser, errors, newPage, webBase, apiBase),
           };
     // UI_SMOKE_ONLY=responsiveFlow,reviewInboxFlow limits a run to some flows while developing.
     const only = (process.env.UI_SMOKE_ONLY || "").split(",").filter(Boolean);

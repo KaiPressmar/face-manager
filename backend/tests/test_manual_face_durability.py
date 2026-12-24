@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from backend.db import schema
+from backend.services.face_rectangles import correct_face_rectangle
 from backend.services.pipeline import ImportProcessor
 
 
@@ -79,6 +80,28 @@ class ManualFaceDurabilityTest(unittest.TestCase):
         resources.reset_clusterer.assert_called_once_with(clusterer)
         remove_thumbnail.assert_called_once_with(11)
         progress.assert_called_once_with({"total_faces_increment": 1, "processed_faces_increment": 1})
+
+    def test_reprocess_preserves_corrections_without_a_person(self):
+        self.prepare_library()
+        with closing(schema.get_conn()) as connection, connection:
+            connection.executescript("""
+                INSERT INTO face(id,image_id,bbox_x,bbox_y,bbox_w,bbox_h,cluster_id,embedding)
+                VALUES (10,1,10,10,20,20,3,X'0102'), (11,1,60,10,20,20,NULL,X'0102');
+                INSERT INTO cluster_review_suggestion(cluster_id,review_status,confidence,best_distance,
+                    support_count,face_count,support_ratio) VALUES(3,'unknown_person',1,0,1,1,1);
+            """)
+            for face_id, left in [(10, 10), (11, 60)]:
+                correct_face_rectangle(
+                    1, face_id, None, (1, 100, 100), None, (left / 100, 0.1, 0.2, 0.2), (left + 1, 10, 20, 20)
+                )
+            self.assertIsNone(connection.execute("SELECT 1 FROM cluster_review_suggestion").fetchone())
+            model = Mock()
+            model.detect_and_embed.return_value = [
+                {"bbox": (left, 10, 20, 20), "embedding": np.ones(4)} for left in (10, 60)
+            ]
+            ImportProcessor(Mock())._process_image(connection.cursor(), connection, 1, None, model, Mock(), Mock())
+            rows = connection.execute("SELECT id, bbox_x, cluster_id, is_manual FROM face ORDER BY id")
+            self.assertEqual([tuple(row) for row in rows], [(10, 11, 3, 1), (11, 61, None, 1)])
 
     def test_canonical_dedup_preserves_manual_marking_for_either_image_id(self):
         self.prepare_library()

@@ -37,6 +37,11 @@ from .api.albums import router as albums_router
 from .api.favorites import router as favorites_router
 from .api.assignment_review import create_assignment_review_router
 from .api.clusters_overview import create_clusters_overview_router
+from .api.face_rectangles import (
+    create_face_rectangles_router,
+    normalized_face_box,
+    raw_manual_face_box as _raw_manual_face_box,
+)
 from .api.image_renames import create_image_renames_router
 from .api.images import create_images_router
 from .api.person_batch import create_person_batch_router
@@ -3475,7 +3480,7 @@ def api_batch_update_faces(data: dict = Body(...)):
                     person_name = data.get("person_name") or data.get("personName")
                     if not person_name or not str(person_name).strip():
                         raise HTTPException(status_code=400, detail="Gib einen Namen ein.")
-                    if review_person:
+                    if review_person or "expected_target_person_id" in data:
                         if "expected_target_person_id" not in data:
                             raise HTTPException(status_code=400, detail="Wähle die Zielperson erneut aus.")
                         target = data["expected_target_person_id"]
@@ -4476,25 +4481,6 @@ def _require_face_preview_proof(token, image_id: int, generation: int, content_h
     return proof
 
 
-def _raw_manual_face_box(geometry, normalized_box):
-    orientation, width, height = geometry
-    upright_width, upright_height = (height, width) if orientation in {5, 6, 7, 8} else (width, height)
-    x, y, w, h = normalized_box
-    left, top = round(x * upright_width), round(y * upright_height)
-    right = round(min(1, x + w) * upright_width)
-    bottom = round(min(1, y + h) * upright_height)
-    if right <= left or bottom <= top:
-        raise HTTPException(status_code=422, detail="Die Gesichtsmarkierung ist zu klein.")
-    inverse_orientation = {6: 8, 8: 6}.get(orientation, orientation)
-    return correct_bbox_for_orientation(
-        (inverse_orientation, upright_width, upright_height),
-        left,
-        top,
-        right - left,
-        bottom - top,
-    )
-
-
 @safe_cluster_mutation
 def _commit_manual_face(image_id, content_hash, geometry, box, person_name, generation, source_path):
     library.get_generation(generation)
@@ -4523,25 +4509,7 @@ def _commit_manual_face(image_id, content_hash, geometry, box, person_name, gene
     return {"face_id": face_id, "cluster_id": cluster_id}
 
 
-@app.post("/api/images/{image_id}/manual-faces", status_code=201)
-async def api_create_manual_face(image_id: int, data: dict = Body(...)):
-    normalized_box = tuple(data.get(key) for key in ("x", "y", "width", "height"))
-    if not all(type(value) in (int, float) and 0 <= value <= 1 for value in normalized_box):
-        raise HTTPException(status_code=422, detail="Die Gesichtsmarkierung muss innerhalb des Bildes liegen.")
-    x, y, w, h = normalized_box
-    if w <= 0 or h <= 0 or x + w > 1 + 1e-9 or y + h > 1 + 1e-9:
-        raise HTTPException(
-            status_code=422, detail="Die Gesichtsmarkierung muss innerhalb des Bildes liegen und eine Fläche haben."
-        )
-    person_name = data.get("person_name")
-    person_name = person_name.strip() if isinstance(person_name, str) else ""
-    if (
-        not person_name
-        or len(person_name) > 255
-        or any(character == "\x00" or "\ud800" <= character <= "\udfff" for character in person_name)
-    ):
-        raise HTTPException(status_code=422, detail="Gib einen gültigen Personennamen mit höchstens 255 Zeichen ein.")
-
+async def _verified_face_source(image_id, data):
     generation = library.get_generation()
     source = await run_in_threadpool(get_image_preview_source, image_id)
     if source is None:
@@ -4564,6 +4532,22 @@ async def api_create_manual_face(image_id: int, data: dict = Body(...)):
                 status_code=409,
                 detail="Das Originalfoto ist nicht mehr verfügbar oder wurde geändert. Öffne die Markierung erneut.",
             )
+    return content_hash, geometry, generation, source_path
+
+
+@app.post("/api/images/{image_id}/manual-faces", status_code=201)
+async def api_create_manual_face(image_id: int, data: dict = Body(...)):
+    normalized_box = normalized_face_box(data)
+    person_name = data.get("person_name")
+    person_name = person_name.strip() if isinstance(person_name, str) else ""
+    if (
+        not person_name
+        or len(person_name) > 255
+        or any(character == "\x00" or "\ud800" <= character <= "\udfff" for character in person_name)
+    ):
+        raise HTTPException(status_code=422, detail="Gib einen gültigen Personennamen mit höchstens 255 Zeichen ein.")
+
+    content_hash, geometry, generation, source_path = await _verified_face_source(image_id, data)
     box = _raw_manual_face_box(geometry, normalized_box)
     return await run_in_threadpool(
         _commit_manual_face,
@@ -4671,6 +4655,23 @@ app.include_router(
 )
 app.include_router(create_images_router(get_display_platform, _group_image_rows))
 app.include_router(create_motion_media_router(_open_verified_photo, _run_source_work))
+
+
+def _face_rectangle_changed(reason):
+    reset_import_resources()
+    person_suggestion_worker.wake()
+    assignment_review_worker.wake()
+    notify_clusters_changed(reason)
+
+
+app.include_router(
+    create_face_rectangles_router(
+        _verified_face_source,
+        safe_cluster_mutation,
+        _handle_sqlite_write_contention,
+        _face_rectangle_changed,
+    )
+)
 app.include_router(create_image_renames_router(get_display_platform, notify_clusters_changed, safe_cluster_mutation))
 
 

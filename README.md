@@ -85,7 +85,11 @@ Die **Zeitleiste** springt dagegen zu einem Monat des Dateidatums, nach dem die 
 
 **Ansicht → Gruppierung nach Dateidatum** unterteilt das Raster auf Wunsch nach **Jahr**, **Monat** oder **Tag**. Fotos ohne Dateidatum stehen unter **Ohne Datum**. Bei **Ordner A–Z** oder **Ordner Z–A** kannst du stattdessen unter **Gruppierung** den **Ordner** als Überschrift einblenden. Face Manager merkt sich beide Einstellungen getrennt. Mit **Keine Gruppierung** kehrst du zum durchgehenden Raster zurück.
 
-Über **Ansicht → Gesichtsmarkierungen** wählst du, welche Gesichtsrahmen in den Fotos erscheinen. Face Manager merkt sich die Auswahl. Viele unbenannte Gesichter auf einem Foto fasst ein einziger Hinweis wie „12 Gesichter“ zusammen. Er öffnet das Foto in der Galerie.
+Das **Gesichtssymbol** schaltet Markierungen in der Fotoübersicht, den Galerien und beim manuellen Markieren gemeinsam ein oder aus. Am Pfeil wählst du alle oder nur zugeordnete Gesichter. Über **Ansicht → Gesichtsmarkierungen** wählst du, welche Gesichtsrahmen in den Fotos erscheinen. Face Manager merkt sich die Auswahl. Viele unbenannte Gesichter auf einem Foto fasst ein einziger Hinweis wie „12 Gesichter“ zusammen. Er öffnet das Foto in der Galerie.
+
+Wähle ein Gesicht oder sein Porträt in den **Bilddetails**, um nur dieses Gesicht zuzuweisen oder als unbekannt zu markieren. Über **Gesichtsgruppe öffnen** bearbeitest du die Gruppe. Aus dem Raster öffnet sich die Bearbeitung im gewählten Farbschema. In der Vollbildgalerie bleibt auch die Bearbeitung dunkel.
+
+[Gesicht in der Galerie bearbeiten](docs/screenshots/face-assignment.webp) · [Gesicht im hellen Raster bearbeiten](docs/screenshots/face-assignment-light.webp)
 
 ![Ansicht mit Sortierung, Gruppierung, Bildgröße und Gesichtsmarkierungen](docs/screenshots/photo-view.webp)
 
@@ -208,6 +212,8 @@ Unter **Vorschläge** siehst du die verfügbaren Namens- und Aussortiervorschlä
 
 Öffne einen Vorschlag, um die Gesichter mit bereits bestätigten Fotos zu vergleichen. Die Ansicht zeigt, wie viele Gesichter geladen und markiert sind. Lädt ein Foto noch, kannst du mit **Geladene Gesichter auswählen** bereits die verfügbaren Gesichter prüfen und zuordnen. Weitere Gesichter bleiben unter **Ohne Namen**. Unter **Weitere Aktionen** kannst du die Gesichtsgruppe öffnen oder den Vorschlag verwerfen.
 
+Bei **Unsicherer Vorschlag** vergleichst du die Porträts und wählst die passenden Gesichter aus. Du kannst die Auswahl bestätigen oder über **Andere Person wählen** einen Namen suchen oder neu anlegen. Unsichere Hinweise sind von der Sammelbestätigung ausgenommen. Im Foto gilt **Vorschlag übernehmen** nur für das geöffnete Gesicht. Alternativ kannst du dort direkt einen anderen Namen eingeben.
+
 Mit **Mehrere auswählen** kannst du gut belegte Gruppenvorschläge gemeinsam bestätigen. Über **Vorschläge auswählen** öffnest du die Sammelauswahl für eine Person. **Alle verfügbaren Empfehlungen markieren** wählt die angezeigten Empfehlungen aus, deren Vorschauen bereits geladen sind. Du kannst einzelne Gesichter abwählen oder **Weitere Personenvorschläge anzeigen**. Bei einem Widerspruch führt **Ersten Widerspruch anzeigen** in der Sammel- und Einzelansicht zum ersten betroffenen Ausschnitt. Sobald du den Widerspruch in der Auswahl aufgelöst hast, kannst du die übrigen Gesichter zuordnen. Hinweise zu einzelnen ähnlichen Gesichtern prüfst du im Detail. Bei der manuellen Zuordnung kannst du durch alle vorhandenen Personennamen scrollen oder die Liste durch Tippen filtern. Nach der ersten Namensvergabe führt **Weitere passende Gesichter prüfen** zurück zu den Vorschlägen. Bestätigte Vorschläge kannst du über den lokalen Änderungsverlauf rückgängig machen.
 
 Ein laufender Import lässt gültige Vorschläge bedienbar. Nach einer Bestätigung kannst du direkt den nächsten gültigen Vorschlag prüfen. Face Manager bündelt aufeinanderfolgende Zuordnungen für die Aktualisierung der Gesichtsgruppen. Die Vorschlagsliste aktualisiert sich im Hintergrund und zeigt bei einer vorübergehenden Sperre den Grund an.
@@ -322,6 +328,12 @@ Im **Änderungsverlauf** siehst du kürzlich ausgeführte Aktionen, darunter auc
 ![Änderungsverlauf mit Gesichtsvorschauen und der Angabe, aus welcher Person die Gesichter kamen](docs/screenshots/people-history.webp)
 
 [Änderungsverlauf mit Gesichtsvorschauen im schmalen Fenster](docs/screenshots/people-history-compact.webp)
+
+Sitzt eine Markierung falsch, wähle das Gesicht im Foto oder in den **Bilddetails** und dann **Rahmen bearbeiten**. Ziehe die Mitte zum Verschieben oder eine Ecke zum Vergrößern und Verkleinern. Mit den Pfeiltasten verschiebst du den Rahmen, mit Umschalt und Pfeiltasten änderst du die Größe. Über **Zurücksetzen** kannst du vor dem Speichern neu beginnen.
+
+**Rahmen speichern** behält die Zuordnung zur Person und zur Gruppe bei. Das Originalfoto bleibt unverändert. Der manuell korrigierte Ausschnitt bleibt beim erneuten Import erhalten. Da die bisherigen Erkennungsmerkmale zum alten Ausschnitt gehören, wird das Gesicht für automatische Ähnlichkeitsvergleiche nicht mehr verwendet.
+
+![Gesichtsrahmen mit vier Griffen zum Anpassen des Ausschnitts](docs/screenshots/face-correction.webp)
 
 Fehlt ein Gesicht, öffne das Foto und wähle **Gesicht markieren**. Ziehe einen Rahmen auf oder wähle **Zwei Ecken antippen**. Wähle danach die passende Person.
 

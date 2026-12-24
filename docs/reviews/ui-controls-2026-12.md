@@ -12,6 +12,10 @@ Stand 2. Dezember 2026
 | [Apple HIG – Sheets](https://developer.apple.com/design/human-interface-guidelines/sheets), [Material 3 – Bottom Sheets](https://m3.material.io/components/bottom-sheets/overview)                             | Ein Sheet eignet sich für eine abgegrenzte Aufgabe. Kurze Ansichtsoptionen können am Auslöser bleiben. Ein Ordnerbaum oder ein mehrstufiger Verwaltungsvorgang braucht Platz und eine klare Abschlussaktion. Auf kleinen Fenstern ist eine bildschirmnahe Darstellung sinnvoll, wenn der Inhalt sonst kaum Platz hat. |
 | [WAI – Modaler Dialog](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/), [WCAG 2.2](https://www.w3.org/TR/WCAG22/)                                                                                      | Modale Dialoge benötigen einen sinnvollen Startfokus, Escape und eine passende Fokusrückgabe. Das AA-Kriterium 2.5.8 setzt grundsätzlich 24 × 24 CSS-Pixel mit definierten Ausnahmen voraus. Für häufig genutzte Touch-Ziele sind 44 CSS-Pixel ein Gestaltungsziel.                                                   |
 
+### Fotos und Personen
+
+Die [Referenzanalyse](../design-research.md#vom-porträt-zur-zuordnung) vergleicht Immich, Google Fotos und Apple Fotos. Der [Styleguide](../design-system.md#gesichter-auf-fotos) enthält die Regeln für Face Manager.
+
 ### Vergleich der Muster
 
 - **Bildlastige Bibliothek.** Apple Fotos und Google Fotos verwenden benannte Gesichter als Einstieg in Fotosammlungen. Ihre Dokumentation trennt Auffinden, Benennen und Korrigieren. Face Manager braucht wegen seiner stärker ausgeprägten Prüfabläufe eigene Profilaktionen. Deshalb bleiben Zuordnungsprüfung und Verwaltung im Profil erreichbar, während im Verzeichnis das Porträt die Kachel dominiert. [Apple Fotos](https://support.apple.com/en-asia/guide/photos/phtad9d981ab/mac), [Google Fotos](https://support.google.com/photos/answer/6128838)

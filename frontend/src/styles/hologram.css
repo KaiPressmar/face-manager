@@ -1,137 +1,187 @@
+.face-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
 .hologram-overlay {
-  position: static;
+  --marker: color-mix(in srgb, var(--face-color) 66%, white);
 }
 
 .hologram-box {
   position: absolute;
-  border: 2px solid var(--face-color, var(--media-marker));
-  pointer-events: auto;
   z-index: 50;
-  background: transparent;
-  padding: 0;
-  border-radius: 0;
 }
 
-.hologram-box--interactive {
-  cursor: alias;
-  background: color-mix(in srgb, var(--face-color, var(--media-marker)) 14%, transparent);
-  box-shadow:
-    inset 0 0 0 1px var(--wash-4),
-    0 0 16px color-mix(in srgb, var(--face-color, var(--media-marker)) 28%, transparent);
-  transition:
-    transform 0.18s ease,
-    box-shadow 0.18s ease,
-    background 0.18s ease,
-    border-color 0.18s ease;
+/* Clip the stroke alone. The entire face remains a pointer target. */
+.hologram-box::before,
+.manual-face-existing::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 2px solid var(--marker, var(--media-focus-light));
+  border-radius: min(16px, 24%);
+  --arm: min(32px, 30%);
+  --corner: linear-gradient(black 0 0);
+  mask:
+    var(--corner) top left,
+    var(--corner) top right,
+    var(--corner) bottom left,
+    var(--corner) bottom right;
+  mask-size: var(--arm) var(--arm);
+  mask-repeat: no-repeat;
 }
 
-.hologram-overlay--highlighted .hologram-box {
-  border-width: 3px;
-  background: color-mix(in srgb, var(--face-color, var(--media-marker)) 34%, transparent);
-  box-shadow:
-    inset 0 0 0 2px rgba(255, 255, 255, 0.7),
-    0 0 30px color-mix(in srgb, var(--face-color, var(--media-marker)) 78%, transparent);
+.hologram-box,
+.manual-face-existing {
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.9)) drop-shadow(0 0 1px rgb(0 0 0 / 0.65));
 }
 
-.hologram-overlay--highlighted .hologram-label {
-  z-index: 72;
-  box-shadow:
-    0 0 0 2px rgba(255, 255, 255, 0.72),
-    0 10px 30px color-mix(in srgb, var(--face-color, var(--media-marker)) 42%, transparent);
-}
-
-.hologram-overlay--interactive:hover .hologram-box--interactive,
-.hologram-overlay--interactive:focus-within .hologram-box--interactive,
-.hologram-box--interactive:hover,
-.hologram-box--interactive:focus-visible {
-  transform: scale(1.025);
-  border-color: var(--face-color, var(--accent-text));
-  box-shadow:
-    inset 0 0 0 1px var(--wash-6),
-    0 0 26px color-mix(in srgb, var(--face-color, var(--media-marker)) 55%, transparent);
-  background: color-mix(in srgb, var(--face-color, var(--media-marker)) 28%, transparent);
-  outline: none;
+.hologram-box--interactive,
+.hologram-label--interactive {
+  pointer-events: auto;
+  cursor: pointer;
 }
 
 .hologram-leader {
   position: absolute;
-  width: 0;
-  border-left: 1.5px solid var(--face-color, var(--media-marker));
-  /* Below the badge, above the box, so it reads as one connected marker. */
   z-index: 55;
-  pointer-events: none;
-  opacity: 0.9;
+  width: 2px;
+  background: var(--marker);
+  border-radius: 2px;
+  box-shadow: 0 0 2px #0009;
 }
 
 .hologram-label {
   position: absolute;
+  z-index: 60;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  /* Never wider than the picture: a long name is cut with an ellipsis instead
-     of pushing the badge out of view. The full text stays in the tooltip. */
-  max-width: 62%;
-  padding: 3px 9px;
-  font-size: 11px;
-  font-weight: 650;
-  background: rgba(9, 13, 18, 0.86);
-  color: #ffffff;
-  border: 1.5px solid var(--face-color, var(--media-marker));
-  backdrop-filter: blur(3px);
+  justify-content: center;
+  gap: 5px;
+  width: var(--label-width);
+  padding: 0 7px;
   border-radius: 999px;
+  border: 1px solid rgb(255 255 255 / 0.35);
+  color: var(--media-focus-light);
+  background: rgb(18 19 26 / 0.89);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 2px 6px #0005;
+  font:
+    600 12px system-ui,
+    sans-serif;
   white-space: nowrap;
-  z-index: 60;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  opacity: 1;
+}
+
+.hologram-label svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--marker);
 }
 
 .hologram-label > span {
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.hologram-label::before {
-  content: "";
-  flex: 0 0 auto;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--face-color, var(--media-marker));
+.hologram-label[data-compact] {
+  padding: 0;
+}
+.hologram-label[data-compact] span {
+  display: none;
 }
 
-.hologram-label:disabled {
-  opacity: 0.8;
-  cursor: default;
+.hologram-overlay--highlighted .hologram-box::before {
+  mask: none;
+  border-width: 3px;
 }
 
-.hologram-label--interactive {
-  /* Pointer target of at least 24px (WCAG 2.5.8); FaceOverlay.tsx spaces stacked badges by 26px. */
-  min-block-size: 24px;
-  cursor: alias;
-  transition:
-    transform 0.18s ease,
-    filter 0.18s ease,
-    box-shadow 0.18s ease;
+.hologram-overlay--interactive:is(:hover, :focus-within, [data-preview]) .hologram-box::before {
+  mask-size: 51% 51%;
+  border-radius: min(24px, 30%);
 }
 
-.hologram-overlay--interactive:hover .hologram-label--interactive,
-.hologram-overlay--interactive:focus-within .hologram-label--interactive,
-.hologram-label--interactive:hover,
-.hologram-label--interactive:focus-visible {
-  /* In group photos badges inevitably overlap; hovering lifts one out fully. */
-  z-index: 70;
-  max-width: none;
-  transform: translateY(-1px) scale(1.02);
-  filter: saturate(1.1) brightness(1.06);
+.hologram-overlay--highlighted .hologram-label,
+.hologram-overlay--interactive:is(:hover, :focus-within, [data-preview]) .hologram-label {
+  z-index: 78;
+  color: var(--media-focus-dark);
+  background: var(--marker);
+  border-color: var(--media-focus-light);
   box-shadow:
-    0 0 0 2px color-mix(in srgb, var(--face-color, var(--media-marker)) 45%, transparent),
-    0 12px 32px rgba(0, 0, 0, 0.4);
-  outline: none;
+    0 0 0 1px #0008,
+    0 3px 10px #0005;
 }
 
-/* One chip instead of many unnamed badges that would cover each other. */
+.hologram-overlay--highlighted svg,
+.hologram-overlay--interactive:is(:hover, :focus-within, [data-preview]) svg {
+  color: inherit;
+}
+
+.hologram-overlay--interactive:is(:hover, :focus-within, [data-preview]) .hologram-label {
+  z-index: 79;
+  width: max-content;
+  padding: 0 9px;
+}
+
+.hologram-overlay--interactive:is(:hover, :focus-within, [data-preview]) .hologram-label span {
+  display: block;
+}
+
+.hologram-label:focus-visible {
+  outline: 2px solid var(--media-focus-light);
+  outline-offset: 2px;
+  filter: drop-shadow(0 0 2px var(--media-focus-dark));
+}
+
+@media (forced-colors: active) {
+  .hologram-label:focus-visible {
+    outline-color: Highlight;
+  }
+  .hologram-box::before,
+  .manual-face-existing::before {
+    border-color: Highlight;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hologram-overlay--interactive .hologram-box::before {
+    transition:
+      mask-size 220ms cubic-bezier(0.22, 0.75, 0.2, 1),
+      border-radius 220ms ease;
+  }
+
+  .hologram-overlay--interactive:is(:hover, :focus-within, [data-preview]) .hologram-label svg {
+    animation: face-greeting 320ms ease-out;
+  }
+
+  .gallery-face-editor {
+    animation: face-reveal 180ms ease-out;
+  }
+}
+
+@keyframes face-greeting {
+  45% {
+    transform: translateY(-1px) scale(1.16);
+  }
+}
+
+@keyframes face-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hologram-label {
+    transition: none;
+  }
+}
 .hologram-count-chip {
   position: absolute;
+  pointer-events: auto;
   inset-block-end: 8px;
   inset-inline-start: 8px;
   z-index: 62;
@@ -161,18 +211,4 @@
   outline: 2px solid var(--media-focus-light);
   outline-offset: 2px;
   box-shadow: 0 0 0 5px var(--media-focus-dark);
-}
-
-.hologram-overlay :is(.hologram-box, .hologram-label):focus-visible {
-  outline: 2px solid var(--media-focus-light);
-  outline-offset: 2px;
-  box-shadow: 0 0 0 5px var(--media-focus-dark);
-}
-
-@media (forced-colors: active) {
-  .hologram-count-chip:focus-visible,
-  .hologram-overlay :is(.hologram-box, .hologram-label):focus-visible {
-    outline-color: Highlight;
-    box-shadow: none;
-  }
 }

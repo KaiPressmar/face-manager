@@ -101,3 +101,36 @@ def read_preview_proof(token, image_id: int, generation: int, content_hash: str 
     if expires_at < time():
         return None
     return tuple(geometry), source_hash
+
+
+class ManualFaceConflictError(ValueError):
+    """A photo or an existing face conflicts with a new manual mark."""
+
+
+def verify_face_image(cur, image_id, content_hash, geometry, source_path):
+    """Check the preview against the image while holding the SQLite write slot."""
+    image = cur.execute(
+        "SELECT content_hash, exif_orientation, raw_width, raw_height FROM image WHERE id = ?",
+        (image_id,),
+    ).fetchone()
+    if image is None:
+        raise LookupError("Das Bild wurde nicht gefunden.")
+    if image["content_hash"] != content_hash or (
+        source_path is not None
+        and cur.execute(
+            "SELECT 1 FROM image_location WHERE image_id = ? AND path = ?",
+            (image_id, source_path),
+        ).fetchone()
+        is None
+    ):
+        raise ManualFaceConflictError("Das Bild wurde geändert. Bitte lade es erneut.")
+
+    registered = tuple(image[key] for key in ("exif_orientation", "raw_width", "raw_height"))
+    if all(type(value) is int for value in registered) and registered[0] in range(1, 9) and min(registered[1:]) > 0:
+        if registered != geometry:
+            raise ManualFaceConflictError("Die Bildausrichtung wurde geändert. Bitte lade das Bild erneut.")
+    else:
+        cur.execute(
+            "UPDATE image SET exif_orientation = ?, raw_width = ?, raw_height = ? WHERE id = ?",
+            (*geometry, image_id),
+        )

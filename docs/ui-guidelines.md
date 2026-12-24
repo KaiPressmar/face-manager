@@ -24,6 +24,8 @@ Eine Aufgabe hat höchstens **eine hervorgehobene Hauptaktion**. Navigation, Fil
 - **Ungesehene und ungeprüfte Treffer sind keine stillen Sammelziele.** Ist die gesamte Menge eine sinnvolle Alternative, benenne sie separat und prüfe vor dem ersten Speichern, dass sie noch der bestätigten Menge entspricht. „Überspringen“ speichert keine Ablehnung.
 - **Icons gezielt verwenden.** Für bekannte Werkzeuge wie Suche, Filter und Zurück entlastet ein gut erkennbares Symbol die Leiste. Bei mehrdeutigen oder wirksamen Aktionen wie Zuweisen, Aussortieren oder Übernehmen bleibt das Verb sichtbar. Auch reine Icon-Schaltflächen haben einen zugänglichen Namen und eine ausreichend große Bedienfläche.
 
+**Gesichter prüfen.** Im hellen und dunklen Raster ein Gesicht öffnen, dann denselben Weg aus der Galerie prüfen. Die Galerie bleibt bis zum Schließen durchgehend dunkel. Im [Gesichtsmenü](design-system.md#gesichter-auf-fotos) mit den Pfeiltasten wechseln, über Escape zurückkehren und mit ausgeblendeten Markierungen das Porträt in den Bilddetails öffnen. Einzeländerung, Gruppensprung und Abbruch getrennt prüfen.
+
 ## Flächen, Rahmen und schmale Fenster
 
 - **Fotos, Gesichter und Karte haben Vorrang.** Abstände, Ausrichtung, kurze Überschriften und einzelne Trennlinien gruppieren die Werkzeuge. Keine Karten in Karten, wenn eine flache Gruppe reicht. Rahmen kennzeichnen Eingaben, tatsächliche Bereichsgrenzen oder Medienzustände; Schatten trennen vor allem überlagernde Ebenen vom Inhalt.

@@ -32,6 +32,7 @@ import {
   PersonSuggestionDecision,
   PersonSuggestionPhotoConflict,
   PersonSuggestionSummary,
+  type PersonSuggestion,
   ReviewSuggestion,
   renameCluster,
 } from "../../utils/api";
@@ -1344,11 +1345,22 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
     if (
       active &&
       peopleStatus === "idle" &&
-      (workspaceView !== "suggestions" || detailModal || suggestionPersonId !== undefined)
+      (workspaceView !== "suggestions" ||
+        detailModal ||
+        proposalDetail ||
+        suggestionPersonId !== undefined)
     ) {
       ensurePersonsLoaded();
     }
-  }, [active, workspaceView, detailModal, ensurePersonsLoaded, peopleStatus, suggestionPersonId]);
+  }, [
+    active,
+    workspaceView,
+    detailModal,
+    proposalDetail,
+    ensurePersonsLoaded,
+    peopleStatus,
+    suggestionPersonId,
+  ]);
 
   const captureSuggestionAnchor = React.useCallback(() => {
     const pane = suggestionPane.current;
@@ -2690,6 +2702,52 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
       },
       onPhotoConflict,
     );
+  };
+
+  const assignProposalElsewhere = (
+    item: PersonSuggestion,
+    selected: number[],
+    name: string,
+    targetId: number | null,
+  ) => {
+    const libraryId = suggestionLibrary.current;
+    // Deep links can open a proposal beyond the currently loaded list page.
+    if (
+      !libraryId ||
+      personSuggestionsBlocked ||
+      peopleStatus !== "ready" ||
+      !selected.length ||
+      targetId === item.person_id ||
+      !selected.every((id) => item.face_ids.includes(id)) ||
+      openPersonSuggestion.item?.proposal_token !== item.proposal_token
+    ) {
+      return Promise.resolve(false);
+    }
+    return runSuggestionAction("faces_batch:assign_person", async () => {
+      const { signal } = libraryRequests.current;
+      const result = await batchUpdateFaces({
+        action: "assign_person",
+        person_name: name,
+        face_ids: selected,
+        expected_library_id: libraryId,
+        expected_target_person_id: targetId,
+        expected_faces: selected.map((id) => ({
+          id,
+          cluster_id: item.cluster_id,
+          review_status: "active",
+          person_name: null,
+        })),
+      });
+      if (signal.aborted) return { message: "" };
+      removeAcceptedSuggestions([item.cluster_id]);
+      rememberAssignedPerson(name);
+      ensurePersonsLoaded(true);
+      return {
+        message: `${countWithLabel(selected.length, "Gesicht", "Gesichter")} „${name}“ zugeordnet.`,
+        undoActionId: result.history_action?.id,
+        undoLabel: "Zuordnung rückgängig",
+      };
+    });
   };
 
   const handleDismissSuggestion = (item: PersonSuggestionSummary) => {
@@ -4448,6 +4506,16 @@ const ClusterPage: React.FC<ClusterPageProps> = ({
             }}
             onOpenFace={(faceId, token, opener) => void openSuggestionPhoto(faceId, token, opener)}
             onAcceptSelectedPeople={handleAcceptSelectedPeople}
+            reassignment={
+              suggestionLibrary.current
+                ? {
+                    people: persons,
+                    peopleStatus,
+                    onRetry: () => ensurePersonsLoaded(true),
+                    assign: assignProposalElsewhere,
+                  }
+                : undefined
+            }
             onDismissPerson={handleDismissSuggestion}
             onAcceptReview={handleAcceptReviewSuggestions}
             onDismissReview={handleDismissReviewSuggestion}

@@ -1,0 +1,72 @@
+.review-workflow-feedback {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin: 0;
+  padding: 10px 14px;
+  border-inline-start: 2px solid var(--theme-info);
+  border-radius: var(--radius-sm);
+  background: var(--theme-info-surface);
+  color: var(--text);
+  font-size: var(--font-control);
+}
+
+.review-workflow-feedback:is([role="alert"], :has(> [role="alert"])) {
+  border-inline-start-color: var(--theme-warning);
+  background: var(--theme-warning-surface);
+}
+
+.cluster-assignment-workflow {
+  display: grid;
+  gap: 7px;
+}
+
+.cluster-assignment-workflow .cluster-action-button--primary:disabled {
+  opacity: 1;
+  transform: none;
+  border-color: var(--theme-border);
+  background: var(--surface-2);
+  color: var(--text-muted);
+}
+
+.cluster-assignment-workflow__scope {
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.4;
+  margin: 0;
+}
+
+.cluster-person-combobox__option[aria-selected="true"] {
+  color: var(--text-strong);
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 var(--accent);
+}
+
+.cluster-assignment-workflow .cluster-assign-bar > button {
+  min-height: 44px;
+  border-radius: var(--radius-control);
+  font-size: var(--font-control);
+  font-weight: 650;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.cluster-assignment-workflow .cluster-action-button--primary:hover:not(:disabled) {
+  border-color: var(--theme-action-hover);
+  background: var(--theme-action-hover);
+  color: var(--theme-on-action);
+  transform: none;
+}
+
+.cluster-assignment-workflow :is(.cluster-person-combobox__input, .cluster-person-combobox__menu) {
+  border-radius: var(--radius-control);
+}
+
+@media (pointer: coarse) {
+  .cluster-assignment-workflow .cluster-person-combobox__option {
+    min-height: 44px;
+    justify-content: center;
+  }
+}

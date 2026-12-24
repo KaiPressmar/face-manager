@@ -15,6 +15,7 @@ import { useModalFocus } from "../../hooks/useModalFocus";
 import { useUiPreferences } from "../../hooks/useUiPreferences";
 import {
   fetchImageMotionDetails,
+  faceCropUrl,
   fetchImageDetail,
   imageDisplayUrl,
   imageThumbnailUrl,
@@ -27,12 +28,15 @@ import { photoMediaRequestEpoch, subscribeToPhotoSourceRecovery } from "../../ut
 import { pathBasename } from "../../utils/pathDisplay";
 import FaceOverlay, { type NavigateToFaceGroup } from "./FaceOverlay";
 import { imageAspectRatiosMatch } from "../../utils/imageGeometry";
-import { assignLabelLanes } from "../../utils/faceLabels";
+import { faceLabelText } from "../../utils/faceLabels";
+import GalleryFaceEditor from "./GalleryFaceEditor";
+import { FaceVisibility, useFaceVisibility } from "./FaceVisibility";
 import { personAccessibleName } from "../../utils/personNameCore";
 import { usePersonLabeler, usePersonStoreReady } from "../../utils/personNames";
 import { copyTextToClipboard } from "../../utils/clipboard";
 import { lanApi } from "../layout/LanAccessButton";
 import type { NormalizedFaceRectangle, SavedManualFace } from "../../utils/manualFaces";
+import { ActionButton } from "../shared/ActionButton";
 import ConfirmActionDialog from "../shared/ConfirmActionDialog";
 import AlbumPickerDialog from "../shared/AlbumPickerDialog";
 import ManualFaceEditor, { type ManualFaceEditorSource } from "./ManualFaceEditor";
@@ -205,7 +209,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
   sequence,
 }) => {
   const [message, setMessage] = useState("");
-  const [showFaces, setShowFaces] = useState(true);
+  const faceOverlayMode = useFaceVisibility();
   const [media, setMedia] = useState<GalleryMediaState | null>(null);
   const [motionFrame, setMotionFrame] = useState<{
     key: string;
@@ -271,7 +275,11 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
     }
     assignmentWasOpen.current = Boolean(assignmentDialogOpen);
   }, [assignmentDialogOpen]);
-  const image = images[activeIndex];
+  const [previewFaceId, setPreviewFaceId] = useState<number>();
+  const [editing, setEditing] = useState<{ image: GalleryImage; face: GalleryFace }>();
+  const [correction, setCorrection] = useState<{ source: GalleryImage; detail: FaceImage }>();
+  const source = images[activeIndex];
+  const image = correction?.source === source ? correction.detail : source;
   const [legacyMotion, setLegacyMotion] = useState<{ id: number; details: ImageMotionDetails }>();
   const isVideo = image.media_type === "video";
   const probeLegacyGif =
@@ -375,6 +383,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
     !activeMedia?.retryingOriginal &&
     (Boolean(originalSize) || canUsePreview);
   const nestedDialogOpen =
+    editing !== undefined ||
     photoToDelete !== undefined ||
     albumPhotoId !== undefined ||
     faceEditor !== undefined ||
@@ -545,6 +554,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
         ? image.faces
             .filter((face) => face.review_status !== "not_face")
             .map((face) => ({
+              assigned: Boolean(face.person_name),
               x: face.bbox_x / imageWidth,
               y: face.bbox_y / imageHeight,
               width: face.bbox_w / imageWidth,
@@ -555,7 +565,8 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
       ? new Set(image.faces.map((face) => face.id))
       : new Set<number>();
     for (const face of manualFaces) {
-      if (face.mediaUrl === originalUrl && !represented.has(face.id)) existing.push(face.rectangle);
+      if (face.mediaUrl === originalUrl && !represented.has(face.id))
+        existing.push({ ...face.rectangle, assigned: true });
     }
     setFaceEditor({
       imageId: image.id,
@@ -568,7 +579,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
   };
 
   const manualFaceSaved = (
-    source: NonNullable<typeof faceEditor>,
+    editor: NonNullable<typeof faceEditor>,
     face: SavedManualFace,
     name: string,
     rectangle: NormalizedFaceRectangle,
@@ -576,28 +587,27 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
     setManualFaces((previous) => [
       ...previous,
       {
-        mediaUrl: source.mediaUrl,
+        mediaUrl: editor.mediaUrl,
         id: face.face_id,
         clusterId: face.cluster_id,
         name,
         rectangle,
       },
     ]);
-    setShowFaces(true);
     setFaceEditor(undefined);
     setMessage("Gesicht gespeichert");
-    if (onManualFaceSaved) {
-      void fetchImageDetail(source.imageId)
-        .then((detail) => {
-          if (
-            detail.id === source.imageId &&
-            detail.content_hash === source.contentHash &&
-            imageDisplayUrl(detail.id) === source.mediaUrl
-          )
-            onManualFaceSaved(detail, face.face_id);
-        })
-        .catch(() => {});
-    }
+    void fetchImageDetail(editor.imageId, undefined, { resolveGeometry: true })
+      .then((detail) => {
+        if (
+          detail.id === editor.imageId &&
+          detail.content_hash === editor.contentHash &&
+          imageDisplayUrl(detail.id) === editor.mediaUrl
+        ) {
+          setCorrection({ source, detail });
+          onManualFaceSaved?.(detail, face.face_id);
+        }
+      })
+      .catch(() => {});
   };
 
   const labelOf = usePersonLabeler();
@@ -605,7 +615,6 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
   const renderedFaces: GalleryFace[] = [];
   if (matchingGeometry && imageWidth && imageHeight) {
     for (const face of image.faces) {
-      if (sequence?.highlightedFaceId && face.id !== sequence.highlightedFaceId) continue;
       if (
         motion &&
         ((face.video_time_ms == null && !isGif) ||
@@ -623,7 +632,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
     }
   }
   for (const face of manualFaces) {
-    if (face.mediaUrl !== originalUrl || renderedFaces.some((visible) => visible.id === face.id))
+    if (face.mediaUrl !== originalUrl || image.faces.some((visible) => visible.id === face.id))
       continue;
     renderedFaces.push({
       id: face.id,
@@ -636,28 +645,40 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
       bbox_h: face.rectangle.height,
     });
   }
-  const faceLanes = assignLabelLanes(renderedFaces, 1, 3, labelOf);
   const assignHighlightedFace = sequence?.onAssignFace;
-  const faceOverlays =
-    (showFaces || Boolean(assignHighlightedFace)) &&
+  const visibleFaces =
+    faceOverlayMode === "assigned"
+      ? renderedFaces.filter((face) => face.person_name)
+      : renderedFaces;
+  const faceEditBusy =
+    isDeleting ||
+    nestedDialogOpen ||
+    sequence?.loading ||
+    sequence?.assignmentBusy ||
+    sequence?.archiveBusy;
+  const faceOverlays = faceOverlayMode !== "none" &&
     personLabelsReady &&
     !isDeleting &&
-    (motion ? pausedMotionFrame : originalSize || canUsePreview) &&
-    renderedFaces.map((face) => (
+    (motion ? pausedMotionFrame : originalSize || canUsePreview) && (
       <FaceOverlay
-        key={face.id}
-        face={face}
+        faces={visibleFaces}
         naturalWidth={1}
         naturalHeight={1}
-        stackIndex={faceLanes.get(face.id) ?? 0}
-        highlighted={face.id === sequence?.highlightedFaceId}
-        onNavigateToCluster={onNavigateToCluster}
+        highlightedFaceId={sequence?.highlightedFaceId}
+        previewFaceId={detailsOpen ? previewFaceId : undefined}
+        disabled={faceEditBusy}
+        onEdit={(id) => {
+          const face = image.faces.find((item) => item.id === id);
+          if (face) setEditing({ image, face });
+          else setMessage("Öffne das Foto erneut, um die neue Zuordnung zu bearbeiten.");
+        }}
       />
-    ));
+    );
   const highlightReady =
+    faceOverlayMode !== "none" &&
     personLabelsReady &&
     (originalSize || canUsePreview || pausedMotionFrame) &&
-    renderedFaces.some((face) => face.id === sequence?.highlightedFaceId);
+    visibleFaces.some((face) => face.id === sequence?.highlightedFaceId);
   const archiveUnavailable =
     isDeleting || nestedDialogOpen || sequence?.loading || sequence?.archiveBusy || !highlightReady;
   const archiveHighlightedFace = (reason: FaceGalleryArchiveReason) => {
@@ -756,7 +777,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
           }
           if (
             (event.key !== "ArrowLeft" && event.key !== "ArrowRight") ||
-            target.closest(".gallery-details, .gallery-motion")
+            target.closest("select, .gallery-details, .gallery-motion")
           )
             return;
           event.preventDefault();
@@ -790,6 +811,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
             {image.face_analysis_pending && <span>Gesichtsanalyse ausstehend</span>}
           </div>
           <div className="gallery-actions">
+            <FaceVisibility />
             {assignHighlightedFace && sequence?.highlightedFaceId !== undefined && (
               <button
                 ref={assignFaceButton}
@@ -973,52 +995,85 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
               </button>
             )}
           </div>
-          {image.faces.some(
-            (face) =>
-              face.review_status === "active" && face.person_name && face.cluster_id !== null,
-          ) && (
-            <div className="gallery-locations">
-              <strong>Gesichtszuordnungen</strong>
-              <div className="gallery-actions">
-                {image.faces
-                  .filter(
-                    (face) =>
-                      face.review_status === "active" &&
-                      face.person_name &&
-                      face.cluster_id !== null,
-                  )
-                  .map((face, index, assigned) => {
-                    const duplicate = assigned.some(
-                      (other) => other.id !== face.id && other.person_name === face.person_name,
-                    );
-                    const shortName = labelOf(face.person_name!);
-                    const suffix = duplicate ? ` (Gesicht ${index + 1})` : "";
-                    const label = `${shortName}${suffix}`;
-                    return (
+          {image.faces.length > 0 && (
+            <div className="gallery-face-list">
+              <strong>Gesichter im Foto · {image.faces.length}</strong>
+              {detailsOpen &&
+                image.faces.map((face, index) => {
+                  const name = faceLabelText(face, labelOf);
+                  const fullName = personAccessibleName(name, faceLabelText(face));
+                  const duplicate = image.faces.some(
+                    (other) => other.id !== face.id && faceLabelText(other, labelOf) === name,
+                  );
+                  const suffix = duplicate ? ` (Gesicht ${index + 1})` : "";
+                  return (
+                    <div
+                      key={face.id}
+                      className="gallery-face-row"
+                      onMouseEnter={() => setPreviewFaceId(face.id)}
+                      onMouseLeave={() => setPreviewFaceId(undefined)}
+                      onFocus={() => setPreviewFaceId(face.id)}
+                      onBlur={() => setPreviewFaceId(undefined)}
+                    >
                       <button
                         type="button"
-                        key={face.id}
-                        disabled={isDeleting || nestedDialogOpen || sequence?.loading}
-                        title={shortName !== face.person_name ? face.person_name! : undefined}
-                        aria-label={
-                          shortName !== face.person_name
-                            ? `${personAccessibleName(shortName, face.person_name!)}${suffix}: Zuordnung prüfen`
-                            : undefined
-                        }
-                        onClick={() =>
-                          onNavigateToCluster(
-                            face.cluster_id!,
-                            face.person_name,
-                            undefined,
-                            face.id,
-                          )
-                        }
+                        className="gallery-face-summary"
+                        disabled={faceEditBusy}
+                        aria-label={`${fullName}${suffix}: Dieses Gesicht bearbeiten`}
+                        onClick={() => setEditing({ image, face })}
                       >
-                        {label}: Zuordnung prüfen
+                        <img src={faceCropUrl(face.id)} alt="" loading="lazy" />
+                        <span>
+                          <strong>
+                            {name}
+                            {suffix}
+                          </strong>
+                          <small>Dieses Gesicht bearbeiten</small>
+                        </span>
                       </button>
-                    );
-                  })}
-              </div>
+                      {face.cluster_id !== null &&
+                        face.review_status === "active" &&
+                        face.person_name && (
+                          <ActionButton
+                            variant="quiet"
+                            icon="inspect"
+                            disabled={faceEditBusy}
+                            aria-label={`${fullName}${suffix}: Zuordnung prüfen`}
+                            onClick={() =>
+                              onNavigateToCluster(
+                                face.cluster_id!,
+                                face.person_name,
+                                undefined,
+                                face.id,
+                                image.id,
+                              )
+                            }
+                          >
+                            Zuordnung prüfen
+                          </ActionButton>
+                        )}
+                      {face.cluster_id !== null && (
+                        <ActionButton
+                          variant="quiet"
+                          icon="people"
+                          disabled={faceEditBusy}
+                          aria-label={`${fullName}${suffix}: Gesichtsgruppe öffnen`}
+                          onClick={() =>
+                            onNavigateToCluster(
+                              face.cluster_id!,
+                              face.person_name,
+                              face.review_status === "active" ? undefined : face.review_status,
+                              undefined,
+                              image.id,
+                            )
+                          }
+                        >
+                          Gesichtsgruppe öffnen
+                        </ActionButton>
+                      )}
+                    </div>
+                  );
+                })}
             </div>
           )}
           {locationPaths.length > 0 && (
@@ -1049,16 +1104,6 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
           )}
           <details className="gallery-details__view">
             <summary>Darstellung</summary>
-            <div className="gallery-actions">
-              <button
-                type="button"
-                className={showFaces ? "gallery-action--active" : ""}
-                aria-pressed={showFaces}
-                onClick={() => setShowFaces((current) => !current)}
-              >
-                Gesichtsrahmen
-              </button>
-            </div>
             <label className="gallery-details__preference">
               <input
                 type="checkbox"
@@ -1379,12 +1424,38 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
           onSaved={(album) => setMessage(`Im Album „${album.name}“ gespeichert`)}
         />
       )}
-      {faceEditor && (
-        <ManualFaceEditor
-          source={faceEditor}
-          onClose={() => setFaceEditor(undefined)}
-          onSaved={(face, name, rectangle) => manualFaceSaved(faceEditor, face, name, rectangle)}
-        />
+      {(faceEditor || editing) && (
+        <div className="gallery-face-theme">
+          {editing && (
+            <GalleryFaceEditor
+              {...editing}
+              canAdjust={!motion}
+              onClose={() => setEditing(undefined)}
+              onNavigateToCluster={onNavigateToCluster}
+              onSaved={(message) => {
+                setEditing(undefined);
+                setMessage(message);
+                void fetchImageDetail(editing.image.id, undefined, { resolveGeometry: true })
+                  .then((detail) => {
+                    if (detail.id === source.id && detail.content_hash === source.content_hash)
+                      setCorrection({ source, detail });
+                  })
+                  .catch(() =>
+                    setMessage("Gespeichert. Öffne das Foto erneut, um die Änderung zu sehen."),
+                  );
+              }}
+            />
+          )}
+          {faceEditor && (
+            <ManualFaceEditor
+              source={faceEditor}
+              onClose={() => setFaceEditor(undefined)}
+              onSaved={(face, name, rectangle) =>
+                manualFaceSaved(faceEditor, face, name, rectangle)
+              }
+            />
+          )}
+        </div>
       )}
       {showVisualSearch && (
         <Suspense fallback={null}>

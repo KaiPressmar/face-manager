@@ -1214,7 +1214,7 @@
   min-height: 44px;
   justify-content: center;
 }
-@media (min-width: 1041px) and (max-width: 1340px) {
+@media (max-width: 720px), (min-width: 1041px) and (max-width: 1340px) {
   .filter-bar__browse-actions .review-action-popover > button span,
   .filter-bar__browse-actions .filter-bar__control--album > span,
   .filter-bar__browse-actions .filter-bar__control--favorites > span {

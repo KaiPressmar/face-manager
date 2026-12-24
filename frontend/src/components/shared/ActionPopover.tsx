@@ -72,7 +72,7 @@ export default function ActionPopover({
         ref={anchor}
         type="button"
         className="secondary-button"
-        aria-label={triggerText || icon ? label : undefined}
+        aria-label={triggerText !== undefined || icon ? label : undefined}
         title={label + " · ↓ öffnen, Esc schließen"}
         aria-keyshortcuts="ArrowDown ArrowUp"
         onKeyDown={(event) =>
