@@ -9,6 +9,14 @@ Requests, nicht in diese Versionshinweise.
 
 ### Neu
 
+### Verbessert
+
+### Behoben
+
+## [0.32.0] - 2026-12-24
+
+### Neu
+
 - Unter „Besuche“ findest du Fototage, Ereignisse und Reisen im Kartenausschnitt und kannst passende Vorschläge als Album speichern.
 - Die Albumvorschläge lassen sich nach wiederkehrenden Orten, Ausflügen und Speicherstatus filtern. Aus Reisealben kommst du direkt zur Karte.
 - Für Reiseabschnitte kannst du jetzt auch ein Motorrad auswählen.
@@ -23,8 +31,6 @@ Requests, nicht in diese Versionshinweise.
 - Auch kürzere Tagesausflüge können als Reise vorgeschlagen werden, wenn mehrere Fotos einen Aufenthalt und die Rückkehr belegen.
 - Die Vorschläge für Verkehrsmittel berücksichtigen Entfernung und Zeit zwischen den Fotos und zeigen bei mehrdeutigen Strecken mehrere Möglichkeiten.
 - Fotobuchkarten haben eine neue Gestaltung mit Verkehrsmittelsymbolen und lassen sich vor dem Speichern in Originalgröße prüfen.
-
-### Behoben
 
 ## [0.31.0] - 2026-12-23
 
