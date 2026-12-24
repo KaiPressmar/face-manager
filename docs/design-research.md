@@ -2,6 +2,14 @@
 
 Die Referenzen beantworten drei verschiedene Fragen. Wo finde ich meine Bilder? Wie wechsle ich die Sicht auf denselben Bestand? Welche Entscheidung treffe ich gerade über welche Person? Für die dritte Frage braucht Face Manager ein eigenes Muster. Ein Gesichtsvorschlag, eine bestätigte Zuordnung und eine Auswahl zum Bearbeiten dürfen nie gleich aussehen.
 
+## Vom Porträt zur Zuordnung
+
+| Vorbild                                                                | Beobachtung                                                                                                           | Entscheidung für Face Manager                                                                                        |
+| ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| [Immich](https://docs.immich.app/features/facial-recognition/)         | Die Fotodetails verbinden erkannte Personen mit weiteren Aufnahmen.                                                   | Die Personenliste sitzt direkt beim Foto und funktioniert auch mit ausgeblendeten Markierungen.                      |
+| [Google Fotos](https://support.google.com/photos/answer/6128838?hl=de) | Gesichter lassen sich gruppieren und mit einem Namen versehen. Eine falsche Zuordnung kann einzeln korrigiert werden. | Vor einer Änderung stehen das betroffene Porträt und der bisherige Name. Für Gruppen gibt es einen eigenen Einstieg. |
+| [Apple Fotos](https://support.apple.com/en-us/108795)                  | Kleine Gesichtsporträts dienen als wiedererkennbare Einstiegspunkte.                                                  | Runde Ausschnitte verbinden Bilddetails und Bearbeitungsdialog. Im Foto selbst bleibt das Gesicht frei.              |
+
 ## Was als Regel festgehalten werden muss
 
 Das [U.S. Web Design System](https://designsystem.digital.gov/design-tokens/) beschränkt kontinuierliche Gestaltungswerte auf eine überschaubare Skala. Die [Dokumentation einer Schaltfläche](https://designsystem.digital.gov/components/button/) behandelt Einsatz, Varianten, Bedienung und Implementierung zusammen. Das ergibt für Face Manager vier unterschiedlich stabile Ebenen.

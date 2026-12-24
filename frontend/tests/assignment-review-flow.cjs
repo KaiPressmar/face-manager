@@ -647,6 +647,12 @@ module.exports = async function assignmentReviewFlow(
     await highlighted
       .locator(`[data-face-id="${first.face_id}"].hologram-overlay--highlighted .hologram-box`)
       .waitFor();
+    const markers = highlighted.getByRole("button", { name: "Gesichtsmarkierungen", exact: true });
+    await markers.press("Space");
+    assert.equal(await markers.getAttribute("aria-pressed"), "false");
+    assert.equal(await highlighted.locator(".hologram-overlay").count(), 0);
+    await markers.press("Space");
+    await highlighted.locator(".hologram-overlay--highlighted .hologram-box").waitFor();
     await page.keyboard.press("Escape");
     await highlighted.waitFor({ state: "hidden" });
 

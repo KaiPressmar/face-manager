@@ -1,7 +1,4 @@
 interface LabelledFace {
-  id: number;
-  bbox_x: number;
-  bbox_w: number;
   person_name: string | null;
   review_status?: "active" | "unknown_person" | "not_face";
 }
@@ -14,7 +11,7 @@ export const UNNAMED_LABEL_LIMIT = 3;
  * there are few enough to label each. Named faces always keep their own badge.
  */
 export function collapsedUnnamedFaces(
-  faces: Pick<LabelledFace, "id" | "person_name">[],
+  faces: { id: number; person_name: string | null }[],
   limit = UNNAMED_LABEL_LIMIT,
 ): Set<number> | null {
   const unnamed = faces.filter((face) => !face.person_name);
@@ -24,76 +21,76 @@ export function collapsedUnnamedFaces(
 /** Maps a person's full name to its short display name. */
 export type PersonLabeler = (name: string) => string;
 
-/** Text shown on a face badge. Kept here so width estimation matches it. */
-export function faceLabelText(
-  face: Pick<LabelledFace, "person_name" | "review_status">,
-  labelOf?: PersonLabeler,
-): string {
+/** Text shown on a face badge. */
+export function faceLabelText(face: LabelledFace, labelOf?: PersonLabeler): string {
   if (face.review_status === "unknown_person") return "Als unbekannt aussortiert";
   if (face.review_status === "not_face") return "Kein Gesicht";
   return face.person_name ? (labelOf?.(face.person_name) ?? face.person_name) : "Nicht zugewiesen";
 }
 
-/**
- * Rough rendered badge width as a share of the picture width.
- *
- * Badge width is in px (fixed font) while positions are percentages, so the
- * true share depends on how wide the picture happens to render. We assume a
- * typical card width — good enough to decide which badges would collide, which
- * is all the lane assignment needs.
- */
-const ASSUMED_RENDER_WIDTH = 420;
-const CHAR_WIDTH = 6.2;
-const BADGE_CHROME = 34; // padding, dot and gap
-
-function estimatedWidthPercent(face: LabelledFace, labelOf?: PersonLabeler): number {
-  const px = faceLabelText(face, labelOf).length * CHAR_WIDTH + BADGE_CHROME;
-  return Math.min(62, (px / ASSUMED_RENDER_WIDTH) * 100);
+interface Rect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
-/**
- * Spread badges over as few stacked lanes as possible so they do not cover each
- * other. Faces are processed left to right and each badge takes the topmost
- * lane that is still free at its horizontal position.
- *
- * Returns the lane index per face id; 0 is closest to the box.
- */
-export function assignLabelLanes(
-  faces: LabelledFace[],
-  naturalWidth: number,
-  maxLanes = 3,
-  labelOf?: PersonLabeler,
-): Map<number, number> {
-  const lanes = new Map<number, number>();
-  if (!naturalWidth) {
-    faces.forEach((face) => lanes.set(face.id, 0));
-    return lanes;
-  }
+interface FaceLabelPosition {
+  left: number;
+  top: number;
+  width: number;
+  compact: boolean;
+}
 
-  // Right edge already occupied per lane, in percent.
-  const laneEnds: number[] = [];
-  const ordered = [...faces].sort((a, b) => a.bbox_x - b.bbox_x);
+const GAP = 7;
+const SPACING = 4;
+const clamp = (value: number, limit: number) => Math.max(0, Math.min(value, limit));
 
-  ordered.forEach((face) => {
-    const startPercent = (face.bbox_x / naturalWidth) * 100;
-    const widthPercent = estimatedWidthPercent(face, labelOf);
-    const endPercent = startPercent + widthPercent;
+/** All coordinates are rendered CSS pixels. Reserve every face up front, then
+ * give earlier labels (e.g. the selected person) first choice of space. */
+export function placeFaceLabels(
+  faces: readonly (Rect & { id: number; labelWidth: number })[],
+  width: number,
+  height: number,
+  labelHeight: number,
+): Map<number, FaceLabelPosition> {
+  const positions = new Map<number, FaceLabelPosition>();
+  const occupied: Rect[] = [...faces];
 
-    let lane = laneEnds.findIndex((end) => end <= startPercent);
-    if (lane === -1) {
-      if (laneEnds.length < maxLanes) {
-        lane = laneEnds.length;
-        laneEnds.push(0);
-      } else {
-        // All lanes busy: use the one that frees up earliest, so badges stay
-        // spread out instead of piling back onto the first lane.
-        lane = laneEnds.reduce((best, end, index) => (end < laneEnds[best] ? index : best), 0);
+  for (const face of faces) {
+    const center = face.x + face.width / 2;
+    let best: FaceLabelPosition | undefined;
+    let leastOverlap = Infinity;
+    // Keep names close to their faces. Only try a compact icon when neither
+    // side has room for a name, even in a staggered row.
+    for (const compact of [false, true]) {
+      const w = Math.min(width, compact ? labelHeight : face.labelWidth);
+      const left = clamp(center - w / 2, width - w);
+      for (let lane = 0; lane < 3 && leastOverlap > 0; lane++) {
+        const offset = GAP + lane * (labelHeight + SPACING);
+        for (const y of [face.y + face.height + offset, face.y - labelHeight - offset]) {
+          const top = clamp(y, height - labelHeight);
+          let overlap = 0;
+          for (const rect of occupied) {
+            const dx =
+              Math.min(left + w, rect.x + rect.width + SPACING) - Math.max(left, rect.x - SPACING);
+            const dy =
+              Math.min(top + labelHeight, rect.y + rect.height + SPACING) -
+              Math.max(top, rect.y - SPACING);
+            if (dx > 0 && dy > 0) overlap += dx * dy;
+          }
+          if (overlap < leastOverlap) {
+            leastOverlap = overlap;
+            best = { left, top, width: w, compact };
+          }
+          if (!overlap) break;
+        }
       }
     }
-    // Never shrink a lane's occupancy — that would make it look free again.
-    laneEnds[lane] = Math.max(laneEnds[lane], endPercent);
-    lanes.set(face.id, lane);
-  });
-
-  return lanes;
+    if (best) {
+      positions.set(face.id, best);
+      occupied.push({ x: best.left, y: best.top, width: best.width, height: labelHeight });
+    }
+  }
+  return positions;
 }

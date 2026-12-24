@@ -623,7 +623,7 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
           <div
             className="filter-bar__browse-actions"
             role="group"
-            aria-label="Albumfilter, Favoriten, Ansicht und Auswahl"
+            aria-label="Gesichtsmarkierungen, Albumfilter, Favoriten, Ansicht und Auswahl"
           >
             {quickFilters}
             <ActionPopover label="Ansicht" icon="grid" closeOnAction={false}>

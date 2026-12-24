@@ -211,6 +211,7 @@ module.exports = async function personSuggestionBatchFlow(browser, errors, newPa
     portrait,
     conflictDetail,
   );
+  await uncertainSuggestionFlow(browser, errors, newPage, webBase, portrait);
 };
 
 async function personSuggestionDetailConflictFlow(
@@ -312,6 +313,118 @@ async function personSuggestionDetailConflictFlow(
     );
   } finally {
     releaseLastPreview();
+    await page.close();
+  }
+}
+
+async function uncertainSuggestionFlow(browser, errors, newPage, webBase, portrait) {
+  const page = await newPage(browser, 320, 640, errors);
+  const proposal = {
+    cluster_id: 3,
+    person_id: 1,
+    person_name: "Anna Beispiel",
+    recommended: false,
+    proposal_kind: "hint",
+    proposal_token: "weak-pair",
+    face_ids: [1100, 1101],
+    preview_face_ids: [1100, 1101],
+    reference_face_ids: [1102, 1103],
+    face_count: 2,
+  };
+  const writes = [];
+  try {
+    await page.route(/\/api\/person-suggestions(\?.*)?$/, (route) =>
+      route.fulfill({
+        headers: {
+          "X-Assignment-Library-Id": "hint-library",
+          "X-Person-Suggestions-Reviewable": "1",
+        },
+        json: [proposal],
+      }),
+    );
+    await page.route("**/api/person-suggestions/3", (route) => route.fulfill({ json: proposal }));
+    await page.route("**/api/review-suggestions", (route) => route.fulfill({ json: [] }));
+    await page.route("**/api/persons", (route) =>
+      route.fulfill({
+        json: [
+          { id: 1, name: "Anna Beispiel" },
+          { id: 2, name: "Ben Beispiel" },
+        ],
+      }),
+    );
+    await page.route(/\/api\/faces\/110[0-3]\/crop\?/, (route) =>
+      route.fulfill({ contentType: "image/svg+xml", body: portrait }),
+    );
+    await page.route(/\/api\/(faces\/batch|person-suggestions\/accept)$/, (route) => {
+      writes.push(route.request().postDataJSON());
+      if (writes.length === 2) {
+        return route.fulfill({
+          status: 409,
+          json: { detail: "Die Bibliothek ist gerade beschäftigt." },
+        });
+      }
+      return route.fulfill({ json: { status: "ok", accepted_count: 1, updated_count: 1 } });
+    });
+    const detail = page.getByRole("region", { name: "Gruppe prüfen", exact: true });
+    for (const changePerson of [false, true]) {
+      await page.goto(`${webBase}/#/gesichter-pruefen/vorschlaege/person/3`, {
+        waitUntil: "domcontentloaded",
+      });
+      await detail.getByText(/^Unsicherer Vorschlag/).waitFor();
+      // The review workspace only selects previews after they have been viewed.
+      // An early uncheck of an unseen crop would leave it eligible for auto-selection.
+      for (const id of [1100, 1101]) {
+        const crop = detail.locator(`[data-review-face="${id}"]`);
+        await crop.evaluate((tile) => tile.scrollIntoView({ block: "center" }));
+        await crop.locator("input:checked").waitFor();
+      }
+      await detail.locator('[data-review-face="1100"] input').uncheck();
+      const accept = detail.getByRole("button", { name: "1 ausgewähltes Gesicht zuordnen" });
+      await accept.waitFor();
+      if (changePerson) {
+        await detail.getByRole("button", { name: "Andere Person wählen" }).click();
+        const dialog = page.getByRole("dialog", { name: "Person zuweisen" });
+        const search = dialog.getByRole("combobox");
+        await search.fill("Ben");
+        await dialog.getByRole("option", { name: "Ben Beispiel" }).click();
+        const assign = dialog.getByRole("button", { name: "Person zuweisen", exact: true });
+        await assign.click();
+        await dialog.getByRole("alert").waitFor();
+        assert.equal(await search.inputValue(), "Ben Beispiel");
+        await assign.click();
+      } else {
+        await accept.click();
+      }
+      await detail.waitFor({ state: "hidden" });
+    }
+    assert.equal(writes.length, 3);
+    assert.deepEqual(writes[2], writes[1], "Retry changed the selected faces or target");
+    assert.deepEqual(writes.slice(0, 2), [
+      {
+        record_history: true,
+        assignments: [
+          {
+            cluster_id: 3,
+            person_id: 1,
+            proposal_token: "weak-pair",
+            face_ids: [1101],
+            scope: "detail",
+          },
+        ],
+      },
+      {
+        action: "assign_person",
+        face_ids: [1101],
+        person_name: "Ben Beispiel",
+        expected_library_id: "hint-library",
+        expected_target_person_id: 2,
+        expected_faces: [{ id: 1101, cluster_id: 3, review_status: "active", person_name: null }],
+      },
+    ]);
+    console.log(
+      "PASS uncertain suggestion: confirm or change person for exactly one selected face at 320px",
+    );
+  } finally {
     await page.close();
   }
 }

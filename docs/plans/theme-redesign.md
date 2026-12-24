@@ -1,6 +1,6 @@
 # Bedienung und Farbgestaltung von Face Manager
 
-Face Manager bekommt helle, leicht warme Grautöne und ein dunkles Graphit-Theme. Ein gedämpftes Petrol verbindet beide Darstellungen. Fotos, Gesichter und Karten behalten den visuellen Vorrang. Für Hauptaktionen, Auswahl, Tastaturfokus und Status gelten dieselben Regeln in allen Arbeitsbereichen. Die Palette ist ein Entwurf für den Pilot, die Abnahmekriterien gelten für die gesamte Anwendung.
+Die aktuelle [Gestaltungsleitlinie für Fotos und Personen](../design-system.md#gesichter-auf-fotos) beschreibt Farben, Zustände, Bewegung und die Bedienung der Galerie. Für neue Komponenten gelten die Werte aus [theme.css](../../frontend/src/styles/theme.css). Die folgenden Befunde und die Petrolpalette dokumentieren den ursprünglichen Pilotentwurf.
 
 ## Funktionsverbesserungen und Abnahme
 

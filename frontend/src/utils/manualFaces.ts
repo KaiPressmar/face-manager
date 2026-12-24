@@ -1,4 +1,10 @@
-import { API_BASE, apiFetch, invalidatePersonsCache, readApiError } from "./api";
+import {
+  API_BASE,
+  apiFetch,
+  invalidateFaceCrop,
+  invalidatePersonsCache,
+  readApiError,
+} from "./api";
 
 export interface NormalizedFaceRectangle {
   x: number;
@@ -68,4 +74,34 @@ export async function fetchManualFaceSuggestions(
   }
   const { items } = await response.json();
   return Array.isArray(items) ? items : [];
+}
+
+export interface FaceCorrection {
+  id: number;
+  libraryId: string;
+  original: NormalizedFaceRectangle;
+}
+
+export async function saveFaceCorrection(
+  imageId: number,
+  correction: FaceCorrection,
+  rectangle: NormalizedFaceRectangle,
+  previewToken: string,
+  expectedHash?: string | null,
+) {
+  const response = await apiFetch(`${API_BASE}/images/${imageId}/faces/${correction.id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      ...rectangle,
+      preview_token: previewToken,
+      expected_content_hash: expectedHash ?? null,
+      expected_library_id: correction.libraryId,
+      expected_rectangle: correction.original,
+    }),
+  });
+  if (!response.ok) {
+    throw new Error(await readApiError(response, "Der Rahmen konnte nicht gespeichert werden."));
+  }
+  invalidateFaceCrop(correction.id);
 }

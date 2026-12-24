@@ -229,8 +229,14 @@ async function checkPeopleHistory(page, webBase) {
     .click();
   const badge = page
     .locator(`[data-face-id="${faceId}"]`)
-    .getByRole("button", { name: "Als unbekannt aussortiert im Archiv öffnen" });
+    .getByRole("button", { name: "Als unbekannt aussortiert – dieses Gesicht bearbeiten" });
   await badge.click();
+  const faceEditor = page.getByRole("dialog", { name: "Dieses Gesicht bearbeiten" });
+  assert.equal(
+    await faceEditor.getByRole("button", { name: "Als unbekannt markieren" }).count(),
+    0,
+  );
+  await faceEditor.getByRole("button", { name: "Im Archiv öffnen" }).click();
   await page.waitForURL(/#\/gesichter-pruefen\/kategorie\/unknown_person\/gruppe\/\d+$/);
   await page.getByRole("button", { name: "Gesichter auswählen", exact: true }).click();
   await page

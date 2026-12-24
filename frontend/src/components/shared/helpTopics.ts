@@ -111,6 +111,18 @@ export const helpTopics: Record<HelpTopic, Topic> = {
         anchors: ["photo-search"],
       },
       {
+        title: "Gesichter auf Fotos",
+        text: "Das Gesichtssymbol blendet die Markierungen in der Übersicht und in allen Galerien ein oder aus. Am Pfeil daneben wählst du alle oder nur zugeordnete Gesichter.",
+        note: "Wähle ein Gesicht im Foto oder sein Porträt in den Bilddetails. „Person zuweisen“ und „Als unbekannt markieren“ betreffen nur dieses Gesicht. Über „Gesichtsgruppe öffnen“ kannst du die ganze Gruppe prüfen und bearbeiten.",
+        anchors: ["photo-filters"],
+      },
+      {
+        title: "Gesichtsrahmen korrigieren",
+        text: "Wähle ein Gesicht und dann „Rahmen bearbeiten“. Ziehe den Rahmen in der Mitte oder verändere die Größe an den Ecken. Die Pfeiltasten verschieben ihn, mit Umschalt ändern sie die Größe.",
+        note: "„Rahmen speichern“ erhält die Personenzuordnung. Der korrigierte Ausschnitt bleibt beim nächsten Import erhalten und wird von automatischen Vergleichen ausgenommen.",
+        anchors: ["photo-filters"],
+      },
+      {
         title: "Favoriten markieren",
         text: "Markiere Lieblingsfotos mit dem Herz am Foto oder in der Galerie mit „Favorit“. Mit „Favoriten“ neben „Albumfilter“ zeigst du nur deine Favoriten an und kannst sie mit Suche und Filtern kombinieren.",
         note: "In der Galerie setzt oder entfernst du das Herz mit der Taste F. Auch auf der Karte und im Personenprofil kannst du dich auf Favoriten beschränken.",
@@ -151,7 +163,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       {
         title: "Gesichter prüfen",
         text: "Öffne „Personen“, um nach Namen zu suchen. Im Profil siehst du zuerst die Fotos. Unter „Zuordnungen prüfen“ korrigierst du die Gesichter dieser Person. „Weitere Prüfungen“ führt zu passenden Gesichtern, möglichen Fehlern und auffälligen Gesichtern. Unter dem Titel wechselst du zwischen „Alle Personen“ und den Prüfbereichen. „Vorschläge“ zeigt mögliche Namen, „Ohne Namen“ alle offenen Gruppen. Sortierung und Größe wählst du direkt über „Sortierung“ und „Ansicht“.",
-        note: "„Mögliche Fehler“ zählt offene Hinweise nach abgeschlossener Prüfung. Ein Strich bedeutet, dass die Gesamtzahl noch nicht feststeht. Bei einem eingeschränkten Vergleich erklärt „Vergleichsgrenzen“ den Grund.",
+        note: "Unsichere Vorschläge kannst du vergleichen und bestätigen oder über „Andere Person wählen“ ändern. „Mögliche Fehler“ zählt offene Hinweise nach abgeschlossener Prüfung. Ein Strich bedeutet, dass die Gesamtzahl noch nicht feststeht. Bei einem eingeschränkten Vergleich erklärt „Vergleichsgrenzen“ den Grund.",
         anchors: ["review-entry", "suggestions", "nav-people"],
         advance: { destination: "suggestions", label: "Vorschläge öffnen und weiter" },
       },

@@ -93,6 +93,7 @@ async function requestPreferences({
 
 interface UiPreferencesContextValue {
   values: UiPreferences;
+  previousFaceScope: Exclude<FaceOverlayMode, "none">;
   loading: boolean;
   failure: PreferenceFailure | null;
   setPreference: <Key extends keyof UiPreferences>(key: Key, value: UiPreferences[Key]) => void;
@@ -104,6 +105,8 @@ const UiPreferencesContext = createContext<UiPreferencesContextValue | null>(nul
 export function UiPreferencesProvider({ children }: { children: React.ReactNode }) {
   const [legacy] = useState(readLegacyPreferences);
   const [values, setValues] = useState<UiPreferences>(() => ({ ...defaults, ...legacy }));
+  const [previousFaceScope, setPreviousFaceScope] =
+    useState<Exclude<FaceOverlayMode, "none">>("all");
   const [loading, setLoading] = useState(true);
   const [loadFailure, setLoadFailure] = useState<PreferenceFailure | null>(null);
   const [saveFailed, setSaveFailed] = useState(false);
@@ -182,6 +185,13 @@ export function UiPreferencesProvider({ children }: { children: React.ReactNode 
   }, [synchronize]);
 
   function setPreference<Key extends keyof UiPreferences>(key: Key, value: UiPreferences[Key]) {
+    if (
+      key === "photo_face_overlay_mode" &&
+      value === "none" &&
+      values.photo_face_overlay_mode !== "none"
+    ) {
+      setPreviousFaceScope(values.photo_face_overlay_mode);
+    }
     pending.current[key] = value;
     setValues((current) => ({ ...current, [key]: value }));
     // The startup effect handles any edits made before it runs.
@@ -196,6 +206,7 @@ export function UiPreferencesProvider({ children }: { children: React.ReactNode 
     <UiPreferencesContext.Provider
       value={{
         values,
+        previousFaceScope,
         loading,
         failure:
           loadFailure === "library-recovery" ? loadFailure : saveFailed ? "save" : loadFailure,

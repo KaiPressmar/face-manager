@@ -24,6 +24,8 @@ import { navigationHash, parseNavigationHash } from "../../utils/navigation";
 import type { GeoPhotoSelection } from "../../utils/geoPhotoSelection";
 import { Icon } from "../shared/Icon";
 import { OptionGroup } from "../shared/OptionGroup";
+import { faceOptions } from "./FaceVisibilityControl";
+import { FaceVisibility } from "./FaceVisibility";
 import LibraryFilterBar from "../shared/LibraryFilterBar";
 import ImageGrid, { type FaceOverlayMode, type ImageGridSize } from "./ImageGrid";
 import PhotoTimelineFilter, { monthLabel } from "./PhotoTimelineFilter";
@@ -2198,6 +2200,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
         photoScopeFilterCount={photoScopeFilterCount}
         quickFilters={
           <>
+            <FaceVisibility />
             <button
               type="button"
               className={`filter-bar__control filter-bar__control--album${albumId ? " filter-bar__control--active" : ""}`}
@@ -2315,11 +2318,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({
         <OptionGroup<FaceOverlayMode>
           label="Gesichtsmarkierungen"
           value={faceOverlayMode}
-          options={[
-            { value: "all", label: "Alle Gesichter" },
-            { value: "assigned", label: "Nur zugeordnete Gesichter" },
-            { value: "none", label: "Keine Markierungen" },
-          ]}
+          options={faceOptions}
           onChange={(mode) => setPreference("photo_face_overlay_mode", mode)}
         />
       </LibraryFilterBar>

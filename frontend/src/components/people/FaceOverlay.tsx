@@ -1,6 +1,6 @@
 import React from "react";
 import { identityColor } from "../../utils/colors";
-import { faceLabelText } from "../../utils/faceLabels";
+import { collapsedUnnamedFaces, faceLabelText, placeFaceLabels } from "../../utils/faceLabels";
 import type { FaceReviewGroupKey } from "../../utils/api";
 import { personAccessibleName } from "../../utils/personNameCore";
 import { usePersonLabeler } from "../../utils/personNames";
@@ -25,151 +25,185 @@ interface Face {
 }
 
 interface FaceOverlayProps {
-  face: Face;
+  faces: Face[];
   naturalWidth: number;
   naturalHeight: number;
-  /** Position among the picture's faces, ordered left to right. Neighbouring
-   *  faces sit at similar heights, so alternating lanes keeps their badges
-   *  from stacking on top of each other. */
-  stackIndex?: number;
-  /** False draws only the box, e.g. while a count chip stands in for many unnamed labels. */
-  showLabel?: boolean;
-  /** Emphasize the face whose crop currently owns the gallery position. */
-  highlighted?: boolean;
+  highlightedFaceId?: number;
+  previewFaceId?: number;
   disabled?: boolean;
-  onNavigateToCluster: NavigateToFaceGroup;
+  onOpenCrowd?: () => void;
+  onEdit: (id: number) => void;
 }
 
-/** Vertical step between stacked badges. Interactive badges are at least 24px high (hologram.css), plus a gap. */
-export const LABEL_LANE_SPACING = 26;
+let measure: CanvasRenderingContext2D | null;
+const labelHeight = 28;
 
-const FaceOverlay: React.FC<FaceOverlayProps> = ({
-  face,
+export default function FaceOverlay({
+  faces,
   naturalWidth,
   naturalHeight,
-  stackIndex = 0,
-  showLabel = true,
-  highlighted = false,
-  disabled = false,
-  onNavigateToCluster,
-}) => {
+  highlightedFaceId,
+  previewFaceId,
+  disabled,
+  onEdit,
+  onOpenCrowd,
+}: FaceOverlayProps) {
   const labelOf = usePersonLabeler();
-  if (!naturalWidth || !naturalHeight) return null;
+  const layer = React.useRef<HTMLDivElement>(null);
+  const [size, setSize] = React.useState({ width: 0, height: 0 });
+  React.useLayoutEffect(() => {
+    const observer = new ResizeObserver(
+      ([
+        {
+          contentRect: { width, height },
+        },
+      ]) => {
+        setSize({ width, height });
+      },
+    );
+    observer.observe(layer.current!);
+    return () => observer.disconnect();
+  }, []);
 
-  // Umrechnung der Pixelwerte aus dem Backend in CSS-Prozente
-  const top = (face.bbox_y / naturalHeight) * 100;
-  const left = (face.bbox_x / naturalWidth) * 100;
-  const width = (face.bbox_w / naturalWidth) * 100;
-  const height = (face.bbox_h / naturalHeight) * 100;
-  const archive = face.review_status === "active" ? undefined : face.review_status;
-  const canNavigate = face.cluster_id !== null && !disabled;
-  // "Unbekannt" is the archived review status; a face that simply has no person
-  // yet must not borrow that word — it reads as a different thing entirely.
-  const personLabel = faceLabelText(face, labelOf);
-  const fullLabel = faceLabelText(face);
-  // Same colour for box and badge, so it is obvious which label belongs to
-  // which face. Keyed by person where known, so the colour also matches that
-  // person's filter chip; otherwise faces of one cluster still share a colour.
-  const colorKey =
-    (!archive && face.person_name) ||
-    (face.cluster_id !== null ? `cluster:${face.cluster_id}` : `face:${face.id}`);
-  const faceColor = identityColor(colorKey);
-  // The badge answers "who is this". The cluster number would roughly double
-  // its width and is what makes badges collide in group photos, so it moves
-  // into the tooltip and the accessible name instead.
-  const labelText = personLabel;
-  const spokenName = personAccessibleName(personLabel, fullLabel);
-  const detailText =
-    face.cluster_id === null ? fullLabel : `${fullLabel} · Gesichtsgruppe ${face.cluster_id}`;
+  const positions = React.useMemo(() => {
+    if (!size.width || !size.height || !naturalWidth || !naturalHeight) return null;
+    measure ??= document.createElement("canvas").getContext("2d");
+    if (measure) measure.font = "600 12px system-ui, sans-serif";
+    const rects = faces.map((face) => {
+      const label = faceLabelText(face, labelOf);
+      return {
+        id: face.id,
+        x: (face.bbox_x / naturalWidth) * size.width,
+        y: (face.bbox_y / naturalHeight) * size.height,
+        width: (face.bbox_w / naturalWidth) * size.width,
+        height: (face.bbox_h / naturalHeight) * size.height,
+        labelWidth: Math.ceil(measure?.measureText(label).width ?? label.length * 7) + 40,
+      };
+    });
+    // Reserve room for the current review target without changing tab order.
+    rects.sort((a, b) => Number(b.id === highlightedFaceId) - Number(a.id === highlightedFaceId));
+    return placeFaceLabels(rects, size.width, size.height, labelHeight);
+  }, [faces, highlightedFaceId, labelOf, naturalWidth, naturalHeight, size]);
 
-  // Anchor the badge on the side that keeps it inside the picture, and flip it
-  // below the box when the face sits at the very top.
-  const anchorRight = left + width / 2 > 50;
-  const flipBelow = top < 12;
-  const laneOffset = Math.max(0, stackIndex) * LABEL_LANE_SPACING;
-  // Gap between the box edge and the badge, i.e. the leader line's length.
-  const leaderLength = (flipBelow ? 6 : 25) + laneOffset;
-
-  const horizontalAnchor = anchorRight
-    ? { right: `${Math.max(0, 100 - (left + width))}%` }
-    : { left: `${Math.max(0, left)}%` };
-  // Hard guarantee that the badge stays inside the picture: it may only use the
-  // space between its anchor and the opposite edge.
-  const availableWidth = anchorRight ? left + width : 100 - left;
-  const badgeTop = flipBelow
-    ? `calc(${top + height}% + ${leaderLength}px)`
-    : `calc(${top}% - ${leaderLength}px)`;
-
-  const labelPosition: React.CSSProperties = {
-    ...horizontalAnchor,
-    maxWidth: `${Math.max(18, Math.min(100, availableWidth))}%`,
-    top: `clamp(0px, ${badgeTop}, max(0px, calc(100% - 24px)))`,
-  };
-
-  const leaderPosition: React.CSSProperties = {
-    ...horizontalAnchor,
-    height: `${leaderLength}px`,
-    ...(flipBelow ? { top: `${top + height}%` } : { top: `calc(${top}% - ${leaderLength}px)` }),
-  };
-
-  const handleNavigate = (event: React.MouseEvent) => {
-    event.stopPropagation();
-    if (face.cluster_id === null || disabled) return;
-    // Pass the person along so the review page can open the right work
-    // area immediately instead of briefly showing the suggestions inbox.
-    onNavigateToCluster(face.cluster_id, face.person_name, archive);
-  };
-
+  const crowd = onOpenCrowd && collapsedUnnamedFaces(faces);
   return (
-    <div
-      data-face-id={face.id}
-      className={`hologram-overlay${canNavigate ? " hologram-overlay--interactive" : ""}${highlighted ? " hologram-overlay--highlighted" : ""}`}
-      style={{ "--face-color": faceColor } as React.CSSProperties}
-    >
-      <span
-        className={`hologram-box${canNavigate ? " hologram-box--interactive" : ""}`}
-        style={{
-          top: `${top}%`,
-          left: `${left}%`,
-          width: `${width}%`,
-          height: `${height}%`,
-        }}
-        onClick={canNavigate ? handleNavigate : undefined}
-        title={
-          canNavigate
-            ? archive
-              ? "Im Archiv öffnen"
-              : `Gesichtsgruppe ${face.cluster_id} ansehen`
-            : undefined
-        }
-        aria-hidden="true"
-      />
-
-      {showLabel && <span className="hologram-leader" style={leaderPosition} aria-hidden="true" />}
-
-      {showLabel && (
+    <div ref={layer} className="face-layer">
+      {faces.map((face) => {
+        const pos = positions?.get(face.id);
+        if (!pos) return null;
+        const highlighted = face.id === highlightedFaceId;
+        const top = (face.bbox_y / naturalHeight) * 100;
+        const left = (face.bbox_x / naturalWidth) * 100;
+        const width = (face.bbox_w / naturalWidth) * 100;
+        const height = (face.bbox_h / naturalHeight) * 100;
+        const archive = face.review_status === "active" ? undefined : face.review_status;
+        const canEdit = !disabled;
+        // "Unbekannt" is the archived review status; a face that simply has no person
+        // yet must not borrow that word — it reads as a different thing entirely.
+        const personLabel = faceLabelText(face, labelOf);
+        const fullLabel = faceLabelText(face);
+        // Same colour for box and badge, so it is obvious which label belongs to
+        // which face. Keyed by person where known, so the colour also matches that
+        // person's filter chip; otherwise faces of one cluster still share a colour.
+        const colorKey =
+          (!archive && face.person_name) ||
+          (face.cluster_id !== null ? `cluster:${face.cluster_id}` : `face:${face.id}`);
+        const faceColor = identityColor(colorKey);
+        const spokenName = personAccessibleName(personLabel, fullLabel);
+        const detailText =
+          face.cluster_id === null ? fullLabel : `${fullLabel} · Gesichtsgruppe ${face.cluster_id}`;
+        const center = ((left + width / 2) * size.width) / 100;
+        const bottom = ((top + height) * size.height) / 100;
+        const above = pos.top < (top * size.height) / 100;
+        const start = above ? pos.top + labelHeight : bottom;
+        const end = above ? (top * size.height) / 100 : pos.top;
+        const expandLeft = center > size.width / 2;
+        const labelPosition = {
+          top: pos.top,
+          "--label-width": `${pos.width}px`,
+          height: labelHeight,
+          ...(expandLeft ? { right: size.width - pos.left - pos.width } : { left: pos.left }),
+          maxWidth: expandLeft ? pos.left + pos.width : size.width - pos.left,
+        };
+        const handleEdit = (event: React.MouseEvent) => {
+          event.stopPropagation();
+          if (!disabled) onEdit(face.id);
+        };
+        return (
+          <div
+            key={face.id}
+            data-face-id={face.id}
+            data-preview={previewFaceId === face.id || undefined}
+            className={`hologram-overlay${canEdit ? " hologram-overlay--interactive" : ""}${highlighted ? " hologram-overlay--highlighted" : ""}`}
+            style={{ "--face-color": faceColor } as React.CSSProperties}
+          >
+            <span
+              className={`hologram-box${canEdit ? " hologram-box--interactive" : ""}`}
+              style={{
+                top: `${top}%`,
+                left: `${left}%`,
+                width: `${width}%`,
+                height: `${height}%`,
+              }}
+              onClick={canEdit ? handleEdit : undefined}
+              title={canEdit ? "Dieses Gesicht bearbeiten" : undefined}
+              aria-hidden="true"
+            />
+            {!crowd?.has(face.id) && end > start && (
+              <span
+                className="hologram-leader"
+                aria-hidden="true"
+                style={{ left: center, top: start, height: end - start }}
+              />
+            )}
+            {!crowd?.has(face.id) && (
+              <button
+                type="button"
+                className={`hologram-label${canEdit ? " hologram-label--interactive" : ""}`}
+                style={labelPosition}
+                data-compact={pos.compact || undefined}
+                onClick={handleEdit}
+                disabled={!canEdit}
+                aria-label={canEdit ? `${spokenName} – dieses Gesicht bearbeiten` : spokenName}
+                title={canEdit ? `${detailText} – Dieses Gesicht bearbeiten` : detailText}
+              >
+                <svg
+                  viewBox="0 0 20 20"
+                  aria-hidden="true"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  {archive ? (
+                    <path d="M3 4h14v4H3z M4 8v8h12V8 M8 11h4" />
+                  ) : face.person_name ? (
+                    <>
+                      <circle cx="10" cy="6" r="3.25" />
+                      <path d="M3.5 17a6.5 5 0 0 1 13 0" />
+                    </>
+                  ) : (
+                    <path d="M6 6a4 4 0 1 1 6 3.5Q10 10.5 10 12 M10 16v.2" />
+                  )}
+                </svg>
+                <span>{personLabel}</span>
+              </button>
+            )}
+          </div>
+        );
+      })}
+      {crowd && (
         <button
           type="button"
-          className={`hologram-label${canNavigate ? " hologram-label--interactive" : ""}`}
-          style={labelPosition}
-          onClick={handleNavigate}
-          disabled={!canNavigate}
-          aria-label={
-            canNavigate
-              ? `${spokenName} ${archive ? "im Archiv" : "unter „Personen“"} öffnen`
-              : spokenName
-          }
-          title={
-            canNavigate
-              ? `${detailText} – ${archive ? "im Archiv" : "unter „Personen“"} öffnen`
-              : detailText
-          }
+          className="hologram-count-chip"
+          disabled={disabled}
+          aria-label={`${crowd.size} Gesichter ohne Namen, Bild in Galerie öffnen`}
+          onClick={onOpenCrowd}
         >
-          <span>{labelText}</span>
+          {crowd.size} Gesichter
         </button>
       )}
     </div>
   );
-};
-
-export default FaceOverlay;
+}

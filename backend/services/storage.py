@@ -48,6 +48,7 @@ from .face_action_history import (
     record_face_action,
 )
 from .face_geometry import face_boxes_overlap
+from .manual_face_preview import ManualFaceConflictError, verify_face_image
 from .filename_format import (
     DEFAULT_FILENAME_PERSON_BLOCK_SEPARATOR,
     DEFAULT_FILENAME_PERSON_JOINER,
@@ -1512,16 +1513,14 @@ def get_face_preview_source(face_id: int):
         conn.close()
 
 
-class ManualFaceConflictError(ValueError):
-    """A photo or an existing face conflicts with a new manual mark."""
-
-
-def _recorded_face_boxes(conn, image_id: int, *, include_not_faces: bool):
+def _recorded_face_boxes(conn, image_id: int, *, include_not_faces: bool, exclude_id=None):
     boxes = []
     for row in conn.execute(
-        "SELECT bbox_x, bbox_y, bbox_w, bbox_h, review_status FROM face WHERE image_id = ? ORDER BY id",
+        "SELECT id, bbox_x, bbox_y, bbox_w, bbox_h, review_status FROM face WHERE image_id = ? ORDER BY id",
         (image_id,),
     ):
+        if row["id"] == exclude_id:
+            continue
         if not include_not_faces and row["review_status"] == FACE_REVIEW_STATUS_NOT_FACE:
             continue
         try:
@@ -1552,32 +1551,7 @@ def create_manual_face(
     with closing(get_conn()) as conn, conn:
         cur = conn.cursor()
         cur.execute("BEGIN IMMEDIATE")
-        image = cur.execute(
-            "SELECT content_hash, exif_orientation, raw_width, raw_height FROM image WHERE id = ?",
-            (image_id,),
-        ).fetchone()
-        if image is None:
-            raise LookupError("Das Bild wurde nicht gefunden.")
-        if image["content_hash"] != content_hash or (
-            source_path is not None
-            and cur.execute(
-                "SELECT 1 FROM image_location WHERE image_id = ? AND path = ?",
-                (image_id, source_path),
-            ).fetchone()
-            is None
-        ):
-            raise ManualFaceConflictError("Das Bild wurde geändert. Bitte lade es erneut.")
-
-        registered = tuple(image[key] for key in ("exif_orientation", "raw_width", "raw_height"))
-        if all(type(value) is int for value in registered) and registered[0] in range(1, 9) and min(registered[1:]) > 0:
-            if registered != geometry:
-                raise ManualFaceConflictError("Die Bildausrichtung wurde geändert. Bitte lade das Bild erneut.")
-        else:
-            cur.execute(
-                "UPDATE image SET exif_orientation = ?, raw_width = ?, raw_height = ? WHERE id = ?",
-                (*geometry, image_id),
-            )
-
+        verify_face_image(cur, image_id, content_hash, geometry, source_path)
         if any(
             face_boxes_overlap(box, other) for other in _recorded_face_boxes(conn, image_id, include_not_faces=False)
         ):
