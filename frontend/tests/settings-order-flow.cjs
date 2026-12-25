@@ -2,7 +2,7 @@
 // #321 preselected person in the address.
 const assert = require("node:assert/strict");
 
-const SECTION_ORDER = ["darstellung", "dateinamen", "erkennung", "updates", "daten"];
+const SECTION_ORDER = ["darstellung", "modelle", "dateinamen", "erkennung", "updates", "daten"];
 
 async function settingsOrder(browser, errors, newPage, webBase) {
   const page = await newPage(browser, 1440, 900, errors);
@@ -25,7 +25,8 @@ async function settingsOrder(browser, errors, newPage, webBase) {
     );
     const labels = await nav.getByRole("button").allTextContents();
     assert.match(labels[0], /^Darstellung$/);
-    assert.match(labels[2], /^Erkennung und Gruppierung\s*Für Fortgeschrittene$/);
+    assert.equal(labels[1], "Modelle und Suche");
+    assert.match(labels[3], /^Erkennung und Gruppierung\s*Für Fortgeschrittene$/);
     await nav
       .getByRole("button", { name: "Darstellung", exact: true })
       .and(page.locator('[aria-current="location"]'))
@@ -39,6 +40,10 @@ async function settingsOrder(browser, errors, newPage, webBase) {
     await finder.getByRole("list", { name: "Suche und Diagnose" }).waitFor();
     await page.keyboard.press("Control+f");
     await taskSearch.and(page.locator(":focus")).waitFor();
+    await taskSearch.fill("Bildähnlichkeit herunterladen");
+    await taskSearch.press("Enter");
+    await page.locator("#settings-modelle h2:focus").waitFor();
+    assert.match(page.url(), /#\/einstellungen\/modelle$/);
     await taskSearch.fill("Fehlerprotokoll");
     await taskSearch.press("Enter");
     await page.locator("#settings-diagnostics:focus").waitFor();
@@ -121,6 +126,9 @@ async function settingsOrder(browser, errors, newPage, webBase) {
     assert.ok(
       (await page.locator("#settings-inhaltssuche").boundingBox()).y >=
         (await switcher.boundingBox()).y + (await switcher.boundingBox()).height,
+    );
+    await page.waitForFunction(
+      () => document.querySelector(".settings-navigation select")?.value === "modelle",
     );
     const switcherBefore = await switcher.boundingBox();
     await findSetting.click();

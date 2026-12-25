@@ -126,7 +126,7 @@ async function newPage(
   if (!persistentPreferences) {
     // Each flow starts with fresh presentation preferences unless it exercises
     // installation-wide persistence against the actual test backend.
-    const preferences = freshModelSetup ? {} : { model_setup_v1_dismissed: true };
+    const preferences = freshModelSetup ? {} : { model_setup_v2_dismissed: true };
     // Only the tile fixture exercises the online default. Other tests stay local.
     if (!defaultMapDetails) preferences.map_online_details = false;
     await page.route("**/api/ui-preferences", (route) => {
@@ -1635,6 +1635,9 @@ async function durablePreferencesFlow(browser, errors) {
       .getByRole("navigation", { name: "Hauptnavigation" })
       .getByRole("link", { name: "Bilder", exact: true })
       .click();
+    const dismissed = waitForPreferenceWrite(reopened, 200);
+    await reopened.getByRole("button", { name: "Später einrichten" }).click();
+    assert.equal((await (await dismissed).json()).model_setup_v2_dismissed, true);
     await reopened.getByRole("button", { name: "Ansicht", exact: true }).click();
     assert.equal(
       await reopened

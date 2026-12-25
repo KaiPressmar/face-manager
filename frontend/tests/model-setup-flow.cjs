@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 
 module.exports = async function modelSetupFlow(browser, errors, newPage, webBase) {
+  await upgradeSetup(browser, errors, newPage, webBase);
   const page = await newPage(browser, 390, 844, errors, { freshModelSetup: true });
   const actions = [];
   let faceInstalled = false;
@@ -113,6 +114,7 @@ module.exports = async function modelSetupFlow(browser, errors, newPage, webBase
     await dialog.waitFor();
     assert.deepEqual(actions, [], "Merely opening the setup must not download or import a model.");
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+    await dialog.getByText("Suchmodelle einzeln einrichten").click();
     assert.equal(await dialog.getByRole("region").count(), 3);
     await dialog.getByRole("button", { name: "Modell für ähnliche Fotos herunterladen" }).click();
     const visual = dialog.getByRole("region", { name: "Ähnliche Fotos", exact: true });
@@ -150,11 +152,7 @@ module.exports = async function modelSetupFlow(browser, errors, newPage, webBase
     await page.reload();
     await page.getByRole("heading", { name: "Deine Fotos an einem Ort" }).waitFor();
     assert.equal(await dialog.count(), 0, "Explicit dismissal must persist across reloads.");
-    await page.goto(`${webBase}/#/einstellungen/daten`);
-    await page
-      .getByRole("navigation", { name: "Daten und Wartung" })
-      .getByRole("button", { name: "Modelle", exact: true })
-      .click();
+    await page.goto(`${webBase}/#/einstellungen/modelle`);
     const face = page.getByRole("region", { name: "Gesichtserkennung", exact: true });
     await face.waitFor();
     await face.getByLabel("Gesichtsmodell (ZIP)").waitFor({ state: "attached" });
@@ -229,3 +227,74 @@ module.exports = async function modelSetupFlow(browser, errors, newPage, webBase
     await page.close();
   }
 };
+
+// An existing collection with the previous prompt dismissed still gets one invitation.
+async function upgradeSetup(browser, errors, newPage, webBase) {
+  const page = await newPage(browser, 1440, 900, errors);
+  const preferences = { model_setup_v1_dismissed: true };
+  const enabled = new Set();
+  const downloads = [];
+  let finish;
+  const transfer = new Promise((resolve) => {
+    finish = resolve;
+  });
+  try {
+    await page.route("**/api/ui-preferences", (route) => {
+      if (route.request().method() === "PATCH")
+        Object.assign(preferences, route.request().postDataJSON().values);
+      return route.fulfill({ json: preferences });
+    });
+    await page.route("**/api/setup/face-model", (route) =>
+      route.fulfill({ json: { installed: true } }),
+    );
+    await page.route("**/api/setup/visual-model", (route) =>
+      route.fulfill({ json: { installed: downloads.includes("visual") } }),
+    );
+    for (const kind of ["visual", "semantic"]) {
+      const status = () => ({
+        enabled: enabled.has(kind),
+        paused: false,
+        indexed: 0,
+        total: 85,
+        unavailable: 0,
+        limit: 50000,
+        state: enabled.has(kind) ? "pending" : "disabled",
+        model_installed: downloads.includes(kind),
+        model_health: downloads.includes(kind) ? "ready" : "missing",
+        model_bytes: 377366538,
+        encoder_version: "fixture",
+      });
+      await page.route(`**/api/${kind}-search/status`, (route) => {
+        if (route.request().method() === "PATCH") {
+          assert.deepEqual(route.request().postDataJSON(), { enabled: true });
+          enabled.add(kind);
+        }
+        return route.fulfill({ json: status() });
+      });
+      await page.route(
+        kind === "visual"
+          ? "**/api/setup/visual-model/download"
+          : "**/api/semantic-search/model/download",
+        async (route) => {
+          downloads.push(kind);
+          await transfer;
+          return route.fulfill({ json: kind === "visual" ? { installed: true } : status() });
+        },
+      );
+    }
+    await page.goto(`${webBase}/#/bilder`);
+    const dialog = page.getByRole("dialog", { name: "Modelle einrichten" });
+    await dialog.getByRole("button", { name: "Suchmodelle laden und aktivieren" }).click();
+    await dialog.getByRole("button", { name: "Im Hintergrund fortfahren" }).click();
+    await dialog.waitFor({ state: "hidden" });
+    finish();
+    await page.goto(`${webBase}/#/einstellungen/modelle`);
+    await page.getByText("Beide Suchen sind aktiviert").waitFor();
+    assert.deepEqual(downloads.sort(), ["semantic", "visual"]);
+    assert.equal(enabled.size, 2);
+    assert.equal(preferences.model_setup_v2_dismissed, true);
+  } finally {
+    finish();
+    await page.close();
+  }
+}

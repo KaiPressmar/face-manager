@@ -33,9 +33,7 @@ _install_lock = Lock()
 class FaceModelUnavailable(RuntimeError):
     """No supported local face model is available."""
 
-    def __init__(
-        self, message: str = "Richte die Gesichtserkennung unter „Einstellungen → Daten und Wartung → Modelle“ ein."
-    ):
+    def __init__(self, message: str = "Richte die Gesichtserkennung unter „Einstellungen → Modelle und Suche“ ein."):
         super().__init__(message)
 
 
@@ -127,7 +125,7 @@ def _validate_standard_weight(task: str, path: Path) -> None:
         if path.stat().st_size != _WEIGHT_BYTES[task] or weight_sha256(path) != PINNED_WEIGHT_SHA256[task]:
             raise ModelWeightsInvalid(
                 "Die Dateien für die Gesichtserkennung sind nicht gültig. "
-                "Installiere das Modell unter „Einstellungen → Daten und Wartung → Modelle“ erneut."
+                "Installiere das Modell unter „Einstellungen → Modelle und Suche“ erneut."
             )
     except OSError as error:
         raise ModelWeightsInvalid("Die Dateien für die Gesichtserkennung sind nicht lesbar.") from error

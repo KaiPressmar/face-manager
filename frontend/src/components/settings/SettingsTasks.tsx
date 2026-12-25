@@ -20,6 +20,12 @@ export const SETTINGS_NAV_ITEMS: (SettingsTask & {
       "hell dunkel akzent farbe farbschema theme design modus hellmodus dunkelmodus weihnachten weihnachtslook winterdorf schneemann schnee system",
   },
   {
+    section: "modelle",
+    label: "Modelle und Suche",
+    keywords:
+      "einrichten herunterladen download installieren importieren paket gesichtserkennung gesichter bildähnlichkeit ähnliche fotos beispielbild bildsuche bildindex suchindex suchindizes bilder worte textsuche",
+  },
+  {
     section: "dateinamen",
     label: "Dateinamen",
     keywords:
@@ -66,14 +72,9 @@ const maintenance = [
     title: "Suche und Diagnose",
     tasks: [
       {
-        section: "modelle",
-        label: "Modelle",
-        keywords: "modell gesichtserkennung bildähnlichkeit",
-      },
-      {
         section: "inhaltssuche",
         label: "Inhaltssuche",
-        keywords: "motiv bilder suche siglip fotos text beschreibung semantisch",
+        keywords: "motiv bilder suche siglip fotos text beschreibung semantisch worten begriffe",
       },
       {
         section: "settings-diagnostics",

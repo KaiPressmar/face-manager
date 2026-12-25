@@ -37,11 +37,10 @@ const REASONS: Record<string, string> = {
   intel_inference_failed:
     "Bei der Intel-Grafik trat während der Erkennung ein Fehler auf. Der Prozessor ist verwendbar.",
   model_assets_failed: "Die Modelldateien konnten nicht vorbereitet werden.",
-  model_setup_required:
-    "Das Gesichtsmodell fehlt. Öffne Einstellungen → Daten und Wartung → Modelle.",
+  model_setup_required: "Das Gesichtsmodell fehlt. Öffne Einstellungen → Modelle und Suche.",
   model_weights_invalid:
     "Das Gesichtsmodell ist beschädigt oder verändert. " +
-    "Importiere unter Einstellungen → Daten und Wartung → Modelle ein gültiges Paket.",
+    "Importiere unter Einstellungen → Modelle und Suche ein gültiges Paket.",
   cpu_startup_failed: "Die Modelle konnten auf dem Prozessor nicht gestartet werden.",
   cpu_inference_failed: "Bei der Erkennung auf dem Prozessor ist ein Fehler aufgetreten.",
   diagnostic_busy: "Ein Hardwaretest läuft bereits.",

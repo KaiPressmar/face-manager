@@ -19,7 +19,7 @@ interface UiPreferences {
   photo_gallery_details_open: boolean;
   photo_gallery_details_width: "narrow" | "medium" | "wide";
   photo_work_idle_acceleration: boolean;
-  model_setup_v1_dismissed: boolean;
+  model_setup_v2_dismissed: boolean;
   help_introduction_seen: boolean;
   help_introduction_v2: "not_started" | IntroductionStep | "completed" | "skipped";
 }
@@ -39,7 +39,7 @@ const defaults: UiPreferences = {
   photo_gallery_details_open: false,
   photo_gallery_details_width: "medium",
   photo_work_idle_acceleration: false,
-  model_setup_v1_dismissed: false,
+  model_setup_v2_dismissed: false,
   help_introduction_seen: false,
   help_introduction_v2: "not_started",
 };

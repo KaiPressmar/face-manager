@@ -11,6 +11,8 @@ Requests, nicht in diese Versionshinweise.
 
 ### Verbessert
 
+- Unter „Modelle und Suche“ kannst du beide Suchmodelle gemeinsam laden und aktivieren und das Gesichtsmodell importieren. Fehlen Modelle, weist Face Manager auch nach dem Update einmal darauf hin.
+
 ### Behoben
 
 ## [0.33.0] - 2026-12-24

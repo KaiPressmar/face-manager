@@ -304,7 +304,7 @@ class FaceModel:
         if len(app.models) != len(FACE_MODELS):
             raise FaceModelUnavailable(
                 "Im vorhandenen lokalen Modellpaket fehlen unterstützte Dateien für die Gesichtserkennung. "
-                "Öffne „Einstellungen → Daten und Wartung → Modelle“."
+                "Öffne „Einstellungen → Modelle und Suche“."
             )
         app.det_model = app.models["detection"]
         return app
