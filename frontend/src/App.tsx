@@ -246,7 +246,7 @@ const App: React.FC = () => {
       help_introduction_seen: introSeen,
       help_introduction_v2: introProgress,
       photo_work_idle_acceleration: idleAcceleration,
-      model_setup_v1_dismissed: modelSetupDismissed,
+      model_setup_v2_dismissed: modelSetupDismissed,
     },
     loading: preferencesLoading,
     failure: preferenceFailure,
@@ -1092,7 +1092,6 @@ const App: React.FC = () => {
         {navigation.ready &&
           initialNotesChecked &&
           page === "people" &&
-          emptyPhotoLibrary &&
           !folderRoute &&
           !preferencesLoading &&
           !preferenceFailure &&
@@ -1100,7 +1099,7 @@ const App: React.FC = () => {
           !queuedDialog &&
           !helpView &&
           !importDialogOpen && (
-            <InitialModelSetup onClose={() => setPreference("model_setup_v1_dismissed", true)} />
+            <InitialModelSetup onClose={() => setPreference("model_setup_v2_dismissed", true)} />
           )}
         {helpView && (
           <Suspense fallback={null}>

@@ -683,7 +683,12 @@ def main() -> int:
     conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     conn.close()
     update_ui_preferences(
-        {"map_online_details": False, "help_introduction_seen": True, "help_introduction_v2": "completed"}
+        {
+            "map_online_details": False,
+            "help_introduction_seen": True,
+            "help_introduction_v2": "completed",
+            "model_setup_v2_dismissed": True,
+        }
     )
     manifest.update(faces=face_id, images=image_id, persons={"eileen": 1, "grace": 2})
     (root / "readme-screenshots.json").write_text(

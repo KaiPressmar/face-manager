@@ -32,6 +32,7 @@ import AccentSettings from "./AccentSettings";
 import SharedLibrarySettings from "./SharedLibrarySettings";
 import SemanticSearchSettings from "./SemanticSearchSettings";
 import VisualSearchSettings from "./VisualSearchSettings";
+import ModelSetupAction from "../setup/ModelSetupAction";
 import FaceModelSettings from "./FaceModelSettings";
 import type { SharedLibraryController } from "../../hooks/useSharedLibrary";
 import { useUbuntuUpdateOutcome } from "../../hooks/useUbuntuUpdateOutcome";
@@ -1478,6 +1479,20 @@ const SettingsPage: React.FC<{
               </div>
             </section>
 
+            <section className="settings-group" id="settings-modelle">
+              <header className="settings-group__header">
+                <h2 tabIndex={-1}>Modelle und Suche</h2>
+              </header>
+              {active && (
+                <div className="settings-group__cards">
+                  <ModelSetupAction />
+                  <FaceModelSettings />
+                  <VisualSearchSettings key={`${settings?.library_id}-visual`} />
+                  <SemanticSearchSettings key={`${settings?.library_id}-semantic`} />
+                </div>
+              )}
+            </section>
+
             <section className="settings-group" id="settings-dateinamen">
               <header className="settings-group__header">
                 <h2 tabIndex={-1}>Dateinamen</h2>
@@ -2092,17 +2107,6 @@ const SettingsPage: React.FC<{
                     />
                   )}
                 </div>
-
-                {active && (
-                  <div className="settings-maintenance-group">
-                    <h3 id="settings-modelle" tabIndex={-1}>
-                      Modelle
-                    </h3>
-                    <FaceModelSettings />
-                    <VisualSearchSettings key={`${settings?.library_id}-visual`} />
-                    <SemanticSearchSettings key={`${settings?.library_id}-semantic`} />
-                  </div>
-                )}
 
                 <ArchiveRepair active={active} />
 

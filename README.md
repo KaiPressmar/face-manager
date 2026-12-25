@@ -28,7 +28,9 @@ Ubuntu App Center zeigt beim Öffnen einer lokalen `.deb`-Datei den Paketnamen `
 sudo apt install ./face-manager_X.Y.Z_ubuntu-22.04_amd64.deb
 ```
 
-Öffne Face Manager im Anwendungsmenü. In einer leeren Bibliothek bietet dir **Modelle einrichten** die Einrichtung für Gesichtserkennung, ähnliche Fotos und Inhaltssuche an. Bereits vorhandene Modelle musst du nicht erneut installieren. Die beiden Suchmodelle sind optional und werden erst nach deiner Auswahl heruntergeladen. Du kannst den Schritt überspringen und später unter **Einstellungen → Daten und Wartung → Modelle** nachholen. Das Programm lässt sich auch ohne Internet installieren.
+Öffne Face Manager im Anwendungsmenü. Fehlen Modelle, erscheint in **Bilder** einmal der Dialog **Modelle einrichten**. Das gilt nach dem Update auch für vorhandene Bibliotheken. Du kannst den Schritt überspringen und später unter **Einstellungen → Modelle und Suche** nachholen. Das Programm lässt sich auch ohne Internet installieren.
+
+Mit **Suchmodelle laden und aktivieren** lädst du nur die fehlenden Modelle für Bildähnlichkeit und Inhaltssuche. Face Manager aktiviert beide Suchen und setzt pausierte Analysen fort. Die Suchindizes entstehen lokal im Hintergrund. Unter **Aktivitäten → Fotoindizes** siehst du, wie viele Fotos bereits durchsuchbar sind. Wenn du nur eine Suche möchtest, wähle **Suchmodelle einzeln einrichten** und aktiviere die gewünschte Suche nach dem Download.
 
 Für den Import neuer Fotos mit Gesichtsanalyse brauchst du ein eingerichtetes Gesichtsmodell. Face Manager lädt `buffalo_l` nicht herunter. Wenn du bereits ein Modellpaket und die erforderlichen Nutzungsrechte hast, kannst du das ZIP im Dialog prüfen und installieren. Vorhandene Bibliotheken und Zuordnungen bleiben auch ohne neues Modell einsehbar.
 
@@ -38,7 +40,7 @@ Für das Nachholen braucht Face Manager einen registrierten Speicherort des unve
 
 ![Modelle einrichten mit Gesichtserkennung, ähnlichen Fotos und Inhaltssuche](docs/screenshots/model-setup.webp)
 
-[Modelleinrichtung im schmalen Fenster](docs/screenshots/model-setup-compact.webp)
+[Modelleinrichtung im schmalen Fenster](docs/screenshots/model-setup-compact.webp) · [Modelle und Suche in den Einstellungen](docs/screenshots/settings-models.webp)
 
 Unter **Einstellungen → Updates → Jetzt nach Updates suchen** kannst du prüfen, ob eine neue Version verfügbar ist. Wähle **Update herunterladen** und anschließend **Update installieren**. Face Manager prüft vor der Installation die digitale Signatur des Updates. Unter Ubuntu schließt sich Face Manager und du bestätigst die Installation im Terminal. Falls dein System den Start der Installation aus der App nicht unterstützt, erreichst du das Paket über **GitHub öffnen**.
 
@@ -113,13 +115,13 @@ Beim Entfernen zeigt dir Face Manager den Umfang der Änderung. **Aus Album entf
 
 ![Bestätigung für das Entfernen eines ausgewählten Fotos aus einem Album](docs/screenshots/album-remove-confirmation.webp)
 
-Unter **Sucharten → Mit Bild suchen** kannst du zum Beispiel einen Ausschnitt aus einem Chat auswählen und ihn mit ähnlichen Fotos aus deiner Bibliothek vergleichen. In der Galerie startest du mit **Ähnliche Fotos** direkt vom geöffneten Bild aus. Die optionale Bildanalyse speichert ihre Ergebnisse auf deinem Gerät und arbeitet im Hintergrund. Du kannst bereits erfasste Fotos durchsuchen und den Index unter **Daten und Wartung** verwalten. Face Manager zeigt zuerst die 24 ähnlichsten Fotos. Mit **Weitere Treffer anzeigen** blendest du bis zu 200 Treffer ein, und **Alle … Treffer in Bilder öffnen** übernimmt sie in **Bilder**.
+Unter **Sucharten → Mit Bild suchen** kannst du zum Beispiel einen Ausschnitt aus einem Chat auswählen und ihn mit ähnlichen Fotos aus deiner Bibliothek vergleichen. In der Galerie startest du mit **Ähnliche Fotos** direkt vom geöffneten Bild aus. Die optionale Bildanalyse speichert ihre Ergebnisse auf deinem Gerät und arbeitet im Hintergrund. Du kannst bereits erfasste Fotos durchsuchen und den Index unter **Modelle und Suche** verwalten. Face Manager zeigt zuerst die 24 ähnlichsten Fotos. Mit **Weitere Treffer anzeigen** blendest du bis zu 200 Treffer ein, und **Alle … Treffer in Bilder öffnen** übernimmt sie in **Bilder**.
 
 Unter **Sucharten → Fotos nach Inhalt suchen** findest du Fotos anhand von Begriffen. Mit **Modell herunterladen und installieren** lädt Face Manager das einmalig benötigte Paket von GitHub. Falls der direkte Download nicht klappt, kannst du unter **Modellpaket manuell installieren** das passende ZIP separat herunterladen und anschließend auf dem Rechner ohne Internetverbindung installieren. Aktiviere danach die Inhaltssuche. Face Manager wertet deine Fotos lokal aus. Unter **Modell reparieren** kannst du das geprüfte Paket erneut installieren. Während der Vorbereitung siehst du, wie viele Fotos im Suchbereich bereits erfasst sind. Die Treffer sind nach Übereinstimmung sortiert. Mit **Weitere Treffer anzeigen** siehst du bis zu 200 passende Fotos.
 
 Der **Suchbereich** zeigt Album, Personen, Aufnahmezeitraum und Favoriten, die bei der Suche berücksichtigt werden. Kann die Bild- oder Inhaltssuche einen anderen aktiven Filter nicht übernehmen, etwa den Dateinamen oder einen Kartenausschnitt, nennt sie ihn und fragt vorher, in welchem Bereich du suchen möchtest.
 
-Beim Einrichten eines Modells zeigt **In Aktivitäten ansehen** die Übertragung und anschließend die Prüfung und Installation. Eine Prozentzahl erscheint nur, wenn der Umfang der Übertragung bekannt ist. Die Aktivität führt zurück zur jeweiligen Modellsuche oder zu **Einstellungen → Daten und Wartung → Modelle**. Du kannst innerhalb der App weiterarbeiten. Das Schließen der App kann die Übertragung unterbrechen.
+Beim Einrichten eines Modells zeigt **In Aktivitäten ansehen** die Übertragung und anschließend die Prüfung und Installation. Eine Prozentzahl erscheint nur, wenn der Umfang der Übertragung bekannt ist. Die Aktivität führt zurück zur jeweiligen Modellsuche oder zu **Einstellungen → Modelle und Suche**. Du kannst innerhalb der App weiterarbeiten. Das Schließen der App kann die Übertragung unterbrechen.
 
 Unter **Aktivitäten → Fotoindizes** siehst du den Fortschritt beider Suchen, die aktuelle Phase und den Grund, falls eine Suche wartet. Du kannst den Aufbau der Indizes vorübergehend beschleunigen. Suchst du von einem noch nicht vorbereiteten Foto aus nach ähnlichen Bildern, bereitet Face Manager dieses Ausgangsfoto mit Vorrang vor.
 
@@ -519,7 +521,7 @@ Warten Vorschläge eindeutig auf einen einzelnen laufenden Import, führt **Impo
 
 **Mögliche Fehler** zeigt in der Prüfansicht und in **Aktivitäten**, ob Face Manager auf die nächste Prüfung wartet oder gerade Gesichter prüft. Bereits vorhandene Hinweise bleiben zum Prüfen verfügbar.
 
-Unter **Aktivitäten** zeigt **Rechenleistung**, ob die Gesichtserkennung den Prozessor (**CPU**) oder die Grafikkarte (**GPU**) nutzt. Face Manager prüft die Gesichtsmodelldateien anhand fester Prüfsummen. Falls sie fehlen oder verändert sind, kannst du unter **Einstellungen → Daten und Wartung → Modelle** ein berechtigtes Paket installieren. Einen Wechsel zum Prozessor zeigt die App als **CPU-Ersatzbetrieb** an. Unter Ubuntu zeigt Face Manager bereits vor der ersten Analyse den Prozessor und die erkannten PCI-Grafikgeräte. Mit **Hardware prüfen** startest du eine manuelle Prüfung der Gesichtserkennung.
+Unter **Aktivitäten** zeigt **Rechenleistung**, ob die Gesichtserkennung den Prozessor (**CPU**) oder die Grafikkarte (**GPU**) nutzt. Face Manager prüft die Gesichtsmodelldateien anhand fester Prüfsummen. Falls sie fehlen oder verändert sind, kannst du unter **Einstellungen → Modelle und Suche** ein berechtigtes Paket installieren. Einen Wechsel zum Prozessor zeigt die App als **CPU-Ersatzbetrieb** an. Unter Ubuntu zeigt Face Manager bereits vor der ersten Analyse den Prozessor und die erkannten PCI-Grafikgeräte. Mit **Hardware prüfen** startest du eine manuelle Prüfung der Gesichtserkennung.
 
 Wenn die Fotovorbereitung unerwartet unterbrochen wird, pausiert der Import mit einem Hinweis unter **Aktivitäten**. Dort kannst du ihn über **Fortsetzen** wieder aufnehmen.
 
@@ -544,7 +546,7 @@ Wenn die Fotovorbereitung unerwartet unterbrochen wird, pausiert der Import mit 
 <details>
 <summary>Einstellungen und gemeinsame Ordner</summary>
 
-Am Computer kannst du links eine Aufgabe wählen oder mit **Einstellungen finden** die Liste eingrenzen. Gibt es genau einen Treffer, öffnet die Eingabetaste das Ziel. In kleinen Fenstern öffnet die Lupe die Suche. **Daten und Wartung** gliedert sich in **Bibliothek verwalten** und **Suche und Diagnose**. Die **Einstellungen** beginnen mit **Darstellung**. Danach folgen **Dateinamen**, **Erkennung und Gruppierung**, **Updates** und **Daten und Wartung**. Selten benötigte Optionen wie **Erkennung und Gruppierung** sind mit **Für Fortgeschrittene** gekennzeichnet. Dort legst du unter **Wie genau soll gruppiert werden?** fest, ob nur sehr ähnliche Gesichter eine Gruppe bilden oder ob Face Manager großzügiger zusammenfasst; im Zweifel hilft **Automatisch optimieren**. Wenn du **Gesichtsgruppen jetzt neu ordnen** wählst, fragt Face Manager vorher nach, denn das kann bei großen Bibliotheken Minuten bis Stunden dauern. Ein Link auf einen Einstellungsbereich öffnet diesen Bereich direkt.
+Am Computer kannst du links eine Aufgabe wählen oder mit **Einstellungen finden** die Liste eingrenzen. Gibt es genau einen Treffer, öffnet die Eingabetaste das Ziel. In kleinen Fenstern öffnet die Lupe die Suche. **Daten und Wartung** gliedert sich in **Bibliothek verwalten** und **Suche und Diagnose**. Die **Einstellungen** beginnen mit **Darstellung**. Danach folgen **Modelle und Suche**, **Dateinamen**, **Erkennung und Gruppierung**, **Updates** und **Daten und Wartung**. Selten benötigte Optionen wie **Erkennung und Gruppierung** sind mit **Für Fortgeschrittene** gekennzeichnet. Dort legst du unter **Wie genau soll gruppiert werden?** fest, ob nur sehr ähnliche Gesichter eine Gruppe bilden oder ob Face Manager großzügiger zusammenfasst; im Zweifel hilft **Automatisch optimieren**. Wenn du **Gesichtsgruppen jetzt neu ordnen** wählst, fragt Face Manager vorher nach, denn das kann bei großen Bibliotheken Minuten bis Stunden dauern. Ein Link auf einen Einstellungsbereich öffnet diesen Bereich direkt.
 
 Wähle **Hell**, **Dunkel** oder **System** über das Farbschema-Symbol in der Kopfleiste oder unter **Einstellungen → Darstellung**. **System** übernimmt die Einstellung deines Betriebssystems. Über **Einstellungen finden** (in schmalen Fenstern die Lupe neben **Einstellungsbereich**) springst du direkt zu einer Aufgabe, etwa Sicherung oder Vorschau. Die Suche bleibt beim Wechsel zwischen Bereichen erreichbar.
 
@@ -566,7 +568,7 @@ Unter **Daten und Wartung → Sicherung** erstellst du eine Sicherung. In der De
 
 **Gemeinsame Ordner** lassen sich in einer Entwicklervorschau für den Abgleich von Zuordnungen über eine eingerichtete Freigabe nutzen. In der Desktop-Anwendung kannst du den Fotoordner und den Abgleichordner direkt im Dateimanager öffnen. [Stand und Einrichtung der Vorschau](docs/shared-library-design.md)
 
-![Geöffnetes Farbschema-Menü mit ausgewähltem Modus Dunkel](docs/screenshots/appearance.webp)
+![Geöffnetes Farbschema-Menü mit ausgewähltem Modus System](docs/screenshots/appearance.webp)
 
 [Farbschema-Menü im schmalen Fenster](docs/screenshots/appearance-compact.webp)
 

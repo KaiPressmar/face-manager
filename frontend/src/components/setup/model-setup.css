@@ -60,3 +60,34 @@
 .model-package-import[open] > :not(summary) {
   margin-top: 8px;
 }
+
+.search-setup {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 16px;
+  border-radius: var(--radius-lg);
+  background: var(--panel-solid);
+  border: 1px solid var(--border);
+}
+
+.search-setup > :first-child {
+  flex: 1 1 300px;
+}
+
+.search-setup p {
+  margin: 5px 0 0;
+  line-height: 1.45;
+  color: var(--text-muted);
+  font-size: var(--font-body);
+}
+
+.search-setup > :nth-child(2) {
+  text-align: center;
+}
+
+.search-setup button {
+  white-space: normal;
+  height: auto;
+}

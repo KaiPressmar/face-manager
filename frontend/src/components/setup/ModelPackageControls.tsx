@@ -57,12 +57,10 @@ function PackageStatus({ model, onLeave }: { model: ModelPackage; onLeave?: () =
 
 export function FaceModelSetup({
   model,
-  collapsible = false,
   allowReplacement = false,
   onLeave,
 }: {
   model: ModelPackage;
-  collapsible?: boolean;
   allowReplacement?: boolean;
   onLeave?: () => void;
 }) {
@@ -83,8 +81,7 @@ export function FaceModelSetup({
   const fileControls = (
     <>
       <p>
-        Wenn du für deine Nutzung berechtigt bist, kannst du dein lokales ZIP-Paket hier
-        importieren.
+        Wähle dein berechtigt bezogenes ZIP-Paket aus, ohne es zu entpacken.
         {model.installed &&
           " Wenn die Gesichtserkennung bereits läuft, starte Face Manager danach neu."}
       </p>
@@ -140,12 +137,17 @@ export function FaceModelSetup({
             >
               InsightFace
             </a>{" "}
-            gilt nur für nichtkommerzielle Forschung. Face Manager lädt das Modell nicht herunter.
+            gilt nur für nichtkommerzielle Forschung. Für private Fotoverwaltung brauchst du eine
+            eigene Freigabe.{" "}
+            <a href="mailto:recognition-oss-pack@insightface.ai">
+              Freigabe und Paket bei InsightFace anfragen
+            </a>
+            .
           </p>
         </>
       )}
       {canImport &&
-        (collapsible || model.installed ? (
+        (model.installed ? (
           <details className="model-package-import">
             <summary>Berechtigtes ZIP-Paket importieren</summary>
             {fileControls}

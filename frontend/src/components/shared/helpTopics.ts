@@ -272,7 +272,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
     steps: [
       {
         title: "Daten und Wartung öffnen",
-        text: "„Einstellungen finden“ durchsucht die linke Bereichsliste. In kleinen Fenstern öffnet die Lupe die Suche. Unter „Daten und Wartung“ kannst du eine Sicherung erstellen oder wiederherstellen und die Speicherorte deiner Bibliothek prüfen. Dort findest du unter „Modelle“ auch die Einrichtung für Gesichtserkennung, ähnliche Fotos und Inhaltssuche.",
+        text: "„Einstellungen finden“ durchsucht die linke Bereichsliste. In kleinen Fenstern öffnet die Lupe die Suche. Unter „Daten und Wartung“ kannst du eine Sicherung erstellen oder wiederherstellen und die Speicherorte deiner Bibliothek prüfen. Unter „Modelle und Suche“ kannst du beide Suchmodelle gemeinsam laden und aktivieren und dein berechtigtes ZIP-Paket für die Gesichtserkennung importieren.",
         note: "„Gesichtsgruppen jetzt neu ordnen“ fragt vorher nach. Bei großen Bibliotheken kann es Minuten bis Stunden dauern. Du kannst währenddessen weiterarbeiten. Ordnest du Gesichter zu, unterbricht das die Neuordnung, und sie startet nicht von selbst neu.",
         anchors: ["maintenance"],
         advance: { destination: "maintenance", label: "Daten und Wartung öffnen und weiter" },

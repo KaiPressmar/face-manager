@@ -767,6 +767,13 @@ const scenes = {
           },
         }),
       );
+      await page.route("**/api/ui-preferences", async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({
+          response,
+          json: { ...(await response.json()), model_setup_v2_dismissed: false },
+        });
+      });
       await page.route("**/api/setup/face-model", (route) =>
         route.fulfill({ json: { installed: false, operation: null } }),
       );
@@ -801,6 +808,12 @@ const scenes = {
     await page.getByRole("button", { name: "Ansicht", exact: true }).click();
     await page.getByRole("slider", { name: "Bildgröße im Raster" }).waitFor();
     await capture(page, "photo-view");
+  },
+  async "settings-models"(browser) {
+    const page = await newPage(browser, DESKTOP);
+    await open(page, "#/einstellungen/modelle");
+    await page.getByRole("button", { name: "Suchmodelle laden und aktivieren" }).waitFor();
+    await capture(page, "settings-models");
   },
   async "settings-tasks"(browser) {
     const page = await newPage(browser, DESKTOP);

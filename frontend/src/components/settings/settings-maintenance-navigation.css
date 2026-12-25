@@ -309,7 +309,7 @@
   font-size: var(--font-section);
 }
 
-#settings-daten :is(h3, h4)[id] {
+:is(#settings-daten, #settings-modelle) :is(h3, h4)[id] {
   scroll-margin-block-start: 16px;
 }
 
@@ -360,7 +360,7 @@
   }
 
   .settings-page .settings-group,
-  #settings-daten :is(h3, h4)[id] {
+  :is(#settings-daten, #settings-modelle) :is(h3, h4)[id] {
     scroll-margin-block-start: calc(76px + 1.5rem);
   }
 }
