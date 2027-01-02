@@ -1,0 +1,171 @@
+name: Verify public access for Face Manager 0.33
+on:
+  public:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  verify:
+    if: github.repository_id == '1521709008' && github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check both update feeds, download URLs and signatures without authentication
+        shell: python
+        run: |
+          import base64
+          import hashlib
+          import json
+          import re
+          import subprocess
+          import tempfile
+          import time
+          import urllib.request
+          from pathlib import Path
+
+
+          def verify_signature(name, file):
+              # RFC 8410 Ed25519 SubjectPublicKeyInfo prefix and 0.33 release key.
+              key = bytes.fromhex("302a300506032b6570032100") + base64.b64decode(
+                  "YymslLP9DOdaJpqqo6NRCYgeKbxhOJUFiodDWwaBVuQ="
+              )
+              sha = PINNED[name].split(":")[1]
+              require(file.with_name(name + ".sha256").read_text().split() == [sha, name], "Invalid checksum")
+              signature = base64.b64decode(file.with_name(name + ".sig").read_text().strip(), validate=True)
+              with tempfile.TemporaryDirectory() as temp:
+                  tmp = Path(temp)
+                  (tmp / "key").write_bytes(key)
+                  (tmp / "signature").write_bytes(signature)
+                  (tmp / "message").write_bytes(f"face-manager-update-v1\n{name}\n{sha}\n".encode())
+                  subprocess.run(
+                      [
+                          "openssl",
+                          "pkeyutl",
+                          "-verify",
+                          "-rawin",
+                          "-pubin",
+                          "-keyform",
+                          "DER",
+                          "-inkey",
+                          "key",
+                          "-sigfile",
+                          "signature",
+                          "-in",
+                          "message",
+                      ],
+                      cwd=tmp,
+                      check=True,
+                  )
+
+
+          SOURCE = "KaiPressmar/PeopleGallery"
+          DEST = "KaiPressmar/face-manager"
+          TAG = "v0.34.0"
+          DESCRIPTION = "One-time update for Face Manager. New releases and source code at https://github.com/KaiPressmar/PeopleGallery"
+          # Original GitHub asset hashes, checked against the signatures trusted by Face Manager 0.33.
+          PINNED = {
+              "face-manager_0.34.0_amd64.deb": "sha256:22a7a1ecc6abb641a062eae6d9b030e8faadcb53339e8141daf27a48b2121d73",
+              "face-manager_0.34.0_amd64.deb.sha256": "sha256:a2ccb508f7f03afd48f341d7ec83acf99990e254ff46bea70c08680a3fa29cff",
+              "face-manager_0.34.0_amd64.deb.sig": "sha256:66d015f8829d5f3c97147053fc2a3fa111175401e4b0a7c22d9243c32f784b39",
+              "face-manager_0.34.0_ubuntu-22.04_amd64.deb": "sha256:4f9e9429a52940b0e7cd1c18f46c100ec18ce93eb08de0fdf6e033023146ed1a",
+              "face-manager_0.34.0_ubuntu-22.04_amd64.deb.sha256": "sha256:d8eed71e31714a36d13bf40e3e1590314ef765b8deb4622097478dde24e74787",
+              "face-manager_0.34.0_ubuntu-22.04_amd64.deb.sig": "sha256:17c66590ab433e34dc5d978b69772d45a9baff2c6a1cf722892116f415e51c10",
+              "face-manager_0.34.0_ubuntu-24.04_amd64.deb": "sha256:9c6a771aa593cf183be7c0878f076bc3bc10fc97f7fc3beedab7c76c48bedd03",
+              "face-manager_0.34.0_ubuntu-24.04_amd64.deb.sha256": "sha256:21a1b467d7783c3987000dc69318ef3b5bc091cfe10f05551dedeaef9794b884",
+              "face-manager_0.34.0_ubuntu-24.04_amd64.deb.sig": "sha256:84af9d9cca786798e785689693a35099d176915347ea84067e57397024e51763",
+              "FaceManager-Setup-0.34.0.exe": "sha256:a2705a0b292e7a876e89bd2b012de6b3b42ca26f20b9f0e89532a43ad2b8afb9",
+              "FaceManager-Setup-0.34.0.exe.sha256": "sha256:e60a92d61d8336c3e55f650496373beca7f7fd97dbb749ff96a0892c66288688",
+              "FaceManager-Setup-0.34.0.exe.sig": "sha256:c84fad3463b5a5f2a3c1472719e1e015822c014f1ee553094158775025490849",
+              "FaceManager-Setup-GPU-0.34.0.exe": "sha256:a2705a0b292e7a876e89bd2b012de6b3b42ca26f20b9f0e89532a43ad2b8afb9",
+              "FaceManager-Setup-GPU-0.34.0.exe.sha256": "sha256:e7634eb7d8f7660474ed20211b0f613a7619179add26be3b25cd0bea85183c0e",
+              "FaceManager-Setup-GPU-0.34.0.exe.sig": "sha256:d316291aab99402bec4e356694c0ab49f629ced45d3727f6cd436819e25f15be",
+          }
+
+
+          def require(test, message):
+              if not test:
+                  raise SystemExit(message)
+
+
+          def digest(path):
+              h = hashlib.sha256()
+              with path.open("rb") as f:
+                  for chunk in iter(lambda: f.read(2**20), b""):
+                      h.update(chunk)
+              return "sha256:" + h.hexdigest()
+
+
+          def validate(release, repo, complete=True):
+              require(release["tag_name"] == TAG and not release["prerelease"], "Wrong release")
+              files = release["assets"]
+              names = set()
+              for a in files:
+                  name = a["name"]
+                  require(
+                      name in PINNED and name not in names and a["state"] == "uploaded" and a["digest"] == PINNED[name],
+                      f"Unexpected or damaged asset: {name}",
+                  )
+                  require(
+                      a["browser_download_url"] == f"https://github.com/{repo}/releases/download/{TAG}/{name}"
+                      or (
+                          release["draft"]
+                          and repo == DEST
+                          and release["id"] == 507594377
+                          and re.fullmatch(
+                              r"https://github\.com/KaiPressmar/face-manager/releases/download/untagged-[0-9a-f]+/"
+                              + re.escape(name),
+                              a["browser_download_url"],
+                          )
+                      ),
+                      "Wrong download URL",
+                  )
+                  names.add(name)
+              if complete:
+                  require(names == set(PINNED), "Incomplete release")
+              return names
+
+
+
+          import urllib.parse
+          import urllib.error
+          def fetch(url, size=1024*1024, probe=False):
+              headers = {"User-Agent":"FaceManager-UpdateChecker","Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"}
+              if probe:
+                  headers["Range"]="bytes=0-63"
+              request=urllib.request.Request(url,headers=headers)
+              with urllib.request.urlopen(request,timeout=60) as response:
+                  endpoint=urllib.parse.urlparse(response.geturl())
+                  require(endpoint.scheme=="https" and endpoint.netloc in {
+                      "api.github.com","github.com","objects.githubusercontent.com",
+                      "github-releases.githubusercontent.com","release-assets.githubusercontent.com"
+                  },"Unexpected redirect")
+                  return response.read(size)
+          for attempt in range(24):
+              try:
+                  feed=json.loads(fetch(f"https://api.github.com/repos/{DEST}/releases/latest"))
+                  require(feed["id"]==507594377 and not feed["draft"] and feed["html_url"]==f"https://github.com/{DEST}/releases/tag/{TAG}","Unexpected legacy release")
+                  validate(feed,DEST)
+                  break
+              except (urllib.error.URLError,SystemExit):
+                  if attempt==23:raise
+                  time.sleep(20)
+          print("Face Manager 0.33 can discover the bridge")
+          for asset in feed["assets"]:
+              name=asset["name"]
+              if name.endswith((".deb",".exe")):
+                  data=fetch(asset["browser_download_url"],64,True)
+                  require(len(data)==64 and data.startswith(b"MZ" if name.endswith(".exe") else b"!<arch>"),"Invalid download")
+              else:
+                  data=fetch(asset["browser_download_url"],4097)
+                  require("sha256:"+hashlib.sha256(data).hexdigest()==PINNED[name],"Bad public sidecar")
+                  Path(name).write_bytes(data)
+          for name in PINNED:
+              if name.endswith((".exe",".deb")):
+                  verify_signature(name,Path(name))
+                  print("Verified",name)
+          current=json.loads(fetch("https://api.github.com/repositories/1261113380/releases/latest"))
+          require(current["html_url"]==f"https://github.com/{SOURCE}/releases/tag/"+current["tag_name"],"Incorrect follow-up feed")
+          print("PeopleGallery update feed is accessible", current["tag_name"])
